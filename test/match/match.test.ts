@@ -28,12 +28,19 @@ it("deduplicates owner moves and recovers exactly one bot reply after a runner k
   await expect(match.move({ ...input, uci: "d2d4" })).rejects.toThrow("Move ID already used");
   await expect(match.move({ ...input, clientMoveId: "stale" })).rejects.toThrow("current turn");
   await harness.waitForEvent((event) => event.seed === "recovery:1", 10_000, "bot computation");
+  await client.dispose();
+  const restartEventCursor = harness.events.length;
   await harness.restart({ TEST_PAUSE_REPLY: "0" });
-  await expect.poll(async () => (await match.get({ matchId })).history.length, { timeout: 15_000 }).toBe(2);
-  await match.recover();
-  expect((await match.move(input)).history.map(({ by }) => by)).toEqual(["owner", "bot"]);
+  client = createClient<ChessRegistry>({ endpoint: harness.endpoint });
+  const resumed = client.match.get([matchId]);
+  await resumed.get({ matchId });
+  await harness.waitForEvent((event) => event.seed === "recovery:1" &&
+    harness.events.indexOf(event) >= restartEventCursor, 15_000, "bot computation after restart");
+  await expect.poll(async () => (await resumed.get({ matchId })).history.length, { timeout: 15_000 }).toBe(2);
+  await resumed.recover();
+  expect((await resumed.move(input)).history.map(({ by }) => by)).toEqual(["owner", "bot"]);
   expect(harness.events.filter((event) => event.seed === "recovery:1")).toHaveLength(2);
-}, 45_000);
+}, 60_000);
 
 it("publishes checkmate to the mistake bank and completes its review", async () => {
   const matchId = "mate";
