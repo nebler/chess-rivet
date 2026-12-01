@@ -34,3 +34,14 @@ Regenerate the samples with `node scripts/measure-launch.mjs 5`. Raw timestamps 
 {"run":5,"archiveVisibleAt":1796158020106,"archiveRequestAt":1796158020851,"importedAt":1796158020852,"reviewAt":1796158027085,"nemesisRecordedAt":1796158027113,"hash":"f00ddd86324e7066a778b4c988851caa251413bf","steps":18,"moments":1,"reviewMsFromImport":6233,"rssPeakKiB":{"node":219312,"rivet-engine":67776,"stockfish":317872}}
 {"run":5,"shutdown":[143,null],"survivingProcesses":[]}
 ```
+
+## Rematch move latency
+
+Timed 12 sequential calls to `chooseMove` per path on an Apple M4 Pro with Stockfish 19 and lc0 0.32.1. Both paths used the same positions, starting at the initial board and advancing through `e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5`. Each call used an eight-second deadline, an empty style profile, and a fresh Stockfish service. The Maia path loaded the v1.0 1500 model with the BLAS backend.
+
+| Path | Median (ms) | p95 (ms) | Range (ms) |
+| --- | ---: | ---: | ---: |
+| Maia with Stockfish safety checks | 463 | 468 | 444–468 |
+| Stockfish limited with MultiPV | 859 | 1,749 | 535–1,749 |
+
+The p95 uses nearest rank. Timing covers engine startup, move selection, and teardown. Match actor scheduling and network time are outside the interval. These samples cover opening positions on one host.

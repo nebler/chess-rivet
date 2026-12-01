@@ -85,3 +85,22 @@ See [`docs/HANDWRITTEN.md`](docs/HANDWRITTEN.md). The following files contain mi
 - **No drill UI yet**: Build 1 covers Steps 1–3 (walking skeleton, grove nemesis, engine service + resumable review).
 - **Additive placeholder nemesis rule**: Until `src/actors/nemesis/update.ts` is rewritten to aggregate from per-game contributions, revised PGNs for an already-applied `(gameId, profileVersion)` are recorded via a durable skip receipt in grove without re-aggregating `weaknesses.json` / `openings.json`.
 - **Single-process self-hosted mode**: Embedded Rivet Engine + local Stockfish pool; Rivet Cloud and distributed multi-host worker pools are out of Build 1 scope.
+
+## Enable Maia for Rematch
+
+Rematch uses Stockfish with a limited node budget when Maia is unavailable. On macOS, install lc0 and download a Maia v1.0 model to a directory outside the checkout.
+
+```bash
+brew install lc0
+mkdir -p "$HOME/.local/share/chess-rivet/maia"
+curl --fail --location \
+	https://github.com/CSSLab/maia-chess/releases/download/v1.0/maia-1500.pb.gz \
+	--output "$HOME/.local/share/chess-rivet/maia/maia-1500.pb.gz"
+export MAIA_WEIGHTS_DIR="$HOME/.local/share/chess-rivet/maia"
+```
+
+Set `MAIA_WEIGHTS_DIR` in the server environment. If the directory contains multiple v1.0 models named `maia-<rating>.pb.gz`, the bot picks the available rating closest to its target. Set `MAIA_WEIGHTS_PATH` to use a single file regardless of rating. `LC0_PATH` defaults to `lc0` on `PATH`. `MAIA_BACKEND` defaults to `blas`.
+
+The tested setup used Homebrew lc0 0.32.1 and the official Maia v1.0 release. The Maia maintainers identify the release as GPL-3.0 and refer to upstream terms in their discussion of the weights. [Maia v1.0 release](https://github.com/CSSLab/maia-chess/releases/tag/v1.0) · [License discussion](https://github.com/CSSLab/maia-chess/issues/76)
+
+With the same environment, run `pnpm test test/bot` to exercise the Maia integration.
