@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { Chess, type Move, type PieceSymbol } from "chess.js";
 import { Effect } from "effect";
+import type { NemesisWeaknesses } from "../actors/nemesis/update.ts";
 import type { BotInput, BotMove } from "../domain/types.ts";
 import { createEngineService, type EvaluateRequest } from "../engines/service.ts";
 import { DEFAULT_PINNED_PROFILE } from "../engines/profile.ts";
@@ -14,7 +15,11 @@ export class BotError extends Error {
 
 const pieceValue: Record<PieceSymbol, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
 
-function exploitScore(move: Move, style: BotInput["style"]): number {
+type BotStyle = BotInput["style"] & {
+  weaknesses?: Pick<NemesisWeaknesses, "patterns">;
+};
+
+function exploitScore(move: Move, style: BotStyle): number {
   const board = new Chess(move.after);
   const opponent = board.turn();
   const pieces = board.board().flat().filter((piece) => piece !== null);
@@ -32,8 +37,15 @@ function exploitScore(move: Move, style: BotInput["style"]): number {
   const simplified = pieces.filter(({ type }) => type !== "k" && type !== "p").length <= 6;
 
   let score = (style.aggression ?? 0) * (check ? 0.1 : 0) + (style.aggression ?? 0) * Math.min(threats.length, 2) * 0.05;
-  for (const target of style.targetPatterns ?? []) {
+  const targets = style.targetPatterns ?? Object.values(style.weaknesses?.patterns ?? {})
+    .filter(({ gameCount }) => gameCount >= (style.minGamesForStyleChange ?? 2))
+    .map(({ kind, gameCount }) => ({ kind, weight: Math.min(1, gameCount / 4) }));
+  for (const target of targets) {
     switch (target.kind) {
+      case "blunder":
+      case "mistake":
+        if (check || threats.length >= 2) score += target.weight / 2;
+        break;
       case "missed-threat":
         if (check || threats.length > 0) score += target.weight;
         break;
@@ -83,7 +95,7 @@ interface BotEvaluator {
 export function makeMoveChooser(engine?: BotEvaluator) {
   return (input: BotInput): Effect.Effect<BotMove, BotError> =>
     Effect.tryPromise({
-      try: async (signal) => {
+      try: async (effectSignal) => {
         if (!Number.isFinite(input.deadlineMs) || input.deadlineMs <= Date.now()) {
           throw new BotError("Bot deadline expired");
         }
@@ -96,6 +108,8 @@ export function makeMoveChooser(engine?: BotEvaluator) {
         const uciPosition = position.fen === "startpos" ? "startpos" : `fen ${position.fen}`;
         const history = position.history.length ? ` moves ${position.history.join(" ")}` : "";
         const ownedEngine = engine ? undefined : createEngineService();
+        const controller = new AbortController();
+        const signal = AbortSignal.any([effectSignal, controller.signal]);
         try {
           const evaluator = engine ?? ownedEngine!;
           const evaluate = (nodes: number, multiPv = 1, searchMove?: string) =>
@@ -160,6 +174,7 @@ export function makeMoveChooser(engine?: BotEvaluator) {
             candidates,
           };
         } finally {
+          controller.abort();
           await ownedEngine?.close();
         }
       },

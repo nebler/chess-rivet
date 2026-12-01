@@ -29,7 +29,10 @@ export async function maiaPolicy(
     const output = createInterface({ input: proc.stdout });
     const policy = new Map<string, number>();
 
+    let settled = false;
     function finish(result: Map<string, number>) {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       signal.removeEventListener("abort", abort);
       output.close();
