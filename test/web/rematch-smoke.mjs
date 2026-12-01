@@ -43,6 +43,11 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
       matchId, playerId: player, ownerColor: input.ownerColor, fen: chess.fen(),
       history: [], status: "ongoing", botThinking: false,
     };
+    if (state.ownerColor === "black") {
+      const first = chess.move("e2e4");
+      state.fen = chess.fen();
+      state.history.push({ uci: first.lan, san: first.san, by: "bot", at: Date.now() });
+    }
     matches.set(matchId, { state, chess, reject: matchId === "1", listeners: new Set(), polls: 0 });
     return send(res, 200, state);
   }
@@ -76,12 +81,12 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
     state.botThinking = true;
     setTimeout(() => {
       if (state.status !== "ongoing") return;
-      play("e7e5", "bot");
+      play(state.ownerColor === "white" ? "e7e5" : "g1f3", "bot");
       state.botThinking = false;
       for (const listener of listeners) listener.write(snapshot());
     }, 1400);
   }
-  if (action === "resign") Object.assign(state, { status: "resigned", result: "0-1", botThinking: false });
+  if (action === "resign") Object.assign(state, { status: "resigned", result: state.ownerColor === "white" ? "0-1" : "1-0", botThinking: false });
   return send(res, 200, state);
 });
 
@@ -107,8 +112,8 @@ try {
     const play = async () => {
       await page.waitForSelector(".board.playable");
       if (width === 390) {
-        await page.tap(cell("e2"));
-        await page.tap(cell("e4"));
+        await page.tap(cell("e7"));
+        await page.tap(cell("e5"));
       } else {
         const from = await (await page.$(cell("e2"))).boundingBox();
         const to = await (await page.$(cell("e4"))).boundingBox();
@@ -118,7 +123,9 @@ try {
         await page.mouse.up();
       }
     };
-    await button("White").click();
+    await button(width === 390 ? "Black" : "White").click();
+    await page.waitForSelector(".board.playable");
+    assert.equal(await page.$eval(".board", (board) => board.dataset.flipped), String(width === 390));
     if (mock && width === 1280) {
       await play();
       await status("Sending move…");
@@ -128,10 +135,11 @@ try {
     }
     await play();
     if (mock) await status("Nemesis is thinking…");
-    await page.waitForFunction(() => {
-      const row = document.querySelector(".rematch-moves li");
-      return row?.children[1]?.textContent === "e4" && !!row.children[2]?.textContent;
-    });
+    await page.waitForFunction((mobile) => {
+      const rows = document.querySelectorAll(".rematch-moves li");
+      if (mobile) return rows[0]?.children[2]?.textContent === "e5" && !!rows[1]?.children[1]?.textContent;
+      return rows[0]?.children[1]?.textContent === "e4" && !!rows[0].children[2]?.textContent;
+    }, {}, width === 390);
     await status("Your move");
     if (mock) {
       const match = matches.get(width === 1280 ? "1" : "2");
