@@ -138,6 +138,18 @@ export function createMatchActor(deps: MatchDeps = {}) {
     await c.db.execute("UPDATE matches SET imported = 1 WHERE id = ?", matchId);
   }
 
+  function runPending(c: Context): Promise<void> {
+    if (c.vars.work) return c.vars.work;
+    const job = (async () => {
+      const match = await load(c.db, c.key[0]!);
+      if (!match || (!match.state.botThinking && (!match.state.result || match.imported))) return;
+      await wake(c);
+      await advance(c);
+    })().finally(() => { c.vars.work = null; });
+    c.vars.work = job;
+    return job;
+  }
+
   return actor({
     createVars: (): Context["vars"] => ({ work: null }),
     db: db({ onMigrate: async (sql) => {
@@ -156,7 +168,7 @@ export function createMatchActor(deps: MatchDeps = {}) {
       const c = raw as unknown as Context;
       const match = await load(c.db, c.key[0]!);
       if (match && (match.state.botThinking || (match.state.result && !match.imported))) {
-        await wake(c);
+        raw.waitUntil(runPending(c));
       }
     },
     actions: {
@@ -199,7 +211,11 @@ export function createMatchActor(deps: MatchDeps = {}) {
       },
       get: async (raw, input: Lookup) => {
         const c = raw as unknown as Context;
-        return (await requireMatch(c, c.db, input)).state;
+        const match = await requireMatch(c, c.db, input);
+        if (match.state.botThinking || (match.state.result && !match.imported)) {
+          raw.waitUntil(runPending(c));
+        }
+        return match.state;
       },
       move: async (raw, input: MoveInput) => {
         const c = raw as unknown as Context;
@@ -245,16 +261,11 @@ export function createMatchActor(deps: MatchDeps = {}) {
       },
       recover: async (raw) => {
         const c = raw as unknown as Context;
-        if (c.vars.work) return;
-        const job = (async () => {
-          const match = await load(c.db, c.key[0]!);
-          if (!match || (!match.state.botThinking && (!match.state.result || match.imported))) return;
+        if (c.vars.work) {
           await wake(c);
-          await advance(c);
-        })();
-        c.vars.work = job;
-        try { await job; }
-        finally { c.vars.work = null; }
+          return;
+        }
+        await runPending(c);
       },
     },
   });
