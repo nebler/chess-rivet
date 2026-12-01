@@ -31,6 +31,7 @@ describe("mistakeBank Step 1: idempotent polling, restart schedule re-arm, HTTP 
   let client: ReturnType<typeof createClient<ChessRegistry>>;
   let http: RunningHttpServer;
 
+  const OWNER_TOKEN = "test-http-owner-token";
   let currentEtag = '"v1"';
   let currentGames: ChessComRawGame[] = [
     makeGame(1001, "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5", 1732900100),
@@ -81,7 +82,11 @@ describe("mistakeBank Step 1: idempotent polling, restart schedule re-arm, HTTP 
     });
     await harness.start();
     client = createClient<ChessRegistry>({ endpoint: harness.endpoint });
-    http = await startHttpServer(client, { port: 0, defaultPlayerId: "nebleroni" });
+    http = await startHttpServer(client, {
+      port: 0,
+      defaultPlayerId: "nebleroni",
+      ownerToken: OWNER_TOKEN,
+    });
   }, 60_000);
 
   afterAll(async () => {
@@ -135,8 +140,11 @@ describe("mistakeBank Step 1: idempotent polling, restart schedule re-arm, HTTP 
     expect(status.timeline.some((t) => t.step === "poll")).toBe(true);
   }, 30_000);
 
-  it("serves GET /api/players/:id/games and /status over HTTP", async () => {
-    const gamesRes = await fetch(`${http.url}/api/players/nebleroni/games`);
+  it("serves GET /api/players/:id/games and /status over HTTP behind owner auth", async () => {
+    const authHeaders = { authorization: `Bearer ${OWNER_TOKEN}` };
+    const gamesRes = await fetch(`${http.url}/api/players/nebleroni/games`, {
+      headers: authHeaders,
+    });
     expect(gamesRes.status).toBe(200);
     const gamesBody = (await gamesRes.json()) as {
       playerId: string;
@@ -150,7 +158,9 @@ describe("mistakeBank Step 1: idempotent polling, restart schedule re-arm, HTTP 
       "chesscom:live/1001",
     ]);
 
-    const statusRes = await fetch(`${http.url}/api/players/nebleroni/status`);
+    const statusRes = await fetch(`${http.url}/api/players/nebleroni/status`, {
+      headers: authHeaders,
+    });
     expect(statusRes.status).toBe(200);
     const statusBody = (await statusRes.json()) as {
       playerId: string;
@@ -163,7 +173,7 @@ describe("mistakeBank Step 1: idempotent polling, restart schedule re-arm, HTTP 
     expect(statusBody.counts.games).toBe(2);
     expect(statusBody.scheduledPollCount).toBe(1);
 
-    const rootStatusRes = await fetch(`${http.url}/status`);
+    const rootStatusRes = await fetch(`${http.url}/status`, { headers: authHeaders });
     expect(rootStatusRes.status).toBe(200);
   }, 20_000);
 
@@ -206,7 +216,11 @@ describe("mistakeBank Step 1: idempotent polling, restart schedule re-arm, HTTP 
     await client.dispose();
     await harness.restart();
     client = createClient<ChessRegistry>({ endpoint: harness.endpoint });
-    http = await startHttpServer(client, { port: 0, defaultPlayerId: "nebleroni" });
+    http = await startHttpServer(client, {
+      port: 0,
+      defaultPlayerId: "nebleroni",
+      ownerToken: OWNER_TOKEN,
+    });
 
     const bankAfter = client.mistakeBank.getOrCreate(["nebleroni"]);
     // Wake the actor (also triggers onWake schedule reconciliation from SQLite)
@@ -222,6 +236,16 @@ describe("mistakeBank Step 1: idempotent polling, restart schedule re-arm, HTTP 
       },
       15_000,
       "re-armed poll schedule to fire after restart and import game 1003",
+      async () => {
+        const s = await bankAfter.getStatus();
+        return JSON.stringify({
+          games: s.counts.games,
+          archiveRequests,
+          pollCountBeforeRestart,
+          scheduledPollCount: s.scheduledPollCount,
+          alarms: s.scheduledAlarms,
+        });
+      },
     );
 
     // Verify still exactly one poll alarm armed and zero duplicate games

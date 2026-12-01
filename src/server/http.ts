@@ -1,12 +1,35 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Client } from "rivetkit";
+import {
+  createMountableNemesisGitHandler,
+  type NemesisGitHandlerOptions,
+} from "../actors/nemesis/index.ts";
 import type { ChessRegistry } from "../registry.ts";
+
+export const DEFAULT_MAX_JSON_BODY_BYTES = 64 * 1024;
+export const MAX_LIST_LIMIT = 500;
+export const MAX_LIST_OFFSET = 100_000;
+export const MAX_WORK_SLICES = 20;
+export const MAX_WORK_SLICE_SIZE = 25;
+export const MAX_GAME_ID_LENGTH = 256;
+export const MAX_PROFILE_ID_LENGTH = 128;
+
+const PLAYER_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 export interface HttpServerOptions {
   readonly defaultPlayerId?: string;
   readonly host?: string;
   readonly port?: number;
+  /** Required bearer token for owner API routes (/status, /api/players/...). */
+  readonly ownerToken?: string;
+  /** Maximum JSON request body size in bytes (default: 64 KiB). */
+  readonly maxBodyBytes?: number;
+  /** Mount the read-only nemesis Git smart-HTTP handler (default: true). */
+  readonly enableNemesisGit?: boolean;
+  /** Optional bounds/configuration for the mounted nemesis Git handler. */
+  readonly nemesisGit?: Omit<NemesisGitHandlerOptions, "canonicalizePlayerId">;
 }
 
 export interface RunningHttpServer {
@@ -16,39 +39,169 @@ export interface RunningHttpServer {
   close(): Promise<void>;
 }
 
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
+class HttpRequestError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "HttpRequestError";
+    this.status = status;
+  }
+}
+
+/**
+ * Validate and canonicalize a player key before any actor lookup (P1-9).
+ * Returns the canonical lowercase playerId, or null if invalid.
+ */
+export function canonicalizePlayerId(raw: string): string | null {
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+  const normalized = decoded.trim().toLowerCase();
+  if (!normalized || normalized.includes("..")) return null;
+  if (!PLAYER_ID_RE.test(normalized)) return null;
+  return normalized;
+}
+
+function tokensEqual(provided: string, expected: string): boolean {
+  const a = createHash("sha256").update(provided).digest();
+  const b = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(a, b);
+}
+
+function extractBearerToken(req: IncomingMessage): string | null {
+  const header = req.headers.authorization;
+  if (typeof header !== "string") return null;
+  if (!header.startsWith("Bearer ")) return null;
+  const token = header.slice(7).trim();
+  return token.length > 0 ? token : null;
+}
+
+function sendJson(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  extraHeaders?: Record<string, string>,
+): void {
   const payload = JSON.stringify(body);
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "content-length": Buffer.byteLength(payload),
+    ...extraHeaders,
   });
   res.end(payload);
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+async function readBoundedJsonBody(
+  req: IncomingMessage,
+  maxBytes: number,
+): Promise<Record<string, unknown>> {
+  const contentLengthHeader = req.headers["content-length"];
+  if (typeof contentLengthHeader === "string") {
+    const declared = Number(contentLengthHeader);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      throw new HttpRequestError(413, `Request body exceeds limit of ${maxBytes} bytes`);
+    }
   }
-  const raw = Buffer.concat(chunks).toString("utf8").trim();
+
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > maxBytes) {
+      throw new HttpRequestError(413, `Request body exceeds limit of ${maxBytes} bytes`);
+    }
+    chunks.push(buf);
+  }
+  const raw = Buffer.concat(chunks, total).toString("utf8").trim();
   if (!raw) return {};
-  const parsed = JSON.parse(raw) as unknown;
-  return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-    ? (parsed as Record<string, unknown>)
-    : {};
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new HttpRequestError(400, "Invalid JSON request body");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new HttpRequestError(400, "Request body must be a JSON object");
+  }
+  return parsed as Record<string, unknown>;
 }
 
-function parseIntParam(value: string | null): number | undefined {
-  if (!value) return undefined;
-  const n = Number(value);
-  return Number.isFinite(n) ? Math.trunc(n) : undefined;
+function parseBoundedIntParam(
+  name: string,
+  value: string | null,
+  min: number,
+  max: number,
+): number | undefined {
+  if (value === null || value === "") return undefined;
+  if (!/^-?\d+$/.test(value.trim())) {
+    throw new HttpRequestError(400, `Query parameter "${name}" must be an integer`);
+  }
+  const n = Number(value.trim());
+  if (!Number.isSafeInteger(n) || n < min || n > max) {
+    throw new HttpRequestError(400, `Query parameter "${name}" must be between ${min} and ${max}`);
+  }
+  return n;
+}
+
+function parseBoundedBodyInt(
+  name: string,
+  value: unknown,
+  min: number,
+  max: number,
+): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+    throw new HttpRequestError(400, `Field "${name}" must be an integer between ${min} and ${max}`);
+  }
+  return value;
+}
+
+function parseBoundedString(
+  name: string,
+  value: unknown,
+  maxLength: number,
+): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") {
+    throw new HttpRequestError(400, `Field "${name}" must be a string`);
+  }
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > maxLength) {
+    throw new HttpRequestError(
+      400,
+      `Field "${name}" must be a non-empty string of at most ${maxLength} characters`,
+    );
+  }
+  return trimmed;
 }
 
 export function createBankHttpHandler(
   client: Client<ChessRegistry>,
-  options: { defaultPlayerId?: string } = {},
+  options: Omit<HttpServerOptions, "host" | "port"> = {},
 ) {
-  const defaultPlayerId = options.defaultPlayerId ?? "nebleroni";
+  const defaultPlayerId = canonicalizePlayerId(options.defaultPlayerId ?? "nebleroni") ?? "nebleroni";
+  const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_JSON_BODY_BYTES;
+  const expectedOwnerToken =
+    options.ownerToken?.trim() ||
+    process.env.CHESS_OWNER_TOKEN?.trim() ||
+    process.env.NEMESIS_OWNER_TOKEN?.trim() ||
+    null;
+
+  const enableNemesisGit = options.enableNemesisGit ?? true;
+  const handleNemesisGit = enableNemesisGit
+    ? createMountableNemesisGitHandler(
+        (playerId) => client.nemesis.get([playerId]),
+        {
+          ...options.nemesisGit,
+          canonicalizePlayerId: (raw) => canonicalizePlayerId(raw) ?? raw.trim().toLowerCase(),
+        },
+      )
+    : null;
 
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const method = req.method ?? "GET";
@@ -56,13 +209,41 @@ export function createBankHttpHandler(
     const path = url.pathname.replace(/\/+$/, "") || "/";
 
     try {
+      // Public liveness probe (touches zero actors).
       if (method === "GET" && path === "/health") {
         sendJson(res, 200, { ok: true });
         return;
       }
 
+      // Read-only Nemesis Git smart-HTTP endpoint carries its own Basic/Bearer owner token
+      // validated inside nemesis.onRequest (and uses .get(), never creating actors on probe).
+      if (handleNemesisGit && (await handleNemesisGit(req, res))) {
+        return;
+      }
+
+      // P1-9: Authenticate ALL owner API routes BEFORE any actor lookup or creation!
+      if (!expectedOwnerToken) {
+        sendJson(res, 503, { error: "Owner authentication token is not configured" });
+        return;
+      }
+      const providedToken = extractBearerToken(req);
+      if (!providedToken || !tokensEqual(providedToken, expectedOwnerToken)) {
+        sendJson(
+          res,
+          401,
+          { error: "Unauthorized" },
+          { "www-authenticate": 'Bearer realm="chess-rivet"' },
+        );
+        return;
+      }
+
       if (method === "GET" && path === "/status") {
-        const playerId = url.searchParams.get("player") ?? defaultPlayerId;
+        const rawPlayer = url.searchParams.get("player");
+        const playerId = rawPlayer !== null ? canonicalizePlayerId(rawPlayer) : defaultPlayerId;
+        if (!playerId) {
+          sendJson(res, 400, { error: "Invalid player identifier" });
+          return;
+        }
         const status = await client.mistakeBank.getOrCreate([playerId]).getStatus();
         sendJson(res, 200, status);
         return;
@@ -75,19 +256,30 @@ export function createBankHttpHandler(
         return;
       }
 
-      const playerId = decodeURIComponent(playerMatch[1]!);
+      const playerId = canonicalizePlayerId(playerMatch[1]!);
+      if (!playerId) {
+        sendJson(res, 400, { error: "Invalid player identifier" });
+        return;
+      }
       const rest = playerMatch[2] ?? "";
-      const bank = client.mistakeBank.getOrCreate([playerId]);
 
+      // Validate request parameters BEFORE resolving/creating the actor.
       if (method === "GET" && rest === "status") {
+        const bank = client.mistakeBank.getOrCreate([playerId]);
         const status = await bank.getStatus();
         sendJson(res, 200, status);
         return;
       }
 
       if (method === "GET" && rest === "games") {
-        const limit = parseIntParam(url.searchParams.get("limit"));
-        const offset = parseIntParam(url.searchParams.get("offset"));
+        const limit = parseBoundedIntParam("limit", url.searchParams.get("limit"), 1, MAX_LIST_LIMIT);
+        const offset = parseBoundedIntParam(
+          "offset",
+          url.searchParams.get("offset"),
+          0,
+          MAX_LIST_OFFSET,
+        );
+        const bank = client.mistakeBank.getOrCreate([playerId]);
         const result = await bank.listGames({
           ...(limit !== undefined ? { limit } : {}),
           ...(offset !== undefined ? { offset } : {}),
@@ -97,14 +289,22 @@ export function createBankHttpHandler(
       }
 
       if (method === "POST" && rest === "poll") {
+        // Drain/verify bounded body even if empty so oversize payloads cannot bypass limits.
+        await readBoundedJsonBody(req, maxBodyBytes);
+        const bank = client.mistakeBank.getOrCreate([playerId]);
         const result = await bank.pollArchives({ force: true });
         sendJson(res, 200, result);
         return;
       }
 
       if (method === "GET" && rest === "timeline") {
-        const gameId = url.searchParams.get("gameId") ?? undefined;
-        const limit = parseIntParam(url.searchParams.get("limit"));
+        const gameId = parseBoundedString(
+          "gameId",
+          url.searchParams.get("gameId") ?? undefined,
+          MAX_GAME_ID_LENGTH,
+        );
+        const limit = parseBoundedIntParam("limit", url.searchParams.get("limit"), 1, MAX_LIST_LIMIT);
+        const bank = client.mistakeBank.getOrCreate([playerId]);
         const result = await bank.getTimeline({
           ...(gameId !== undefined ? { gameId } : {}),
           ...(limit !== undefined ? { limit } : {}),
@@ -114,12 +314,21 @@ export function createBankHttpHandler(
       }
 
       if (method === "GET" && rest === "review") {
-        const gameId = url.searchParams.get("gameId");
+        const gameId = parseBoundedString(
+          "gameId",
+          url.searchParams.get("gameId") ?? undefined,
+          MAX_GAME_ID_LENGTH,
+        );
         if (!gameId) {
           sendJson(res, 400, { error: "Missing gameId query parameter" });
           return;
         }
-        const profileId = url.searchParams.get("profileId") ?? undefined;
+        const profileId = parseBoundedString(
+          "profileId",
+          url.searchParams.get("profileId") ?? undefined,
+          MAX_PROFILE_ID_LENGTH,
+        );
+        const bank = client.mistakeBank.getOrCreate([playerId]);
         const review = await bank.getReview({
           gameId,
           ...(profileId !== undefined ? { profileId } : {}),
@@ -134,8 +343,24 @@ export function createBankHttpHandler(
 
       const gameReviewMatch = /^games\/(.+)\/review$/.exec(rest);
       if (method === "GET" && gameReviewMatch) {
-        const gameId = decodeURIComponent(gameReviewMatch[1]!);
-        const profileId = url.searchParams.get("profileId") ?? undefined;
+        let decodedGameId: string;
+        try {
+          decodedGameId = decodeURIComponent(gameReviewMatch[1]!);
+        } catch {
+          sendJson(res, 400, { error: "Invalid gameId encoding" });
+          return;
+        }
+        const gameId = parseBoundedString("gameId", decodedGameId, MAX_GAME_ID_LENGTH);
+        if (!gameId) {
+          sendJson(res, 400, { error: "Invalid gameId" });
+          return;
+        }
+        const profileId = parseBoundedString(
+          "profileId",
+          url.searchParams.get("profileId") ?? undefined,
+          MAX_PROFILE_ID_LENGTH,
+        );
+        const bank = client.mistakeBank.getOrCreate([playerId]);
         const review = await bank.getReview({
           gameId,
           ...(profileId !== undefined ? { profileId } : {}),
@@ -149,10 +374,11 @@ export function createBankHttpHandler(
       }
 
       if (method === "POST" && rest === "review") {
-        const body = await readJsonBody(req);
-        const gameId = typeof body.gameId === "string" ? body.gameId : undefined;
-        const maxSlices = typeof body.maxSlices === "number" ? body.maxSlices : undefined;
-        const sliceSize = typeof body.sliceSize === "number" ? body.sliceSize : undefined;
+        const body = await readBoundedJsonBody(req, maxBodyBytes);
+        const gameId = parseBoundedString("gameId", body.gameId, MAX_GAME_ID_LENGTH);
+        const maxSlices = parseBoundedBodyInt("maxSlices", body.maxSlices, 1, MAX_WORK_SLICES);
+        const sliceSize = parseBoundedBodyInt("sliceSize", body.sliceSize, 1, MAX_WORK_SLICE_SIZE);
+        const bank = client.mistakeBank.getOrCreate([playerId]);
         const result = await bank.processWork({
           ...(gameId !== undefined ? { gameId } : {}),
           ...(maxSlices !== undefined ? { maxSlices } : {}),
@@ -164,6 +390,10 @@ export function createBankHttpHandler(
 
       sendJson(res, 404, { error: "Not found", path });
     } catch (err) {
+      if (err instanceof HttpRequestError) {
+        sendJson(res, err.status, { error: err.message });
+        return;
+      }
       const message = err instanceof Error ? err.message : String(err);
       sendJson(res, 500, { error: message });
     }
@@ -176,11 +406,8 @@ export async function startHttpServer(
 ): Promise<RunningHttpServer> {
   const host = options.host ?? "127.0.0.1";
   const port = options.port ?? 3001;
-  const handler = createBankHttpHandler(client, {
-    ...(options.defaultPlayerId !== undefined
-      ? { defaultPlayerId: options.defaultPlayerId }
-      : {}),
-  });
+  const { host: _host, port: _port, ...handlerOptions } = options;
+  const handler = createBankHttpHandler(client, handlerOptions);
   const server = createServer((req, res) => {
     void handler(req, res);
   });
