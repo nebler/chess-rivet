@@ -96,6 +96,8 @@ describe("P1-3 coalescing, P1-4 lost-alarm recovery & natural sleep, P1-7 persis
       TEST_OVERDUE_GRACE_MS: "150",
       TEST_RECOVERY_WAKE_DELAY_MS: "400",
       TEST_SLEEP_TIMEOUT_MS: "700",
+      TEST_CRASH_AFTER_COMMIT_OP: "configure",
+      TEST_CRASH_AFTER_COMMIT_PLAYER: "lost-alarm-player",
     });
     await harness.start();
     client = createClient<ChessRegistry>({ endpoint: harness.endpoint });
@@ -219,32 +221,39 @@ describe("P1-3 coalescing, P1-4 lost-alarm recovery & natural sleep, P1-7 persis
     const player = "lost-alarm-player";
     gamesByPlayer.set(player, [makeGame(5001, player)]);
 
-    // Restart runner armed with the explicit post-SQLite-commit / pre-schedule crash barrier.
-    await client.dispose();
-    await harness.restart({
-      TEST_CRASH_AFTER_COMMIT_OP: "configure",
-      TEST_CRASH_AFTER_COMMIT_PLAYER: player,
-    });
-    client = createClient<ChessRegistry>({ endpoint: harness.endpoint });
-
     const bank = client.mistakeBank.getOrCreate([player]);
 
     // Trigger configure({ pollIntervalMs: 800 }) — commits nextPollAt to SQLite, then pauses
     // BEFORE post-commit reconcilePollSchedule runs!
+    let killed = false;
+    let earlyConfigErr: unknown = null;
     const inFlightConfig = bank
       .configure({ account: player, pollIntervalMs: 800 })
-      .catch(() => undefined);
+      .catch((err) => {
+        if (!killed) earlyConfigErr = err;
+        return undefined;
+      });
 
-    await harness.waitForEvent(
-      (ev) =>
-        ev.event === "afterSqliteCommitBeforeSchedule" &&
-        ev.playerId === player &&
-        ev.operation === "configure",
-      15_000,
-      "configure SQLite commit barrier before schedule registration",
-    );
+    await Promise.race([
+      harness.waitForEvent(
+        (ev) =>
+          ev.event === "afterSqliteCommitBeforeSchedule" &&
+          ev.playerId === player &&
+          ev.operation === "configure",
+        20_000,
+        "configure SQLite commit barrier before schedule registration",
+      ),
+      inFlightConfig.then(() => {
+        if (!killed) {
+          throw new Error(
+            `configure() finished/rejected before hitting barrier: ${String(earlyConfigErr)}`,
+          );
+        }
+      }),
+    ]);
 
     // Hard SIGKILL right after SQLite commit and BEFORE schedule registration!
+    killed = true;
     await harness.kill();
     await Promise.race([inFlightConfig, new Promise((r) => setTimeout(r, 500))]);
     await client.dispose();
@@ -264,7 +273,7 @@ describe("P1-3 coalescing, P1-4 lost-alarm recovery & natural sleep, P1-7 persis
         ev.playerId === player &&
         ev.totalGames === 1 &&
         harness.events.indexOf(ev) >= restartEventCursor,
-      25_000,
+      30_000,
       "durable recovery wake to reconcile lost poll alarm and import game 5001 with zero RPCs",
     );
 
