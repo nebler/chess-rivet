@@ -1,0 +1,362 @@
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
+import type { RawAccess } from "rivetkit/db";
+import { describe, expect, it } from "vitest";
+import { migrateBankSchema } from "../../src/actors/bank/schema.ts";
+import { BankStore } from "../../src/actors/bank/store.ts";
+import { DEFAULT_ANALYSIS_PROFILE, type EngineService } from "../../src/domain/types.ts";
+import { parseChessComGame } from "../../src/import/chesscom.ts";
+import { createResumableReviewRunner } from "../../src/review/resumable.ts";
+
+function createInMemoryRawAccess(): RawAccess {
+  const db = new DatabaseSync(":memory:");
+  let txDepth = 0;
+
+  const execute: RawAccess["execute"] = async <TRow extends Record<string, unknown> = Record<string, unknown>>(
+    query: string,
+    ...args: unknown[]
+  ): Promise<TRow[]> => {
+    const stmt = db.prepare(query);
+    const trimmed = query.trimStart().toUpperCase();
+    if (trimmed.startsWith("SELECT") || trimmed.startsWith("PRAGMA")) {
+      return stmt.all(...(args as any[])) as TRow[];
+    }
+    stmt.run(...(args as any[]));
+    return [];
+  };
+
+  const access: RawAccess = {
+    execute,
+    async transaction<T>(cb: (tx: RawAccess) => Promise<T> | T): Promise<T> {
+      const isOuter = txDepth === 0;
+      txDepth++;
+      if (isOuter) db.exec("BEGIN IMMEDIATE");
+      try {
+        const result = await cb(access);
+        if (isOuter) db.exec("COMMIT");
+        return result;
+      } catch (err) {
+        if (isOuter) db.exec("ROLLBACK");
+        throw err;
+      } finally {
+        txDepth--;
+      }
+    },
+    async close() {
+      db.close();
+    },
+  };
+
+  return access;
+}
+
+async function seedSingleGame(store: BankStore, now: number) {
+  const profileId = DEFAULT_ANALYSIS_PROFILE.profileId;
+  await store.ensureConfig({
+    account: "nebleroni",
+    pollIntervalMs: 300_000,
+    profileId,
+    autoReview: true,
+    now,
+  });
+
+  // 6-ply game -> 7 positions
+  const game = parseChessComGame("nebleroni", {
+    url: "https://www.chess.com/game/live/888001",
+    pgn: '[White "nebleroni"]\n[Black "opp"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 1-0',
+    end_time: 1732950000,
+    time_control: "600",
+    time_class: "rapid",
+    rules: "chess",
+    white: { username: "nebleroni", rating: 1500, result: "win" },
+    black: { username: "opp", rating: 1500, result: "resigned" },
+  })!;
+
+  await store.commitPollResult({
+    provider: "chesscom",
+    account: "nebleroni",
+    profileId,
+    now,
+    nextPollAt: now + 300_000,
+    months: [
+      {
+        month: "2026-11",
+        archiveUrl: "https://example.test/2026/11",
+        status: "ok",
+        etag: '"e1"',
+        lastModified: null,
+        retryAfterMs: null,
+        error: null,
+        games: [game],
+      },
+    ],
+    monthNextPollAt: new Map([["2026-11", now + 300_000]]),
+    indexError: null,
+  });
+
+  return game;
+}
+
+describe("P0-2: slice deadline, cancellation signal, checkpoint-before-yield, competing claims", () => {
+  it("yields before lease/action deadline with slow evaluations and checkpoints completed work", async () => {
+    const raw = createInMemoryRawAccess();
+    await migrateBankSchema(raw);
+    const store = new BankStore(raw);
+    const game = await seedSingleGame(store, Date.now());
+
+    const evaluatedKeys: string[] = [];
+    const seenDeadlines: number[] = [];
+    const engine: EngineService = {
+      async evaluate(req) {
+        evaluatedKeys.push(req.requestKey);
+        if (req.deadlineMs !== undefined) seenDeadlines.push(req.deadlineMs);
+        await delay(75);
+        return { cp: 15, mate: false, pv: [] };
+      },
+    };
+
+    const runner = createResumableReviewRunner();
+    const t0 = Date.now();
+    // 12-position slice against a 210ms action deadline and 400ms lease:
+    // can only fit ~2 evaluations before yielding.
+    const first = await runner.runSlice({
+      playerId: "nebleroni",
+      store,
+      engine,
+      profile: DEFAULT_ANALYSIS_PROFILE,
+      sliceSize: 12,
+      leaseMs: 400,
+      deadlineAt: t0 + 210,
+      now: Date.now,
+      applyToNemesis: async () => ({ commitHash: "commit-1" }),
+    });
+    const elapsed = Date.now() - t0;
+
+    expect(first.status).toBe("progressed");
+    expect(first.yielded).toBe(true);
+    expect(first.cursor).toBeGreaterThanOrEqual(1);
+    expect(first.cursor).toBeLessThan(7);
+    expect(elapsed).toBeLessThan(380); // Stayed strictly under the 400ms lease!
+    expect(seenDeadlines.every((d) => d <= 210)).toBe(true);
+
+    // Completed evaluations were checkpointed cleanly and lease was released.
+    const midRev = await store.getReviewForGame(game.gameId);
+    expect(midRev?.cursor).toBe(first.cursor);
+    expect(midRev?.leaseUntil).toBe(0);
+    const storedEvals = await store.getEvaluations(
+      game.gameId,
+      game.pgnHash,
+      DEFAULT_ANALYSIS_PROFILE.profileId,
+    );
+    expect(storedEvals.size).toBe(first.cursor);
+
+    // Subsequent slices finish from the checkpointed cursor without re-evaluating completed plies.
+    const evalsBeforeResume = evaluatedKeys.length;
+    const second = await runner.runSlice({
+      playerId: "nebleroni",
+      store,
+      engine: {
+        async evaluate(req) {
+          evaluatedKeys.push(req.requestKey);
+          return { cp: 15, mate: false, pv: [] };
+        },
+      },
+      profile: DEFAULT_ANALYSIS_PROFILE,
+      sliceSize: 12,
+      leaseMs: 5_000,
+      deadlineAt: Date.now() + 4_000,
+      now: Date.now,
+      applyToNemesis: async () => ({ commitHash: "commit-1" }),
+    });
+    expect(second.status).toBe("completed");
+    expect(second.nemesisCommitHash).toBe("commit-1");
+    expect(evaluatedKeys.length - evalsBeforeResume).toBe(7 - first.cursor!);
+
+    await raw.close();
+  });
+
+  it("consumes cancellation signal mid-slice and checkpoints completed evaluations before yielding", async () => {
+    const raw = createInMemoryRawAccess();
+    await migrateBankSchema(raw);
+    const store = new BankStore(raw);
+    const game = await seedSingleGame(store, Date.now());
+
+    const ac = new AbortController();
+    let evalCalls = 0;
+    const engine: EngineService = {
+      async evaluate() {
+        evalCalls++;
+        if (evalCalls === 2) {
+          // Finish eval #2, then cancel before eval #3 starts (or mid-eval #3).
+          return { cp: 25, mate: false, pv: [] };
+        }
+        if (evalCalls === 3) {
+          // Simulate slow eval #3 interrupted by cancellation signal
+          setTimeout(() => ac.abort(new Error("action cancelled")), 15);
+          await delay(5_000);
+          return { cp: 25, mate: false, pv: [] };
+        }
+        return { cp: 25, mate: false, pv: [] };
+      },
+    };
+
+    const runner = createResumableReviewRunner();
+    const t0 = Date.now();
+    const outcome = await runner.runSlice({
+      playerId: "nebleroni",
+      store,
+      engine,
+      profile: DEFAULT_ANALYSIS_PROFILE,
+      sliceSize: 12,
+      leaseMs: 10_000,
+      deadlineAt: t0 + 8_000,
+      signal: ac.signal,
+      now: Date.now,
+      applyToNemesis: async () => ({ commitHash: "commit-cancel" }),
+    });
+    const elapsed = Date.now() - t0;
+
+    expect(elapsed).toBeLessThan(1_000); // Exited promptly upon abort!
+    expect(outcome.status).toBe("progressed");
+    expect(outcome.yielded).toBe(true);
+    expect(outcome.cursor).toBe(2);
+
+    const storedEvals = await store.getEvaluations(
+      game.gameId,
+      game.pgnHash,
+      DEFAULT_ANALYSIS_PROFILE.profileId,
+    );
+    expect(storedEvals.size).toBe(2);
+    const rev = await store.getReviewForGame(game.gameId);
+    expect(rev?.cursor).toBe(2);
+    expect(rev?.leaseUntil).toBe(0);
+
+    await raw.close();
+  });
+
+  it("stops cleanly with stale_fence under competing claims and never clobbers the winning worker", async () => {
+    const raw = createInMemoryRawAccess();
+    await migrateBankSchema(raw);
+    const store = new BankStore(raw);
+    const game = await seedSingleGame(store, Date.now());
+
+    let releaseWorker1!: () => void;
+    const worker1InEval = new Promise<void>((resolve) => {
+      releaseWorker1 = resolve;
+    });
+    let resumeWorker1!: () => void;
+    const worker1Gate = new Promise<void>((resolve) => {
+      resumeWorker1 = resolve;
+    });
+
+    const slowEngine: EngineService = {
+      async evaluate(req) {
+        if (req.requestKey.endsWith("ply:0")) {
+          return { cp: 999, mate: false, pv: [] };
+        }
+        releaseWorker1();
+        await worker1Gate;
+        return { cp: 999, mate: false, pv: [] };
+      },
+    };
+
+    const runner = createResumableReviewRunner();
+    const ac1 = new AbortController();
+
+    // Worker 1 starts with a 2000ms lease and stalls in ply:1
+    const worker1Promise = runner.runSlice({
+      playerId: "nebleroni",
+      store,
+      engine: slowEngine,
+      profile: DEFAULT_ANALYSIS_PROFILE,
+      sliceSize: 12,
+      leaseMs: 2_000,
+      deadlineAt: Date.now() + 5_000,
+      signal: ac1.signal,
+      now: Date.now,
+      applyToNemesis: async () => ({ commitHash: "stale-commit" }),
+    });
+
+    await worker1InEval;
+    // Simulate lease expiry / competing reclaim while Worker 1 is still stalled in ply:1
+    const worker2 = await runner.runSlice({
+      playerId: "nebleroni",
+      store,
+      engine: { evaluate: async () => ({ cp: 10, mate: false, pv: [] }) },
+      profile: DEFAULT_ANALYSIS_PROFILE,
+      sliceSize: 12,
+      leaseMs: 5_000,
+      deadlineAt: Date.now() + 4_000,
+      ignoreLease: true,
+      now: Date.now,
+      applyToNemesis: async () => ({ commitHash: "winner-commit" }),
+    });
+    expect(worker2.status).toBe("completed");
+    expect(worker2.nemesisCommitHash).toBe("winner-commit");
+
+    // Now cancel / unblock Worker 1; its checkpoint with stale fence=1 MUST return stale_fence
+    // and NOT clobber Worker 2's completed review or evaluations!
+    ac1.abort();
+    resumeWorker1();
+    const worker1 = await worker1Promise;
+    expect(worker1.status).toBe("stale_fence");
+
+    const finalRev = await store.getReviewForGame(game.gameId);
+    expect(finalRev?.phase).toBe("completed");
+    expect(finalRev?.nemesisCommitHash).toBe("winner-commit");
+    const evals = await store.getEvaluations(
+      game.gameId,
+      game.pgnHash,
+      DEFAULT_ANALYSIS_PROFILE.profileId,
+    );
+    expect(evals.get("ply:0")?.eval.cp).toBe(10); // Not overwritten with Worker 1's 999!
+
+    await raw.close();
+  });
+
+  it("checkpoints completed evaluations even when a later evaluation in the same slice errors", async () => {
+    const raw = createInMemoryRawAccess();
+    await migrateBankSchema(raw);
+    const store = new BankStore(raw);
+    const game = await seedSingleGame(store, 10_000);
+
+    let count = 0;
+    const flakyEngine: EngineService = {
+      async evaluate() {
+        count++;
+        if (count === 3) {
+          throw new Error("Stockfish crashed mid-slice");
+        }
+        return { cp: 42, mate: false, pv: [] };
+      },
+    };
+
+    const runner = createResumableReviewRunner({ retryDelayMs: 1_000 });
+    const res = await runner.runSlice({
+      playerId: "nebleroni",
+      store,
+      engine: flakyEngine,
+      profile: DEFAULT_ANALYSIS_PROFILE,
+      sliceSize: 12,
+      leaseMs: 5_000,
+      deadlineAt: 14_000,
+      now: () => 10_000,
+      applyToNemesis: async () => ({ commitHash: "commit-retry" }),
+    });
+
+    expect(res.status).toBe("failed");
+    expect(res.cursor).toBe(2);
+
+    const storedEvals = await store.getEvaluations(
+      game.gameId,
+      game.pgnHash,
+      DEFAULT_ANALYSIS_PROFILE.profileId,
+    );
+    expect(storedEvals.size).toBe(2);
+    const rev = await store.getReviewForGame(game.gameId);
+    expect(rev?.cursor).toBe(2);
+    expect(rev?.attempts).toBe(1);
+
+    await raw.close();
+  });
+});

@@ -192,7 +192,73 @@ export function toApplyGameMeta(game: GameRecord): ApplyGameMeta {
     result: game.result,
     playedAt: game.playedAt,
     opponent: game.opponent,
+    pgnHash: game.pgnHash,
   };
+}
+
+class SliceYieldError extends Error {
+  readonly reason: "deadline" | "cancelled";
+  constructor(reason: "deadline" | "cancelled") {
+    super(`Review slice yielded (${reason})`);
+    this.name = "SliceYieldError";
+    this.reason = reason;
+  }
+}
+
+async function evaluateWithBudget(
+  engine: EngineService,
+  request: {
+    readonly requestKey: string;
+    readonly fen: string;
+    readonly depth?: number;
+    readonly nodes?: number;
+  },
+  effectiveDeadlineAt: number,
+  now: () => number,
+  signal?: AbortSignal,
+): Promise<PositionEvaluation> {
+  if (signal?.aborted) {
+    throw new SliceYieldError("cancelled");
+  }
+  const remainingMs = effectiveDeadlineAt - now();
+  if (remainingMs <= 0) {
+    throw new SliceYieldError("deadline");
+  }
+
+  const evalPromise = engine.evaluate({
+    ...request,
+    deadlineMs: Math.max(25, Math.min(15_000, remainingMs)),
+  });
+
+  // Ensure an abandoned slow evaluation never triggers an unhandled rejection.
+  evalPromise.catch(() => {});
+
+  return await new Promise<PositionEvaluation>((resolve, reject) => {
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      fn();
+    };
+
+    const onAbort = () => finish(() => reject(new SliceYieldError("cancelled")));
+    const timer = setTimeout(() => {
+      finish(() => reject(new SliceYieldError("deadline")));
+    }, Math.max(1, remainingMs));
+
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    evalPromise.then(
+      (res) => finish(() => resolve(res)),
+      (err) => finish(() => reject(err)),
+    );
+  });
 }
 
 export interface ResumableReviewRunnerOptions {
@@ -272,13 +338,38 @@ export function createResumableReviewRunner(
       profile,
       sliceSize,
       leaseMs,
+      deadlineAt,
+      signal,
       now,
       gameId,
       ignoreLease,
       applyToNemesis,
     }): Promise<ReviewSliceOutcome> {
+      if (signal?.aborted) {
+        const nextDue = await store.getNextPendingReviewDueAt({
+          profileId: profile.profileId,
+        });
+        return {
+          status: "idle",
+          hasMoreWork: nextDue !== null,
+          yielded: true,
+        };
+      }
+
+      const claimedAt = now();
+      if (deadlineAt !== undefined && claimedAt >= deadlineAt) {
+        const nextDue = await store.getNextPendingReviewDueAt({
+          profileId: profile.profileId,
+        });
+        return {
+          status: "idle",
+          hasMoreWork: nextDue !== null,
+          yielded: true,
+        };
+      }
+
       const claimed = await store.claimReviewSlice({
-        now: now(),
+        now: claimedAt,
         leaseMs,
         ...(gameId !== undefined ? { gameId } : {}),
         profileId: profile.profileId,
@@ -293,6 +384,20 @@ export function createResumableReviewRunner(
       }
 
       const { review, game } = claimed;
+      const leaseReserveMs = Math.min(4_000, Math.max(50, Math.floor(leaseMs * 0.25)));
+      const leaseDeadlineAt = claimedAt + Math.max(100, leaseMs - leaseReserveMs);
+      const effectiveDeadlineAt =
+        deadlineAt !== undefined ? Math.min(deadlineAt, leaseDeadlineAt) : leaseDeadlineAt;
+      const initialSliceBudgetMs = effectiveDeadlineAt - claimedAt;
+
+      let totalStepsForCatch = review.totalSteps;
+      let completedEnd = review.cursor;
+      const newEvals: Array<{
+        stepKey: string;
+        fen: string;
+        eval: PositionEvaluation;
+        evaluatedAt: number;
+      }> = [];
 
       try {
         if (
@@ -304,8 +409,25 @@ export function createResumableReviewRunner(
             `Profile fingerprint mismatch for ${review.gameId}: stored ${review.profileFingerprint}, active ${profile.profileFingerprint}`,
           );
         }
+
         // Case 1: review moments are already committed; only nemesis.applyGame remains.
         if (review.phase === "nemesis_pending") {
+          if (signal?.aborted || now() >= effectiveDeadlineAt) {
+            await store.releaseLease({
+              gameId: review.gameId,
+              pgnHash: review.pgnHash,
+              profileId: review.profileId,
+              fence: review.fence,
+            });
+            return {
+              status: "committed",
+              gameId: review.gameId,
+              cursor: review.cursor,
+              totalSteps: review.totalSteps,
+              hasMoreWork: true,
+              yielded: true,
+            };
+          }
           const moments = await store.getMomentsForReview(
             review.gameId,
             review.pgnHash,
@@ -324,9 +446,10 @@ export function createResumableReviewRunner(
           });
         }
 
-        // Case 2: scanning positions in bounded slices.
+        // Case 2: scanning positions in bounded slices within the lease and action deadline.
         const { moves, fens } = extractGamePositions(game.pgn);
         const totalSteps = fens.length;
+        totalStepsForCatch = totalSteps;
         const existingEvals = await store.getEvaluations(
           review.gameId,
           review.pgnHash,
@@ -335,29 +458,57 @@ export function createResumableReviewRunner(
 
         const start = Math.min(review.cursor, totalSteps);
         const end = Math.min(totalSteps, start + sliceSize);
-        const newEvals: Array<{
-          stepKey: string;
-          fen: string;
-          eval: PositionEvaluation;
-          evaluatedAt: number;
-        }> = [];
+        completedEnd = start;
+        let yieldedEarly = false;
+        let yieldReason: "deadline" | "cancelled" | null = null;
 
         // Perform all engine evaluations OUTSIDE any SQLite transaction.
         for (let i = start; i < end; i++) {
+          if (signal?.aborted) {
+            yieldedEarly = true;
+            yieldReason = "cancelled";
+            break;
+          }
+          if (now() >= effectiveDeadlineAt) {
+            yieldedEarly = true;
+            yieldReason = "deadline";
+            break;
+          }
+
           const stepKey = stepKeyForPly(i);
-          if (existingEvals.has(stepKey)) continue;
+          if (existingEvals.has(stepKey)) {
+            completedEnd = i + 1;
+            continue;
+          }
 
           const fen = fens[i]!;
           const terminal = terminalEvaluation(fen);
-          const evaluation =
-            terminal ??
-            (await engine.evaluate({
-              requestKey: `${review.gameId}:${review.pgnHash}:${review.profileId}:${stepKey}`,
-              fen,
-              ...(profile.depth !== undefined ? { depth: profile.depth } : {}),
-              ...(profile.nodes !== undefined ? { nodes: profile.nodes } : {}),
-              deadlineMs: Math.min(15_000, leaseMs),
-            }));
+          let evaluation: PositionEvaluation;
+          if (terminal) {
+            evaluation = terminal;
+          } else {
+            try {
+              evaluation = await evaluateWithBudget(
+                engine,
+                {
+                  requestKey: `${review.gameId}:${review.pgnHash}:${review.profileId}:${stepKey}`,
+                  fen,
+                  ...(profile.depth !== undefined ? { depth: profile.depth } : {}),
+                  ...(profile.nodes !== undefined ? { nodes: profile.nodes } : {}),
+                },
+                effectiveDeadlineAt,
+                now,
+                signal,
+              );
+            } catch (err) {
+              if (err instanceof SliceYieldError) {
+                yieldedEarly = true;
+                yieldReason = err.reason;
+                break;
+              }
+              throw err;
+            }
+          }
 
           const evaluatedAt = now();
           newEvals.push({ stepKey, fen, eval: evaluation, evaluatedAt });
@@ -367,17 +518,33 @@ export function createResumableReviewRunner(
             eval: evaluation,
             evaluatedAt,
           });
+          completedEnd = i + 1;
         }
 
-        // If more slices remain, checkpoint evaluations + cursor and release lease cleanly
-        // so the next slice can immediately claim and proceed.
-        if (end < totalSteps) {
+        // If a fresh slice could not finish even a single position within its lease deadline
+        // (not due to cancellation or a short leftover action budget), record retry/backoff
+        // so pathological positions do not spin infinitely.
+        if (
+          yieldedEarly &&
+          yieldReason === "deadline" &&
+          completedEnd === start &&
+          newEvals.length === 0 &&
+          initialSliceBudgetMs >= Math.floor((leaseMs - leaseReserveMs) * 0.5)
+        ) {
+          throw new Error(
+            `Evaluation exceeded slice budget (${initialSliceBudgetMs}ms) at ply ${start}`,
+          );
+        }
+
+        // If more evaluations remain (or we yielded early), checkpoint completed evaluations
+        // and release the lease cleanly so the next slice resumes without losing work.
+        if (completedEnd < totalSteps) {
           const ok = await store.checkpointReviewSlice({
             gameId: review.gameId,
             pgnHash: review.pgnHash,
             profileId: review.profileId,
             fence: review.fence,
-            nextCursor: end,
+            nextCursor: completedEnd,
             totalSteps,
             leaseUntil: 0,
             evaluations: newEvals,
@@ -389,14 +556,16 @@ export function createResumableReviewRunner(
               cursor: review.cursor,
               totalSteps,
               hasMoreWork: true,
+              ...(yieldedEarly ? { yielded: true } : {}),
             };
           }
           return {
             status: "progressed",
             gameId: review.gameId,
-            cursor: end,
+            cursor: completedEnd,
             totalSteps,
             hasMoreWork: true,
+            ...(yieldedEarly ? { yielded: true } : {}),
           };
         }
 
@@ -440,6 +609,10 @@ export function createResumableReviewRunner(
           maxMoments,
         });
 
+        // If deadline/cancellation hit right after checkpointing evaluations, still commit
+        // moments locally (fast SQLite tx) and yield before remote nemesis publication if needed.
+        const publishNow = !signal?.aborted && now() < effectiveDeadlineAt;
+
         // Atomically commit moments + reviewCommitted timeline + transition to nemesis_pending.
         const committedMoments = await store.commitReviewMoments({
           gameId: review.gameId,
@@ -449,7 +622,7 @@ export function createResumableReviewRunner(
           totalSteps,
           moments,
           now: now(),
-          leaseUntil: now() + leaseMs,
+          leaseUntil: publishNow ? now() + leaseMs : 0,
         });
 
         if (!committedMoments) {
@@ -459,6 +632,18 @@ export function createResumableReviewRunner(
             cursor: totalSteps,
             totalSteps,
             hasMoreWork: true,
+          };
+        }
+
+        if (!publishNow) {
+          return {
+            status: "committed",
+            gameId: review.gameId,
+            cursor: totalSteps,
+            totalSteps,
+            momentCount: moments.length,
+            hasMoreWork: true,
+            yielded: true,
           };
         }
 
@@ -475,6 +660,24 @@ export function createResumableReviewRunner(
           applyToNemesis,
         });
       } catch (err) {
+        // Checkpoint any already-completed evaluations before recording failure/retry so
+        // progress is never thrown away when a later position errors.
+        if (newEvals.length > 0 && review.phase !== "nemesis_pending") {
+          try {
+            await store.checkpointReviewSlice({
+              gameId: review.gameId,
+              pgnHash: review.pgnHash,
+              profileId: review.profileId,
+              fence: review.fence,
+              nextCursor: completedEnd,
+              totalSteps: totalStepsForCatch,
+              leaseUntil: 0,
+              evaluations: newEvals,
+            });
+          } catch {
+            // Best-effort checkpoint before recording retry.
+          }
+        }
         const message = err instanceof Error ? err.message : String(err);
         await store.failOrRetryReview({
           gameId: review.gameId,
@@ -492,8 +695,8 @@ export function createResumableReviewRunner(
         return {
           status: "failed",
           gameId: review.gameId,
-          cursor: review.cursor,
-          totalSteps: review.totalSteps,
+          cursor: completedEnd,
+          totalSteps: totalStepsForCatch,
           hasMoreWork: nextDue !== null,
         };
       }

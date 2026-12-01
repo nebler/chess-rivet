@@ -37,6 +37,7 @@ export interface ReviewSliceOutcome {
   readonly momentCount?: number;
   readonly nemesisCommitHash?: string | null;
   readonly hasMoreWork: boolean;
+  readonly yielded?: boolean;
 }
 
 export interface ReviewRunner {
@@ -47,6 +48,8 @@ export interface ReviewRunner {
     readonly profile: AnalysisProfile;
     readonly sliceSize: number;
     readonly leaseMs: number;
+    readonly deadlineAt?: number;
+    readonly signal?: AbortSignal;
     readonly now: () => number;
     readonly gameId?: string;
     readonly ignoreLease?: boolean;
@@ -69,6 +72,9 @@ export interface MistakeBankDeps {
   readonly overdueWakeGraceMs?: number;
   readonly sliceSize?: number;
   readonly leaseMs?: number;
+  readonly actionTimeoutMs?: number;
+  readonly actionReserveMs?: number;
+  readonly sleepTimeoutMs?: number;
   readonly now?: () => number;
   readonly random?: () => number;
   readonly onAfterPoll?: (info: { playerId: string; imported: number; totalGames: number }) => void;
@@ -132,6 +138,10 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
   const overdueWakeGraceMs = deps.overdueWakeGraceMs ?? 1_500;
   const defaultSliceSize = deps.sliceSize ?? 12;
   const defaultLeaseMs = deps.leaseMs ?? 30_000;
+  const actionTimeoutMs = deps.actionTimeoutMs ?? 55_000;
+  const actionReserveMs =
+    deps.actionReserveMs ?? Math.min(5_000, Math.max(500, Math.floor(actionTimeoutMs * 0.15)));
+  const sleepTimeoutMs = deps.sleepTimeoutMs ?? 30_000;
 
   function assertSupportedProfileId(profileId: string): void {
     if (profileId !== profile.profileId) {
@@ -154,8 +164,8 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
 
   return actor({
     options: {
-      actionTimeout: 55_000,
-      sleepTimeout: 30_000,
+      actionTimeout: actionTimeoutMs,
+      sleepTimeout: sleepTimeoutMs,
     },
     createVars: (): BankVars => ({ store: null }),
     db: db({
@@ -474,30 +484,59 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         }
 
         const store = storeOf(c);
-        const maxSlices = Math.max(1, Math.min(50, num(input?.maxSlices, 1)));
-        const sliceSize = Math.max(1, num(input?.sliceSize, defaultSliceSize));
+        const startedAt = now();
+        const actionDeadlineAt = startedAt + Math.max(200, actionTimeoutMs - actionReserveMs);
+        const maxSlices = Math.max(1, Math.min(20, num(input?.maxSlices, 1)));
+        const sliceSize = Math.max(1, Math.min(25, num(input?.sliceSize, defaultSliceSize)));
         const outcomes: ReviewSliceOutcome[] = [];
 
-        for (let i = 0; i < maxSlices; i++) {
-          const outcome = await reviewRunner.runSlice({
-            playerId: playerIdOf(c.key),
-            store,
-            engine: deps.engine,
-            profile,
-            sliceSize,
-            leaseMs: defaultLeaseMs,
-            now,
-            ...(input?.gameId !== undefined ? { gameId: input.gameId } : {}),
-            ...(input?.ignoreLease !== undefined ? { ignoreLease: input.ignoreLease } : {}),
-            applyToNemesis: (gameId, profileVersion, momentSummaries, meta) =>
-              callNemesisActor(c, deps, gameId, profileVersion, momentSummaries, meta),
-          });
-          outcomes.push(outcome);
-          await deps.onAfterReviewSlice?.({ playerId: playerIdOf(c.key), outcome });
+        const actionAbortSignal = (c as { abortSignal?: AbortSignal }).abortSignal;
+        const controller = new AbortController();
+        const onActionAbort = () => {
+          controller.abort(actionAbortSignal?.reason ?? new Error("Action cancelled"));
+        };
+        if (actionAbortSignal?.aborted) {
+          controller.abort(actionAbortSignal.reason ?? new Error("Action cancelled"));
+        } else {
+          actionAbortSignal?.addEventListener("abort", onActionAbort, { once: true });
+        }
 
-          if (outcome.status === "idle" || !outcome.hasMoreWork) {
-            break;
+        try {
+          for (let i = 0; i < maxSlices; i++) {
+            if (controller.signal.aborted || now() >= actionDeadlineAt) {
+              break;
+            }
+            const outcome = await reviewRunner.runSlice({
+              playerId: playerIdOf(c.key),
+              store,
+              engine: deps.engine,
+              profile,
+              sliceSize,
+              leaseMs: defaultLeaseMs,
+              deadlineAt: actionDeadlineAt,
+              signal: controller.signal,
+              now,
+              ...(input?.gameId !== undefined ? { gameId: input.gameId } : {}),
+              ...(input?.ignoreLease !== undefined ? { ignoreLease: input.ignoreLease } : {}),
+              applyToNemesis: (gameId, profileVersion, momentSummaries, meta) =>
+                callNemesisActor(c, deps, gameId, profileVersion, momentSummaries, meta),
+            });
+            outcomes.push(outcome);
+            await deps.onAfterReviewSlice?.({ playerId: playerIdOf(c.key), outcome });
+
+            if (
+              outcome.status === "idle" ||
+              !outcome.hasMoreWork ||
+              outcome.yielded ||
+              outcome.status === "stale_fence" ||
+              controller.signal.aborted ||
+              now() >= actionDeadlineAt
+            ) {
+              break;
+            }
           }
+        } finally {
+          actionAbortSignal?.removeEventListener("abort", onActionAbort);
         }
 
         const dueAt = await store.getNextPendingReviewDueAt({
