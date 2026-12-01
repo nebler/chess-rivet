@@ -183,6 +183,8 @@ export interface MomentSummary {
 export interface ApplyGameResult {
   readonly commitHash: string;
   readonly alreadyApplied?: boolean;
+  readonly skipped?: boolean;
+  readonly skipReason?: string;
 }
 
 export type TimelineStep = "poll" | "reviewCommitted" | "nemesisCommit";

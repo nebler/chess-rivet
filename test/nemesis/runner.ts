@@ -7,11 +7,25 @@ if (!Number.isInteger(port) || port <= 0) {
 }
 
 const ownerToken = process.env.NEMESIS_TEST_OWNER_TOKEN || undefined;
+const internalToken = process.env.NEMESIS_TEST_INTERNAL_TOKEN || undefined;
+const failAfterCommitGameId = process.env.NEMESIS_TEST_FAIL_AFTER_COMMIT_GAME_ID || undefined;
+let failedOnce = false;
 
 const registry = setup({
   use: {
     nemesis: createNemesisActor({
       ...(ownerToken ? { ownerToken } : {}),
+      ...(internalToken ? { internalToken } : {}),
+      ...(failAfterCommitGameId
+        ? {
+            onAfterGroveCommit: (info) => {
+              if (!failedOnce && info.gameId === failAfterCommitGameId) {
+                failedOnce = true;
+                throw new Error("Simulated crash after grove commit before applied insert");
+              }
+            },
+          }
+        : {}),
       sleepTimeout: 1000,
     }),
   },

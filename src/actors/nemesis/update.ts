@@ -1,4 +1,13 @@
 // HAND-WRITTEN CORE: author to rewrite by hand; keep the tests
+//
+// Reviewer aggregation guidance (Build 1 review, P1-5):
+// If PGN revisions or new analysis profiles replace prior contributions for an
+// already-applied gameId, derive/update the aggregate files (weaknesses.json,
+// openings.json, style.json) from per-game contributions rather than adding
+// deltas on top of previous totals, so the same game does not inflate opening
+// and weakness totals. Until the author replaces this placeholder rule, the
+// nemesis actor explicitly skips re-aggregating revised PGNs for an already-
+// applied (gameId, profileVersion) while recording a durable receipt in grove.
 
 import type { ApplyGameMeta, Color, GameOutcome, MomentKind, MomentSummary } from "../../domain/types.ts";
 
@@ -88,6 +97,7 @@ export interface NemesisUpdateInput {
   readonly playerId: string;
   readonly gameId: string;
   readonly profileVersion: string;
+  readonly pgnHash?: string | undefined;
   readonly momentSummaries: ReadonlyArray<MomentSummary>;
   readonly gameMeta?: ApplyGameMeta | undefined;
   readonly current: CurrentNemesisFiles;
@@ -410,7 +420,8 @@ export function computeNemesisUpdate(input: NemesisUpdateInput): NemesisUpdateRe
   }
 
   const subject = `game ${input.gameId} (${input.profileVersion}): ${noteParts.join("; ")}`;
-  const message = `${subject}\n\nNemesis-Game: ${input.gameId}\nNemesis-Profile: ${input.profileVersion}\n`;
+  const pgnTrailer = input.pgnHash ? `Nemesis-Pgn-Hash: ${input.pgnHash}\n` : "";
+  const message = `${subject}\n\nNemesis-Game: ${input.gameId}\nNemesis-Profile: ${input.profileVersion}\n${pgnTrailer}`;
 
   const files: NextNemesisFiles = {
     "weaknesses.json": formatJson(nextWeaknesses),
