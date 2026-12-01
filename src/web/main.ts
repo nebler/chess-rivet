@@ -1,3 +1,4 @@
+import { rematchApp } from "./rematch/App.ts";
 import { Command, Component, UiSchema } from "@effect/ui";
 import { BrowserHost, Html } from "@effect/ui/html";
 import { Chess, type Square } from "chess.js";
@@ -167,11 +168,20 @@ const App = Def.make({
 
 const login = document.querySelector<HTMLFormElement>("#login")!;
 const mount = document.querySelector<HTMLElement>("#app")!;
+const rematch = location.pathname === "/rematch";
+const currentLink = document.querySelector(`.app-nav a[href="${rematch ? "/rematch" : "/drills"}"]`);
+currentLink?.setAttribute("aria-current", "page");
+if (rematch) {
+  document.title = "Play your nemesis · Chess Rivet";
+  document.querySelector("h1")!.textContent = "Play your nemesis";
+  login.querySelector("button")!.textContent = "Open rematch";
+}
 login.addEventListener("submit", (event) => {
   event.preventDefault();
   const values = new FormData(login);
   credentials = { player: String(values.get("player")).trim().toLowerCase(), token: String(values.get("token")).trim() };
   login.querySelector<HTMLInputElement>("[name=token]")!.value = "";
   login.hidden = true;
-  Layer.launch(BrowserHost.mount(App, {}, mount)).pipe(Effect.runFork);
+  if (rematch) Layer.launch(BrowserHost.mount(rematchApp(credentials), {}, mount)).pipe(Effect.runFork);
+  else Layer.launch(BrowserHost.mount(App, {}, mount)).pipe(Effect.runFork);
 });

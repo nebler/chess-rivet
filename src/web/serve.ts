@@ -10,7 +10,7 @@ const types: Record<string, string> = {
 
 export async function serveDrillWeb(path: string, response: ServerResponse) {
   const match = /^\/drills\/(assets\/[\w-]+\.(?:js|css)|pieces\/[wb][KQRBNP]\.svg)$/.exec(path);
-  const target = path === "/drills" ? "index.html" : match?.[1];
+  const target = path === "/drills" || path === "/rematch" ? "index.html" : match?.[1];
   if (!target) return false;
   const body = await readFile(fileURLToPath(new URL(target, buildRoot))).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
