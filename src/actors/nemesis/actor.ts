@@ -270,9 +270,12 @@ export function createNemesisActor(options: NemesisActorOptions = {}) {
 
       log: async (
         c,
-        opts?: { ref?: string; limit?: number; offset?: number },
+        opts?: number | { ref?: string; limit?: number; offset?: number },
       ): Promise<NemesisCommitInfo[]> => {
         const repo = repoOf(c);
+        if (typeof opts === "number") {
+          return repo.log(DEFAULT_BRANCH, { limit: opts });
+        }
         const logOpts: { limit?: number; offset?: number } = {};
         if (opts?.limit !== undefined) logOpts.limit = opts.limit;
         if (opts?.offset !== undefined) logOpts.offset = opts.offset;
