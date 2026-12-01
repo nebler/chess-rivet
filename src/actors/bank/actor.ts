@@ -3,6 +3,7 @@ import { db } from "rivetkit/db";
 import {
   DEFAULT_ANALYSIS_PROFILE,
   type AnalysisProfile,
+  type ApplyGameMeta,
   type ApplyGameResult,
   type EngineService,
   type MomentSummary,
@@ -13,6 +14,7 @@ import {
   createChessComImporter,
   type ChessComImporter,
 } from "../../import/chesscom.ts";
+import { createResumableReviewRunner } from "../../review/index.ts";
 import { migrateBankSchema } from "./schema.ts";
 import { POLL_ACTION, WORK_ACTION, reconcilePollSchedule, reconcileWorkSchedule } from "./schedule.ts";
 import { BankStore, DEFAULT_POLL_INTERVAL_MS, num } from "./store.ts";
@@ -23,6 +25,7 @@ export interface NemesisApplyClient {
     gameId: string,
     profileVersion: string,
     momentSummaries: ReadonlyArray<MomentSummary>,
+    meta?: ApplyGameMeta,
   ): Promise<ApplyGameResult>;
 }
 
@@ -51,6 +54,7 @@ export interface ReviewRunner {
       gameId: string,
       profileVersion: string,
       momentSummaries: ReadonlyArray<MomentSummary>,
+      meta?: ApplyGameMeta,
     ) => Promise<ApplyGameResult | null>;
   }): Promise<ReviewSliceOutcome>;
 }
@@ -95,10 +99,11 @@ async function callNemesisActor(
   gameId: string,
   profileVersion: string,
   momentSummaries: ReadonlyArray<MomentSummary>,
+  meta?: ApplyGameMeta,
 ): Promise<ApplyGameResult | null> {
   const playerId = playerIdOf(c.key);
   if (deps.nemesis) {
-    return deps.nemesis.applyGame(playerId, gameId, profileVersion, momentSummaries);
+    return deps.nemesis.applyGame(playerId, gameId, profileVersion, momentSummaries, meta);
   }
   const client = c.client() as Record<string, any>;
   const nemesisNs = client?.nemesis;
@@ -109,11 +114,17 @@ async function callNemesisActor(
   if (typeof handle?.applyGame !== "function") {
     return null;
   }
-  return (await handle.applyGame(gameId, profileVersion, momentSummaries)) as ApplyGameResult;
+  return (await handle.applyGame(
+    gameId,
+    profileVersion,
+    momentSummaries,
+    meta,
+  )) as ApplyGameResult;
 }
 
 export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
   const importer = deps.importer ?? createChessComImporter();
+  const reviewRunner = deps.reviewRunner ?? (deps.engine ? createResumableReviewRunner() : undefined);
   const now = deps.now ?? Date.now;
   const random = deps.random ?? Math.random;
   const profile = deps.profile ?? DEFAULT_ANALYSIS_PROFILE;
@@ -128,7 +139,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
       account: playerIdOf(c.key),
       pollIntervalMs: defaultPollIntervalMs,
       profileId: profile.profileId,
-      autoReview: Boolean(deps.engine && deps.reviewRunner),
+      autoReview: Boolean(deps.engine && reviewRunner),
       now: now(),
     });
   }
@@ -157,7 +168,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
       });
 
       // Re-arm pending review work if we have an engine + review runner wired.
-      if (deps.engine && deps.reviewRunner && cfg.autoReview) {
+      if (deps.engine && reviewRunner && cfg.autoReview) {
         const dueAt = await store.getNextPendingReviewDueAt();
         if (dueAt !== null) {
           await reconcileWorkSchedule(c.schedule as ActorSchedule, {
@@ -290,7 +301,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         });
 
         // 6. If reviews are pending and engine is wired, schedule processWork OUTSIDE tx.
-        if (deps.engine && deps.reviewRunner && cfg.autoReview && committed.enqueuedReviews > 0) {
+        if (deps.engine && reviewRunner && cfg.autoReview && committed.enqueuedReviews > 0) {
           await reconcileWorkSchedule(c.schedule as ActorSchedule, {
             dueAt: finishedAt,
             now: finishedAt,
@@ -406,7 +417,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         const cfg = await ensurePlayerConfig(c);
         const store = storeOf(c);
         const review = await store.enqueueReview(input.gameId, input.profileId ?? cfg.profileId);
-        if (review && deps.engine && deps.reviewRunner && cfg.autoReview) {
+        if (review && deps.engine && reviewRunner && cfg.autoReview) {
           await reconcileWorkSchedule(c.schedule as ActorSchedule, {
             dueAt: now(),
             now: now(),
@@ -427,7 +438,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         },
       ) => {
         const cfg = await ensurePlayerConfig(c);
-        if (!deps.engine || !deps.reviewRunner) {
+        if (!deps.engine || !reviewRunner) {
           return {
             slicesRun: 0,
             outcomes: [] as ReviewSliceOutcome[],
@@ -442,7 +453,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         const outcomes: ReviewSliceOutcome[] = [];
 
         for (let i = 0; i < maxSlices; i++) {
-          const outcome = await deps.reviewRunner.runSlice({
+          const outcome = await reviewRunner.runSlice({
             playerId: playerIdOf(c.key),
             store,
             engine: deps.engine,
@@ -452,8 +463,8 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
             now,
             ...(input?.gameId !== undefined ? { gameId: input.gameId } : {}),
             ...(input?.ignoreLease !== undefined ? { ignoreLease: input.ignoreLease } : {}),
-            applyToNemesis: (gameId, profileVersion, momentSummaries) =>
-              callNemesisActor(c, deps, gameId, profileVersion, momentSummaries),
+            applyToNemesis: (gameId, profileVersion, momentSummaries, meta) =>
+              callNemesisActor(c, deps, gameId, profileVersion, momentSummaries, meta),
           });
           outcomes.push(outcome);
           await deps.onAfterReviewSlice?.({ playerId: playerIdOf(c.key), outcome });
