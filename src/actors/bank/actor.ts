@@ -1,3 +1,5 @@
+import { DrillStore } from "./drills.ts";
+import { judgeMove, type Submission } from "../../drill/judge.ts";
 import { actor, UserError, type ActorSchedule } from "rivetkit";
 import { db } from "rivetkit/db";
 import {
@@ -272,6 +274,16 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
     });
   }
 
+  async function reconcileDrills(c: { db: any; schedule: ActorSchedule }) {
+    const next = await new DrillStore(c.db).nextAlarm(now(), profile.profileId);
+    const alarms = (await c.schedule.list()).filter((alarm) => alarm.action === "drillsDue");
+    const keep = alarms.find((alarm) => alarm.runAt === next);
+    if (next !== null && !keep) await c.schedule.at(next, "drillsDue");
+    for (const alarm of alarms) {
+      if (alarm.id !== keep?.id) await c.schedule.cancel(alarm.id);
+    }
+  }
+
   async function reconcileAllFromSqlite(
     c: { key: string[]; db: any; vars: BankVars; schedule: ActorSchedule },
     opts: {
@@ -311,6 +323,8 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         });
       }
 
+      await reconcileDrills(c);
+
       if (opts.clearRecovery !== false) {
         await clearRecoveryWakes(c.schedule);
       }
@@ -348,6 +362,34 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
       await deps.onSleep?.({ playerId: playerIdOf(c.key) });
     },
     actions: {
+      nextDrill: async (c) => new DrillStore(c.db).next(now(), profile.profileId),
+
+      submitAttempt: async (c, input: Submission) => {
+        if (!input || typeof input.assignmentId !== "string" || !/^[\w-]{1,128}$/.test(input.assignmentId)
+          || typeof input.attemptId !== "string" || !/^[\w-]{1,128}$/.test(input.attemptId)
+          || typeof input.move !== "string" || !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(input.move)
+          || (input.square !== null && (typeof input.square !== "string" || !/^[a-h][1-8]$/.test(input.square)))) {
+          return { status: "invalid" } as const;
+        }
+        const drills = new DrillStore(c.db);
+        const result = await drills.submit(input, now, async (position) => {
+          if (!deps.engine) return { status: "indeterminate" };
+          const verdict = await judgeMove(position, input, deps.engine);
+          if (verdict.status === "graded") {
+            await serializeSchedule(c, () => armRecoveryWake(c.schedule as ActorSchedule, { now: now() }));
+          }
+          return verdict;
+        });
+        if (result.status === "graded") {
+          await serializeSchedule(c, () => reconcileDrills(c));
+        }
+        return result;
+      },
+
+      drillsDue: async (c) => {
+        await serializeSchedule(c, () => reconcileDrills(c));
+      },
+
       reconcileSchedules: async (c) => {
         const reconciled = await reconcileAllFromSqlite(
           c as unknown as { key: string[]; db: any; vars: BankVars; schedule: ActorSchedule },

@@ -20,6 +20,8 @@ export interface EvaluateRequest {
   readonly fen: string;
   /** Optional UCI move list played from `fen` (or from `startpos`). */
   readonly history?: ReadonlyArray<string> | undefined;
+  readonly searchMove?: string | undefined;
+  readonly searchNodes?: number | undefined;
   /** Pinned engine profile; defaults to the service's default pinned profile. */
   readonly profile?: EngineProfile | undefined;
   /** Absolute epoch ms timestamp or Date deadline. */
@@ -209,6 +211,8 @@ export class SupervisedEngineService implements EngineService {
     const result = await this.#lanes[lane].submit({
       fen: request.fen,
       history: request.history,
+      searchMove: request.searchMove,
+      searchNodes: request.searchNodes,
       profile,
       deadlineAt,
       expectedProfileFingerprint: request.expectedProfileFingerprint,

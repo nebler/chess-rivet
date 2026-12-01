@@ -99,6 +99,12 @@ export interface EngineEvalRequest {
   readonly fen: string;
   readonly depth?: number;
   readonly nodes?: number;
+  readonly history?: ReadonlyArray<string> | undefined;
+  readonly searchMove?: string | undefined;
+  /** A search budget for this judge probe without changing the pinned profile. */
+  readonly searchNodes?: number | undefined;
+  readonly lane?: "judge" | "background";
+  readonly expectedProfileFingerprint?: string | undefined;
   readonly deadlineMs?: number;
 }
 
@@ -125,6 +131,8 @@ export interface LineStep {
 }
 
 export interface MomentEvidence {
+  /** Verified pre-move capture and the victim square (which can differ for en passant). */
+  readonly threat?: { readonly square: string; readonly uci: string };
   readonly bestLine: ReadonlyArray<LineStep>;
   readonly punishLine: ReadonlyArray<LineStep>;
   readonly cpBefore: number;

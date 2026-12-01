@@ -35,6 +35,8 @@ export interface EngineEvaluation extends PositionEvaluation {
 export interface WorkerEvalRequest {
   readonly fen: string;
   readonly history?: ReadonlyArray<string> | undefined;
+  readonly searchMove?: string | undefined;
+  readonly searchNodes?: number | undefined;
   readonly profile: EngineProfile;
   readonly deadlineAt: number;
   readonly expectedProfileFingerprint?: string | undefined;
@@ -405,7 +407,11 @@ export class UciWorker {
     if (Date.now() >= req.deadlineAt) throw new EngineTimeoutError();
 
     const posCmd = buildPositionCommand(req.fen, req.history);
-    const goCmd = buildGoCommand(req.profile);
+    if (req.searchMove !== undefined) validateUciToken("root move", req.searchMove);
+    const searchProfile = req.searchNodes === undefined ? req.profile
+      : { ...req.profile, depth: undefined, nodes: req.searchNodes };
+    const goCmd = buildGoCommand(searchProfile) +
+      (req.searchMove === undefined ? "" : ` searchmoves ${req.searchMove}`);
     const profileHash = computeProfileHash(req.profile);
 
     if (this.#proc === null) {

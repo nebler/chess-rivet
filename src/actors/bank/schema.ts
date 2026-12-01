@@ -1,3 +1,4 @@
+import { migrateDrills } from "./drills.ts";
 import type { RawAccess } from "rivetkit/db";
 
 async function ensureColumn(
@@ -19,6 +20,7 @@ async function ensureColumn(
  * Step 3 (resumable reviews, evaluations, moments).
  */
 export async function migrateBankSchema(sql: RawAccess): Promise<void> {
+  await migrateDrills(sql);
   await sql.execute(`
     CREATE TABLE IF NOT EXISTS bank_config (
       id INTEGER PRIMARY KEY CHECK (id = 1),

@@ -1,3 +1,4 @@
+import { publishDrill } from "./drills.ts";
 import type { RawAccess } from "rivetkit/db";
 import { classifyIncomingGame } from "../../domain/game-identity.ts";
 import {
@@ -1138,6 +1139,7 @@ export class BankStore {
           m.bestSan,
           JSON.stringify(m.evidence),
         );
+        await publishDrill(tx, m, input.now);
       }
 
       await tx.execute(
