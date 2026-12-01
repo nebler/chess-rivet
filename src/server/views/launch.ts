@@ -18,7 +18,7 @@ main{width:min(55rem,100%);margin:auto;padding:2rem clamp(1rem,5vw,3rem)}
 h1{font:700 clamp(2.15rem,6vw,4rem)/1.04 Georgia,serif;margin:.3rem 0 1.4rem}
 h2{font:700 1.4rem Georgia,serif} section{border-top:1px solid #bfb9aa;padding:.7rem 0}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#fffaf0;padding:1rem;border-radius:.35rem}
-code,time{font-variant-numeric:tabular-nums} li{margin:.5rem 0}
+code,time{font-variant-numeric:tabular-nums} li{margin:.5rem 0;overflow-wrap:anywhere}
 .position{display:flex;flex-wrap:wrap;gap:1.25rem;align-items:center;margin-bottom:1.5rem}
 .board{display:grid;grid-template-columns:repeat(8,1fr);width:min(100%,19rem);border:2px solid #425746}
 .square{aspect-ratio:1;display:grid;place-items:center;background:#e6d9bb;font:clamp(1rem,6vw,2rem)/1 Georgia,serif}
