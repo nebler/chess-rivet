@@ -927,17 +927,21 @@ export class BankStore {
 
   /**
    * Mark review completed after nemesis.applyGame succeeds, recording the commit hash
-   * and `nemesisCommit` timeline row idempotently.
+   * and `nemesisCommit` timeline row. Requires phase === 'nemesis_pending', a valid
+   * non-empty commitHash receipt, and the current fence.
    */
   async commitNemesisResult(input: {
     gameId: string;
     pgnHash: string;
     profileId: string;
     fence: number;
-    commitHash: string | null;
+    commitHash: string;
     now: number;
-    skippedReason?: string;
   }): Promise<boolean> {
+    const commitHash = input.commitHash.trim();
+    if (!commitHash) {
+      throw new Error("commitNemesisResult requires a non-empty commitHash receipt");
+    }
     return this.#sql.transaction(async (tx) => {
       const currentRows = await tx.execute(
         `SELECT fence, phase, nemesis_commit_hash FROM reviews
@@ -947,37 +951,33 @@ export class BankStore {
         input.profileId,
       );
       const current = currentRows[0];
-      if (!current || num(current.fence) !== input.fence) return false;
-      if (str(current.phase) === "completed") return true;
+      if (
+        !current ||
+        num(current.fence) !== input.fence ||
+        str(current.phase) !== "nemesis_pending"
+      ) {
+        return false;
+      }
 
       await tx.execute(
         `UPDATE reviews
-         SET phase = 'completed', completed_at = ?, lease_until = 0, nemesis_commit_hash = ?
-         WHERE game_id = ? AND pgn_hash = ? AND profile_id = ? AND fence = ?`,
+         SET phase = 'completed', completed_at = ?, lease_until = 0, nemesis_commit_hash = ?, error = NULL
+         WHERE game_id = ? AND pgn_hash = ? AND profile_id = ? AND phase = 'nemesis_pending' AND fence = ?`,
         input.now,
-        input.commitHash,
+        commitHash,
         input.gameId,
         input.pgnHash,
         input.profileId,
         input.fence,
       );
 
-      if (input.commitHash !== null) {
-        await tx.execute(
-          `INSERT INTO timeline (game_id, step, at, ref, detail) VALUES (?, 'nemesisCommit', ?, ?, ?)`,
-          input.gameId,
-          input.now,
-          input.commitHash,
-          JSON.stringify({ profileId: input.profileId }),
-        );
-      } else if (input.skippedReason) {
-        await tx.execute(
-          `INSERT INTO timeline (game_id, step, at, ref, detail) VALUES (?, 'nemesisCommit', ?, NULL, ?)`,
-          input.gameId,
-          input.now,
-          JSON.stringify({ profileId: input.profileId, skipped: input.skippedReason }),
-        );
-      }
+      await tx.execute(
+        `INSERT INTO timeline (game_id, step, at, ref, detail) VALUES (?, 'nemesisCommit', ?, ?, ?)`,
+        input.gameId,
+        input.now,
+        commitHash,
+        JSON.stringify({ profileId: input.profileId }),
+      );
 
       return true;
     });

@@ -9,6 +9,7 @@ const mockBaseUrl = process.env.TEST_CHESSCOM_BASE_URL;
 const sliceSize = Number(process.env.TEST_SLICE_SIZE ?? 4);
 const leaseMs = Number(process.env.TEST_LEASE_MS ?? 800);
 const evalDelayMs = Number(process.env.TEST_EVAL_DELAY_MS ?? 10);
+const crashAfterNemesisPlayer = process.env.TEST_CRASH_AFTER_NEMESIS_PLAYER ?? "";
 
 /**
  * Deterministic test engine whose centipawn score depends strictly on the FEN
@@ -76,6 +77,17 @@ const registry = createChessRegistry({
     leaseMs,
     onAfterReviewSlice: (info) => {
       process.send?.({ event: "afterReviewSlice", ...info, at: Date.now() });
+    },
+    onAfterNemesisApplyBeforeBankRecord: async (info) => {
+      process.send?.({
+        event: "afterNemesisBeforeBankRecord",
+        ...info,
+        at: Date.now(),
+      });
+      if (crashAfterNemesisPlayer && info.playerId === crashAfterNemesisPlayer) {
+        // Explicit barrier: pause until the parent test sends SIGKILL.
+        await new Promise<void>(() => {});
+      }
     },
   },
 });

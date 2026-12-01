@@ -275,6 +275,7 @@ export function createResumableReviewRunner(
   const retryDelayMs = options.retryDelayMs ?? 5_000;
 
   async function finalizeNemesis(input: {
+    playerId: string;
     store: BankStore;
     game: GameRecord;
     pgnHash: string;
@@ -288,7 +289,12 @@ export function createResumableReviewRunner(
       profileVersion: string,
       momentSummaries: ReadonlyArray<MomentSummary>,
       meta?: ApplyGameMeta,
-    ) => Promise<ApplyGameResult | null>;
+    ) => Promise<ApplyGameResult>;
+    onAfterNemesisApplyBeforeBankRecord?: (info: {
+      playerId: string;
+      gameId: string;
+      commitHash: string;
+    }) => void | Promise<void>;
   }): Promise<ReviewSliceOutcome> {
     const summaries = toMomentSummaries(input.game, input.moments);
     const meta = toApplyGameMeta(input.game);
@@ -299,13 +305,30 @@ export function createResumableReviewRunner(
       meta,
     );
 
+    if (
+      !applied ||
+      typeof applied.commitHash !== "string" ||
+      applied.commitHash.trim().length === 0
+    ) {
+      throw new Error(
+        `Nemesis publication returned missing commitHash receipt for ${input.game.gameId}`,
+      );
+    }
+
+    const commitHash = applied.commitHash.trim();
+
+    await input.onAfterNemesisApplyBeforeBankRecord?.({
+      playerId: input.playerId,
+      gameId: input.game.gameId,
+      commitHash,
+    });
+
     const committed = await input.store.commitNemesisResult({
       gameId: input.game.gameId,
       pgnHash: input.pgnHash,
       profileId: input.profile.profileId,
       fence: input.fence,
-      commitHash: applied?.commitHash ?? null,
-      ...(applied === null ? { skippedReason: "nemesis_unavailable" } : {}),
+      commitHash,
       now: input.now(),
     });
 
@@ -326,13 +349,14 @@ export function createResumableReviewRunner(
       cursor: input.totalSteps,
       totalSteps: input.totalSteps,
       momentCount: input.moments.length,
-      nemesisCommitHash: applied?.commitHash ?? null,
+      nemesisCommitHash: commitHash,
       hasMoreWork: nextDue !== null,
     };
   }
 
   return {
     async runSlice({
+      playerId,
       store,
       engine,
       profile,
@@ -344,6 +368,7 @@ export function createResumableReviewRunner(
       gameId,
       ignoreLease,
       applyToNemesis,
+      onAfterNemesisApplyBeforeBankRecord,
     }): Promise<ReviewSliceOutcome> {
       if (signal?.aborted) {
         const nextDue = await store.getNextPendingReviewDueAt({
@@ -434,6 +459,7 @@ export function createResumableReviewRunner(
             review.profileId,
           );
           return await finalizeNemesis({
+            playerId,
             store,
             game,
             pgnHash: review.pgnHash,
@@ -443,6 +469,9 @@ export function createResumableReviewRunner(
             totalSteps: review.totalSteps,
             now,
             applyToNemesis,
+            ...(onAfterNemesisApplyBeforeBankRecord
+              ? { onAfterNemesisApplyBeforeBankRecord }
+              : {}),
           });
         }
 
@@ -649,6 +678,7 @@ export function createResumableReviewRunner(
 
         // Call nemesis.applyGame OUTSIDE the SQLite transaction, then record nemesisCommit.
         return await finalizeNemesis({
+          playerId,
           store,
           game,
           pgnHash: review.pgnHash,
@@ -658,6 +688,9 @@ export function createResumableReviewRunner(
           totalSteps,
           now,
           applyToNemesis,
+          ...(onAfterNemesisApplyBeforeBankRecord
+            ? { onAfterNemesisApplyBeforeBankRecord }
+            : {}),
         });
       } catch (err) {
         // Checkpoint any already-completed evaluations before recording failure/retry so

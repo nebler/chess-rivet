@@ -71,6 +71,7 @@ describe("Step 3: resumable review, crash/restart mid-review, and nemesis commit
       TEST_SLICE_SIZE: "4",
       TEST_LEASE_MS: "800",
       TEST_EVAL_DELAY_MS: "5",
+      TEST_CRASH_AFTER_NEMESIS_PLAYER: "crash-after-nemesis",
     });
     await harness.start();
     client = createClient<ChessRegistry>({ endpoint: harness.endpoint });
@@ -142,6 +143,19 @@ describe("Step 3: resumable review, crash/restart mid-review, and nemesis commit
       },
       20_000,
       "resumed review to finish after SIGKILL restart",
+      async () => {
+        const [r, s] = await Promise.all([
+          resumedBank.getReview({ gameId }),
+          resumedBank.getStatus(),
+        ]);
+        return JSON.stringify({
+          phase: r?.review?.phase,
+          cursor: r?.review?.cursor,
+          error: r?.review?.error,
+          scheduledWorkCount: s.scheduledWorkCount,
+          alarms: s.scheduledAlarms,
+        });
+      },
     );
 
     const completedReview = await resumedBank.getReview({ gameId });
@@ -172,5 +186,88 @@ describe("Step 3: resumable review, crash/restart mid-review, and nemesis commit
     expect(extra.outcomes[0]?.status).toBe("idle");
     const commitsAfter = await nemesis.log(10);
     expect(commitsAfter).toHaveLength(1);
+  }, 60_000);
+
+  it("P1-6: kill after nemesis commit before bank records reply recovers with 1 grove commit and 1 timeline row", async () => {
+    const playerId = "crash-after-nemesis";
+    const gameId = "chesscom:live/777001";
+
+    const bank = client.mistakeBank.getOrCreate([playerId]);
+    await bank.configure({
+      account: "nebleroni",
+      autoReview: true,
+      pollIntervalMs: 600_000,
+    });
+    await bank.pollArchives({ force: true });
+
+    // Kick off review processing; review-runner pauses at an explicit barrier right
+    // after nemesis.applyGame commits to grove and before bank records the receipt!
+    const inFlightWork = bank
+      .processWork({ maxSlices: 10, sliceSize: 4, rearmNext: false })
+      .catch(() => undefined);
+
+    const barrierEvent = await harness.waitForEvent(
+      (ev) =>
+        ev.event === "afterNemesisBeforeBankRecord" &&
+        ev.playerId === playerId &&
+        ev.gameId === gameId,
+      20_000,
+      "nemesis.applyGame to commit before bank records receipt",
+    );
+    const committedOid = String(barrierEvent.commitHash);
+    expect(committedOid.length).toBeGreaterThan(0);
+
+    // Hard SIGKILL first so the in-flight RPC aborts immediately, then restart cleanly!
+    await harness.kill();
+    await Promise.race([inFlightWork, new Promise((r) => setTimeout(r, 1_000))]);
+    await client.dispose();
+    await harness.start({ TEST_CRASH_AFTER_NEMESIS_PLAYER: "" });
+    client = createClient<ChessRegistry>({ endpoint: harness.endpoint });
+
+    const resumedBank = client.mistakeBank.getOrCreate([playerId]);
+    // Verify bank was still in nemesis_pending before recovery finishes (or wait for completion)
+    await resumedBank.getStatus();
+
+    await waitUntil(
+      async () => {
+        const r = await resumedBank.getReview({ gameId });
+        return r?.review?.phase === "completed";
+      },
+      20_000,
+      "nemesis_pending review to recover and record receipt after restart",
+      async () => {
+        const [r, s] = await Promise.all([
+          resumedBank.getReview({ gameId }),
+          resumedBank.getStatus(),
+        ]);
+        return JSON.stringify({
+          phase: r?.review?.phase,
+          attempts: r?.review?.attempts,
+          error: r?.review?.error,
+          scheduledWorkCount: s.scheduledWorkCount,
+          alarms: s.scheduledAlarms,
+        });
+      },
+    );
+
+    const finalReview = await resumedBank.getReview({ gameId });
+    expect(finalReview?.review?.phase).toBe("completed");
+    expect(finalReview?.review?.nemesisCommitHash).toBe(committedOid);
+
+    const reviewCommittedRows = finalReview!.timeline.filter(
+      (t) => t.step === "reviewCommitted",
+    );
+    const nemesisCommitRows = finalReview!.timeline.filter(
+      (t) => t.step === "nemesisCommit",
+    );
+    expect(reviewCommittedRows).toHaveLength(1);
+    expect(nemesisCommitRows).toHaveLength(1);
+    expect(nemesisCommitRows[0]!.ref).toBe(committedOid);
+
+    // Exactly ONE grove commit in nemesis despite crash & replay!
+    const nemesis = client.nemesis.getOrCreate([playerId]);
+    const commits = await nemesis.log(10);
+    expect(commits).toHaveLength(1);
+    expect(commits[0]!.oid).toBe(committedOid);
   }, 60_000);
 });

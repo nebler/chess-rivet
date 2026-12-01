@@ -1,6 +1,7 @@
 // Actor registry. Builders A and B append their actors here (re-read before editing).
 // See docs/BUILD-1.md for ownership.
 
+import { randomBytes } from "node:crypto";
 import { setup } from "rivetkit";
 import { createMistakeBankActor, type MistakeBankDeps } from "./actors/bank/index.ts";
 import { createNemesisActor, type NemesisActorOptions } from "./actors/nemesis/index.ts";
@@ -14,15 +15,44 @@ export interface ChessRegistryOptions {
   readonly enginePort?: number;
   readonly endpoint?: string;
   readonly noWelcome?: boolean;
+  readonly shutdown?: {
+    readonly disableSignalHandlers?: boolean;
+    readonly gracePeriodMs?: number;
+  };
 }
 
 export function createChessRegistry(options: ChessRegistryOptions = {}) {
   const { bank, nemesis, ...rivetOpts } = options;
+
+  // Wire a shared internal auth token between mistakeBank and nemesis so internal
+  // actor-to-actor publication works without leaving nemesis mutations open.
+  const envInternalToken = process.env.NEMESIS_INTERNAL_TOKEN?.trim() || undefined;
+  const autoInternalToken =
+    bank?.nemesisAuthToken === undefined &&
+    nemesis?.internalToken === undefined &&
+    envInternalToken === undefined
+      ? randomBytes(32).toString("hex")
+      : undefined;
+
+  const bankAuthToken =
+    bank?.nemesisAuthToken ?? nemesis?.internalToken ?? envInternalToken ?? autoInternalToken;
+  const nemesisInternalToken =
+    nemesis?.internalToken ?? bank?.nemesisAuthToken ?? envInternalToken ?? autoInternalToken;
+
+  const effectiveBank: MistakeBankDeps = {
+    ...bank,
+    ...(bankAuthToken !== undefined ? { nemesisAuthToken: bankAuthToken } : {}),
+  };
+  const effectiveNemesis: NemesisActorOptions = {
+    ...nemesis,
+    ...(nemesisInternalToken !== undefined ? { internalToken: nemesisInternalToken } : {}),
+  };
+
   return setup({
     ...rivetOpts,
     use: {
-      mistakeBank: createMistakeBankActor(bank),
-      nemesis: createNemesisActor(nemesis),
+      mistakeBank: createMistakeBankActor(effectiveBank),
+      nemesis: createNemesisActor(effectiveNemesis),
     },
   });
 }

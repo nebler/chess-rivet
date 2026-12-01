@@ -1,4 +1,4 @@
-import { actor, type ActorSchedule } from "rivetkit";
+import { actor, UserError, type ActorSchedule } from "rivetkit";
 import { db } from "rivetkit/db";
 import {
   DEFAULT_ANALYSIS_PROFILE,
@@ -58,7 +58,12 @@ export interface ReviewRunner {
       profileVersion: string,
       momentSummaries: ReadonlyArray<MomentSummary>,
       meta?: ApplyGameMeta,
-    ) => Promise<ApplyGameResult | null>;
+    ) => Promise<ApplyGameResult>;
+    readonly onAfterNemesisApplyBeforeBankRecord?: (info: {
+      playerId: string;
+      gameId: string;
+      commitHash: string;
+    }) => void | Promise<void>;
   }): Promise<ReviewSliceOutcome>;
 }
 
@@ -67,6 +72,7 @@ export interface MistakeBankDeps {
   readonly engine?: EngineService;
   readonly reviewRunner?: ReviewRunner;
   readonly nemesis?: NemesisApplyClient;
+  readonly nemesisAuthToken?: string;
   readonly profile?: AnalysisProfile;
   readonly defaultPollIntervalMs?: number;
   readonly overdueWakeGraceMs?: number;
@@ -81,6 +87,11 @@ export interface MistakeBankDeps {
   readonly onAfterReviewSlice?: (info: {
     playerId: string;
     outcome: ReviewSliceOutcome;
+  }) => void | Promise<void>;
+  readonly onAfterNemesisApplyBeforeBankRecord?: (info: {
+    playerId: string;
+    gameId: string;
+    commitHash: string;
   }) => void | Promise<void>;
 }
 
@@ -99,6 +110,18 @@ function playerIdOf(key: ReadonlyArray<string>): string {
   return key[0] ?? "default";
 }
 
+function validateNemesisReceipt(result: unknown): ApplyGameResult {
+  if (
+    !result ||
+    typeof result !== "object" ||
+    typeof (result as { commitHash?: unknown }).commitHash !== "string" ||
+    (result as { commitHash: string }).commitHash.trim().length === 0
+  ) {
+    throw new Error("Nemesis publication returned a missing or invalid commitHash receipt");
+  }
+  return result as ApplyGameResult;
+}
+
 async function callNemesisActor(
   c: { client: <R = any>() => any; key: string[] },
   deps: MistakeBankDeps,
@@ -106,26 +129,38 @@ async function callNemesisActor(
   profileVersion: string,
   momentSummaries: ReadonlyArray<MomentSummary>,
   meta?: ApplyGameMeta,
-): Promise<ApplyGameResult | null> {
+): Promise<ApplyGameResult> {
   const playerId = playerIdOf(c.key);
+  const enrichedMeta: ApplyGameMeta | undefined =
+    deps.nemesisAuthToken !== undefined
+      ? { ...meta, authToken: deps.nemesisAuthToken }
+      : meta;
   if (deps.nemesis) {
-    return deps.nemesis.applyGame(playerId, gameId, profileVersion, momentSummaries, meta);
+    const res = await deps.nemesis.applyGame(
+      playerId,
+      gameId,
+      profileVersion,
+      momentSummaries,
+      enrichedMeta,
+    );
+    return validateNemesisReceipt(res);
   }
   const client = c.client() as Record<string, any>;
   const nemesisNs = client?.nemesis;
   if (!nemesisNs || typeof nemesisNs.getOrCreate !== "function") {
-    return null;
+    throw new Error("Nemesis actor client is unavailable");
   }
   const handle = nemesisNs.getOrCreate([playerId]);
   if (typeof handle?.applyGame !== "function") {
-    return null;
+    throw new Error("Nemesis actor handle does not expose applyGame");
   }
-  return (await handle.applyGame(
+  const res = await handle.applyGame(
     gameId,
     profileVersion,
     momentSummaries,
-    meta,
-  )) as ApplyGameResult;
+    enrichedMeta,
+  );
+  return validateNemesisReceipt(res);
 }
 
 export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
@@ -145,8 +180,9 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
 
   function assertSupportedProfileId(profileId: string): void {
     if (profileId !== profile.profileId) {
-      throw new Error(
+      throw new UserError(
         `Unsupported analysis profile "${profileId}" (worker supports "${profile.profileId}")`,
+        { code: "unsupported_profile" },
       );
     }
   }
@@ -520,6 +556,12 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
               ...(input?.ignoreLease !== undefined ? { ignoreLease: input.ignoreLease } : {}),
               applyToNemesis: (gameId, profileVersion, momentSummaries, meta) =>
                 callNemesisActor(c, deps, gameId, profileVersion, momentSummaries, meta),
+              ...(deps.onAfterNemesisApplyBeforeBankRecord
+                ? {
+                    onAfterNemesisApplyBeforeBankRecord:
+                      deps.onAfterNemesisApplyBeforeBankRecord,
+                  }
+                : {}),
             });
             outcomes.push(outcome);
             await deps.onAfterReviewSlice?.({ playerId: playerIdOf(c.key), outcome });
