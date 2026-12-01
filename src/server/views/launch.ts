@@ -59,10 +59,19 @@ function timelineRow(row: TimelineRecord): string {
   return `<li><strong>${labels[row.step]}</strong> <time datetime="${date}">${date.slice(11, 23)} UTC</time>${hash}</li>`;
 }
 
+function emptyIfActorMissing(error: unknown): null {
+  if (typeof error === "object" && error !== null &&
+      "group" in error && error.group === "actor" &&
+      "code" in error && error.code === "not_found") {
+    return null;
+  }
+  throw error;
+}
+
 export async function renderTimeline(client: Client<ChessRegistry>, player: string, gameId?: string) {
   const bank = client.mistakeBank.get([player]);
-  const selected = gameId ?? (await bank.listGames({ limit: 1 })).games[0]?.gameId;
-  const review = selected ? await bank.getReview({ gameId: selected }) : null;
+  const selected = gameId ?? (await bank.listGames({ limit: 1 }).catch(emptyIfActorMissing))?.games[0]?.gameId;
+  const review = selected ? await bank.getReview({ gameId: selected }).catch(emptyIfActorMissing) : null;
   if (!review) return page("Actor timeline", player, "<p>No imported game found.</p>");
 
   const recent = await bank.getTimeline({ limit: 500 });
@@ -81,7 +90,7 @@ export async function renderTimeline(client: Client<ChessRegistry>, player: stri
 
 export async function renderNemesis(client: Client<ChessRegistry>, player: string) {
   const nemesis = client.nemesis.get([player]);
-  const history = await nemesis.log(8);
+  const history = await nemesis.log(8).catch(emptyIfActorMissing) ?? [];
   const tip = history[0];
   if (!tip) return page("What my nemesis knows", player, "<p>No profile commits yet.</p>");
   const parent = tip.parents[0];

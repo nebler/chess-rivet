@@ -33,6 +33,21 @@ describe("owner launch views", () => {
     }
   });
 
+  it("renders a fresh player's empty profile without creating an actor", async () => {
+    const log = vi.fn().mockRejectedValue({ group: "actor", code: "not_found" });
+    const client = { nemesis: { get: () => ({ log }) } };
+    const server = await startHttpServer(client as unknown as Client<ChessRegistry>,
+      { ownerToken: "test-owner", port: 0, enableNemesisGit: false });
+    try {
+      const response = await fetch(`${server.url}/api/players/player/views/nemesis`,
+        { headers: { Authorization: "Bearer test-owner" } });
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain("No profile commits yet.");
+    } finally {
+      await server.close();
+    }
+  });
+
   it("shows the latest game's stored events and move, pairing the account poll by import time", async () => {
     const listGames = vi.fn(async () => ({ games: [{ gameId: "demo" }] }));
     const getReview = vi.fn(async () => ({
