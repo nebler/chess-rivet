@@ -21,18 +21,35 @@ import {
 import type { MonthPollResult, MonthValidator } from "../../import/chesscom.ts";
 
 export const DEFAULT_POLL_INTERVAL_MS = 5 * 60_000;
+export const DEFAULT_IMPORT_CHUNK_SIZE = 100;
 
 export interface BankConfig {
   readonly provider: Provider;
   readonly account: string;
   readonly pollIntervalMs: number;
   readonly pollGeneration: number;
+  readonly configGeneration: number;
+  readonly pollFence: number;
+  readonly pollLeaseUntil: number;
+  readonly indexFailures: number;
+  readonly indexNextPollAt: number;
+  readonly indexLastError: string | null;
   readonly lastPollAt: number | null;
   readonly nextPollAt: number | null;
   readonly profileId: string;
   readonly autoReview: boolean;
   readonly createdAt: number;
 }
+
+export type ClaimPollResult =
+  | { readonly status: "stale_generation"; readonly config: BankConfig }
+  | { readonly status: "already_in_flight"; readonly config: BankConfig }
+  | {
+      readonly status: "claimed";
+      readonly pollFence: number;
+      readonly configGeneration: number;
+      readonly config: BankConfig;
+    };
 
 export interface UpsertPollInput {
   readonly provider: Provider;
@@ -43,9 +60,21 @@ export interface UpsertPollInput {
   readonly months: ReadonlyArray<MonthPollResult>;
   readonly monthNextPollAt: ReadonlyMap<string, number>;
   readonly indexError: string | null;
+  readonly indexStatus?: "ok" | "rate_limited" | "error" | "backed_off";
+  readonly indexNextPollAt?: number;
+  readonly pollFence?: number;
+  readonly expectedConfigGeneration?: number;
+  readonly chunkSize?: number;
+  readonly onAfterImportChunk?: (info: {
+    readonly month: string;
+    readonly chunkIndex: number;
+    readonly totalChunks: number;
+    readonly gamesInChunk: number;
+  }) => void | Promise<void>;
 }
 
 export interface UpsertPollOutput {
+  readonly staleFence?: boolean;
   readonly imported: number;
   readonly skipped: number;
   readonly revised: number;
@@ -53,6 +82,7 @@ export interface UpsertPollOutput {
   readonly totalGames: number;
   readonly pollGeneration: number;
   readonly nextPollAt: number;
+  readonly chunksCommitted?: number;
 }
 
 export interface StoredEvaluation {
@@ -92,6 +122,12 @@ function mapConfig(row: Record<string, unknown>): BankConfig {
     account: str(row.account),
     pollIntervalMs: num(row.poll_interval_ms, DEFAULT_POLL_INTERVAL_MS),
     pollGeneration: num(row.poll_generation, 0),
+    configGeneration: num(row.config_generation, 0),
+    pollFence: num(row.poll_fence, 0),
+    pollLeaseUntil: num(row.poll_lease_until, 0),
+    indexFailures: num(row.index_failures, 0),
+    indexNextPollAt: num(row.index_next_poll_at, 0),
+    indexLastError: nullableStr(row.index_last_error),
     lastPollAt: nullableNum(row.last_poll_at),
     nextPollAt: nullableNum(row.next_poll_at),
     profileId: str(row.profile_id, DEFAULT_ANALYSIS_PROFILE.profileId),
@@ -290,17 +326,22 @@ export class BankStore {
       const profileId = patch.profileId ?? current?.profileId ?? DEFAULT_ANALYSIS_PROFILE.profileId;
       const autoReview = patch.autoReview ?? current?.autoReview ?? true;
       const pollGeneration = (current?.pollGeneration ?? 0) + 1;
+      const configGeneration = (current?.configGeneration ?? 0) + 1;
+      const accountChanged =
+        current !== null && (current.account !== account || current.provider !== provider);
 
       if (!current) {
         await tx.execute(
           `INSERT INTO bank_config (
-            id, provider, account, poll_interval_ms, poll_generation,
+            id, provider, account, poll_interval_ms, poll_generation, config_generation,
+            poll_fence, poll_lease_until, index_failures, index_next_poll_at, index_last_error,
             last_poll_at, next_poll_at, profile_id, auto_review, created_at
-          ) VALUES (1, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+          ) VALUES (1, ?, ?, ?, ?, ?, 0, 0, 0, 0, NULL, NULL, ?, ?, ?, ?)`,
           provider,
           account,
           pollIntervalMs,
           pollGeneration,
+          configGeneration,
           nextPollAt,
           profileId,
           autoReview ? 1 : 0,
@@ -310,12 +351,20 @@ export class BankStore {
         await tx.execute(
           `UPDATE bank_config
            SET provider = ?, account = ?, poll_interval_ms = ?,
-               poll_generation = ?, next_poll_at = ?, profile_id = ?, auto_review = ?
+               poll_generation = ?, config_generation = ?, poll_lease_until = 0,
+               index_failures = CASE WHEN ? THEN 0 ELSE index_failures END,
+               index_next_poll_at = CASE WHEN ? THEN 0 ELSE index_next_poll_at END,
+               index_last_error = CASE WHEN ? THEN NULL ELSE index_last_error END,
+               next_poll_at = ?, profile_id = ?, auto_review = ?
            WHERE id = 1`,
           provider,
           account,
           pollIntervalMs,
           pollGeneration,
+          configGeneration,
+          accountChanged ? 1 : 0,
+          accountChanged ? 1 : 0,
+          accountChanged ? 1 : 0,
           nextPollAt,
           profileId,
           autoReview ? 1 : 0,
@@ -327,9 +376,73 @@ export class BankStore {
     });
   }
 
+  /**
+   * Claim the poll lease in SQLite BEFORE performing any network I/O (P1-3).
+   * Atomically verifies generation staleness and active lease, increments `poll_fence`,
+   * and sets `poll_lease_until = now + leaseMs`.
+   */
+  async claimPoll(opts: {
+    now: number;
+    leaseMs: number;
+    force?: boolean;
+    incomingGeneration?: number;
+  }): Promise<ClaimPollResult> {
+    return this.#sql.transaction(async (tx) => {
+      const rows = await tx.execute(`SELECT * FROM bank_config WHERE id = 1`);
+      if (!rows[0]) {
+        throw new Error("bank_config row missing; call ensureConfig before claimPoll");
+      }
+      const cfg = mapConfig(rows[0]);
+
+      if (
+        !opts.force &&
+        opts.incomingGeneration !== undefined &&
+        opts.incomingGeneration < cfg.pollGeneration &&
+        cfg.nextPollAt !== null &&
+        cfg.nextPollAt > opts.now
+      ) {
+        return { status: "stale_generation", config: cfg };
+      }
+
+      if (cfg.pollLeaseUntil > opts.now) {
+        return { status: "already_in_flight", config: cfg };
+      }
+
+      const nextFence = cfg.pollFence + 1;
+      const leaseUntil = opts.now + Math.max(100, opts.leaseMs);
+      await tx.execute(
+        `UPDATE bank_config SET poll_fence = ?, poll_lease_until = ? WHERE id = 1 AND poll_fence = ?`,
+        nextFence,
+        leaseUntil,
+        cfg.pollFence,
+      );
+
+      const updatedRows = await tx.execute(`SELECT * FROM bank_config WHERE id = 1`);
+      const updated = mapConfig(updatedRows[0]!);
+      if (updated.pollFence !== nextFence) {
+        return { status: "already_in_flight", config: updated };
+      }
+
+      return {
+        status: "claimed",
+        pollFence: nextFence,
+        configGeneration: updated.configGeneration,
+        config: updated,
+      };
+    });
+  }
+
+  /** Release an active poll lease if the caller still owns `pollFence`. */
+  async releasePollClaim(pollFence: number): Promise<void> {
+    await this.#sql.execute(
+      `UPDATE bank_config SET poll_lease_until = 0 WHERE id = 1 AND poll_fence = ?`,
+      pollFence,
+    );
+  }
+
   async getMonthValidators(provider: Provider, account: string): Promise<Map<string, MonthValidator>> {
     const rows = await this.#sql.execute(
-      `SELECT month, etag, last_modified, failures
+      `SELECT month, etag, last_modified, failures, next_poll_at
        FROM imports
        WHERE provider = ? AND account = ?`,
       provider,
@@ -341,6 +454,7 @@ export class BankStore {
         etag: nullableStr(row.etag),
         lastModified: nullableStr(row.last_modified),
         failures: num(row.failures, 0),
+        nextPollAt: num(row.next_poll_at, 0),
       });
     }
     return map;
@@ -354,22 +468,113 @@ export class BankStore {
   }
 
   /**
-   * Commit a Chess.com archive poll atomically:
-   * - update imports validators/failures/next_poll_at
-   * - deduplicate & upsert games (insert new, skip duplicate, update revised PGN)
-   * - enqueue reviews for new or revised-PGN games (idempotently via INSERT OR IGNORE)
-   * - write a timeline "poll" row
-   * - advance bank_config last_poll_at, next_poll_at, poll_generation
+   * Commit a Chess.com archive poll:
+   * - conditionally fenced against `pollFence` and `expectedConfigGeneration` (P1-3)
+   * - commits games in bounded chunks (`chunkSize`, default 100), advancing each month's
+   *   `imports` validator ONLY AFTER all chunks for that month are durable (P2)
+   * - persists index and per-month retry/backoff state while preserving `backed_off` months (P1-7)
+   * - writes a timeline "poll" row and advances `last_poll_at`, `next_poll_at`, `poll_generation`
    */
   async commitPollResult(input: UpsertPollInput): Promise<UpsertPollOutput> {
     const acct = input.account.toLowerCase();
-    return this.#sql.transaction(async (tx) => {
-      let imported = 0;
-      let skipped = 0;
-      let revised = 0;
-      let enqueuedReviews = 0;
+    const chunkSize = Math.max(1, Math.trunc(input.chunkSize ?? DEFAULT_IMPORT_CHUNK_SIZE));
+
+    const checkFenceInTx = async (tx: RawAccess): Promise<BankConfig | null> => {
+      const rows = await tx.execute(`SELECT * FROM bank_config WHERE id = 1`);
+      const cfg = rows[0] ? mapConfig(rows[0]) : null;
+      if (!cfg) return null;
+      if (input.pollFence !== undefined && cfg.pollFence !== input.pollFence) {
+        return null;
+      }
+      if (
+        input.expectedConfigGeneration !== undefined &&
+        cfg.configGeneration !== input.expectedConfigGeneration
+      ) {
+        return null;
+      }
+      return cfg;
+    };
+
+    const makeStaleResult = async (): Promise<UpsertPollOutput> => {
+      const [cfg, counts] = await Promise.all([this.getConfig(), this.getCounts()]);
+      return {
+        staleFence: true,
+        imported: 0,
+        skipped: 0,
+        revised: 0,
+        enqueuedReviews: 0,
+        totalGames: counts.games,
+        pollGeneration: cfg?.pollGeneration ?? 0,
+        nextPollAt: cfg?.nextPollAt ?? input.nextPollAt,
+        chunksCommitted: 0,
+      };
+    };
+
+    let imported = 0;
+    let skipped = 0;
+    let revised = 0;
+    let enqueuedReviews = 0;
+    let chunksCommitted = 0;
+
+    // Phase 1: Durably commit games in chunks BEFORE advancing any month validator.
+    for (const m of input.months) {
+      if (m.status !== "ok" || m.games.length === 0) continue;
+      const totalChunks = Math.ceil(m.games.length / chunkSize);
+      for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+        const slice = m.games.slice(chunkIndex * chunkSize, (chunkIndex + 1) * chunkSize);
+        const chunkOutcome = await this.#sql.transaction(async (tx) => {
+          const cfg = await checkFenceInTx(tx);
+          if (!cfg) return null;
+
+          let chunkImported = 0;
+          let chunkSkipped = 0;
+          let chunkRevised = 0;
+          let chunkEnqueued = 0;
+
+          for (const g of slice) {
+            const outcome = await this.#upsertGameInTx(tx, g, input.profileId, input.now);
+            if (outcome === "insert") {
+              chunkImported++;
+              chunkEnqueued++;
+            } else if (outcome === "update_revised_pgn") {
+              chunkRevised++;
+              chunkEnqueued++;
+            } else {
+              chunkSkipped++;
+            }
+          }
+          return { chunkImported, chunkSkipped, chunkRevised, chunkEnqueued };
+        });
+
+        if (!chunkOutcome) {
+          return makeStaleResult();
+        }
+
+        imported += chunkOutcome.chunkImported;
+        skipped += chunkOutcome.chunkSkipped;
+        revised += chunkOutcome.chunkRevised;
+        enqueuedReviews += chunkOutcome.chunkEnqueued;
+        chunksCommitted++;
+
+        await input.onAfterImportChunk?.({
+          month: m.month,
+          chunkIndex,
+          totalChunks,
+          gamesInChunk: slice.length,
+        });
+      }
+    }
+
+    // Phase 2: All game chunks are durable — conditionally advance month validators,
+    // index retry state, bank_config schedule, and timeline in one final transaction.
+    const finalized = await this.#sql.transaction(async (tx) => {
+      const cfg = await checkFenceInTx(tx);
+      if (!cfg) return null;
 
       for (const m of input.months) {
+        // Never overwrite persisted failure/next_poll_at state for months skipped due to backoff.
+        if (m.status === "backed_off") continue;
+
         const existingImportRows = await tx.execute(
           `SELECT failures FROM imports WHERE provider = ? AND account = ? AND month = ?`,
           input.provider,
@@ -402,31 +607,38 @@ export class BankStore {
           nextFailures,
           m.error,
         );
-
-        for (const g of m.games) {
-          const outcome = await this.#upsertGameInTx(tx, g, input.profileId, input.now);
-          if (outcome === "insert") {
-            imported++;
-            enqueuedReviews++;
-          } else if (outcome === "update_revised_pgn") {
-            revised++;
-            enqueuedReviews++;
-          } else {
-            skipped++;
-          }
-        }
       }
 
-      const cfgRows = await tx.execute(`SELECT poll_generation FROM bank_config WHERE id = 1`);
-      const nextGen = (cfgRows[0] ? num(cfgRows[0].poll_generation, 0) : 0) + 1;
+      const indexStatus =
+        input.indexStatus ?? (input.indexError ? "error" : "ok");
+      let nextIndexFailures = cfg.indexFailures;
+      let nextIndexPollAt = cfg.indexNextPollAt;
+      let nextIndexLastError = cfg.indexLastError;
+
+      if (indexStatus === "ok") {
+        nextIndexFailures = 0;
+        nextIndexPollAt = 0;
+        nextIndexLastError = null;
+      } else if (indexStatus === "rate_limited" || indexStatus === "error") {
+        nextIndexFailures = cfg.indexFailures + 1;
+        nextIndexPollAt = input.indexNextPollAt ?? input.nextPollAt;
+        nextIndexLastError = input.indexError;
+      }
+      // If indexStatus === "backed_off", keep existing index retry state untouched.
+
+      const nextGen = cfg.pollGeneration + 1;
 
       await tx.execute(
         `UPDATE bank_config
-         SET last_poll_at = ?, next_poll_at = ?, poll_generation = ?
+         SET last_poll_at = ?, next_poll_at = ?, poll_generation = ?, poll_lease_until = 0,
+             index_failures = ?, index_next_poll_at = ?, index_last_error = ?
          WHERE id = 1`,
         input.now,
         input.nextPollAt,
         nextGen,
+        nextIndexFailures,
+        nextIndexPollAt,
+        nextIndexLastError,
       );
 
       const summaryDetail = JSON.stringify({
@@ -434,8 +646,14 @@ export class BankStore {
         imported,
         skipped,
         revised,
-        months: input.months.map((m) => ({ month: m.month, status: m.status, count: m.games.length })),
+        chunksCommitted,
+        months: input.months.map((m) => ({
+          month: m.month,
+          status: m.status,
+          count: m.games.length,
+        })),
         ...(input.indexError ? { indexError: input.indexError } : {}),
+        ...(indexStatus === "backed_off" ? { indexBackedOff: true } : {}),
       });
 
       await tx.execute(
@@ -449,6 +667,7 @@ export class BankStore {
       const totalGames = countRows[0] ? num(countRows[0].cnt, 0) : 0;
 
       return {
+        staleFence: false,
         imported,
         skipped,
         revised,
@@ -456,8 +675,14 @@ export class BankStore {
         totalGames,
         pollGeneration: nextGen,
         nextPollAt: input.nextPollAt,
+        chunksCommitted,
       };
     });
+
+    if (!finalized) {
+      return makeStaleResult();
+    }
+    return finalized;
   }
 
   async #upsertGameInTx(

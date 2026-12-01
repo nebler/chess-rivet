@@ -26,6 +26,12 @@ export async function migrateBankSchema(sql: RawAccess): Promise<void> {
       account TEXT NOT NULL,
       poll_interval_ms INTEGER NOT NULL,
       poll_generation INTEGER NOT NULL DEFAULT 0,
+      config_generation INTEGER NOT NULL DEFAULT 0,
+      poll_fence INTEGER NOT NULL DEFAULT 0,
+      poll_lease_until INTEGER NOT NULL DEFAULT 0,
+      index_failures INTEGER NOT NULL DEFAULT 0,
+      index_next_poll_at INTEGER NOT NULL DEFAULT 0,
+      index_last_error TEXT,
       last_poll_at INTEGER,
       next_poll_at INTEGER,
       profile_id TEXT NOT NULL,
@@ -33,6 +39,13 @@ export async function migrateBankSchema(sql: RawAccess): Promise<void> {
       created_at INTEGER NOT NULL
     )
   `);
+
+  await ensureColumn(sql, "bank_config", "config_generation", "INTEGER NOT NULL DEFAULT 0");
+  await ensureColumn(sql, "bank_config", "poll_fence", "INTEGER NOT NULL DEFAULT 0");
+  await ensureColumn(sql, "bank_config", "poll_lease_until", "INTEGER NOT NULL DEFAULT 0");
+  await ensureColumn(sql, "bank_config", "index_failures", "INTEGER NOT NULL DEFAULT 0");
+  await ensureColumn(sql, "bank_config", "index_next_poll_at", "INTEGER NOT NULL DEFAULT 0");
+  await ensureColumn(sql, "bank_config", "index_last_error", "TEXT");
 
   await sql.execute(`
     CREATE TABLE IF NOT EXISTS imports (

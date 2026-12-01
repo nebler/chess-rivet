@@ -16,8 +16,21 @@ import {
 } from "../../import/chesscom.ts";
 import { createResumableReviewRunner } from "../../review/index.ts";
 import { migrateBankSchema } from "./schema.ts";
-import { POLL_ACTION, WORK_ACTION, reconcilePollSchedule, reconcileWorkSchedule } from "./schedule.ts";
-import { BankStore, DEFAULT_POLL_INTERVAL_MS, num } from "./store.ts";
+import {
+  POLL_ACTION,
+  RECOVERY_ACTION,
+  WORK_ACTION,
+  armRecoveryWake,
+  clearRecoveryWakes,
+  reconcilePollSchedule,
+  reconcileWorkSchedule,
+} from "./schedule.ts";
+import {
+  BankStore,
+  DEFAULT_IMPORT_CHUNK_SIZE,
+  DEFAULT_POLL_INTERVAL_MS,
+  num,
+} from "./store.ts";
 
 export interface NemesisApplyClient {
   applyGame(
@@ -67,6 +80,27 @@ export interface ReviewRunner {
   }): Promise<ReviewSliceOutcome>;
 }
 
+export interface PollArchivesOutcome {
+  readonly skippedStale: boolean;
+  readonly coalesced?: boolean;
+  readonly backedOff?: boolean;
+  readonly imported: number;
+  readonly skipped: number;
+  readonly revised: number;
+  readonly enqueuedReviews: number;
+  readonly totalGames: number;
+  readonly nextPollAt: number | null;
+  readonly rateLimited?: boolean;
+  readonly indexError?: string | null;
+  readonly indexStatus?: "ok" | "rate_limited" | "error" | "backed_off";
+  readonly months: ReadonlyArray<{
+    readonly month: string;
+    readonly status: string;
+    readonly gamesCount: number;
+    readonly etag: string | null;
+  }>;
+}
+
 export interface MistakeBankDeps {
   readonly importer?: ChessComImporter;
   readonly engine?: EngineService;
@@ -76,6 +110,10 @@ export interface MistakeBankDeps {
   readonly profile?: AnalysisProfile;
   readonly defaultPollIntervalMs?: number;
   readonly overdueWakeGraceMs?: number;
+  readonly recoveryWakeDelayMs?: number;
+  readonly pollLeaseMs?: number;
+  readonly pollTimeoutMs?: number;
+  readonly importChunkSize?: number;
   readonly sliceSize?: number;
   readonly leaseMs?: number;
   readonly actionTimeoutMs?: number;
@@ -83,7 +121,20 @@ export interface MistakeBankDeps {
   readonly sleepTimeoutMs?: number;
   readonly now?: () => number;
   readonly random?: () => number;
+  readonly onWake?: (info: { playerId: string }) => void | Promise<void>;
+  readonly onSleep?: (info: { playerId: string }) => void | Promise<void>;
   readonly onAfterPoll?: (info: { playerId: string; imported: number; totalGames: number }) => void;
+  readonly onAfterImportChunk?: (info: {
+    playerId: string;
+    month: string;
+    chunkIndex: number;
+    totalChunks: number;
+    gamesInChunk: number;
+  }) => void | Promise<void>;
+  readonly onAfterSqliteCommitBeforeSchedule?: (info: {
+    playerId: string;
+    operation: "configure" | "pollArchives" | "enqueueReview" | "processWork";
+  }) => void | Promise<void>;
   readonly onAfterReviewSlice?: (info: {
     playerId: string;
     outcome: ReviewSliceOutcome;
@@ -97,6 +148,11 @@ export interface MistakeBankDeps {
 
 interface BankVars {
   store: BankStore | null;
+  scheduleQueue: Promise<void>;
+  inFlightPoll: {
+    configGeneration: number;
+    promise: Promise<PollArchivesOutcome>;
+  } | null;
 }
 
 function storeOf(c: { db: any; vars: BankVars }): BankStore {
@@ -104,6 +160,18 @@ function storeOf(c: { db: any; vars: BankVars }): BankStore {
     c.vars.store = new BankStore(c.db);
   }
   return c.vars.store;
+}
+
+function serializeSchedule<T>(
+  c: { vars: BankVars },
+  fn: () => Promise<T>,
+): Promise<T> {
+  const next = c.vars.scheduleQueue.then(fn, fn);
+  c.vars.scheduleQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
 }
 
 function playerIdOf(key: ReadonlyArray<string>): string {
@@ -171,11 +239,17 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
   const profile = deps.profile ?? DEFAULT_ANALYSIS_PROFILE;
   const defaultPollIntervalMs = deps.defaultPollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   const overdueWakeGraceMs = deps.overdueWakeGraceMs ?? 1_500;
+  const recoveryWakeDelayMs = deps.recoveryWakeDelayMs ?? 3_000;
+  const pollLeaseMs = deps.pollLeaseMs ?? 30_000;
+  const importChunkSize = deps.importChunkSize ?? DEFAULT_IMPORT_CHUNK_SIZE;
   const defaultSliceSize = deps.sliceSize ?? 12;
   const defaultLeaseMs = deps.leaseMs ?? 30_000;
   const actionTimeoutMs = deps.actionTimeoutMs ?? 55_000;
   const actionReserveMs =
     deps.actionReserveMs ?? Math.min(5_000, Math.max(500, Math.floor(actionTimeoutMs * 0.15)));
+  const pollTimeoutMs =
+    deps.pollTimeoutMs ??
+    Math.max(1_000, Math.min(pollLeaseMs - 500, actionTimeoutMs - actionReserveMs));
   const sleepTimeoutMs = deps.sleepTimeoutMs ?? 30_000;
 
   function assertSupportedProfileId(profileId: string): void {
@@ -198,47 +272,97 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
     });
   }
 
+  async function reconcileAllFromSqlite(
+    c: { key: string[]; db: any; vars: BankVars; schedule: ActorSchedule },
+    opts: {
+      readonly pollOverdueGraceMs?: number;
+      readonly workMinDelayMs?: number;
+      readonly clearRecovery?: boolean;
+    } = {},
+  ) {
+    return serializeSchedule(c, async () => {
+      const cfg = await ensurePlayerConfig(c);
+      const store = storeOf(c);
+      const currentNow = now();
+
+      const pollSched = await reconcilePollSchedule(c.schedule, {
+        nextPollAt: cfg.nextPollAt,
+        generation: cfg.pollGeneration,
+        now: currentNow,
+        ...(opts.pollOverdueGraceMs !== undefined
+          ? { overdueGraceMs: opts.pollOverdueGraceMs }
+          : {}),
+      });
+
+      let workSched: { armedId: string | null; runAt: number | null; cancelled: number };
+      if (deps.engine && reviewRunner && cfg.autoReview) {
+        const dueAt = await store.getNextPendingReviewDueAt({
+          profileId: profile.profileId,
+        });
+        workSched = await reconcileWorkSchedule(c.schedule, {
+          dueAt,
+          now: currentNow,
+          minDelayMs: opts.workMinDelayMs ?? 50,
+        });
+      } else {
+        workSched = await reconcileWorkSchedule(c.schedule, {
+          dueAt: null,
+          now: currentNow,
+        });
+      }
+
+      if (opts.clearRecovery !== false) {
+        await clearRecoveryWakes(c.schedule);
+      }
+      return { config: cfg, pollSchedule: pollSched, workSchedule: workSched };
+    });
+  }
+
   return actor({
     options: {
       actionTimeout: actionTimeoutMs,
       sleepTimeout: sleepTimeoutMs,
     },
-    createVars: (): BankVars => ({ store: null }),
+    createVars: (): BankVars => ({
+      store: null,
+      scheduleQueue: Promise.resolve(),
+      inFlightPoll: null,
+    }),
     db: db({
       onMigrate: async (sql) => {
         await migrateBankSchema(sql);
       },
     }),
     onWake: async (c) => {
-      const cfg = await ensurePlayerConfig(c);
-      const store = storeOf(c);
-
-      // Re-arm poll schedule from SQLite OUTSIDE any transaction.
-      await reconcilePollSchedule(c.schedule as ActorSchedule, {
-        nextPollAt: cfg.nextPollAt,
-        generation: cfg.pollGeneration,
-        now: now(),
-        overdueGraceMs: overdueWakeGraceMs,
-      });
-
-      // Re-arm pending review work if we have an engine + review runner wired.
-      if (deps.engine && reviewRunner && cfg.autoReview) {
-        const dueAt = await store.getNextPendingReviewDueAt({
-          profileId: profile.profileId,
-        });
-        await reconcileWorkSchedule(c.schedule as ActorSchedule, {
-          dueAt,
-          now: now(),
-          minDelayMs: overdueWakeGraceMs,
-        });
-      } else {
-        await reconcileWorkSchedule(c.schedule as ActorSchedule, {
-          dueAt: null,
-          now: now(),
-        });
-      }
+      await deps.onWake?.({ playerId: playerIdOf(c.key) });
+      await reconcileAllFromSqlite(
+        c as unknown as { key: string[]; db: any; vars: BankVars; schedule: ActorSchedule },
+        {
+          pollOverdueGraceMs: overdueWakeGraceMs,
+          workMinDelayMs: overdueWakeGraceMs,
+          clearRecovery: true,
+        },
+      );
+    },
+    onSleep: async (c) => {
+      await deps.onSleep?.({ playerId: playerIdOf(c.key) });
     },
     actions: {
+      reconcileSchedules: async (c) => {
+        const reconciled = await reconcileAllFromSqlite(
+          c as unknown as { key: string[]; db: any; vars: BankVars; schedule: ActorSchedule },
+          {
+            pollOverdueGraceMs: 0,
+            workMinDelayMs: 50,
+            clearRecovery: true,
+          },
+        );
+        return {
+          pollSchedule: reconciled.pollSchedule,
+          workSchedule: reconciled.workSchedule,
+        };
+      },
+
       configure: async (
         c,
         input?: {
@@ -255,6 +379,15 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         }
         const store = storeOf(c);
         await ensurePlayerConfig(c);
+
+        // P1-4: arm a durable pre-commit recovery wake BEFORE committing to SQLite.
+        await serializeSchedule(c, () =>
+          armRecoveryWake(c.schedule as ActorSchedule, {
+            now: now(),
+            delayMs: recoveryWakeDelayMs,
+          }),
+        );
+
         const cfg = await store.updateConfig({
           ...(input?.provider !== undefined ? { provider: input.provider } : {}),
           ...(input?.account !== undefined ? { account: input.account } : {}),
@@ -267,138 +400,255 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
           now: now(),
         });
 
-        const sched = await reconcilePollSchedule(c.schedule as ActorSchedule, {
-          nextPollAt: cfg.nextPollAt,
-          generation: cfg.pollGeneration,
-          now: now(),
+        await deps.onAfterSqliteCommitBeforeSchedule?.({
+          playerId: playerIdOf(c.key),
+          operation: "configure",
         });
 
-        return { config: cfg, schedule: sched };
+        const reconciled = await reconcileAllFromSqlite(
+          c as unknown as { key: string[]; db: any; vars: BankVars; schedule: ActorSchedule },
+          { pollOverdueGraceMs: 0, workMinDelayMs: 50, clearRecovery: true },
+        );
+
+        return { config: cfg, schedule: reconciled.pollSchedule };
       },
 
       pollArchives: async (
         c,
-        input?: { generation?: number; force?: boolean },
-      ) => {
-        const cfg = await ensurePlayerConfig(c);
-        const store = storeOf(c);
-        const startedAt = now();
+        input?: { generation?: number; force?: boolean; ignoreBackoff?: boolean },
+      ): Promise<PollArchivesOutcome> => {
+        const currentCfg = await ensurePlayerConfig(c);
 
-        // Ignore stale scheduled callbacks whose generation has already been superseded
-        // and whose nextPollAt is still in the future.
-        const incomingGen = input?.generation !== undefined ? num(input.generation) : undefined;
+        // P1-3: coalesce concurrent timer & manual polls for the same configGeneration.
         if (
-          !input?.force &&
-          incomingGen !== undefined &&
-          incomingGen < cfg.pollGeneration &&
-          cfg.nextPollAt !== null &&
-          cfg.nextPollAt > startedAt
+          c.vars.inFlightPoll &&
+          c.vars.inFlightPoll.configGeneration === currentCfg.configGeneration
         ) {
-          await reconcilePollSchedule(c.schedule as ActorSchedule, {
-            nextPollAt: cfg.nextPollAt,
-            generation: cfg.pollGeneration,
+          const shared = await c.vars.inFlightPoll.promise;
+          return { ...shared, coalesced: true };
+        }
+
+        const runPoll = async (): Promise<PollArchivesOutcome> => {
+          const store = storeOf(c);
+          const startedAt = now();
+          const incomingGen =
+            input?.generation !== undefined ? num(input.generation) : undefined;
+
+          // P1-3: Claim the poll lease in SQLite BEFORE any network I/O.
+          const claim = await store.claimPoll({
             now: startedAt,
+            leaseMs: pollLeaseMs,
+            ...(input?.force !== undefined ? { force: input.force } : {}),
+            ...(incomingGen !== undefined ? { incomingGeneration: incomingGen } : {}),
           });
-          return {
-            skippedStale: true,
-            imported: 0,
-            skipped: 0,
-            revised: 0,
-            enqueuedReviews: 0,
-            totalGames: (await store.getCounts()).games,
-            nextPollAt: cfg.nextPollAt,
-            months: [],
-          };
-        }
 
-        // 1. Read stored validators before network I/O.
-        const validators = await store.getMonthValidators(cfg.provider, cfg.account);
-
-        // 2. Network fetch OUTSIDE any SQLite transaction.
-        const pollRes = await importer.poll(cfg.account, validators);
-        const finishedAt = now();
-
-        // 3. Compute next poll time (honoring 429 / backoff).
-        let nextPollAt = finishedAt + cfg.pollIntervalMs;
-        const monthNextPollAt = new Map<string, number>();
-
-        if (pollRes.indexError) {
-          const maxFailures =
-            Math.max(0, ...[...validators.values()].map((v) => v.failures)) + 1;
-          const backoffMs = computeBackoffMs(maxFailures, pollRes.retryAfterMs, { random });
-          nextPollAt = finishedAt + (pollRes.rateLimited ? Math.max(backoffMs, cfg.pollIntervalMs) : backoffMs);
-        }
-
-        for (const m of pollRes.months) {
-          if (m.status === "rate_limited" || m.status === "error") {
-            const prevFailures = validators.get(m.month)?.failures ?? 0;
-            const backoffMs = computeBackoffMs(prevFailures + 1, m.retryAfterMs, { random });
-            const monthDue = finishedAt + backoffMs;
-            monthNextPollAt.set(m.month, monthDue);
-            if (m.status === "rate_limited") {
-              nextPollAt = Math.max(nextPollAt, monthDue);
-            }
-          } else {
-            monthNextPollAt.set(m.month, finishedAt + cfg.pollIntervalMs);
+          if (claim.status === "stale_generation") {
+            await serializeSchedule(c, () =>
+              reconcilePollSchedule(c.schedule as ActorSchedule, {
+                nextPollAt: claim.config.nextPollAt,
+                generation: claim.config.pollGeneration,
+                now: startedAt,
+              }),
+            );
+            return {
+              skippedStale: true,
+              imported: 0,
+              skipped: 0,
+              revised: 0,
+              enqueuedReviews: 0,
+              totalGames: (await store.getCounts()).games,
+              nextPollAt: claim.config.nextPollAt,
+              months: [],
+            };
           }
-        }
 
-        // 4. Commit validators, games, review queue, timeline & nextPollAt in one transaction.
-        const committed = await store.commitPollResult({
-          provider: cfg.provider,
-          account: cfg.account,
-          profileId: cfg.profileId,
-          now: finishedAt,
-          nextPollAt,
-          months: pollRes.months,
-          monthNextPollAt,
-          indexError: pollRes.indexError,
-        });
+          if (claim.status === "already_in_flight") {
+            return {
+              skippedStale: false,
+              coalesced: true,
+              imported: 0,
+              skipped: 0,
+              revised: 0,
+              enqueuedReviews: 0,
+              totalGames: (await store.getCounts()).games,
+              nextPollAt: claim.config.nextPollAt,
+              months: [],
+            };
+          }
 
-        // 5. Re-arm poll schedule OUTSIDE the transaction.
-        await reconcilePollSchedule(c.schedule as ActorSchedule, {
-          nextPollAt: committed.nextPollAt,
-          generation: committed.pollGeneration,
-          now: finishedAt,
-        });
+          const { pollFence, configGeneration, config: cfg } = claim;
 
-        // 6. If claimable reviews are pending and engine is wired, schedule processWork OUTSIDE tx.
-        if (deps.engine && reviewRunner && cfg.autoReview) {
-          const dueAt = await store.getNextPendingReviewDueAt({
-            profileId: profile.profileId,
-          });
-          if (dueAt !== null) {
-            await reconcileWorkSchedule(c.schedule as ActorSchedule, {
-              dueAt,
-              now: finishedAt,
-              minDelayMs: 50,
+          try {
+            // 1. Read stored month validators & index retry state before network I/O.
+            const validators = await store.getMonthValidators(cfg.provider, cfg.account);
+            const actionAbortSignal = (c as { abortSignal?: AbortSignal }).abortSignal;
+
+            // 2. Network fetch OUTSIDE any SQLite transaction, under one cancellation budget (P1-7).
+            const pollRes = await importer.poll(cfg.account, validators, {
+              indexState: {
+                failures: cfg.indexFailures,
+                nextPollAt: cfg.indexNextPollAt,
+                lastError: cfg.indexLastError,
+              },
+              timeoutMs: pollTimeoutMs,
+              ...(actionAbortSignal ? { signal: actionAbortSignal } : {}),
+              ...(input?.ignoreBackoff !== undefined
+                ? { ignoreBackoff: input.ignoreBackoff }
+                : {}),
             });
+            const finishedAt = now();
+
+            // 3. Compute next poll time & persisted index/month retry deadlines (honoring Retry-After).
+            let nextPollAt = finishedAt + cfg.pollIntervalMs;
+            const monthNextPollAt = new Map<string, number>();
+            const indexStatus =
+              pollRes.indexStatus ??
+              (pollRes.indexBackedOff
+                ? "backed_off"
+                : pollRes.indexError
+                  ? pollRes.rateLimited
+                    ? "rate_limited"
+                    : "error"
+                  : "ok");
+            let indexNextPollAt = cfg.indexNextPollAt;
+
+            if (indexStatus === "backed_off") {
+              nextPollAt = Math.max(finishedAt + 1_000, cfg.indexNextPollAt);
+            } else if (indexStatus === "rate_limited" || indexStatus === "error") {
+              const nextIndexFailures = cfg.indexFailures + 1;
+              const backoffMs = computeBackoffMs(nextIndexFailures, pollRes.retryAfterMs, {
+                random,
+              });
+              indexNextPollAt = finishedAt + backoffMs;
+              nextPollAt = Math.max(
+                finishedAt + (pollRes.rateLimited ? Math.max(backoffMs, cfg.pollIntervalMs) : backoffMs),
+                indexNextPollAt,
+              );
+            } else {
+              indexNextPollAt = 0;
+            }
+
+            for (const m of pollRes.months) {
+              if (m.status === "backed_off") {
+                continue;
+              }
+              if (m.status === "rate_limited" || m.status === "error") {
+                const prevFailures = validators.get(m.month)?.failures ?? 0;
+                const backoffMs = computeBackoffMs(prevFailures + 1, m.retryAfterMs, { random });
+                const monthDue = finishedAt + backoffMs;
+                monthNextPollAt.set(m.month, monthDue);
+                if (m.status === "rate_limited") {
+                  nextPollAt = Math.max(nextPollAt, monthDue);
+                }
+              } else {
+                monthNextPollAt.set(m.month, finishedAt + cfg.pollIntervalMs);
+              }
+            }
+
+            // P1-4: arm a durable pre-commit recovery wake BEFORE committing to SQLite.
+            await serializeSchedule(c, () =>
+              armRecoveryWake(c.schedule as ActorSchedule, {
+                now: finishedAt,
+                delayMs: recoveryWakeDelayMs,
+              }),
+            );
+
+            // 4. Commit conditionally against (pollFence, configGeneration) in chunks (P1-3 + P2).
+            const committed = await store.commitPollResult({
+              provider: cfg.provider,
+              account: cfg.account,
+              profileId: cfg.profileId,
+              now: finishedAt,
+              nextPollAt,
+              months: pollRes.months,
+              monthNextPollAt,
+              indexError: pollRes.indexError,
+              indexStatus,
+              indexNextPollAt,
+              pollFence,
+              expectedConfigGeneration: configGeneration,
+              chunkSize: importChunkSize,
+              ...(deps.onAfterImportChunk
+                ? {
+                    onAfterImportChunk: (info) =>
+                      deps.onAfterImportChunk!({
+                        playerId: playerIdOf(c.key),
+                        ...info,
+                      }),
+                  }
+                : {}),
+            });
+
+            if (committed.staleFence) {
+              // Fenced out by a newer claim or config change; reconcile against current SQLite.
+              await reconcileAllFromSqlite(
+                c as unknown as { key: string[]; db: any; vars: BankVars; schedule: ActorSchedule },
+                { pollOverdueGraceMs: 0, workMinDelayMs: 50, clearRecovery: true },
+              );
+              return {
+                skippedStale: true,
+                imported: 0,
+                skipped: 0,
+                revised: 0,
+                enqueuedReviews: 0,
+                totalGames: committed.totalGames,
+                nextPollAt: committed.nextPollAt,
+                months: [],
+              };
+            }
+
+            await deps.onAfterSqliteCommitBeforeSchedule?.({
+              playerId: playerIdOf(c.key),
+              operation: "pollArchives",
+            });
+
+            // 5. Re-arm poll + work schedules serialized OUTSIDE any tx, then clear recovery wake.
+            await reconcileAllFromSqlite(
+              c as unknown as { key: string[]; db: any; vars: BankVars; schedule: ActorSchedule },
+              { pollOverdueGraceMs: 0, workMinDelayMs: 50, clearRecovery: true },
+            );
+
+            deps.onAfterPoll?.({
+              playerId: playerIdOf(c.key),
+              imported: committed.imported,
+              totalGames: committed.totalGames,
+            });
+
+            return {
+              skippedStale: false,
+              coalesced: false,
+              backedOff: indexStatus === "backed_off",
+              imported: committed.imported,
+              skipped: committed.skipped,
+              revised: committed.revised,
+              enqueuedReviews: committed.enqueuedReviews,
+              totalGames: committed.totalGames,
+              nextPollAt: committed.nextPollAt,
+              rateLimited: pollRes.rateLimited,
+              indexError: pollRes.indexError,
+              indexStatus,
+              months: pollRes.months.map((m) => ({
+                month: m.month,
+                status: m.status,
+                gamesCount: m.games.length,
+                etag: m.etag,
+              })),
+            };
+          } catch (err) {
+            await store.releasePollClaim(pollFence).catch(() => {});
+            throw err;
+          }
+        };
+
+        const promise = runPoll();
+        c.vars.inFlightPoll = { configGeneration: currentCfg.configGeneration, promise };
+        try {
+          return await promise;
+        } finally {
+          if (c.vars.inFlightPoll?.promise === promise) {
+            c.vars.inFlightPoll = null;
           }
         }
-
-        deps.onAfterPoll?.({
-          playerId: playerIdOf(c.key),
-          imported: committed.imported,
-          totalGames: committed.totalGames,
-        });
-
-        return {
-          skippedStale: false,
-          imported: committed.imported,
-          skipped: committed.skipped,
-          revised: committed.revised,
-          enqueuedReviews: committed.enqueuedReviews,
-          totalGames: committed.totalGames,
-          nextPollAt: committed.nextPollAt,
-          rateLimited: pollRes.rateLimited,
-          indexError: pollRes.indexError,
-          months: pollRes.months.map((m) => ({
-            month: m.month,
-            status: m.status,
-            gamesCount: m.games.length,
-            etag: m.etag,
-          })),
-        };
       },
 
       listGames: async (c, opts?: { limit?: number; offset?: number }) => {
@@ -426,6 +676,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         ]);
         const pollAlarms = alarms.filter((a) => a.action === POLL_ACTION);
         const workAlarms = alarms.filter((a) => a.action === WORK_ACTION);
+        const recoveryAlarms = alarms.filter((a) => a.action === RECOVERY_ACTION);
 
         return {
           playerId: playerIdOf(c.key),
@@ -436,6 +687,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
           imports,
           scheduledPollCount: pollAlarms.length,
           scheduledWorkCount: workAlarms.length,
+          scheduledRecoveryCount: recoveryAlarms.length,
           scheduledAlarms: alarms.map((a) => ({
             id: a.id,
             action: a.action,
@@ -485,16 +737,27 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         const targetProfileId = input.profileId ?? cfg.profileId;
         assertSupportedProfileId(targetProfileId);
         const store = storeOf(c);
+
+        if (deps.engine && reviewRunner && cfg.autoReview) {
+          await serializeSchedule(c, () =>
+            armRecoveryWake(c.schedule as ActorSchedule, {
+              now: now(),
+              delayMs: recoveryWakeDelayMs,
+            }),
+          );
+        }
+
         const review = await store.enqueueReview(input.gameId, targetProfileId);
+        await deps.onAfterSqliteCommitBeforeSchedule?.({
+          playerId: playerIdOf(c.key),
+          operation: "enqueueReview",
+        });
+
         if (review && deps.engine && reviewRunner && cfg.autoReview) {
-          const dueAt = await store.getNextPendingReviewDueAt({
-            profileId: profile.profileId,
-          });
-          await reconcileWorkSchedule(c.schedule as ActorSchedule, {
-            dueAt,
-            now: now(),
-            minDelayMs: 50,
-          });
+          await reconcileAllFromSqlite(
+            c as unknown as { key: string[]; db: any; vars: BankVars; schedule: ActorSchedule },
+            { pollOverdueGraceMs: overdueWakeGraceMs, workMinDelayMs: 50, clearRecovery: true },
+          );
         }
         return review;
       },
@@ -517,6 +780,15 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
             hasMoreWork: false,
             error: "Engine or reviewRunner not configured",
           };
+        }
+
+        if (input?.rearmNext !== false && cfg.autoReview) {
+          await serializeSchedule(c, () =>
+            armRecoveryWake(c.schedule as ActorSchedule, {
+              now: now(),
+              delayMs: recoveryWakeDelayMs,
+            }),
+          );
         }
 
         const store = storeOf(c);
@@ -581,14 +853,22 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
           actionAbortSignal?.removeEventListener("abort", onActionAbort);
         }
 
+        await deps.onAfterSqliteCommitBeforeSchedule?.({
+          playerId: playerIdOf(c.key),
+          operation: "processWork",
+        });
+
         const dueAt = await store.getNextPendingReviewDueAt({
           profileId: profile.profileId,
         });
         if (input?.rearmNext !== false && cfg.autoReview) {
-          await reconcileWorkSchedule(c.schedule as ActorSchedule, {
-            dueAt,
-            now: now(),
-            minDelayMs: 50,
+          await serializeSchedule(c, async () => {
+            await reconcileWorkSchedule(c.schedule as ActorSchedule, {
+              dueAt,
+              now: now(),
+              minDelayMs: 50,
+            });
+            await clearRecoveryWakes(c.schedule as ActorSchedule);
           });
         }
 

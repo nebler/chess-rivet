@@ -3,6 +3,7 @@ import { num } from "./store.ts";
 
 export const POLL_ACTION = "pollArchives";
 export const WORK_ACTION = "processWork";
+export const RECOVERY_ACTION = "reconcileSchedules";
 
 export interface PollScheduleReconcileResult {
   readonly armedId: string | null;
@@ -130,4 +131,51 @@ export async function reconcileWorkSchedule(
     cancelled++;
   }
   return { armedId, runAt: targetRunAt, cancelled };
+}
+
+/**
+ * Arm a durable pre-commit recovery wake BEFORE a SQLite commit so that even if
+ * the process crashes (SIGKILL) right after the SQLite commit and BEFORE post-commit
+ * `reconcilePollSchedule` / `reconcileWorkSchedule`, Rivet Engine still wakes the actor
+ * automatically with zero external RPCs and reconciles schedules from SQLite (P1-4).
+ *
+ * Must ALWAYS be called OUTSIDE any SQLite transaction and serialized via scheduleQueue.
+ */
+export async function armRecoveryWake(
+  schedule: ActorSchedule,
+  opts: {
+    readonly now: number;
+    readonly delayMs?: number;
+  },
+): Promise<{ armedId: string; runAt: number; reused: boolean }> {
+  const delayMs = Math.max(50, opts.delayMs ?? 3_000);
+  const targetRunAt = Math.ceil(opts.now + delayMs);
+  const existing = await schedule.list();
+  const recoveryAlarms = existing.filter((ev) => ev.action === RECOVERY_ACTION);
+
+  const reusable = recoveryAlarms.find(
+    (ev) => ev.runAt >= opts.now && ev.runAt <= targetRunAt + 1_000,
+  );
+  if (reusable) {
+    return { armedId: reusable.id, runAt: reusable.runAt, reused: true };
+  }
+
+  const armedId = await schedule.at(targetRunAt, RECOVERY_ACTION, {});
+  for (const ev of recoveryAlarms) {
+    await schedule.cancel(ev.id);
+  }
+  return { armedId, runAt: targetRunAt, reused: false };
+}
+
+/**
+ * Cancel all pending recovery wake alarms after post-commit schedules are durably armed.
+ * Must ALWAYS be called OUTSIDE any SQLite transaction and serialized via scheduleQueue.
+ */
+export async function clearRecoveryWakes(schedule: ActorSchedule): Promise<number> {
+  const existing = await schedule.list();
+  const recoveryAlarms = existing.filter((ev) => ev.action === RECOVERY_ACTION);
+  for (const ev of recoveryAlarms) {
+    await schedule.cancel(ev.id);
+  }
+  return recoveryAlarms.length;
 }

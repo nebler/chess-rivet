@@ -24,12 +24,19 @@ export interface MonthValidator {
   readonly etag: string | null;
   readonly lastModified: string | null;
   readonly failures: number;
+  readonly nextPollAt?: number;
+}
+
+export interface IndexRetryState {
+  readonly failures: number;
+  readonly nextPollAt: number;
+  readonly lastError: string | null;
 }
 
 export interface MonthPollResult {
   readonly month: string;
   readonly archiveUrl: string;
-  readonly status: "ok" | "not_modified" | "rate_limited" | "error";
+  readonly status: "ok" | "not_modified" | "rate_limited" | "error" | "backed_off";
   readonly etag: string | null;
   readonly lastModified: string | null;
   readonly retryAfterMs: number | null;
@@ -42,7 +49,17 @@ export interface ChessComPollResult {
   readonly rateLimited: boolean;
   readonly retryAfterMs: number | null;
   readonly indexError: string | null;
+  readonly indexStatus?: "ok" | "rate_limited" | "error" | "backed_off";
+  readonly indexBackedOff?: boolean;
+  readonly cancelled?: boolean;
   readonly months: ReadonlyArray<MonthPollResult>;
+}
+
+export interface ChessComPollOptions {
+  readonly indexState?: IndexRetryState;
+  readonly signal?: AbortSignal;
+  readonly timeoutMs?: number;
+  readonly ignoreBackoff?: boolean;
 }
 
 export interface ChessComImporterOptions {
@@ -51,6 +68,7 @@ export interface ChessComImporterOptions {
   readonly random?: () => number;
   readonly monthsToFetch?: number;
   readonly baseUrl?: string;
+  readonly defaultTimeoutMs?: number;
 }
 
 export const CHESSCOM_USER_AGENT = "chess-rivet/0.1";
@@ -180,6 +198,7 @@ export interface ChessComImporter {
   poll(
     account: string,
     validators: ReadonlyMap<string, MonthValidator>,
+    options?: ChessComPollOptions,
   ): Promise<ChessComPollResult>;
 }
 
@@ -188,10 +207,12 @@ export function createChessComImporter(opts: ChessComImporterOptions = {}): Ches
   const now = opts.now ?? Date.now;
   const monthsToFetch = opts.monthsToFetch ?? 2;
   const baseUrl = (opts.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+  const defaultTimeoutMs = opts.defaultTimeoutMs ?? 25_000;
 
   async function poll(
     account: string,
     validators: ReadonlyMap<string, MonthValidator>,
+    pollOpts: ChessComPollOptions = {},
   ): Promise<ChessComPollResult> {
     const key = account.trim().toLowerCase();
     const indexUrl = `${baseUrl}/player/${encodeURIComponent(key)}/games/archives`;
@@ -200,95 +221,227 @@ export function createChessComImporter(opts: ChessComImporterOptions = {}): Ches
       Accept: "application/json",
     };
 
-    let archives: string[];
-    try {
-      const indexRes = await fetchFn(indexUrl, { headers: baseHeaders });
-      if (indexRes.status === 429) {
-        const retryAfterMs = parseRetryAfterMs(indexRes.headers.get("retry-after"), now());
-        return {
-          account: key,
-          rateLimited: true,
-          retryAfterMs,
-          indexError: `429 Too Many Requests for ${indexUrl}`,
-          months: [],
-        };
-      }
-      if (!indexRes.ok) {
-        return {
-          account: key,
-          rateLimited: false,
-          retryAfterMs: null,
-          indexError: `${indexRes.status} ${indexRes.statusText} for ${indexUrl}`,
-          months: [],
-        };
-      }
-      const body = (await indexRes.json()) as { archives?: unknown };
-      archives = Array.isArray(body.archives)
-        ? body.archives.filter((u): u is string => typeof u === "string")
-        : [];
-    } catch (err) {
+    // Enforce persisted index retry/backoff state BEFORE issuing any HTTP request.
+    const indexState = pollOpts.indexState;
+    if (
+      !pollOpts.ignoreBackoff &&
+      indexState &&
+      indexState.failures > 0 &&
+      indexState.nextPollAt > now()
+    ) {
       return {
         account: key,
         rateLimited: false,
-        retryAfterMs: null,
-        indexError: err instanceof Error ? err.message : String(err),
+        retryAfterMs: Math.max(0, indexState.nextPollAt - now()),
+        indexError: indexState.lastError,
+        indexStatus: "backed_off",
+        indexBackedOff: true,
         months: [],
       };
     }
 
-    const targets = archives.slice(-monthsToFetch);
-    const months: MonthPollResult[] = [];
-    let rateLimited = false;
-    let maxRetryAfterMs: number | null = null;
+    // One shared cancellation/deadline budget across the index fetch and all month fetches.
+    const timeoutMs = pollOpts.timeoutMs ?? defaultTimeoutMs;
+    const budgetController = new AbortController();
+    const parentSignal = pollOpts.signal;
+    const onParentAbort = () => {
+      budgetController.abort(parentSignal?.reason ?? new Error("Poll cancelled"));
+    };
+    if (parentSignal?.aborted) {
+      budgetController.abort(parentSignal.reason ?? new Error("Poll cancelled"));
+    } else if (parentSignal) {
+      parentSignal.addEventListener("abort", onParentAbort, { once: true });
+    }
+    const budgetTimer =
+      timeoutMs > 0 && Number.isFinite(timeoutMs)
+        ? setTimeout(() => {
+            budgetController.abort(new Error(`Chess.com poll exceeded budget (${timeoutMs}ms)`));
+          }, timeoutMs)
+        : null;
+    if (budgetTimer && typeof budgetTimer.unref === "function") {
+      budgetTimer.unref();
+    }
 
-    // Poll serially per Chess.com PubAPI guidance.
-    for (const archiveUrl of targets) {
-      const month = archiveMonthFromUrl(archiveUrl);
-      const prev = validators.get(month);
-      const reqHeaders: Record<string, string> = { ...baseHeaders };
-      if (prev?.etag) reqHeaders["If-None-Match"] = prev.etag;
-      if (prev?.lastModified) reqHeaders["If-Modified-Since"] = prev.lastModified;
+    try {
+      if (budgetController.signal.aborted) {
+        return {
+          account: key,
+          rateLimited: false,
+          retryAfterMs: null,
+          indexError: "Poll cancelled before index fetch",
+          indexStatus: "error",
+          cancelled: true,
+          months: [],
+        };
+      }
 
+      let archives: string[];
       try {
-        const res = await fetchFn(archiveUrl, { headers: reqHeaders });
-        const etag = res.headers.get("etag") ?? prev?.etag ?? null;
-        const lastModified = res.headers.get("last-modified") ?? prev?.lastModified ?? null;
+        const indexRes = await fetchFn(indexUrl, {
+          headers: baseHeaders,
+          signal: budgetController.signal,
+        });
+        if (indexRes.status === 429) {
+          const retryAfterMs = parseRetryAfterMs(indexRes.headers.get("retry-after"), now());
+          return {
+            account: key,
+            rateLimited: true,
+            retryAfterMs,
+            indexError: `429 Too Many Requests for ${indexUrl}`,
+            indexStatus: "rate_limited",
+            months: [],
+          };
+        }
+        if (!indexRes.ok) {
+          const retryAfterMs = parseRetryAfterMs(indexRes.headers.get("retry-after"), now());
+          return {
+            account: key,
+            rateLimited: false,
+            retryAfterMs,
+            indexError: `${indexRes.status} ${indexRes.statusText} for ${indexUrl}`,
+            indexStatus: "error",
+            months: [],
+          };
+        }
+        const body = (await indexRes.json()) as { archives?: unknown };
+        archives = Array.isArray(body.archives)
+          ? body.archives.filter((u): u is string => typeof u === "string")
+          : [];
+      } catch (err) {
+        return {
+          account: key,
+          rateLimited: false,
+          retryAfterMs: null,
+          indexError: err instanceof Error ? err.message : String(err),
+          indexStatus: "error",
+          ...(budgetController.signal.aborted ? { cancelled: true } : {}),
+          months: [],
+        };
+      }
 
-        if (res.status === 304) {
+      const targets = archives.slice(-monthsToFetch);
+      const months: MonthPollResult[] = [];
+      let rateLimited = false;
+      let maxRetryAfterMs: number | null = null;
+      let cancelled = false;
+
+      // Poll serially per Chess.com PubAPI guidance, sharing one cancellation budget.
+      for (const archiveUrl of targets) {
+        if (budgetController.signal.aborted) {
+          cancelled = true;
+          break;
+        }
+
+        const month = archiveMonthFromUrl(archiveUrl);
+        const prev = validators.get(month);
+
+        // Enforce persisted per-month retry/backoff state before issuing an HTTP request.
+        if (
+          !pollOpts.ignoreBackoff &&
+          prev &&
+          prev.failures > 0 &&
+          prev.nextPollAt !== undefined &&
+          prev.nextPollAt > now()
+        ) {
           months.push({
             month,
             archiveUrl,
-            status: "not_modified",
-            etag,
-            lastModified,
-            retryAfterMs: null,
+            status: "backed_off",
+            etag: prev.etag,
+            lastModified: prev.lastModified,
+            retryAfterMs: Math.max(0, prev.nextPollAt - now()),
             error: null,
             games: [],
           });
           continue;
         }
 
-        if (res.status === 429) {
-          const retryAfterMs = parseRetryAfterMs(res.headers.get("retry-after"), now());
-          rateLimited = true;
-          if (retryAfterMs !== null) {
-            maxRetryAfterMs = maxRetryAfterMs === null ? retryAfterMs : Math.max(maxRetryAfterMs, retryAfterMs);
+        const reqHeaders: Record<string, string> = { ...baseHeaders };
+        if (prev?.etag) reqHeaders["If-None-Match"] = prev.etag;
+        if (prev?.lastModified) reqHeaders["If-Modified-Since"] = prev.lastModified;
+
+        try {
+          const res = await fetchFn(archiveUrl, {
+            headers: reqHeaders,
+            signal: budgetController.signal,
+          });
+          const etag = res.headers.get("etag") ?? prev?.etag ?? null;
+          const lastModified = res.headers.get("last-modified") ?? prev?.lastModified ?? null;
+
+          if (res.status === 304) {
+            months.push({
+              month,
+              archiveUrl,
+              status: "not_modified",
+              etag,
+              lastModified,
+              retryAfterMs: null,
+              error: null,
+              games: [],
+            });
+            continue;
           }
+
+          if (res.status === 429) {
+            const retryAfterMs = parseRetryAfterMs(res.headers.get("retry-after"), now());
+            rateLimited = true;
+            if (retryAfterMs !== null) {
+              maxRetryAfterMs =
+                maxRetryAfterMs === null ? retryAfterMs : Math.max(maxRetryAfterMs, retryAfterMs);
+            }
+            months.push({
+              month,
+              archiveUrl,
+              status: "rate_limited",
+              etag: prev?.etag ?? null,
+              lastModified: prev?.lastModified ?? null,
+              retryAfterMs,
+              error: `429 Too Many Requests for ${archiveUrl}`,
+              games: [],
+            });
+            // Stop hammering the origin once rate-limited.
+            break;
+          }
+
+          if (!res.ok) {
+            const retryAfterMs = parseRetryAfterMs(res.headers.get("retry-after"), now());
+            months.push({
+              month,
+              archiveUrl,
+              status: "error",
+              etag: prev?.etag ?? null,
+              lastModified: prev?.lastModified ?? null,
+              retryAfterMs,
+              error: `${res.status} ${res.statusText} for ${archiveUrl}`,
+              games: [],
+            });
+            continue;
+          }
+
+          const data = (await res.json()) as { games?: ReadonlyArray<ChessComRawGame> };
+          const rawGames = Array.isArray(data.games) ? data.games : [];
+          const parsed: ImportedGame[] = [];
+          for (const raw of rawGames) {
+            const game = parseChessComGame(key, raw);
+            if (game) parsed.push(game);
+          }
+          parsed.sort((a, b) => b.playedAt - a.playedAt);
+
           months.push({
             month,
             archiveUrl,
-            status: "rate_limited",
-            etag: prev?.etag ?? null,
-            lastModified: prev?.lastModified ?? null,
-            retryAfterMs,
-            error: `429 Too Many Requests for ${archiveUrl}`,
-            games: [],
+            status: "ok",
+            etag,
+            lastModified,
+            retryAfterMs: null,
+            error: null,
+            games: parsed,
           });
-          // Stop hammering the origin once rate-limited.
-          break;
-        }
-
-        if (!res.ok) {
+        } catch (err) {
+          if (budgetController.signal.aborted) {
+            cancelled = true;
+            break;
+          }
           months.push({
             month,
             archiveUrl,
@@ -296,52 +449,25 @@ export function createChessComImporter(opts: ChessComImporterOptions = {}): Ches
             etag: prev?.etag ?? null,
             lastModified: prev?.lastModified ?? null,
             retryAfterMs: null,
-            error: `${res.status} ${res.statusText} for ${archiveUrl}`,
+            error: err instanceof Error ? err.message : String(err),
             games: [],
           });
-          continue;
         }
-
-        const data = (await res.json()) as { games?: ReadonlyArray<ChessComRawGame> };
-        const rawGames = Array.isArray(data.games) ? data.games : [];
-        const parsed: ImportedGame[] = [];
-        for (const raw of rawGames) {
-          const game = parseChessComGame(key, raw);
-          if (game) parsed.push(game);
-        }
-        parsed.sort((a, b) => b.playedAt - a.playedAt);
-
-        months.push({
-          month,
-          archiveUrl,
-          status: "ok",
-          etag,
-          lastModified,
-          retryAfterMs: null,
-          error: null,
-          games: parsed,
-        });
-      } catch (err) {
-        months.push({
-          month,
-          archiveUrl,
-          status: "error",
-          etag: prev?.etag ?? null,
-          lastModified: prev?.lastModified ?? null,
-          retryAfterMs: null,
-          error: err instanceof Error ? err.message : String(err),
-          games: [],
-        });
       }
-    }
 
-    return {
-      account: key,
-      rateLimited,
-      retryAfterMs: maxRetryAfterMs,
-      indexError: null,
-      months,
-    };
+      return {
+        account: key,
+        rateLimited,
+        retryAfterMs: maxRetryAfterMs,
+        indexError: null,
+        indexStatus: "ok",
+        ...(cancelled ? { cancelled: true } : {}),
+        months,
+      };
+    } finally {
+      if (budgetTimer !== null) clearTimeout(budgetTimer);
+      parentSignal?.removeEventListener("abort", onParentAbort);
+    }
   }
 
   return { poll };
