@@ -1,0 +1,483 @@
+import { actor, type ActorSchedule } from "rivetkit";
+import { db } from "rivetkit/db";
+import {
+  DEFAULT_ANALYSIS_PROFILE,
+  type AnalysisProfile,
+  type ApplyGameResult,
+  type EngineService,
+  type MomentSummary,
+  type Provider,
+} from "../../domain/types.ts";
+import {
+  computeBackoffMs,
+  createChessComImporter,
+  type ChessComImporter,
+} from "../../import/chesscom.ts";
+import { migrateBankSchema } from "./schema.ts";
+import { POLL_ACTION, WORK_ACTION, reconcilePollSchedule, reconcileWorkSchedule } from "./schedule.ts";
+import { BankStore, DEFAULT_POLL_INTERVAL_MS, num } from "./store.ts";
+
+export interface NemesisApplyClient {
+  applyGame(
+    playerId: string,
+    gameId: string,
+    profileVersion: string,
+    momentSummaries: ReadonlyArray<MomentSummary>,
+  ): Promise<ApplyGameResult>;
+}
+
+export interface ReviewSliceOutcome {
+  readonly status: "idle" | "progressed" | "committed" | "completed" | "failed" | "stale_fence";
+  readonly gameId?: string;
+  readonly cursor?: number;
+  readonly totalSteps?: number;
+  readonly momentCount?: number;
+  readonly nemesisCommitHash?: string | null;
+  readonly hasMoreWork: boolean;
+}
+
+export interface ReviewRunner {
+  runSlice(input: {
+    readonly playerId: string;
+    readonly store: BankStore;
+    readonly engine: EngineService;
+    readonly profile: AnalysisProfile;
+    readonly sliceSize: number;
+    readonly leaseMs: number;
+    readonly now: () => number;
+    readonly gameId?: string;
+    readonly ignoreLease?: boolean;
+    readonly applyToNemesis: (
+      gameId: string,
+      profileVersion: string,
+      momentSummaries: ReadonlyArray<MomentSummary>,
+    ) => Promise<ApplyGameResult | null>;
+  }): Promise<ReviewSliceOutcome>;
+}
+
+export interface MistakeBankDeps {
+  readonly importer?: ChessComImporter;
+  readonly engine?: EngineService;
+  readonly reviewRunner?: ReviewRunner;
+  readonly nemesis?: NemesisApplyClient;
+  readonly profile?: AnalysisProfile;
+  readonly defaultPollIntervalMs?: number;
+  readonly overdueWakeGraceMs?: number;
+  readonly sliceSize?: number;
+  readonly leaseMs?: number;
+  readonly now?: () => number;
+  readonly random?: () => number;
+  readonly onAfterPoll?: (info: { playerId: string; imported: number; totalGames: number }) => void;
+  readonly onAfterReviewSlice?: (info: {
+    playerId: string;
+    outcome: ReviewSliceOutcome;
+  }) => void | Promise<void>;
+}
+
+interface BankVars {
+  store: BankStore | null;
+}
+
+function storeOf(c: { db: any; vars: BankVars }): BankStore {
+  if (!c.vars.store) {
+    c.vars.store = new BankStore(c.db);
+  }
+  return c.vars.store;
+}
+
+function playerIdOf(key: ReadonlyArray<string>): string {
+  return key[0] ?? "default";
+}
+
+async function callNemesisActor(
+  c: { client: <R = any>() => any; key: string[] },
+  deps: MistakeBankDeps,
+  gameId: string,
+  profileVersion: string,
+  momentSummaries: ReadonlyArray<MomentSummary>,
+): Promise<ApplyGameResult | null> {
+  const playerId = playerIdOf(c.key);
+  if (deps.nemesis) {
+    return deps.nemesis.applyGame(playerId, gameId, profileVersion, momentSummaries);
+  }
+  const client = c.client() as Record<string, any>;
+  const nemesisNs = client?.nemesis;
+  if (!nemesisNs || typeof nemesisNs.getOrCreate !== "function") {
+    return null;
+  }
+  const handle = nemesisNs.getOrCreate([playerId]);
+  if (typeof handle?.applyGame !== "function") {
+    return null;
+  }
+  return (await handle.applyGame(gameId, profileVersion, momentSummaries)) as ApplyGameResult;
+}
+
+export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
+  const importer = deps.importer ?? createChessComImporter();
+  const now = deps.now ?? Date.now;
+  const random = deps.random ?? Math.random;
+  const profile = deps.profile ?? DEFAULT_ANALYSIS_PROFILE;
+  const defaultPollIntervalMs = deps.defaultPollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+  const overdueWakeGraceMs = deps.overdueWakeGraceMs ?? 1_500;
+  const defaultSliceSize = deps.sliceSize ?? 12;
+  const defaultLeaseMs = deps.leaseMs ?? 30_000;
+
+  async function ensurePlayerConfig(c: { key: string[]; db: any; vars: BankVars }) {
+    const store = storeOf(c);
+    return store.ensureConfig({
+      account: playerIdOf(c.key),
+      pollIntervalMs: defaultPollIntervalMs,
+      profileId: profile.profileId,
+      autoReview: Boolean(deps.engine && deps.reviewRunner),
+      now: now(),
+    });
+  }
+
+  return actor({
+    options: {
+      actionTimeout: 55_000,
+      sleepTimeout: 30_000,
+    },
+    createVars: (): BankVars => ({ store: null }),
+    db: db({
+      onMigrate: async (sql) => {
+        await migrateBankSchema(sql);
+      },
+    }),
+    onWake: async (c) => {
+      const cfg = await ensurePlayerConfig(c);
+      const store = storeOf(c);
+
+      // Re-arm poll schedule from SQLite OUTSIDE any transaction.
+      await reconcilePollSchedule(c.schedule as ActorSchedule, {
+        nextPollAt: cfg.nextPollAt,
+        generation: cfg.pollGeneration,
+        now: now(),
+        overdueGraceMs: overdueWakeGraceMs,
+      });
+
+      // Re-arm pending review work if we have an engine + review runner wired.
+      if (deps.engine && deps.reviewRunner && cfg.autoReview) {
+        const dueAt = await store.getNextPendingReviewDueAt();
+        if (dueAt !== null) {
+          await reconcileWorkSchedule(c.schedule as ActorSchedule, {
+            dueAt,
+            now: now(),
+            minDelayMs: overdueWakeGraceMs,
+          });
+        }
+      }
+    },
+    actions: {
+      configure: async (
+        c,
+        input?: {
+          account?: string;
+          provider?: Provider;
+          pollIntervalMs?: number;
+          nextPollAt?: number;
+          profileId?: string;
+          autoReview?: boolean;
+        },
+      ) => {
+        const store = storeOf(c);
+        await ensurePlayerConfig(c);
+        const cfg = await store.updateConfig({
+          ...(input?.provider !== undefined ? { provider: input.provider } : {}),
+          ...(input?.account !== undefined ? { account: input.account } : {}),
+          ...(input?.pollIntervalMs !== undefined
+            ? { pollIntervalMs: num(input.pollIntervalMs) }
+            : {}),
+          ...(input?.nextPollAt !== undefined ? { nextPollAt: num(input.nextPollAt) } : {}),
+          ...(input?.profileId !== undefined ? { profileId: input.profileId } : {}),
+          ...(input?.autoReview !== undefined ? { autoReview: input.autoReview } : {}),
+          now: now(),
+        });
+
+        const sched = await reconcilePollSchedule(c.schedule as ActorSchedule, {
+          nextPollAt: cfg.nextPollAt,
+          generation: cfg.pollGeneration,
+          now: now(),
+        });
+
+        return { config: cfg, schedule: sched };
+      },
+
+      pollArchives: async (
+        c,
+        input?: { generation?: number; force?: boolean },
+      ) => {
+        const cfg = await ensurePlayerConfig(c);
+        const store = storeOf(c);
+        const startedAt = now();
+
+        // Ignore stale scheduled callbacks whose generation has already been superseded
+        // and whose nextPollAt is still in the future.
+        const incomingGen = input?.generation !== undefined ? num(input.generation) : undefined;
+        if (
+          !input?.force &&
+          incomingGen !== undefined &&
+          incomingGen < cfg.pollGeneration &&
+          cfg.nextPollAt !== null &&
+          cfg.nextPollAt > startedAt
+        ) {
+          await reconcilePollSchedule(c.schedule as ActorSchedule, {
+            nextPollAt: cfg.nextPollAt,
+            generation: cfg.pollGeneration,
+            now: startedAt,
+          });
+          return {
+            skippedStale: true,
+            imported: 0,
+            skipped: 0,
+            revised: 0,
+            enqueuedReviews: 0,
+            totalGames: (await store.getCounts()).games,
+            nextPollAt: cfg.nextPollAt,
+            months: [],
+          };
+        }
+
+        // 1. Read stored validators before network I/O.
+        const validators = await store.getMonthValidators(cfg.provider, cfg.account);
+
+        // 2. Network fetch OUTSIDE any SQLite transaction.
+        const pollRes = await importer.poll(cfg.account, validators);
+        const finishedAt = now();
+
+        // 3. Compute next poll time (honoring 429 / backoff).
+        let nextPollAt = finishedAt + cfg.pollIntervalMs;
+        const monthNextPollAt = new Map<string, number>();
+
+        if (pollRes.indexError) {
+          const maxFailures =
+            Math.max(0, ...[...validators.values()].map((v) => v.failures)) + 1;
+          const backoffMs = computeBackoffMs(maxFailures, pollRes.retryAfterMs, { random });
+          nextPollAt = finishedAt + (pollRes.rateLimited ? Math.max(backoffMs, cfg.pollIntervalMs) : backoffMs);
+        }
+
+        for (const m of pollRes.months) {
+          if (m.status === "rate_limited" || m.status === "error") {
+            const prevFailures = validators.get(m.month)?.failures ?? 0;
+            const backoffMs = computeBackoffMs(prevFailures + 1, m.retryAfterMs, { random });
+            const monthDue = finishedAt + backoffMs;
+            monthNextPollAt.set(m.month, monthDue);
+            if (m.status === "rate_limited") {
+              nextPollAt = Math.max(nextPollAt, monthDue);
+            }
+          } else {
+            monthNextPollAt.set(m.month, finishedAt + cfg.pollIntervalMs);
+          }
+        }
+
+        // 4. Commit validators, games, review queue, timeline & nextPollAt in one transaction.
+        const committed = await store.commitPollResult({
+          provider: cfg.provider,
+          account: cfg.account,
+          profileId: cfg.profileId,
+          now: finishedAt,
+          nextPollAt,
+          months: pollRes.months,
+          monthNextPollAt,
+          indexError: pollRes.indexError,
+        });
+
+        // 5. Re-arm poll schedule OUTSIDE the transaction.
+        await reconcilePollSchedule(c.schedule as ActorSchedule, {
+          nextPollAt: committed.nextPollAt,
+          generation: committed.pollGeneration,
+          now: finishedAt,
+        });
+
+        // 6. If reviews are pending and engine is wired, schedule processWork OUTSIDE tx.
+        if (deps.engine && deps.reviewRunner && cfg.autoReview && committed.enqueuedReviews > 0) {
+          await reconcileWorkSchedule(c.schedule as ActorSchedule, {
+            dueAt: finishedAt,
+            now: finishedAt,
+            minDelayMs: 50,
+          });
+        }
+
+        deps.onAfterPoll?.({
+          playerId: playerIdOf(c.key),
+          imported: committed.imported,
+          totalGames: committed.totalGames,
+        });
+
+        return {
+          skippedStale: false,
+          imported: committed.imported,
+          skipped: committed.skipped,
+          revised: committed.revised,
+          enqueuedReviews: committed.enqueuedReviews,
+          totalGames: committed.totalGames,
+          nextPollAt: committed.nextPollAt,
+          rateLimited: pollRes.rateLimited,
+          indexError: pollRes.indexError,
+          months: pollRes.months.map((m) => ({
+            month: m.month,
+            status: m.status,
+            gamesCount: m.games.length,
+            etag: m.etag,
+          })),
+        };
+      },
+
+      listGames: async (c, opts?: { limit?: number; offset?: number }) => {
+        await ensurePlayerConfig(c);
+        const store = storeOf(c);
+        const games = await store.listGames({
+          ...(opts?.limit !== undefined ? { limit: num(opts.limit) } : {}),
+          ...(opts?.offset !== undefined ? { offset: num(opts.offset) } : {}),
+        });
+        return {
+          playerId: playerIdOf(c.key),
+          count: games.length,
+          games,
+        };
+      },
+
+      getStatus: async (c) => {
+        const cfg = await ensurePlayerConfig(c);
+        const store = storeOf(c);
+        const [counts, imports, timeline, alarms] = await Promise.all([
+          store.getCounts(),
+          store.listImports(),
+          store.listTimeline({ limit: 25 }),
+          (c.schedule as ActorSchedule).list(),
+        ]);
+        const pollAlarms = alarms.filter((a) => a.action === POLL_ACTION);
+        const workAlarms = alarms.filter((a) => a.action === WORK_ACTION);
+
+        return {
+          playerId: playerIdOf(c.key),
+          config: cfg,
+          lastPollAt: cfg.lastPollAt,
+          nextPollAt: cfg.nextPollAt,
+          counts,
+          imports,
+          scheduledPollCount: pollAlarms.length,
+          scheduledWorkCount: workAlarms.length,
+          scheduledAlarms: alarms.map((a) => ({
+            id: a.id,
+            action: a.action,
+            runAt: a.runAt,
+            args: a.args,
+          })),
+          timeline,
+        };
+      },
+
+      getReview: async (c, input: { gameId: string; profileId?: string }) => {
+        const cfg = await ensurePlayerConfig(c);
+        const store = storeOf(c);
+        const game = await store.getGame(input.gameId);
+        if (!game) return null;
+
+        const targetProfileId = input.profileId ?? cfg.profileId;
+        const review = await store.getReviewForGame(input.gameId, targetProfileId);
+        const moments = review
+          ? await store.getMomentsForReview(review.gameId, review.pgnHash, review.profileId)
+          : [];
+        const evaluations = review
+          ? [...(await store.getEvaluations(review.gameId, review.pgnHash, review.profileId)).values()]
+          : [];
+        const timeline = await store.listTimeline({ gameId: input.gameId, limit: 50 });
+
+        return {
+          game,
+          review,
+          moments,
+          evaluationCount: evaluations.length,
+          timeline,
+        };
+      },
+
+      getTimeline: async (c, opts?: { gameId?: string; limit?: number }) => {
+        await ensurePlayerConfig(c);
+        const store = storeOf(c);
+        return store.listTimeline({
+          ...(opts?.gameId !== undefined ? { gameId: opts.gameId } : {}),
+          ...(opts?.limit !== undefined ? { limit: num(opts.limit) } : {}),
+        });
+      },
+
+      enqueueReview: async (c, input: { gameId: string; profileId?: string }) => {
+        const cfg = await ensurePlayerConfig(c);
+        const store = storeOf(c);
+        const review = await store.enqueueReview(input.gameId, input.profileId ?? cfg.profileId);
+        if (review && deps.engine && deps.reviewRunner && cfg.autoReview) {
+          await reconcileWorkSchedule(c.schedule as ActorSchedule, {
+            dueAt: now(),
+            now: now(),
+            minDelayMs: 50,
+          });
+        }
+        return review;
+      },
+
+      processWork: async (
+        c,
+        input?: {
+          maxSlices?: number;
+          sliceSize?: number;
+          gameId?: string;
+          ignoreLease?: boolean;
+          rearmNext?: boolean;
+        },
+      ) => {
+        const cfg = await ensurePlayerConfig(c);
+        if (!deps.engine || !deps.reviewRunner) {
+          return {
+            slicesRun: 0,
+            outcomes: [] as ReviewSliceOutcome[],
+            hasMoreWork: false,
+            error: "Engine or reviewRunner not configured",
+          };
+        }
+
+        const store = storeOf(c);
+        const maxSlices = Math.max(1, Math.min(50, num(input?.maxSlices, 1)));
+        const sliceSize = Math.max(1, num(input?.sliceSize, defaultSliceSize));
+        const outcomes: ReviewSliceOutcome[] = [];
+
+        for (let i = 0; i < maxSlices; i++) {
+          const outcome = await deps.reviewRunner.runSlice({
+            playerId: playerIdOf(c.key),
+            store,
+            engine: deps.engine,
+            profile,
+            sliceSize,
+            leaseMs: defaultLeaseMs,
+            now,
+            ...(input?.gameId !== undefined ? { gameId: input.gameId } : {}),
+            ...(input?.ignoreLease !== undefined ? { ignoreLease: input.ignoreLease } : {}),
+            applyToNemesis: (gameId, profileVersion, momentSummaries) =>
+              callNemesisActor(c, deps, gameId, profileVersion, momentSummaries),
+          });
+          outcomes.push(outcome);
+          await deps.onAfterReviewSlice?.({ playerId: playerIdOf(c.key), outcome });
+
+          if (outcome.status === "idle" || !outcome.hasMoreWork) {
+            break;
+          }
+        }
+
+        const dueAt = await store.getNextPendingReviewDueAt();
+        if (input?.rearmNext !== false && cfg.autoReview) {
+          await reconcileWorkSchedule(c.schedule as ActorSchedule, {
+            dueAt,
+            now: now(),
+            minDelayMs: 50,
+          });
+        }
+
+        return {
+          slicesRun: outcomes.length,
+          outcomes,
+          hasMoreWork: dueAt !== null,
+        };
+      },
+    },
+  });
+}

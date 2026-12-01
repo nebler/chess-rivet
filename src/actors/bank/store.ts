@@ -1,0 +1,1071 @@
+import type { RawAccess } from "rivetkit/db";
+import { classifyIncomingGame } from "../../domain/game-identity.ts";
+import {
+  DEFAULT_ANALYSIS_PROFILE,
+  type Color,
+  type GameOutcome,
+  type GameRecord,
+  type ImportCursorRecord,
+  type ImportedGame,
+  type MomentEvidence,
+  type MomentKind,
+  type MomentRecord,
+  type PositionEvaluation,
+  type Provider,
+  type ReviewPhase,
+  type ReviewRecord,
+  type TimeClass,
+  type TimelineRecord,
+  type TimelineStep,
+} from "../../domain/types.ts";
+import type { MonthPollResult, MonthValidator } from "../../import/chesscom.ts";
+
+export const DEFAULT_POLL_INTERVAL_MS = 5 * 60_000;
+
+export interface BankConfig {
+  readonly provider: Provider;
+  readonly account: string;
+  readonly pollIntervalMs: number;
+  readonly pollGeneration: number;
+  readonly lastPollAt: number | null;
+  readonly nextPollAt: number | null;
+  readonly profileId: string;
+  readonly autoReview: boolean;
+  readonly createdAt: number;
+}
+
+export interface UpsertPollInput {
+  readonly provider: Provider;
+  readonly account: string;
+  readonly profileId: string;
+  readonly now: number;
+  readonly nextPollAt: number;
+  readonly months: ReadonlyArray<MonthPollResult>;
+  readonly monthNextPollAt: ReadonlyMap<string, number>;
+  readonly indexError: string | null;
+}
+
+export interface UpsertPollOutput {
+  readonly imported: number;
+  readonly skipped: number;
+  readonly revised: number;
+  readonly enqueuedReviews: number;
+  readonly totalGames: number;
+  readonly pollGeneration: number;
+  readonly nextPollAt: number;
+}
+
+export interface StoredEvaluation {
+  readonly stepKey: string;
+  readonly fen: string;
+  readonly eval: PositionEvaluation;
+  readonly evaluatedAt: number;
+}
+
+/** Normalize SQLite integer values (which may be bigint in some bindings) to number. */
+export function num(v: unknown, fallback = 0): number {
+  if (v === null || v === undefined) return fallback;
+  if (typeof v === "bigint") return Number(v);
+  if (typeof v === "number") return v;
+  const n = Number(v);
+  return Number.isNaN(n) ? fallback : n;
+}
+
+function nullableNum(v: unknown): number | null {
+  if (v === null || v === undefined) return null;
+  return num(v);
+}
+
+function str(v: unknown, fallback = ""): string {
+  if (v === null || v === undefined) return fallback;
+  return String(v);
+}
+
+function nullableStr(v: unknown): string | null {
+  if (v === null || v === undefined) return null;
+  return String(v);
+}
+
+function mapConfig(row: Record<string, unknown>): BankConfig {
+  return {
+    provider: str(row.provider, "chesscom") as Provider,
+    account: str(row.account),
+    pollIntervalMs: num(row.poll_interval_ms, DEFAULT_POLL_INTERVAL_MS),
+    pollGeneration: num(row.poll_generation, 0),
+    lastPollAt: nullableNum(row.last_poll_at),
+    nextPollAt: nullableNum(row.next_poll_at),
+    profileId: str(row.profile_id, DEFAULT_ANALYSIS_PROFILE.profileId),
+    autoReview: num(row.auto_review, 1) !== 0,
+    createdAt: num(row.created_at),
+  };
+}
+
+function mapImportRow(row: Record<string, unknown>): ImportCursorRecord {
+  return {
+    provider: str(row.provider, "chesscom") as Provider,
+    account: str(row.account),
+    month: str(row.month),
+    etag: nullableStr(row.etag),
+    lastModified: nullableStr(row.last_modified),
+    nextPollAt: num(row.next_poll_at),
+    lastPollAt: nullableNum(row.last_poll_at),
+    failures: num(row.failures, 0),
+    lastError: nullableStr(row.last_error),
+  };
+}
+
+function mapGameRow(row: Record<string, unknown>): GameRecord {
+  return {
+    gameId: str(row.game_id),
+    provider: str(row.provider, "chesscom") as Provider,
+    externalId: str(row.external_id),
+    pgnHash: str(row.pgn_hash),
+    pgn: str(row.pgn),
+    playedAt: num(row.played_at),
+    color: str(row.color) as Color,
+    result: str(row.result) as GameOutcome,
+    termination: str(row.termination),
+    rated: num(row.rated, 1) !== 0,
+    timeControl: str(row.time_control),
+    timeClass: nullableStr(row.time_class) as TimeClass | null,
+    myRating: num(row.my_rating),
+    opponentRating: num(row.opponent_rating),
+    opponent: str(row.opponent),
+    opening: str(row.opening),
+    url: str(row.url),
+    importedAt: num(row.imported_at),
+    reviewPhase: nullableStr(row.review_phase) as ReviewPhase | null,
+    momentCount: num(row.moment_count, 0),
+  };
+}
+
+function mapReviewRow(row: Record<string, unknown>): ReviewRecord {
+  return {
+    gameId: str(row.game_id),
+    pgnHash: str(row.pgn_hash),
+    profileId: str(row.profile_id),
+    phase: str(row.phase) as ReviewPhase,
+    cursor: num(row.cursor, 0),
+    totalSteps: num(row.total_steps, 0),
+    leaseUntil: num(row.lease_until, 0),
+    fence: num(row.fence, 0),
+    retryAt: num(row.retry_at, 0),
+    attempts: num(row.attempts, 0),
+    error: nullableStr(row.error),
+    completedAt: nullableNum(row.completed_at),
+    nemesisCommitHash: nullableStr(row.nemesis_commit_hash),
+  };
+}
+
+function mapMomentRow(row: Record<string, unknown>): MomentRecord {
+  return {
+    momentId: str(row.moment_id),
+    revisionId: str(row.revision_id),
+    gameId: str(row.game_id),
+    pgnHash: str(row.pgn_hash),
+    profileId: str(row.profile_id),
+    ply: num(row.ply),
+    moveNumber: num(row.move_number),
+    kind: str(row.kind) as MomentKind,
+    tags: JSON.parse(str(row.tags, "[]")) as MomentKind[],
+    patternKey: str(row.pattern_key),
+    beforeWin: num(row.before_win),
+    afterWin: num(row.after_win),
+    drop: num(row.drop_points),
+    fen: str(row.fen),
+    playedUci: str(row.played_uci),
+    playedSan: str(row.played_san),
+    bestUci: nullableStr(row.best_uci),
+    bestSan: nullableStr(row.best_san),
+    evidence: JSON.parse(str(row.evidence_json, "{}")) as MomentEvidence,
+  };
+}
+
+function mapTimelineRow(row: Record<string, unknown>): TimelineRecord {
+  return {
+    id: num(row.id),
+    gameId: nullableStr(row.game_id),
+    step: str(row.step) as TimelineStep,
+    at: num(row.at),
+    ref: nullableStr(row.ref),
+    detail: nullableStr(row.detail),
+  };
+}
+
+export class BankStore {
+  readonly #sql: RawAccess;
+
+  constructor(sql: RawAccess) {
+    this.#sql = sql;
+  }
+
+  async getConfig(): Promise<BankConfig | null> {
+    const rows = await this.#sql.execute(`SELECT * FROM bank_config WHERE id = 1`);
+    const row = rows[0];
+    return row ? mapConfig(row) : null;
+  }
+
+  async ensureConfig(defaults: {
+    provider?: Provider;
+    account: string;
+    pollIntervalMs: number;
+    profileId: string;
+    autoReview: boolean;
+    now: number;
+  }): Promise<BankConfig> {
+    return this.#sql.transaction(async (tx) => {
+      const existing = await tx.execute(`SELECT * FROM bank_config WHERE id = 1`);
+      if (existing[0]) return mapConfig(existing[0]);
+
+      const nextPollAt = defaults.now + defaults.pollIntervalMs;
+      await tx.execute(
+        `INSERT INTO bank_config (
+          id, provider, account, poll_interval_ms, poll_generation,
+          last_poll_at, next_poll_at, profile_id, auto_review, created_at
+        ) VALUES (1, ?, ?, ?, 1, NULL, ?, ?, ?, ?)`,
+        defaults.provider ?? "chesscom",
+        defaults.account.trim().toLowerCase(),
+        defaults.pollIntervalMs,
+        nextPollAt,
+        defaults.profileId,
+        defaults.autoReview ? 1 : 0,
+        defaults.now,
+      );
+      const rows = await tx.execute(`SELECT * FROM bank_config WHERE id = 1`);
+      return mapConfig(rows[0]!);
+    });
+  }
+
+  async updateConfig(patch: {
+    provider?: Provider;
+    account?: string;
+    pollIntervalMs?: number;
+    nextPollAt?: number;
+    profileId?: string;
+    autoReview?: boolean;
+    now: number;
+  }): Promise<BankConfig> {
+    return this.#sql.transaction(async (tx) => {
+      const existingRows = await tx.execute(`SELECT * FROM bank_config WHERE id = 1`);
+      const current = existingRows[0] ? mapConfig(existingRows[0]) : null;
+      const provider = patch.provider ?? current?.provider ?? "chesscom";
+      const account = (patch.account ?? current?.account ?? "").trim().toLowerCase();
+      const pollIntervalMs = patch.pollIntervalMs ?? current?.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+      const nextPollAt =
+        patch.nextPollAt ??
+        (patch.pollIntervalMs !== undefined
+          ? patch.now + patch.pollIntervalMs
+          : (current?.nextPollAt ?? patch.now + pollIntervalMs));
+      const profileId = patch.profileId ?? current?.profileId ?? DEFAULT_ANALYSIS_PROFILE.profileId;
+      const autoReview = patch.autoReview ?? current?.autoReview ?? true;
+      const pollGeneration = (current?.pollGeneration ?? 0) + 1;
+
+      if (!current) {
+        await tx.execute(
+          `INSERT INTO bank_config (
+            id, provider, account, poll_interval_ms, poll_generation,
+            last_poll_at, next_poll_at, profile_id, auto_review, created_at
+          ) VALUES (1, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+          provider,
+          account,
+          pollIntervalMs,
+          pollGeneration,
+          nextPollAt,
+          profileId,
+          autoReview ? 1 : 0,
+          patch.now,
+        );
+      } else {
+        await tx.execute(
+          `UPDATE bank_config
+           SET provider = ?, account = ?, poll_interval_ms = ?,
+               poll_generation = ?, next_poll_at = ?, profile_id = ?, auto_review = ?
+           WHERE id = 1`,
+          provider,
+          account,
+          pollIntervalMs,
+          pollGeneration,
+          nextPollAt,
+          profileId,
+          autoReview ? 1 : 0,
+        );
+      }
+
+      const rows = await tx.execute(`SELECT * FROM bank_config WHERE id = 1`);
+      return mapConfig(rows[0]!);
+    });
+  }
+
+  async getMonthValidators(provider: Provider, account: string): Promise<Map<string, MonthValidator>> {
+    const rows = await this.#sql.execute(
+      `SELECT month, etag, last_modified, failures
+       FROM imports
+       WHERE provider = ? AND account = ?`,
+      provider,
+      account.toLowerCase(),
+    );
+    const map = new Map<string, MonthValidator>();
+    for (const row of rows) {
+      map.set(str(row.month), {
+        etag: nullableStr(row.etag),
+        lastModified: nullableStr(row.last_modified),
+        failures: num(row.failures, 0),
+      });
+    }
+    return map;
+  }
+
+  async listImports(): Promise<ImportCursorRecord[]> {
+    const rows = await this.#sql.execute(
+      `SELECT * FROM imports ORDER BY month DESC`,
+    );
+    return rows.map(mapImportRow);
+  }
+
+  /**
+   * Commit a Chess.com archive poll atomically:
+   * - update imports validators/failures/next_poll_at
+   * - deduplicate & upsert games (insert new, skip duplicate, update revised PGN)
+   * - enqueue reviews for new or revised-PGN games (idempotently via INSERT OR IGNORE)
+   * - write a timeline "poll" row
+   * - advance bank_config last_poll_at, next_poll_at, poll_generation
+   */
+  async commitPollResult(input: UpsertPollInput): Promise<UpsertPollOutput> {
+    const acct = input.account.toLowerCase();
+    return this.#sql.transaction(async (tx) => {
+      let imported = 0;
+      let skipped = 0;
+      let revised = 0;
+      let enqueuedReviews = 0;
+
+      for (const m of input.months) {
+        const existingImportRows = await tx.execute(
+          `SELECT failures FROM imports WHERE provider = ? AND account = ? AND month = ?`,
+          input.provider,
+          acct,
+          m.month,
+        );
+        const prevFailures = existingImportRows[0] ? num(existingImportRows[0].failures, 0) : 0;
+        const nextFailures = m.status === "ok" || m.status === "not_modified" ? 0 : prevFailures + 1;
+        const monthNext = input.monthNextPollAt.get(m.month) ?? input.nextPollAt;
+
+        await tx.execute(
+          `INSERT INTO imports (
+            provider, account, month, etag, last_modified,
+            next_poll_at, last_poll_at, failures, last_error
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (provider, account, month) DO UPDATE SET
+            etag = excluded.etag,
+            last_modified = excluded.last_modified,
+            next_poll_at = excluded.next_poll_at,
+            last_poll_at = excluded.last_poll_at,
+            failures = excluded.failures,
+            last_error = excluded.last_error`,
+          input.provider,
+          acct,
+          m.month,
+          m.etag,
+          m.lastModified,
+          monthNext,
+          input.now,
+          nextFailures,
+          m.error,
+        );
+
+        for (const g of m.games) {
+          const outcome = await this.#upsertGameInTx(tx, g, input.profileId, input.now);
+          if (outcome === "insert") {
+            imported++;
+            enqueuedReviews++;
+          } else if (outcome === "update_revised_pgn") {
+            revised++;
+            enqueuedReviews++;
+          } else {
+            skipped++;
+          }
+        }
+      }
+
+      const cfgRows = await tx.execute(`SELECT poll_generation FROM bank_config WHERE id = 1`);
+      const nextGen = (cfgRows[0] ? num(cfgRows[0].poll_generation, 0) : 0) + 1;
+
+      await tx.execute(
+        `UPDATE bank_config
+         SET last_poll_at = ?, next_poll_at = ?, poll_generation = ?
+         WHERE id = 1`,
+        input.now,
+        input.nextPollAt,
+        nextGen,
+      );
+
+      const summaryDetail = JSON.stringify({
+        account: acct,
+        imported,
+        skipped,
+        revised,
+        months: input.months.map((m) => ({ month: m.month, status: m.status, count: m.games.length })),
+        ...(input.indexError ? { indexError: input.indexError } : {}),
+      });
+
+      await tx.execute(
+        `INSERT INTO timeline (game_id, step, at, ref, detail) VALUES (NULL, 'poll', ?, ?, ?)`,
+        input.now,
+        `${input.provider}:${acct}`,
+        summaryDetail,
+      );
+
+      const countRows = await tx.execute(`SELECT COUNT(*) AS cnt FROM games`);
+      const totalGames = countRows[0] ? num(countRows[0].cnt, 0) : 0;
+
+      return {
+        imported,
+        skipped,
+        revised,
+        enqueuedReviews,
+        totalGames,
+        pollGeneration: nextGen,
+        nextPollAt: input.nextPollAt,
+      };
+    });
+  }
+
+  async #upsertGameInTx(
+    tx: RawAccess,
+    game: ImportedGame,
+    profileId: string,
+    now: number,
+  ): Promise<"insert" | "skip_duplicate" | "update_revised_pgn"> {
+    const existingRows = await tx.execute(
+      `SELECT game_id, pgn_hash FROM games WHERE provider = ? AND external_id = ?`,
+      game.provider,
+      game.externalId,
+    );
+    const existing = existingRows[0]
+      ? { pgnHash: str(existingRows[0].pgn_hash) }
+      : null;
+
+    const action = classifyIncomingGame(existing, game.pgnHash);
+
+    if (action === "skip_duplicate") {
+      return "skip_duplicate";
+    }
+
+    if (action === "insert") {
+      await tx.execute(
+        `INSERT INTO games (
+          game_id, provider, external_id, pgn_hash, pgn, played_at, color,
+          result, termination, rated, time_control, time_class,
+          my_rating, opponent_rating, opponent, opening, url, imported_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        game.gameId,
+        game.provider,
+        game.externalId,
+        game.pgnHash,
+        game.pgn,
+        game.playedAt,
+        game.color,
+        game.result,
+        game.termination,
+        game.rated ? 1 : 0,
+        game.timeControl,
+        game.timeClass,
+        game.myRating,
+        game.opponentRating,
+        game.opponent,
+        game.opening,
+        game.url,
+        now,
+      );
+    } else {
+      await tx.execute(
+        `UPDATE games
+         SET pgn_hash = ?, pgn = ?, played_at = ?, color = ?, result = ?,
+             termination = ?, rated = ?, time_control = ?, time_class = ?,
+             my_rating = ?, opponent_rating = ?, opponent = ?, opening = ?, url = ?
+         WHERE provider = ? AND external_id = ?`,
+        game.pgnHash,
+        game.pgn,
+        game.playedAt,
+        game.color,
+        game.result,
+        game.termination,
+        game.rated ? 1 : 0,
+        game.timeControl,
+        game.timeClass,
+        game.myRating,
+        game.opponentRating,
+        game.opponent,
+        game.opening,
+        game.url,
+        game.provider,
+        game.externalId,
+      );
+    }
+
+    // Enqueue a versioned review row idempotently for (game_id, pgn_hash, profile_id).
+    await tx.execute(
+      `INSERT OR IGNORE INTO reviews (
+        game_id, pgn_hash, profile_id, phase, cursor, total_steps,
+        lease_until, fence, retry_at, attempts
+      ) VALUES (?, ?, ?, 'queued', 0, 0, 0, 0, 0, 0)`,
+      game.gameId,
+      game.pgnHash,
+      profileId,
+    );
+
+    return action;
+  }
+
+  async listGames(opts?: { limit?: number; offset?: number }): Promise<GameRecord[]> {
+    const limit = Math.max(1, Math.min(500, opts?.limit ?? 100));
+    const offset = Math.max(0, opts?.offset ?? 0);
+    const rows = await this.#sql.execute(
+      `SELECT
+         g.*,
+         (SELECT r.phase FROM reviews r
+          WHERE r.game_id = g.game_id AND r.pgn_hash = g.pgn_hash
+          ORDER BY r.completed_at DESC NULLS LAST LIMIT 1) AS review_phase,
+         (SELECT COUNT(*) FROM moments m
+          WHERE m.game_id = g.game_id AND m.pgn_hash = g.pgn_hash) AS moment_count
+       FROM games g
+       ORDER BY g.played_at DESC, g.game_id DESC
+       LIMIT ? OFFSET ?`,
+      limit,
+      offset,
+    );
+    return rows.map(mapGameRow);
+  }
+
+  async getGame(gameId: string): Promise<GameRecord | null> {
+    const rows = await this.#sql.execute(
+      `SELECT
+         g.*,
+         (SELECT r.phase FROM reviews r
+          WHERE r.game_id = g.game_id AND r.pgn_hash = g.pgn_hash
+          ORDER BY r.completed_at DESC NULLS LAST LIMIT 1) AS review_phase,
+         (SELECT COUNT(*) FROM moments m
+          WHERE m.game_id = g.game_id AND m.pgn_hash = g.pgn_hash) AS moment_count
+       FROM games g
+       WHERE g.game_id = ?`,
+      gameId,
+    );
+    return rows[0] ? mapGameRow(rows[0]) : null;
+  }
+
+  async getCounts(): Promise<{
+    games: number;
+    reviewsQueued: number;
+    reviewsScanning: number;
+    reviewsNemesisPending: number;
+    reviewsCompleted: number;
+    reviewsFailed: number;
+    moments: number;
+  }> {
+    const gameRows = await this.#sql.execute(`SELECT COUNT(*) AS cnt FROM games`);
+    const reviewRows = await this.#sql.execute(
+      `SELECT phase, COUNT(*) AS cnt FROM reviews GROUP BY phase`,
+    );
+    const momentRows = await this.#sql.execute(`SELECT COUNT(*) AS cnt FROM moments`);
+
+    const byPhase = new Map<string, number>();
+    for (const r of reviewRows) {
+      byPhase.set(str(r.phase), num(r.cnt, 0));
+    }
+
+    return {
+      games: gameRows[0] ? num(gameRows[0].cnt, 0) : 0,
+      reviewsQueued: byPhase.get("queued") ?? 0,
+      reviewsScanning: byPhase.get("scanning") ?? 0,
+      reviewsNemesisPending: byPhase.get("nemesis_pending") ?? 0,
+      reviewsCompleted: byPhase.get("completed") ?? 0,
+      reviewsFailed: byPhase.get("failed") ?? 0,
+      moments: momentRows[0] ? num(momentRows[0].cnt, 0) : 0,
+    };
+  }
+
+  async enqueueReview(gameId: string, profileId: string): Promise<ReviewRecord | null> {
+    return this.#sql.transaction(async (tx) => {
+      const gameRows = await tx.execute(
+        `SELECT game_id, pgn_hash FROM games WHERE game_id = ?`,
+        gameId,
+      );
+      if (!gameRows[0]) return null;
+      const pgnHash = str(gameRows[0].pgn_hash);
+
+      await tx.execute(
+        `INSERT OR IGNORE INTO reviews (
+          game_id, pgn_hash, profile_id, phase, cursor, total_steps,
+          lease_until, fence, retry_at, attempts
+        ) VALUES (?, ?, ?, 'queued', 0, 0, 0, 0, 0, 0)`,
+        gameId,
+        pgnHash,
+        profileId,
+      );
+      const revRows = await tx.execute(
+        `SELECT * FROM reviews WHERE game_id = ? AND pgn_hash = ? AND profile_id = ?`,
+        gameId,
+        pgnHash,
+        profileId,
+      );
+      return revRows[0] ? mapReviewRow(revRows[0]) : null;
+    });
+  }
+
+  /**
+   * Claim the next runnable review whose lease is expired and retryAt <= now.
+   * Atomically increments `fence` and sets `lease_until = now + leaseMs`.
+   */
+  async claimReviewSlice(opts: {
+    now: number;
+    leaseMs: number;
+    gameId?: string;
+    profileId?: string;
+    ignoreLease?: boolean;
+  }): Promise<{ review: ReviewRecord; game: GameRecord } | null> {
+    return this.#sql.transaction(async (tx) => {
+      const clauses = [`r.phase IN ('queued', 'scanning', 'nemesis_pending')`];
+      const args: unknown[] = [];
+      if (!opts.ignoreLease) {
+        clauses.push(`r.lease_until <= ?`);
+        args.push(opts.now);
+      }
+      clauses.push(`r.retry_at <= ?`);
+      args.push(opts.now);
+      if (opts.gameId) {
+        clauses.push(`r.game_id = ?`);
+        args.push(opts.gameId);
+      }
+      if (opts.profileId) {
+        clauses.push(`r.profile_id = ?`);
+        args.push(opts.profileId);
+      }
+
+      const candidates = await tx.execute(
+        `SELECT r.* FROM reviews r
+         JOIN games g ON g.game_id = r.game_id AND g.pgn_hash = r.pgn_hash
+         WHERE ${clauses.join(" AND ")}
+         ORDER BY
+           CASE r.phase
+             WHEN 'nemesis_pending' THEN 0
+             WHEN 'scanning' THEN 1
+             ELSE 2
+           END ASC,
+           g.played_at DESC,
+           r.game_id DESC
+         LIMIT 1`,
+        ...args,
+      );
+      const picked = candidates[0];
+      if (!picked) return null;
+
+      const gameId = str(picked.game_id);
+      const pgnHash = str(picked.pgn_hash);
+      const profileId = str(picked.profile_id);
+      const prevFence = num(picked.fence, 0);
+      const nextFence = prevFence + 1;
+      const nextPhase = str(picked.phase) === "queued" ? "scanning" : str(picked.phase);
+      const leaseUntil = opts.now + opts.leaseMs;
+
+      await tx.execute(
+        `UPDATE reviews
+         SET phase = ?, fence = ?, lease_until = ?, error = NULL
+         WHERE game_id = ? AND pgn_hash = ? AND profile_id = ? AND fence = ?`,
+        nextPhase,
+        nextFence,
+        leaseUntil,
+        gameId,
+        pgnHash,
+        profileId,
+        prevFence,
+      );
+
+      const updatedRows = await tx.execute(
+        `SELECT * FROM reviews WHERE game_id = ? AND pgn_hash = ? AND profile_id = ?`,
+        gameId,
+        pgnHash,
+        profileId,
+      );
+      const updated = updatedRows[0] ? mapReviewRow(updatedRows[0]) : null;
+      if (!updated || updated.fence !== nextFence) return null;
+
+      const gameRows = await tx.execute(
+        `SELECT g.*, ? AS review_phase,
+          (SELECT COUNT(*) FROM moments m WHERE m.game_id = g.game_id AND m.pgn_hash = g.pgn_hash) AS moment_count
+         FROM games g WHERE g.game_id = ?`,
+        updated.phase,
+        gameId,
+      );
+      if (!gameRows[0]) return null;
+
+      return { review: updated, game: mapGameRow(gameRows[0]) };
+    });
+  }
+
+  async getEvaluations(
+    gameId: string,
+    pgnHash: string,
+    profileId: string,
+  ): Promise<Map<string, StoredEvaluation>> {
+    const rows = await this.#sql.execute(
+      `SELECT step_key, fen, cp, mate, mate_in, pv, nodes, evaluated_at
+       FROM evaluations
+       WHERE game_id = ? AND pgn_hash = ? AND profile_id = ?`,
+      gameId,
+      pgnHash,
+      profileId,
+    );
+    const out = new Map<string, StoredEvaluation>();
+    for (const r of rows) {
+      const nodes = nullableNum(r.nodes);
+      const mateIn = nullableNum(r.mate_in);
+      out.set(str(r.step_key), {
+        stepKey: str(r.step_key),
+        fen: str(r.fen),
+        eval: {
+          cp: num(r.cp),
+          mate: num(r.mate) !== 0,
+          ...(mateIn !== null ? { mateIn } : {}),
+          pv: JSON.parse(str(r.pv, "[]")) as string[],
+          ...(nodes !== null ? { nodes } : {}),
+        },
+        evaluatedAt: num(r.evaluated_at),
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Persist a batch of evaluated positions and advance the review cursor atomically,
+   * guarded by the claimed `fence`. Returns false if the fence is stale.
+   */
+  async checkpointReviewSlice(input: {
+    gameId: string;
+    pgnHash: string;
+    profileId: string;
+    fence: number;
+    nextCursor: number;
+    totalSteps: number;
+    leaseUntil: number;
+    evaluations: ReadonlyArray<{
+      stepKey: string;
+      fen: string;
+      eval: PositionEvaluation;
+      evaluatedAt: number;
+    }>;
+  }): Promise<boolean> {
+    return this.#sql.transaction(async (tx) => {
+      const currentRows = await tx.execute(
+        `SELECT fence, phase FROM reviews WHERE game_id = ? AND pgn_hash = ? AND profile_id = ?`,
+        input.gameId,
+        input.pgnHash,
+        input.profileId,
+      );
+      const current = currentRows[0];
+      if (!current || num(current.fence) !== input.fence || str(current.phase) !== "scanning") {
+        return false;
+      }
+
+      for (const item of input.evaluations) {
+        await tx.execute(
+          `INSERT OR IGNORE INTO evaluations (
+            game_id, pgn_hash, profile_id, step_key, fen, cp, mate, mate_in, pv, nodes, evaluated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          input.gameId,
+          input.pgnHash,
+          input.profileId,
+          item.stepKey,
+          item.fen,
+          item.eval.cp,
+          item.eval.mate ? 1 : 0,
+          item.eval.mateIn ?? null,
+          JSON.stringify(item.eval.pv),
+          item.eval.nodes ?? null,
+          item.evaluatedAt,
+        );
+      }
+
+      await tx.execute(
+        `UPDATE reviews
+         SET cursor = ?, total_steps = ?, lease_until = ?
+         WHERE game_id = ? AND pgn_hash = ? AND profile_id = ? AND fence = ?`,
+        input.nextCursor,
+        input.totalSteps,
+        input.leaseUntil,
+        input.gameId,
+        input.pgnHash,
+        input.profileId,
+        input.fence,
+      );
+      return true;
+    });
+  }
+
+  /**
+   * Atomically publish review moments, transition phase to 'nemesis_pending',
+   * and write the `reviewCommitted` timeline row. Guarded by `fence`.
+   */
+  async commitReviewMoments(input: {
+    gameId: string;
+    pgnHash: string;
+    profileId: string;
+    fence: number;
+    totalSteps: number;
+    moments: ReadonlyArray<MomentRecord>;
+    now: number;
+    leaseUntil: number;
+  }): Promise<boolean> {
+    return this.#sql.transaction(async (tx) => {
+      const currentRows = await tx.execute(
+        `SELECT fence, phase FROM reviews WHERE game_id = ? AND pgn_hash = ? AND profile_id = ?`,
+        input.gameId,
+        input.pgnHash,
+        input.profileId,
+      );
+      const current = currentRows[0];
+      if (!current || num(current.fence) !== input.fence || str(current.phase) !== "scanning") {
+        return false;
+      }
+
+      const revisionId = `${input.pgnHash}:${input.profileId}`;
+      for (const m of input.moments) {
+        await tx.execute(
+          `INSERT OR IGNORE INTO moments (
+            moment_id, revision_id, game_id, pgn_hash, profile_id,
+            ply, move_number, kind, tags, pattern_key,
+            before_win, after_win, drop_points, fen,
+            played_uci, played_san, best_uci, best_san, evidence_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          m.momentId,
+          m.revisionId,
+          m.gameId,
+          m.pgnHash,
+          m.profileId,
+          m.ply,
+          m.moveNumber,
+          m.kind,
+          JSON.stringify(m.tags),
+          m.patternKey,
+          m.beforeWin,
+          m.afterWin,
+          m.drop,
+          m.fen,
+          m.playedUci,
+          m.playedSan,
+          m.bestUci,
+          m.bestSan,
+          JSON.stringify(m.evidence),
+        );
+      }
+
+      await tx.execute(
+        `UPDATE reviews
+         SET phase = 'nemesis_pending', cursor = ?, total_steps = ?, lease_until = ?
+         WHERE game_id = ? AND pgn_hash = ? AND profile_id = ? AND fence = ?`,
+        input.totalSteps,
+        input.totalSteps,
+        input.leaseUntil,
+        input.gameId,
+        input.pgnHash,
+        input.profileId,
+        input.fence,
+      );
+
+      await tx.execute(
+        `INSERT INTO timeline (game_id, step, at, ref, detail) VALUES (?, 'reviewCommitted', ?, ?, ?)`,
+        input.gameId,
+        input.now,
+        revisionId,
+        JSON.stringify({ profileId: input.profileId, momentCount: input.moments.length }),
+      );
+
+      return true;
+    });
+  }
+
+  /**
+   * Mark review completed after nemesis.applyGame succeeds, recording the commit hash
+   * and `nemesisCommit` timeline row idempotently.
+   */
+  async commitNemesisResult(input: {
+    gameId: string;
+    pgnHash: string;
+    profileId: string;
+    fence: number;
+    commitHash: string | null;
+    now: number;
+    skippedReason?: string;
+  }): Promise<boolean> {
+    return this.#sql.transaction(async (tx) => {
+      const currentRows = await tx.execute(
+        `SELECT fence, phase, nemesis_commit_hash FROM reviews
+         WHERE game_id = ? AND pgn_hash = ? AND profile_id = ?`,
+        input.gameId,
+        input.pgnHash,
+        input.profileId,
+      );
+      const current = currentRows[0];
+      if (!current || num(current.fence) !== input.fence) return false;
+      if (str(current.phase) === "completed") return true;
+
+      await tx.execute(
+        `UPDATE reviews
+         SET phase = 'completed', completed_at = ?, lease_until = 0, nemesis_commit_hash = ?
+         WHERE game_id = ? AND pgn_hash = ? AND profile_id = ? AND fence = ?`,
+        input.now,
+        input.commitHash,
+        input.gameId,
+        input.pgnHash,
+        input.profileId,
+        input.fence,
+      );
+
+      if (input.commitHash !== null) {
+        await tx.execute(
+          `INSERT INTO timeline (game_id, step, at, ref, detail) VALUES (?, 'nemesisCommit', ?, ?, ?)`,
+          input.gameId,
+          input.now,
+          input.commitHash,
+          JSON.stringify({ profileId: input.profileId }),
+        );
+      } else if (input.skippedReason) {
+        await tx.execute(
+          `INSERT INTO timeline (game_id, step, at, ref, detail) VALUES (?, 'nemesisCommit', ?, NULL, ?)`,
+          input.gameId,
+          input.now,
+          JSON.stringify({ profileId: input.profileId, skipped: input.skippedReason }),
+        );
+      }
+
+      return true;
+    });
+  }
+
+  async failOrRetryReview(input: {
+    gameId: string;
+    pgnHash: string;
+    profileId: string;
+    fence: number;
+    error: string;
+    now: number;
+    maxAttempts: number;
+    retryDelayMs: number;
+  }): Promise<void> {
+    await this.#sql.transaction(async (tx) => {
+      const rows = await tx.execute(
+        `SELECT fence, attempts FROM reviews WHERE game_id = ? AND pgn_hash = ? AND profile_id = ?`,
+        input.gameId,
+        input.pgnHash,
+        input.profileId,
+      );
+      const row = rows[0];
+      if (!row || num(row.fence) !== input.fence) return;
+
+      const attempts = num(row.attempts, 0) + 1;
+      if (attempts >= input.maxAttempts) {
+        await tx.execute(
+          `UPDATE reviews
+           SET phase = 'failed', attempts = ?, error = ?, lease_until = 0
+           WHERE game_id = ? AND pgn_hash = ? AND profile_id = ? AND fence = ?`,
+          attempts,
+          input.error,
+          input.gameId,
+          input.pgnHash,
+          input.profileId,
+          input.fence,
+        );
+      } else {
+        await tx.execute(
+          `UPDATE reviews
+           SET attempts = ?, error = ?, lease_until = 0, retry_at = ?
+           WHERE game_id = ? AND pgn_hash = ? AND profile_id = ? AND fence = ?`,
+          attempts,
+          input.error,
+          input.now + input.retryDelayMs,
+          input.gameId,
+          input.pgnHash,
+          input.profileId,
+          input.fence,
+        );
+      }
+    });
+  }
+
+  async releaseLease(input: {
+    gameId: string;
+    pgnHash: string;
+    profileId: string;
+    fence: number;
+  }): Promise<void> {
+    await this.#sql.execute(
+      `UPDATE reviews SET lease_until = 0
+       WHERE game_id = ? AND pgn_hash = ? AND profile_id = ? AND fence = ?`,
+      input.gameId,
+      input.pgnHash,
+      input.profileId,
+      input.fence,
+    );
+  }
+
+  async getNextPendingReviewDueAt(): Promise<number | null> {
+    const rows = await this.#sql.execute(
+      `SELECT MIN(MAX(lease_until, retry_at)) AS due_at
+       FROM reviews
+       WHERE phase IN ('queued', 'scanning', 'nemesis_pending')`,
+    );
+    const row = rows[0];
+    if (!row || row.due_at === null || row.due_at === undefined) return null;
+    return num(row.due_at);
+  }
+
+  async getReviewForGame(gameId: string, profileId?: string): Promise<ReviewRecord | null> {
+    const rows = profileId
+      ? await this.#sql.execute(
+          `SELECT r.* FROM reviews r
+           JOIN games g ON g.game_id = r.game_id AND g.pgn_hash = r.pgn_hash
+           WHERE r.game_id = ? AND r.profile_id = ?
+           LIMIT 1`,
+          gameId,
+          profileId,
+        )
+      : await this.#sql.execute(
+          `SELECT r.* FROM reviews r
+           JOIN games g ON g.game_id = r.game_id AND g.pgn_hash = r.pgn_hash
+           WHERE r.game_id = ?
+           ORDER BY r.completed_at DESC NULLS LAST
+           LIMIT 1`,
+          gameId,
+        );
+    return rows[0] ? mapReviewRow(rows[0]) : null;
+  }
+
+  async getMomentsForReview(
+    gameId: string,
+    pgnHash: string,
+    profileId: string,
+  ): Promise<MomentRecord[]> {
+    const revisionId = `${pgnHash}:${profileId}`;
+    const rows = await this.#sql.execute(
+      `SELECT * FROM moments
+       WHERE game_id = ? AND revision_id = ?
+       ORDER BY ply ASC`,
+      gameId,
+      revisionId,
+    );
+    return rows.map(mapMomentRow);
+  }
+
+  async listTimeline(opts?: { gameId?: string; limit?: number }): Promise<TimelineRecord[]> {
+    const limit = Math.max(1, Math.min(500, opts?.limit ?? 50));
+    const rows = opts?.gameId
+      ? await this.#sql.execute(
+          `SELECT * FROM timeline WHERE game_id = ? ORDER BY at ASC, id ASC LIMIT ?`,
+          opts.gameId,
+          limit,
+        )
+      : await this.#sql.execute(
+          `SELECT * FROM timeline ORDER BY at DESC, id DESC LIMIT ?`,
+          limit,
+        );
+    return rows.map(mapTimelineRow);
+  }
+}

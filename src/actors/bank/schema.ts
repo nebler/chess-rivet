@@ -1,0 +1,159 @@
+import type { RawAccess } from "rivetkit/db";
+
+/**
+ * Idempotent per-actor SQLite schema for mistakeBank[playerId].
+ * Covers Step 1 (imports, games, schedule config, timeline) and
+ * Step 3 (resumable reviews, evaluations, moments).
+ */
+export async function migrateBankSchema(sql: RawAccess): Promise<void> {
+  await sql.execute(`
+    CREATE TABLE IF NOT EXISTS bank_config (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      provider TEXT NOT NULL,
+      account TEXT NOT NULL,
+      poll_interval_ms INTEGER NOT NULL,
+      poll_generation INTEGER NOT NULL DEFAULT 0,
+      last_poll_at INTEGER,
+      next_poll_at INTEGER,
+      profile_id TEXT NOT NULL,
+      auto_review INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL
+    )
+  `);
+
+  await sql.execute(`
+    CREATE TABLE IF NOT EXISTS imports (
+      provider TEXT NOT NULL,
+      account TEXT NOT NULL,
+      month TEXT NOT NULL,
+      etag TEXT,
+      last_modified TEXT,
+      next_poll_at INTEGER NOT NULL,
+      last_poll_at INTEGER,
+      failures INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      PRIMARY KEY (provider, account, month)
+    )
+  `);
+
+  await sql.execute(`
+    CREATE TABLE IF NOT EXISTS games (
+      game_id TEXT PRIMARY KEY,
+      provider TEXT NOT NULL,
+      external_id TEXT NOT NULL,
+      pgn_hash TEXT NOT NULL,
+      pgn TEXT NOT NULL,
+      played_at INTEGER NOT NULL,
+      color TEXT NOT NULL,
+      result TEXT NOT NULL,
+      termination TEXT NOT NULL,
+      rated INTEGER NOT NULL,
+      time_control TEXT NOT NULL,
+      time_class TEXT,
+      my_rating INTEGER NOT NULL,
+      opponent_rating INTEGER NOT NULL,
+      opponent TEXT NOT NULL,
+      opening TEXT NOT NULL,
+      url TEXT NOT NULL,
+      imported_at INTEGER NOT NULL,
+      UNIQUE (provider, external_id)
+    )
+  `);
+
+  await sql.execute(`
+    CREATE INDEX IF NOT EXISTS idx_games_played
+    ON games (played_at DESC, game_id DESC)
+  `);
+
+  await sql.execute(`
+    CREATE TABLE IF NOT EXISTS reviews (
+      game_id TEXT NOT NULL,
+      pgn_hash TEXT NOT NULL,
+      profile_id TEXT NOT NULL,
+      phase TEXT NOT NULL,
+      cursor INTEGER NOT NULL DEFAULT 0,
+      total_steps INTEGER NOT NULL DEFAULT 0,
+      lease_until INTEGER NOT NULL DEFAULT 0,
+      fence INTEGER NOT NULL DEFAULT 0,
+      retry_at INTEGER NOT NULL DEFAULT 0,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      error TEXT,
+      completed_at INTEGER,
+      nemesis_commit_hash TEXT,
+      PRIMARY KEY (game_id, pgn_hash, profile_id)
+    )
+  `);
+
+  await sql.execute(`
+    CREATE INDEX IF NOT EXISTS idx_reviews_work
+    ON reviews (phase, retry_at, lease_until)
+  `);
+
+  await sql.execute(`
+    CREATE TABLE IF NOT EXISTS evaluations (
+      game_id TEXT NOT NULL,
+      pgn_hash TEXT NOT NULL,
+      profile_id TEXT NOT NULL,
+      step_key TEXT NOT NULL,
+      fen TEXT NOT NULL,
+      cp INTEGER NOT NULL,
+      mate INTEGER NOT NULL,
+      mate_in INTEGER,
+      pv TEXT NOT NULL,
+      nodes INTEGER,
+      evaluated_at INTEGER NOT NULL,
+      PRIMARY KEY (game_id, pgn_hash, profile_id, step_key)
+    )
+  `);
+
+  await sql.execute(`
+    CREATE TABLE IF NOT EXISTS moments (
+      moment_id TEXT NOT NULL,
+      revision_id TEXT NOT NULL,
+      game_id TEXT NOT NULL,
+      pgn_hash TEXT NOT NULL,
+      profile_id TEXT NOT NULL,
+      ply INTEGER NOT NULL,
+      move_number INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      tags TEXT NOT NULL,
+      pattern_key TEXT NOT NULL,
+      before_win INTEGER NOT NULL,
+      after_win INTEGER NOT NULL,
+      drop_points INTEGER NOT NULL,
+      fen TEXT NOT NULL,
+      played_uci TEXT NOT NULL,
+      played_san TEXT NOT NULL,
+      best_uci TEXT,
+      best_san TEXT,
+      evidence_json TEXT NOT NULL,
+      PRIMARY KEY (moment_id, revision_id)
+    )
+  `);
+
+  await sql.execute(`
+    CREATE INDEX IF NOT EXISTS idx_moments_game
+    ON moments (game_id, revision_id, ply)
+  `);
+
+  await sql.execute(`
+    CREATE TABLE IF NOT EXISTS timeline (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      game_id TEXT,
+      step TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      ref TEXT,
+      detail TEXT
+    )
+  `);
+
+  await sql.execute(`
+    CREATE INDEX IF NOT EXISTS idx_timeline_recent
+    ON timeline (at DESC, id DESC)
+  `);
+
+  await sql.execute(`
+    CREATE INDEX IF NOT EXISTS idx_timeline_game
+    ON timeline (game_id, at ASC, id ASC)
+  `);
+}
