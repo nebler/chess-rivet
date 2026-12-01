@@ -701,6 +701,10 @@ export class BankStore {
     return finalized;
   }
 
+  async importGame(game: ImportedGame, profileId: string, now: number): Promise<void> {
+    await this.#sql.transaction((tx) => this.#upsertGameInTx(tx, game, profileId, now));
+  }
+
   async #upsertGameInTx(
     tx: RawAccess,
     game: ImportedGame,

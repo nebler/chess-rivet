@@ -6,7 +6,10 @@ import { setup } from "rivetkit";
 import { createMistakeBankActor, type MistakeBankDeps } from "./actors/bank/index.ts";
 import { createNemesisActor, type NemesisActorOptions } from "./actors/nemesis/index.ts";
 
+import { createMatchActor, type MatchDeps } from "./actors/match/actor.ts";
+
 export interface ChessRegistryOptions {
+  readonly match?: MatchDeps;
   readonly bank?: MistakeBankDeps;
   readonly nemesis?: NemesisActorOptions;
   readonly startEngine?: boolean;
@@ -22,7 +25,7 @@ export interface ChessRegistryOptions {
 }
 
 export function createChessRegistry(options: ChessRegistryOptions = {}) {
-  const { bank, nemesis, ...rivetOpts } = options;
+  const { bank, nemesis, match, ...rivetOpts } = options;
 
   // Wire a shared internal auth token between mistakeBank and nemesis so internal
   // actor-to-actor publication works without leaving nemesis mutations open.
@@ -53,6 +56,7 @@ export function createChessRegistry(options: ChessRegistryOptions = {}) {
     use: {
       mistakeBank: createMistakeBankActor(effectiveBank),
       nemesis: createNemesisActor(effectiveNemesis),
+      match: createMatchActor({ ...match, ...(bankAuthToken ? { internalToken: bankAuthToken } : {}) }),
     },
   });
 }

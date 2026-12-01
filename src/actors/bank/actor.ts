@@ -362,6 +362,19 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
       await deps.onSleep?.({ playerId: playerIdOf(c.key) });
     },
     actions: {
+      importRematch: async (c, game: import("../../domain/types.ts").ImportedGame, token: string) => {
+        if (!deps.nemesisAuthToken || token !== deps.nemesisAuthToken) {
+          throw new UserError("Unauthorized", { code: "unauthorized" });
+        }
+        if (game.provider !== "rematch" || game.gameId !== `rematch:${game.externalId}`) {
+          throw new UserError("Invalid rematch game", { code: "invalid_game" });
+        }
+        await serializeSchedule(c, () => armRecoveryWake(c.schedule as ActorSchedule, { now: now() }));
+        const cfg = await ensurePlayerConfig(c);
+        await storeOf(c).importGame(game, cfg.profileId, now());
+        await reconcileAllFromSqlite(c, { clearRecovery: true });
+      },
+
       nextDrill: async (c) => new DrillStore(c.db).next(now(), profile.profileId),
 
       submitAttempt: async (c, input: Submission) => {

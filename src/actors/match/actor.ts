@@ -1,0 +1,261 @@
+import { randomInt } from "node:crypto";
+import { Effect } from "effect";
+import { chooseMove } from "../../bot/index.ts";
+import { Chess } from "chess.js";
+import { actor, UserError, type ActorSchedule } from "rivetkit";
+import { db, type RawAccess } from "rivetkit/db";
+import { hashPgn, makeGameId } from "../../domain/game-identity.ts";
+import type { BotInput, Color, ImportedGame, MatchState } from "../../domain/types.ts";
+
+export interface MatchDeps {
+  choose?: (input: BotInput) => Promise<{ uci: string }>;
+  internalToken?: string;
+}
+
+type Lookup = { matchId: string; playerId?: string };
+type MoveInput = Lookup & { ply: number; uci: string; clientMoveId: string };
+type StartInput = { playerId: string; ownerColor: Color | "random"; initialFen?: string };
+type Context = {
+  key: string[];
+  db: RawAccess;
+  vars: { work: Promise<void> | null };
+  schedule: ActorSchedule;
+  broadcast: (event: string, state: MatchState) => void;
+  client: () => {
+    mistakeBank: { getOrCreate: (key: string[]) => {
+      importRematch: (game: ImportedGame, token: string) => Promise<void>;
+      listGames: (input: { limit: number }) => Promise<{ games: ImportedGame[] }>;
+    } };
+    nemesis: { getOrCreate: (key: string[]) => { readFile: (path: string) => Promise<string | null> } };
+  };
+};
+
+function play(chess: Chess, uci: string) {
+  if (!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(uci)) {
+    throw new UserError("Invalid UCI move", { code: "invalid_move" });
+  }
+  try {
+    return chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), ...(uci[4] ? { promotion: uci[4] } : {}) });
+  } catch {
+    throw new UserError("Illegal move", { code: "invalid_move" });
+  }
+}
+
+function terminal(chess: Chess): Pick<MatchState, "status" | "result"> {
+  if (chess.isCheckmate()) return { status: "checkmate", result: chess.turn() === "w" ? "0-1" : "1-0" };
+  if (chess.isStalemate()) return { status: "stalemate", result: "1/2-1/2" };
+  if (chess.isDraw()) return { status: "draw", result: "1/2-1/2" };
+  return { status: "ongoing" };
+}
+
+async function load(sql: RawAccess, matchId: string) {
+  const rows = await sql.execute(
+    "SELECT matches.*, moves.* FROM matches LEFT JOIN moves ON 1 = 1 WHERE matches.id = ? ORDER BY moves.ply",
+    matchId,
+  );
+  const row = rows[0];
+  if (!row) return null;
+  const moves = rows.filter((entry) => entry.ply != null);
+  const chess = new Chess(String(row.initial_fen));
+  const history: MatchState["history"] = moves.map((move) => {
+    const uci = String(move.uci);
+    const san = play(chess, uci).san;
+    return { uci, san, by: move.side as "owner" | "bot", at: Number(move.at) };
+  });
+  const ownerColor = row.owner_color as Color;
+  const status = row.status as MatchState["status"];
+  const state: MatchState = {
+    matchId, playerId: String(row.player_id), ownerColor, fen: chess.fen(), history, status,
+    ...(row.result ? { result: row.result as NonNullable<MatchState["result"]> } : {}),
+    botThinking: status === "ongoing" && chess.turn() !== ownerColor[0],
+  };
+  return { state, chess, moves, imported: Boolean(row.imported), finishedAt: Number(row.finished_at),
+    fence: Number(row.fence), botInput: JSON.parse(String(row.bot_input)) as Pick<BotInput, "style" | "targetElo"> };
+}
+
+async function requireMatch(c: Context, sql: RawAccess, input: Lookup) {
+  const match = input.matchId === c.key[0] ? await load(sql, input.matchId) : null;
+  if (!match || (input.playerId !== undefined && match.state.playerId !== input.playerId)) {
+    throw new UserError("Match not found", { code: "match_not_found" });
+  }
+  return match;
+}
+
+async function saveStatus(tx: RawAccess, state: MatchState, status: Pick<MatchState, "status" | "result">) {
+  await tx.execute("UPDATE matches SET status = ?, result = ?, finished_at = ?, fence = fence + 1 WHERE id = ?",
+    status.status, status.result ?? null, status.result ? Date.now() : null, state.matchId);
+}
+
+async function wake(c: Context) {
+  await c.schedule.at(Date.now() + 2_000, "recover");
+}
+
+function publish(c: Context, state: MatchState, move: boolean) {
+  if (move) c.broadcast("movePlayed", state);
+  if (state.result) c.broadcast("finished", state);
+}
+
+export function createMatchActor(deps: MatchDeps = {}) {
+  async function advance(c: Context) {
+    const matchId = c.key[0]!;
+    let match = await load(c.db, matchId);
+    if (!match) return;
+    if (match.state.botThinking) {
+      const { state, fence, botInput } = match;
+      const ply = state.history.length;
+      const seed = `${matchId}:${ply}`;
+      const reply = await (deps.choose ?? ((input) => Effect.runPromise(chooseMove(input))))({
+        ...botInput, fen: state.fen, history: state.history.map(({ uci }) => uci), seed,
+        deadlineMs: Date.now() + 8_000,
+      });
+      const committed = await c.db.transaction(async (tx) => {
+        const current = await load(tx, matchId);
+        if (!current?.state.botThinking || current.fence !== fence) return null;
+        play(current.chess, reply.uci);
+        await tx.execute("INSERT INTO moves (ply, uci, side, at, seed) VALUES (?, ?, 'bot', ?, ?)",
+          ply, reply.uci, Date.now(), seed);
+        await saveStatus(tx, state, terminal(current.chess));
+        return load(tx, matchId);
+      });
+      if (committed) publish(c, committed.state, true);
+      match = await load(c.db, matchId);
+    }
+    if (!match?.state.result || match.imported) return;
+    const { state, chess, finishedAt, botInput } = match;
+    const externalId = state.matchId;
+    chess.setHeader("White", state.ownerColor === "white" ? state.playerId : "Nemesis");
+    chess.setHeader("Black", state.ownerColor === "black" ? state.playerId : "Nemesis");
+    chess.setHeader("Result", state.result!);
+    const pgn = chess.pgn();
+    await c.client().mistakeBank.getOrCreate([state.playerId]).importRematch({
+      gameId: makeGameId("rematch", externalId), provider: "rematch", externalId, pgn, pgnHash: hashPgn(pgn),
+      playedAt: Math.floor(finishedAt / 1000), color: state.ownerColor,
+      result: state.result === "1/2-1/2" ? "draw" : state.result === (state.ownerColor === "white" ? "1-0" : "0-1") ? "win" : "loss",
+      termination: state.status, rated: false, timeControl: "-", timeClass: null,
+      myRating: botInput.targetElo - 125, opponentRating: botInput.targetElo,
+      opponent: "Nemesis", opening: "", url: "",
+    }, deps.internalToken ?? "");
+    await c.db.execute("UPDATE matches SET imported = 1 WHERE id = ?", matchId);
+  }
+
+  return actor({
+    createVars: (): Context["vars"] => ({ work: null }),
+    db: db({ onMigrate: async (sql) => {
+      await sql.execute(`CREATE TABLE IF NOT EXISTS matches (
+        id TEXT PRIMARY KEY, player_id TEXT NOT NULL, owner_color TEXT NOT NULL,
+        initial_fen TEXT NOT NULL, bot_input TEXT NOT NULL, status TEXT NOT NULL,
+        result TEXT, finished_at INTEGER, fence INTEGER NOT NULL DEFAULT 0,
+        imported INTEGER NOT NULL DEFAULT 0
+      )`);
+      await sql.execute(`CREATE TABLE IF NOT EXISTS moves (
+        ply INTEGER PRIMARY KEY, uci TEXT NOT NULL, side TEXT NOT NULL, at INTEGER NOT NULL,
+        client_move_id TEXT UNIQUE, seed TEXT
+      )`);
+    } }),
+    onWake: async (raw) => {
+      const c = raw as unknown as Context;
+      const match = await load(c.db, c.key[0]!);
+      if (match && (match.state.botThinking || (match.state.result && !match.imported))) {
+        await wake(c);
+      }
+    },
+    actions: {
+      start: async (raw, input: StartInput) => {
+        const c = raw as unknown as Context;
+        const matchId = c.key[0]!;
+        if (!input.playerId || !["white", "black", "random"].includes(input.ownerColor)) {
+          throw new UserError("Invalid match settings", { code: "invalid_match" });
+        }
+        let chess: Chess;
+        try { chess = new Chess(input.initialFen); }
+        catch { throw new UserError("Invalid initial FEN", { code: "invalid_match" }); }
+        const existing = await load(c.db, matchId);
+        if (existing) return (await requireMatch(c, c.db, { matchId, playerId: input.playerId })).state;
+        const ownerColor = input.ownerColor === "random" ? (randomInt(2) ? "white" : "black") : input.ownerColor;
+        const [styleFile, weaknessesFile, recent] = await Promise.all([
+          c.client().nemesis.getOrCreate([input.playerId]).readFile("style.json"),
+          c.client().nemesis.getOrCreate([input.playerId]).readFile("weaknesses.json"),
+          c.client().mistakeBank.getOrCreate([input.playerId]).listGames({ limit: 20 }),
+        ]);
+        const parsedStyle: BotInput["style"] = styleFile ? JSON.parse(styleFile) : {
+          version: 1, generation: 0, minGamesForStyleChange: 2, aggression: 0, targetPatterns: [],
+        };
+        const rating = recent.games.find((game) => game.rated && game.myRating > 0)?.myRating ?? 1200;
+        const botInput = { style: { ...parsedStyle, weaknesses: weaknessesFile ? JSON.parse(weaknessesFile) : {} },
+          targetElo: rating + 125 };
+        await wake(c);
+        const outcome = terminal(chess);
+        const state = await c.db.transaction(async (tx) => {
+          const prior = await load(tx, matchId);
+          if (prior) return (await requireMatch(c, tx, { matchId, playerId: input.playerId })).state;
+          await tx.execute(`INSERT INTO matches
+            (id, player_id, owner_color, initial_fen, bot_input, status, result, finished_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, matchId, input.playerId, ownerColor, chess.fen(),
+            JSON.stringify(botInput), outcome.status, outcome.result ?? null, outcome.result ? Date.now() : null);
+          return (await requireMatch(c, tx, { matchId })).state;
+        });
+        publish(c, state, false);
+        return state;
+      },
+      get: async (raw, input: Lookup) => {
+        const c = raw as unknown as Context;
+        return (await requireMatch(c, c.db, input)).state;
+      },
+      move: async (raw, input: MoveInput) => {
+        const c = raw as unknown as Context;
+        if (!Number.isSafeInteger(input.ply) || input.ply < 0 ||
+            typeof input.clientMoveId !== "string" || !input.clientMoveId || input.clientMoveId.length > 128) {
+          throw new UserError("Invalid move submission", { code: "invalid_move" });
+        }
+        await requireMatch(c, c.db, input);
+        await wake(c);
+        const { state, changed } = await c.db.transaction(async (tx) => {
+          const match = await requireMatch(c, tx, input);
+          const prior = match.moves.find((move) => move.client_move_id === input.clientMoveId);
+          if (prior) {
+            if (Number(prior.ply) !== input.ply || prior.uci !== input.uci) {
+              throw new UserError("Move ID already used", { code: "move_conflict" });
+            }
+            return { state: match.state, changed: false };
+          }
+          if (input.ply !== match.state.history.length || match.state.botThinking || match.state.result) {
+            throw new UserError("Move does not match the current turn", { code: "move_conflict" });
+          }
+          play(match.chess, input.uci);
+          await tx.execute("INSERT INTO moves (ply, uci, side, at, client_move_id) VALUES (?, ?, 'owner', ?, ?)",
+            input.ply, input.uci, Date.now(), input.clientMoveId);
+          await saveStatus(tx, match.state, terminal(match.chess));
+          return { state: (await requireMatch(c, tx, input)).state, changed: true };
+        });
+        if (changed) publish(c, state, true);
+        return state;
+      },
+      resign: async (raw, input: Lookup) => {
+        const c = raw as unknown as Context;
+        await requireMatch(c, c.db, input);
+        await wake(c);
+        const { state, changed } = await c.db.transaction(async (tx) => {
+          const { state } = await requireMatch(c, tx, input);
+          if (state.result) return { state, changed: false };
+          await saveStatus(tx, state, { status: "resigned", result: state.ownerColor === "white" ? "0-1" : "1-0" });
+          return { state: (await requireMatch(c, tx, input)).state, changed: true };
+        });
+        if (changed) publish(c, state, false);
+        return state;
+      },
+      recover: async (raw) => {
+        const c = raw as unknown as Context;
+        if (c.vars.work) return;
+        const job = (async () => {
+          const match = await load(c.db, c.key[0]!);
+          if (!match || (!match.state.botThinking && (!match.state.result || match.imported))) return;
+          await wake(c);
+          await advance(c);
+        })();
+        c.vars.work = job;
+        try { await job; }
+        finally { c.vars.work = null; }
+      },
+    },
+  });
+}

@@ -1,6 +1,6 @@
 // Shared domain types between the bank (builder A) and nemesis/engines (builder B). Append-only.
 
-export type Provider = "chesscom";
+export type Provider = "chesscom" | "rematch";
 export type Color = "white" | "black";
 export type GameOutcome = "win" | "loss" | "draw";
 export type TimeClass = "rapid" | "blitz" | "bullet" | "daily";
@@ -250,4 +250,15 @@ export interface BotMove {
   source: "maia" | "stockfish-limited";
   reason?: string;
   candidates: Array<{ uci: string; prior: number; safetyCp: number; exploit: number }>;
+}
+
+export interface MatchState {
+  matchId: string;
+  playerId: string;
+  ownerColor: Color;
+  fen: string;
+  history: { uci: string; san: string; by: "owner" | "bot"; at: number }[];
+  status: "ongoing" | "checkmate" | "stalemate" | "draw" | "resigned";
+  result?: "1-0" | "0-1" | "1/2-1/2";
+  botThinking: boolean;
 }
