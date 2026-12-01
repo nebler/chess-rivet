@@ -1,3 +1,6 @@
+import { chmod, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import type { EngineService as DomainEngineService } from "../../src/domain/types.ts";
@@ -6,12 +9,16 @@ import {
   DEFAULT_PINNED_PROFILE_HASH,
   EngineBusyError,
   EngineCrashError,
+  EngineProtocolError,
+  EngineProvenanceError,
   EngineTimeoutError,
   type EngineProfile,
   type SupervisedEngineService,
+  computeProfileFingerprint,
   computeProfileHash,
   createEngineService,
   isRetryableEngineError,
+  resolvePinnedBinaryPath,
 } from "../../src/engines/index.ts";
 
 // White to move, Rd8# is mate in 1.
@@ -19,8 +26,14 @@ const MATE_IN_1_FEN = "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1";
 // Balanced Italian/Ruy starting mid-opening.
 const OPEN_GAME_FEN =
   "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3";
+// Fool's mate: White is already checkmated (depth 0 score mate 0, bestmove (none)).
+const CHECKMATED_FEN =
+  "rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3";
+// Stalemate: Black to move has no legal moves (depth 0 score cp 0, bestmove (none)).
+const STALEMATE_FEN = "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1";
 
 const servicesToClose: SupervisedEngineService[] = [];
+const tempDirsToRemove: string[] = [];
 
 function makeService(
   options?: Parameters<typeof createEngineService>[0],
@@ -30,15 +43,28 @@ function makeService(
   return svc;
 }
 
+async function createFakeUciScript(body: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "chess-fake-uci-"));
+  tempDirsToRemove.push(dir);
+  const scriptPath = join(dir, "fake-stockfish.mjs");
+  await writeFile(scriptPath, `#!/usr/bin/env node\n${body}\n`, "utf8");
+  await chmod(scriptPath, 0o755);
+  return scriptPath;
+}
+
 afterEach(async () => {
   while (servicesToClose.length > 0) {
     await servicesToClose.pop()!.close();
   }
+  while (tempDirsToRemove.length > 0) {
+    await rm(tempDirsToRemove.pop()!, { recursive: true, force: true });
+  }
 });
 
 describe("engine profile & hashing", () => {
-  it("pins Stockfish 19 with 1 thread, 64 MiB hash, and 100k node budget", () => {
+  it("pins Stockfish 19 with NNUE EvalFile, 1 thread, 64 MiB hash, and 100k node budget", () => {
     expect(DEFAULT_PINNED_PROFILE.engineName).toBe("Stockfish 19");
+    expect(DEFAULT_PINNED_PROFILE.evalFile).toBe("nn-1a298aa575a0.nnue");
     expect(DEFAULT_PINNED_PROFILE.threads).toBe(1);
     expect(DEFAULT_PINNED_PROFILE.hashMb).toBe(64);
     expect(DEFAULT_PINNED_PROFILE.nodes).toBe(100_000);
@@ -56,17 +82,65 @@ describe("engine profile & hashing", () => {
       nodes: DEFAULT_PINNED_PROFILE.nodes,
       hashMb: DEFAULT_PINNED_PROFILE.hashMb,
       threads: DEFAULT_PINNED_PROFILE.threads,
+      evalFile: DEFAULT_PINNED_PROFILE.evalFile,
       engineName: DEFAULT_PINNED_PROFILE.engineName,
       id: DEFAULT_PINNED_PROFILE.id,
     };
     const b = computeProfileHash(reordered);
-    const modified = computeProfileHash({
+    const modifiedNodes = computeProfileHash({
       ...DEFAULT_PINNED_PROFILE,
       nodes: 200_000,
     });
+    const modifiedNet = computeProfileHash({
+      ...DEFAULT_PINNED_PROFILE,
+      evalFile: "nn-other.nnue",
+    });
 
     expect(a).toBe(b);
-    expect(modified).not.toBe(a);
+    expect(modifiedNodes).not.toBe(a);
+    expect(modifiedNet).not.toBe(a);
+  });
+
+  it("pins binary paths to realpath and hashes effective options into profileFingerprint", async () => {
+    const realBinary = resolvePinnedBinaryPath();
+    expect(isAbsolute(realBinary)).toBe(true);
+
+    // Symlink to the real binary resolves to the exact same canonical pinned path.
+    const dir = await mkdtemp(join(tmpdir(), "chess-sf-link-"));
+    tempDirsToRemove.push(dir);
+    const linkPath = join(dir, "sf-symlink");
+    await symlink(realBinary, linkPath);
+    expect(resolvePinnedBinaryPath(linkPath)).toBe(realBinary);
+
+    // Missing binary fails immediately with non-retryable EngineProvenanceError.
+    let missingErr: unknown;
+    try {
+      resolvePinnedBinaryPath(join(dir, "does-not-exist"));
+    } catch (err) {
+      missingErr = err;
+    }
+    expect(missingErr).toBeInstanceOf(EngineProvenanceError);
+    expect(isRetryableEngineError(missingErr)).toBe(false);
+
+    // Fingerprint changes when binary path, depth override, or NNUE network changes.
+    const fpBase = computeProfileFingerprint(DEFAULT_PINNED_PROFILE, {
+      binaryPath: "/usr/local/bin/sf-19",
+    });
+    const fpOtherBin = computeProfileFingerprint(DEFAULT_PINNED_PROFILE, {
+      binaryPath: "/opt/other/sf-19",
+    });
+    const fpDepth20 = computeProfileFingerprint(
+      { ...DEFAULT_PINNED_PROFILE, depth: 20 },
+      { binaryPath: "/usr/local/bin/sf-19" },
+    );
+    const fpOtherNet = computeProfileFingerprint(DEFAULT_PINNED_PROFILE, {
+      binaryPath: "/usr/local/bin/sf-19",
+      evalFile: "nn-different.nnue",
+    });
+
+    expect(fpOtherBin).not.toBe(fpBase);
+    expect(fpDepth20).not.toBe(fpBase);
+    expect(fpOtherNet).not.toBe(fpBase);
   });
 });
 
@@ -314,4 +388,188 @@ describe("SupervisedEngineService", () => {
     expect(next.mate).toBe(true);
     expect(next.pv[0]).toBe("d1d8");
   }, 30_000);
+
+  it("verifies real Stockfish provenance, validates persisted fingerprints on resume, and handles terminal mate/stalemate positions", async () => {
+    const engine = makeService();
+    const provenance = await engine.getProvenance(10_000);
+    expect(isAbsolute(provenance.binaryPath)).toBe(true);
+    expect(provenance.engineName).toBe("Stockfish 19");
+    expect(provenance.evalFile).toBe("nn-1a298aa575a0.nnue");
+
+    const analysisProfile = engine.toAnalysisProfile({ depth: 10, nodes: 50_000 });
+    expect(analysisProfile.profileFingerprint).toMatch(/^[0-9a-f]{64}$/);
+    expect(analysisProfile.profileFingerprint).not.toBe(
+      engine.defaultProfileFingerprint,
+    );
+
+    // Matching persisted fingerprint succeeds on resume.
+    const okRes = await engine.evaluate({
+      fen: MATE_IN_1_FEN,
+      depth: 10,
+      nodes: 50_000,
+      expectedProfileFingerprint: analysisProfile.profileFingerprint,
+      deadline: Date.now() + 10_000,
+      lane: "judge",
+    });
+    expect(okRes.profileFingerprint).toBe(analysisProfile.profileFingerprint);
+    expect(okRes.provenance).toEqual(provenance);
+
+    // Drifted option (depth 12 instead of 10) rejects before mixing evaluations.
+    await expect(
+      engine.evaluate({
+        fen: MATE_IN_1_FEN,
+        depth: 12,
+        nodes: 50_000,
+        expectedProfileFingerprint: analysisProfile.profileFingerprint,
+        deadline: Date.now() + 10_000,
+        lane: "judge",
+      }),
+    ).rejects.toThrow(EngineProvenanceError);
+
+    expect(() =>
+      engine.validateFingerprint(analysisProfile.profileFingerprint!, {
+        depth: 12,
+        nodes: 50_000,
+      }),
+    ).toThrow(EngineProvenanceError);
+
+    // Terminal positions still produce exact scores (mate 0 / cp 0) and succeed.
+    const checkmated = await engine.evaluate({
+      fen: CHECKMATED_FEN,
+      profile: { ...DEFAULT_PINNED_PROFILE, nodes: 1_000 },
+      deadline: Date.now() + 10_000,
+      lane: "judge",
+    });
+    expect(checkmated.mate).toBe(true);
+    expect(checkmated.mateIn).toBe(0);
+    expect(checkmated.cp).toBe(-10000);
+
+    const stalemate = await engine.evaluate({
+      fen: STALEMATE_FEN,
+      profile: { ...DEFAULT_PINNED_PROFILE, nodes: 1_000 },
+      deadline: Date.now() + 10_000,
+      lane: "judge",
+    });
+    expect(stalemate.mate).toBe(false);
+    expect(stalemate.cp).toBe(0);
+  }, 30_000);
+
+  it("rejects UCI handshake when engine id or NNUE EvalFile does not match the pinned profile", async () => {
+    const wrongIdScript = await createFakeUciScript(`
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        if (line === "uci") {
+          console.log("id name Stockfish 17");
+          console.log("option name EvalFile type string default nn-1a298aa575a0.nnue");
+          console.log("uciok");
+        } else if (line === "isready") {
+          console.log("readyok");
+        } else if (line === "quit") {
+          process.exit(0);
+        }
+      });
+    `);
+
+    const wrongIdEngine = makeService({ binaryPath: wrongIdScript });
+    let idErr: unknown;
+    try {
+      await wrongIdEngine.evaluate({
+        fen: OPEN_GAME_FEN,
+        deadline: Date.now() + 5_000,
+      });
+    } catch (err) {
+      idErr = err;
+    }
+    expect(idErr).toBeInstanceOf(EngineProvenanceError);
+    expect(isRetryableEngineError(idErr)).toBe(false);
+    expect((idErr as Error).message).toContain("Engine id mismatch");
+
+    const wrongNetScript = await createFakeUciScript(`
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        if (line === "uci") {
+          console.log("id name Stockfish 19");
+          console.log("option name EvalFile type string default nn-wrong-network.nnue");
+          console.log("uciok");
+        } else if (line === "isready") {
+          console.log("readyok");
+        } else if (line === "quit") {
+          process.exit(0);
+        }
+      });
+    `);
+
+    const wrongNetEngine = makeService({ binaryPath: wrongNetScript });
+    let netErr: unknown;
+    try {
+      await wrongNetEngine.evaluate({
+        fen: OPEN_GAME_FEN,
+        deadline: Date.now() + 5_000,
+      });
+    } catch (err) {
+      netErr = err;
+    }
+    expect(netErr).toBeInstanceOf(EngineProvenanceError);
+    expect(isRetryableEngineError(netErr)).toBe(false);
+    expect((netErr as Error).message).toContain("NNUE EvalFile mismatch");
+  }, 15_000);
+
+  it("rejects searches that emit bestmove with no score or only bound scores instead of defaulting to 0.00", async () => {
+    const noScoreScript = await createFakeUciScript(`
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        if (line === "uci") {
+          console.log("id name Stockfish 19");
+          console.log("option name EvalFile type string default nn-1a298aa575a0.nnue");
+          console.log("uciok");
+        } else if (line === "isready") {
+          console.log("readyok");
+        } else if (line.startsWith("go ")) {
+          console.log("info depth 1 nodes 42");
+          console.log("bestmove e2e4");
+        } else if (line === "quit") {
+          process.exit(0);
+        }
+      });
+    `);
+
+    const noScoreEngine = makeService({ binaryPath: noScoreScript });
+    await expect(
+      noScoreEngine.evaluate({
+        fen: OPEN_GAME_FEN,
+        deadline: Date.now() + 5_000,
+      }),
+    ).rejects.toThrow(EngineProtocolError);
+
+    const boundOnlyScript = await createFakeUciScript(`
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        if (line === "uci") {
+          console.log("id name Stockfish 19");
+          console.log("option name EvalFile type string default nn-1a298aa575a0.nnue");
+          console.log("uciok");
+        } else if (line === "isready") {
+          console.log("readyok");
+        } else if (line.startsWith("go ")) {
+          console.log("info depth 10 score cp 125 lowerbound nodes 500 pv e2e4");
+          console.log("info depth 11 score cp -80 upperbound nodes 900 pv d2d4");
+          console.log("bestmove e2e4");
+        } else if (line === "quit") {
+          process.exit(0);
+        }
+      });
+    `);
+
+    const boundOnlyEngine = makeService({ binaryPath: boundOnlyScript });
+    await expect(
+      boundOnlyEngine.evaluate({
+        fen: OPEN_GAME_FEN,
+        deadline: Date.now() + 5_000,
+      }),
+    ).rejects.toThrow(EngineProtocolError);
+  }, 15_000);
 });

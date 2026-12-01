@@ -4,6 +4,7 @@ import {
   type EngineLane,
   EngineTimeoutError,
 } from "./errors.ts";
+import type { EngineProfile, EngineProvenance } from "./profile.ts";
 import {
   type EngineEvaluation,
   UciWorker,
@@ -31,6 +32,7 @@ interface QueuedRequest {
   readonly resolve: (value: EngineEvaluation) => void;
   readonly reject: (error: unknown) => void;
   readonly timer: ReturnType<typeof setTimeout>;
+  readonly cleanupSignal?: (() => void) | undefined;
 }
 
 interface WorkerSlot {
@@ -70,6 +72,9 @@ export class EngineLanePool {
 
   submit(req: WorkerEvalRequest): Promise<EngineEvaluation> {
     if (this.#closed) return Promise.reject(new EngineClosedError());
+    if (req.signal?.aborted) {
+      return Promise.reject(new EngineTimeoutError("Engine evaluation aborted"));
+    }
 
     const remainingMs = req.deadlineAt - Date.now();
     if (remainingMs <= 0) return Promise.reject(new EngineTimeoutError());
@@ -86,6 +91,13 @@ export class EngineLanePool {
     }
 
     return new Promise<EngineEvaluation>((resolve, reject) => {
+      const onAbort = () => {
+        const idx = this.#queue.indexOf(entry);
+        if (idx >= 0) this.#queue.splice(idx, 1);
+        clearTimeout(entry.timer);
+        reject(new EngineTimeoutError("Engine evaluation aborted in queue"));
+      };
+
       const entry: QueuedRequest = {
         req,
         resolve,
@@ -93,11 +105,38 @@ export class EngineLanePool {
         timer: setTimeout(() => {
           const idx = this.#queue.indexOf(entry);
           if (idx >= 0) this.#queue.splice(idx, 1);
+          entry.cleanupSignal?.();
           reject(new EngineTimeoutError("Engine request timed out in queue"));
         }, remainingMs),
+        cleanupSignal: req.signal
+          ? () => req.signal?.removeEventListener("abort", onAbort)
+          : undefined,
       };
+      req.signal?.addEventListener("abort", onAbort, { once: true });
       this.#queue.push(entry);
     });
+  }
+
+  async probeProvenance(
+    profile: EngineProfile,
+    deadlineAt: number,
+  ): Promise<EngineProvenance> {
+    if (this.#closed) throw new EngineClosedError();
+    const existing = this.#slots
+      .map((s) => s.worker.provenance)
+      .find((p): p is EngineProvenance => p !== null);
+    if (existing) return existing;
+
+    const freeSlot = this.#slots.find((slot) => !slot.busy);
+    if (!freeSlot) {
+      throw new EngineBusyError(this.lane, this.#queue.length, this.maxQueue);
+    }
+    freeSlot.busy = true;
+    try {
+      return await freeSlot.worker.probeProvenance(profile, deadlineAt);
+    } finally {
+      this.#release(freeSlot);
+    }
   }
 
   #dispatch(slot: WorkerSlot, req: WorkerEvalRequest): Promise<EngineEvaluation> {
@@ -111,8 +150,13 @@ export class EngineLanePool {
     while (this.#queue.length > 0) {
       const next = this.#queue.shift()!;
       clearTimeout(next.timer);
+      next.cleanupSignal?.();
       if (this.#closed) {
         next.reject(new EngineClosedError());
+        continue;
+      }
+      if (next.req.signal?.aborted) {
+        next.reject(new EngineTimeoutError("Engine evaluation aborted in queue"));
         continue;
       }
       if (Date.now() >= next.req.deadlineAt) {
@@ -158,6 +202,7 @@ export class EngineLanePool {
     while (this.#queue.length > 0) {
       const next = this.#queue.shift()!;
       clearTimeout(next.timer);
+      next.cleanupSignal?.();
       next.reject(new EngineClosedError());
     }
     await Promise.all(this.#slots.map((s) => s.worker.close()));

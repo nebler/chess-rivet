@@ -1,11 +1,18 @@
-import type { EngineService as DomainEngineService } from "../domain/types.ts";
+import type {
+  AnalysisProfile,
+  EngineService as DomainEngineService,
+} from "../domain/types.ts";
 import type { EngineLane } from "./errors.ts";
 import { EngineLanePool, type LaneConfig, type LaneStats } from "./lane.ts";
 import {
   DEFAULT_PINNED_PROFILE,
   type EngineProfile,
+  type EngineProvenance,
+  assertProfileFingerprintMatch,
+  computeProfileFingerprint,
   computeProfileHash,
   resolveEffectiveProfile,
+  resolvePinnedBinaryPath,
 } from "./profile.ts";
 import type { EngineEvaluation } from "./worker.ts";
 
@@ -27,6 +34,10 @@ export interface EvaluateRequest {
   readonly depth?: number | undefined;
   /** Optional node budget override (compatible with EngineEvalRequest). */
   readonly nodes?: number | undefined;
+  /** Optional persisted fingerprint to validate before resuming a review. */
+  readonly expectedProfileFingerprint?: string | undefined;
+  /** Optional cancellation signal propagated to queue and search waits. */
+  readonly signal?: AbortSignal | undefined;
 }
 
 export interface EngineService extends DomainEngineService {
@@ -34,13 +45,15 @@ export interface EngineService extends DomainEngineService {
 }
 
 export interface EngineServiceOptions {
-  /** Path to the Stockfish binary (defaults to STOCKFISH_PATH or "stockfish"). */
+  /** Path to the Stockfish binary (resolved and pinned to realpath; defaults to STOCKFISH_PATH or "stockfish"). */
   readonly binaryPath?: string | undefined;
   readonly args?: ReadonlyArray<string> | undefined;
   readonly defaultProfile?: EngineProfile | undefined;
   readonly defaultTimeoutMs?: number | undefined;
   readonly handshakeTimeoutMs?: number | undefined;
   readonly maxCrashRetries?: number | undefined;
+  /** Verify UCI `id name` and NNUE `EvalFile` against profile on handshake (default: true). */
+  readonly verifyProvenance?: boolean | undefined;
   readonly lanes?: {
     readonly judge?: LaneConfig | undefined;
     readonly background?: LaneConfig | undefined;
@@ -67,23 +80,30 @@ function computeDeadlineAt(
 }
 
 export class SupervisedEngineService implements EngineService {
+  /** Pinned absolute realpath of the engine executable. */
+  readonly binaryPath: string;
   readonly defaultProfile: EngineProfile;
   readonly defaultProfileHash: string;
+  readonly defaultProfileFingerprint: string;
   readonly #defaultTimeoutMs: number;
   readonly #lanes: Record<EngineLane, EngineLanePool>;
+  #verifiedProvenance: EngineProvenance | null = null;
 
   constructor(options: EngineServiceOptions = {}) {
-    const binaryPath =
-      options.binaryPath ?? process.env.STOCKFISH_PATH ?? "stockfish";
     this.defaultProfile = options.defaultProfile ?? DEFAULT_PINNED_PROFILE;
+    this.binaryPath = resolvePinnedBinaryPath(
+      options.binaryPath ?? this.defaultProfile.binaryPath,
+    );
     this.defaultProfileHash = computeProfileHash(this.defaultProfile);
+    this.defaultProfileFingerprint = this.fingerprintFor();
     this.#defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS;
 
     const workerOptions = {
-      binaryPath,
+      binaryPath: this.binaryPath,
       args: options.args,
       handshakeTimeoutMs: options.handshakeTimeoutMs,
       maxCrashRetries: options.maxCrashRetries,
+      verifyProvenance: options.verifyProvenance,
     };
 
     this.#lanes = {
@@ -96,17 +116,106 @@ export class SupervisedEngineService implements EngineService {
     };
   }
 
-  evaluate = (request: EvaluateRequest): Promise<EngineEvaluation> => {
+  /**
+   * Compute the effective provenance-pinned fingerprint for a given profile/option override.
+   * Callers (e.g. bank/resumable review) can persist this fingerprint at review start and
+   * validate it before resuming any subsequent slice.
+   */
+  fingerprintFor(
+    overrides: {
+      readonly profile?: EngineProfile | undefined;
+      readonly depth?: number | undefined;
+      readonly nodes?: number | undefined;
+    } = {},
+  ): string {
+    const effective = resolveEffectiveProfile(this.defaultProfile, overrides);
+    return computeProfileFingerprint(effective, {
+      binaryPath: this.binaryPath,
+      engineName: this.#verifiedProvenance?.engineName ?? effective.engineName,
+      evalFile:
+        this.#verifiedProvenance !== null
+          ? this.#verifiedProvenance.evalFile
+          : (effective.evalFile ?? null),
+      ...(this.#verifiedProvenance?.evalFileSmall !== undefined
+        ? { evalFileSmall: this.#verifiedProvenance.evalFileSmall }
+        : {}),
+    });
+  }
+
+  /**
+   * Validate a persisted review fingerprint against this service's effective profile + binary provenance.
+   * Throws non-retryable EngineProvenanceError if the engine, NNUE network, binary path, or options drifted.
+   */
+  validateFingerprint(
+    expectedFingerprint: string,
+    overrides: {
+      readonly profile?: EngineProfile | undefined;
+      readonly depth?: number | undefined;
+      readonly nodes?: number | undefined;
+    } = {},
+    context = "review resume",
+  ): void {
+    const actual = this.fingerprintFor(overrides);
+    assertProfileFingerprintMatch(expectedFingerprint, actual, context);
+  }
+
+  /**
+   * Build an AnalysisProfile (shared domain type) whose `profileFingerprint` is
+   * computed from this service's pinned binary + effective UCI/search options.
+   */
+  toAnalysisProfile(
+    overrides: {
+      readonly depth?: number | undefined;
+      readonly nodes?: number | undefined;
+    } = {},
+  ): AnalysisProfile {
+    const effective = resolveEffectiveProfile(this.defaultProfile, overrides);
+    return {
+      profileId: effective.id,
+      profileVersion: effective.profileVersion,
+      ...(effective.depth !== undefined ? { depth: effective.depth } : {}),
+      ...(effective.nodes !== undefined ? { nodes: effective.nodes } : {}),
+      profileFingerprint: this.fingerprintFor(overrides),
+    };
+  }
+
+  /**
+   * Probe and verify the engine's UCI identity and NNUE network (spawning a worker if idle).
+   */
+  async getProvenance(deadlineMs?: number): Promise<EngineProvenance> {
+    if (this.#verifiedProvenance) return this.#verifiedProvenance;
+    const deadlineAt = Date.now() + (deadlineMs ?? this.#defaultTimeoutMs);
+    const provenance = await this.#lanes.background.probeProvenance(
+      this.defaultProfile,
+      deadlineAt,
+    );
+    this.#verifiedProvenance = provenance;
+    return provenance;
+  }
+
+  evaluate = async (request: EvaluateRequest): Promise<EngineEvaluation> => {
     const lane = request.lane ?? "background";
     const profile = resolveEffectiveProfile(this.defaultProfile, request);
     const deadlineAt = computeDeadlineAt(request, this.#defaultTimeoutMs);
 
-    return this.#lanes[lane].submit({
+    if (request.expectedProfileFingerprint !== undefined) {
+      this.validateFingerprint(
+        request.expectedProfileFingerprint,
+        request,
+        "engine evaluation",
+      );
+    }
+
+    const result = await this.#lanes[lane].submit({
       fen: request.fen,
       history: request.history,
       profile,
       deadlineAt,
+      expectedProfileFingerprint: request.expectedProfileFingerprint,
+      signal: request.signal,
     });
+    this.#verifiedProvenance ??= result.provenance;
+    return result;
   };
 
   stats(): Record<EngineLane, LaneStats> {

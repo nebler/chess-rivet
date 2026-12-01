@@ -4,6 +4,7 @@ export {
   EngineCrashError,
   EngineError,
   EngineProtocolError,
+  EngineProvenanceError,
   EngineTimeoutError,
   isRetryableEngineError,
   type EngineLane,
@@ -11,9 +12,13 @@ export {
 export {
   DEFAULT_PINNED_PROFILE,
   DEFAULT_PINNED_PROFILE_HASH,
+  assertProfileFingerprintMatch,
+  computeProfileFingerprint,
   computeProfileHash,
   resolveEffectiveProfile,
+  resolvePinnedBinaryPath,
   type EngineProfile,
+  type EngineProvenance,
 } from "./profile.ts";
 export {
   SupervisedEngineService,

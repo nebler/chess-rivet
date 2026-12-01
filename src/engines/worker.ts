@@ -6,9 +6,17 @@ import {
   EngineClosedError,
   EngineCrashError,
   EngineProtocolError,
+  EngineProvenanceError,
   EngineTimeoutError,
 } from "./errors.ts";
-import { type EngineProfile, computeProfileHash } from "./profile.ts";
+import {
+  type EngineProfile,
+  type EngineProvenance,
+  assertProfileFingerprintMatch,
+  computeProfileFingerprint,
+  computeProfileHash,
+  resolvePinnedBinaryPath,
+} from "./profile.ts";
 
 export interface EngineEvaluation extends PositionEvaluation {
   /** Centipawns from the side to move; mates mapped to +-10000 -/+ distance. */
@@ -20,6 +28,8 @@ export interface EngineEvaluation extends PositionEvaluation {
   readonly nodes: number;
   readonly depth: number;
   readonly profileHash: string;
+  readonly profileFingerprint: string;
+  readonly provenance: EngineProvenance;
 }
 
 export interface WorkerEvalRequest {
@@ -27,6 +37,8 @@ export interface WorkerEvalRequest {
   readonly history?: ReadonlyArray<string> | undefined;
   readonly profile: EngineProfile;
   readonly deadlineAt: number;
+  readonly expectedProfileFingerprint?: string | undefined;
+  readonly signal?: AbortSignal | undefined;
 }
 
 export interface UciWorkerOptions {
@@ -34,6 +46,8 @@ export interface UciWorkerOptions {
   readonly args?: ReadonlyArray<string> | undefined;
   readonly handshakeTimeoutMs?: number | undefined;
   readonly maxCrashRetries?: number | undefined;
+  /** Verify UCI `id name` and NNUE `EvalFile` against profile on handshake (default: true). */
+  readonly verifyProvenance?: boolean | undefined;
 }
 
 type WaiterEvent =
@@ -48,6 +62,9 @@ const CONTROL_CHARS = /[\r\n\0]/;
 const SCORE_RE = /\bscore (cp|mate) (-?\d+)\b/;
 const DEPTH_RE = /\bdepth (\d+)\b/;
 const NODES_RE = /\bnodes (\d+)\b/;
+const EVAL_FILE_OPT_RE = /^option name EvalFile type string default (.+)$/;
+const EVAL_FILE_SMALL_OPT_RE = /^option name EvalFileSmall type string default (.+)$/;
+const NNUE_RUNTIME_RE = /^info string NNUE evaluation using ([^\s(]+)/;
 
 function validateUciToken(label: string, value: string): void {
   if (value.trim().length === 0 || CONTROL_CHARS.test(value)) {
@@ -103,6 +120,7 @@ export class UciWorker {
   readonly #args: ReadonlyArray<string>;
   readonly #handshakeTimeoutMs: number;
   readonly #maxCrashRetries: number;
+  readonly #verifyProvenance: boolean;
 
   #proc: ChildProcessByStdio<Writable, Readable, Readable> | null = null;
   #rl: ReadlineInterface | null = null;
@@ -110,6 +128,8 @@ export class UciWorker {
   #configuredKey: string | null = null;
   #stderrTail = "";
   #engineIdName: string | null = null;
+  #evalFile: string | null = null;
+  #evalFileSmall: string | null = null;
   #restarts = 0;
   #closed = false;
 
@@ -118,6 +138,7 @@ export class UciWorker {
     this.#args = options.args ?? [];
     this.#handshakeTimeoutMs = options.handshakeTimeoutMs ?? 10_000;
     this.#maxCrashRetries = options.maxCrashRetries ?? 1;
+    this.#verifyProvenance = options.verifyProvenance ?? true;
   }
 
   get pid(): number | null {
@@ -126,6 +147,20 @@ export class UciWorker {
 
   get engineIdName(): string | null {
     return this.#engineIdName;
+  }
+
+  get evalFile(): string | null {
+    return this.#evalFile;
+  }
+
+  get provenance(): EngineProvenance | null {
+    if (this.#engineIdName === null) return null;
+    return {
+      binaryPath: this.#binaryPath,
+      engineName: this.#engineIdName,
+      evalFile: this.#evalFile,
+      ...(this.#evalFileSmall !== null ? { evalFileSmall: this.#evalFileSmall } : {}),
+    };
   }
 
   get restarts(): number {
@@ -161,7 +196,13 @@ export class UciWorker {
     pred: (line: string) => boolean,
     deadlineAt: number,
     onLine?: (line: string) => void,
+    signal?: AbortSignal,
   ): Promise<string> {
+    if (signal?.aborted) {
+      this.#discardProcess();
+      return Promise.reject(new EngineTimeoutError("Engine evaluation aborted"));
+    }
+
     const remainingMs = deadlineAt - Date.now();
     if (remainingMs <= 0) {
       this.#discardProcess();
@@ -169,23 +210,35 @@ export class UciWorker {
     }
 
     return new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
         if (this.#waiter === handler) this.#waiter = null;
+      };
+
+      const onAbort = () => {
+        cleanup();
+        this.#discardProcess();
+        reject(new EngineTimeoutError("Engine evaluation aborted"));
+      };
+
+      const timer = setTimeout(() => {
+        cleanup();
         this.#discardProcess();
         reject(new EngineTimeoutError());
       }, remainingMs);
 
+      signal?.addEventListener("abort", onAbort, { once: true });
+
       const handler = (event: WaiterEvent) => {
         if (event.kind === "exit") {
-          clearTimeout(timer);
-          if (this.#waiter === handler) this.#waiter = null;
+          cleanup();
           reject(new EngineCrashError(event.code, event.signal, this.#stderrTail));
           return;
         }
         onLine?.(event.line);
         if (pred(event.line)) {
-          clearTimeout(timer);
-          if (this.#waiter === handler) this.#waiter = null;
+          cleanup();
           resolve(event.line);
         }
       };
@@ -194,13 +247,62 @@ export class UciWorker {
     });
   }
 
+  #verifyProfileProvenance(profile: EngineProfile): EngineProvenance {
+    if (profile.binaryPath !== undefined) {
+      const expectedPath = resolvePinnedBinaryPath(profile.binaryPath);
+      if (expectedPath !== this.#binaryPath) {
+        this.#discardProcess();
+        throw new EngineProvenanceError(
+          `Engine binary mismatch: profile pins ${expectedPath}, worker runs ${this.#binaryPath}`,
+        );
+      }
+    }
+
+    const observedName = this.#engineIdName;
+    if (this.#verifyProvenance) {
+      if (!observedName || observedName !== profile.engineName) {
+        this.#discardProcess();
+        throw new EngineProvenanceError(
+          `Engine id mismatch: expected "${profile.engineName}", got "${observedName ?? "<missing>"}" (binary ${this.#binaryPath})`,
+        );
+      }
+      if (profile.evalFile !== undefined && this.#evalFile !== profile.evalFile) {
+        this.#discardProcess();
+        throw new EngineProvenanceError(
+          `Engine NNUE EvalFile mismatch: expected "${profile.evalFile}", got "${this.#evalFile ?? "<missing>"}" (binary ${this.#binaryPath})`,
+        );
+      }
+      if (
+        profile.evalFileSmall !== undefined &&
+        this.#evalFileSmall !== profile.evalFileSmall
+      ) {
+        this.#discardProcess();
+        throw new EngineProvenanceError(
+          `Engine NNUE EvalFileSmall mismatch: expected "${profile.evalFileSmall}", got "${this.#evalFileSmall ?? "<missing>"}" (binary ${this.#binaryPath})`,
+        );
+      }
+    }
+
+    return {
+      binaryPath: this.#binaryPath,
+      engineName: observedName ?? profile.engineName,
+      evalFile: this.#evalFile,
+      ...(this.#evalFileSmall !== null ? { evalFileSmall: this.#evalFileSmall } : {}),
+    };
+  }
+
   async #spawnAndHandshake(
     profile: EngineProfile,
     deadlineAt: number,
+    signal?: AbortSignal,
   ): Promise<void> {
     if (this.#closed) throw new EngineClosedError();
 
     this.#stderrTail = "";
+    this.#engineIdName = null;
+    this.#evalFile = null;
+    this.#evalFileSmall = null;
+
     const p = spawn(this.#binaryPath, [...this.#args], {
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -221,22 +323,22 @@ export class UciWorker {
 
     const onTermination = (
       code: number | null,
-      signal: NodeJS.Signals | null,
+      signalCode: NodeJS.Signals | null,
     ) => {
       rl.close();
       if (this.#proc !== p) return;
       this.#proc = null;
       this.#rl = null;
       this.#configuredKey = null;
-      this.#waiter?.({ kind: "exit", code, signal });
+      this.#waiter?.({ kind: "exit", code, signal: signalCode });
     };
 
     p.once("error", (err) => {
       this.#stderrTail = (this.#stderrTail + `\n${err.message}`).slice(-2048);
       onTermination(null, null);
     });
-    p.once("exit", (code, signal) => {
-      onTermination(code, signal);
+    p.once("exit", (code, signalCode) => {
+      onTermination(code, signalCode);
     });
 
     const handshakeDeadline = Math.min(
@@ -251,32 +353,55 @@ export class UciWorker {
       (line) => {
         if (line.startsWith("id name ")) {
           this.#engineIdName = line.slice("id name ".length).trim();
+          return;
+        }
+        const evalMatch = EVAL_FILE_OPT_RE.exec(line);
+        if (evalMatch?.[1]) {
+          this.#evalFile = evalMatch[1].trim();
+          return;
+        }
+        const evalSmallMatch = EVAL_FILE_SMALL_OPT_RE.exec(line);
+        if (evalSmallMatch?.[1]) {
+          this.#evalFileSmall = evalSmallMatch[1].trim();
         }
       },
+      signal,
     );
 
-    await this.#configureOptions(profile, handshakeDeadline);
+    this.#verifyProfileProvenance(profile);
+    await this.#configureOptions(profile, handshakeDeadline, signal);
   }
 
   async #configureOptions(
     profile: EngineProfile,
     deadlineAt: number,
+    signal?: AbortSignal,
   ): Promise<void> {
     const key = optionKeyOf(profile);
     if (this.#configuredKey === key) return;
 
     this.#send(`setoption name Threads value ${profile.threads}`);
     this.#send(`setoption name Hash value ${profile.hashMb}`);
-    if (profile.multiPv !== 1) {
-      this.#send(`setoption name MultiPV value ${profile.multiPv}`);
-    }
+    this.#send(`setoption name MultiPV value ${profile.multiPv}`);
     this.#send("isready");
-    await this.#waitUntil((line) => line === "readyok", deadlineAt);
+    await this.#waitUntil((line) => line === "readyok", deadlineAt, undefined, signal);
     this.#configuredKey = key;
+  }
+
+  async probeProvenance(
+    profile: EngineProfile,
+    deadlineAt: number,
+  ): Promise<EngineProvenance> {
+    if (this.#closed) throw new EngineClosedError();
+    if (this.#proc === null) {
+      await this.#spawnAndHandshake(profile, deadlineAt);
+    }
+    return this.#verifyProfileProvenance(profile);
   }
 
   async #runOnce(req: WorkerEvalRequest): Promise<EngineEvaluation> {
     if (this.#closed) throw new EngineClosedError();
+    if (req.signal?.aborted) throw new EngineTimeoutError("Engine evaluation aborted");
     if (Date.now() >= req.deadlineAt) throw new EngineTimeoutError();
 
     const posCmd = buildPositionCommand(req.fen, req.history);
@@ -284,15 +409,30 @@ export class UciWorker {
     const profileHash = computeProfileHash(req.profile);
 
     if (this.#proc === null) {
-      await this.#spawnAndHandshake(req.profile, req.deadlineAt);
+      await this.#spawnAndHandshake(req.profile, req.deadlineAt, req.signal);
     } else {
-      await this.#configureOptions(req.profile, req.deadlineAt);
+      await this.#configureOptions(req.profile, req.deadlineAt, req.signal);
+    }
+
+    const provenance = this.#verifyProfileProvenance(req.profile);
+    const profileFingerprint = computeProfileFingerprint(req.profile, provenance);
+    if (req.expectedProfileFingerprint !== undefined) {
+      assertProfileFingerprintMatch(
+        req.expectedProfileFingerprint,
+        profileFingerprint,
+        "engine evaluation",
+      );
     }
 
     if (req.profile.resetHashPerEval) {
       this.#send("ucinewgame");
       this.#send("isready");
-      await this.#waitUntil((line) => line === "readyok", req.deadlineAt);
+      await this.#waitUntil(
+        (line) => line === "readyok",
+        req.deadlineAt,
+        undefined,
+        req.signal,
+      );
     }
 
     let cp = 0;
@@ -302,6 +442,8 @@ export class UciWorker {
     let nodes = 0;
     let depth = 0;
     let hasPvScore = false;
+    let hasExactScore = false;
+    let runtimeEvalFileMismatch: string | null = null;
 
     this.#send(posCmd);
     this.#send(goCmd);
@@ -311,6 +453,13 @@ export class UciWorker {
       req.deadlineAt,
       (line) => {
         if (!line.startsWith("info ")) return;
+
+        if (this.#verifyProvenance && req.profile.evalFile !== undefined) {
+          const nnueMatch = NNUE_RUNTIME_RE.exec(line);
+          if (nnueMatch?.[1] && nnueMatch[1].trim() !== req.profile.evalFile) {
+            runtimeEvalFileMismatch = nnueMatch[1].trim();
+          }
+        }
 
         const depthMatch = DEPTH_RE.exec(line);
         const lineDepth = depthMatch ? Number(depthMatch[1]) : undefined;
@@ -325,6 +474,10 @@ export class UciWorker {
         const scoreMatch = SCORE_RE.exec(line);
         if (!scoreMatch) return;
 
+        const kind = scoreMatch[1];
+        const raw = Number(scoreMatch[2]);
+        if (!Number.isFinite(raw)) return;
+
         const pvIdx = line.indexOf(" pv ");
         const linePv =
           pvIdx >= 0
@@ -337,8 +490,6 @@ export class UciWorker {
 
         if (linePv.length === 0 && hasPvScore) return;
 
-        const kind = scoreMatch[1];
-        const raw = Number(scoreMatch[2]);
         if (kind === "mate") {
           mate = true;
           mateIn = raw;
@@ -348,6 +499,7 @@ export class UciWorker {
           mateIn = null;
           cp = raw;
         }
+        hasExactScore = true;
 
         if (linePv.length > 0) {
           pv = linePv;
@@ -356,7 +508,22 @@ export class UciWorker {
         if (lineDepth !== undefined) depth = lineDepth;
         if (lineNodes !== undefined) nodes = lineNodes;
       },
+      req.signal,
     );
+
+    if (runtimeEvalFileMismatch !== null) {
+      this.#discardProcess();
+      throw new EngineProvenanceError(
+        `Engine runtime NNUE mismatch: expected "${req.profile.evalFile}", observed "${runtimeEvalFileMismatch}"`,
+      );
+    }
+
+    if (!hasExactScore) {
+      this.#discardProcess();
+      throw new EngineProtocolError(
+        `Engine emitted "${bestmoveLine.trim()}" without a valid exact score`,
+      );
+    }
 
     const bestmoveToken = bestmoveLine.trim().split(/\s+/)[1];
     if (pv.length === 0 && bestmoveToken && bestmoveToken !== "(none)") {
@@ -371,6 +538,8 @@ export class UciWorker {
       nodes,
       depth,
       profileHash,
+      profileFingerprint,
+      provenance,
     };
   }
 
@@ -383,7 +552,8 @@ export class UciWorker {
         if (
           error instanceof EngineCrashError &&
           attempt < this.#maxCrashRetries &&
-          Date.now() < req.deadlineAt
+          Date.now() < req.deadlineAt &&
+          !req.signal?.aborted
         ) {
           this.#restarts += 1;
           this.#discardProcess();

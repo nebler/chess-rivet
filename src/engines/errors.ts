@@ -74,6 +74,16 @@ export class EngineClosedError extends EngineError {
   }
 }
 
+export class EngineProvenanceError extends EngineError {
+  readonly code = "ENGINE_PROVENANCE";
+  readonly retryable = false;
+
+  constructor(message: string) {
+    super(message);
+    this.name = "EngineProvenanceError";
+  }
+}
+
 export function isRetryableEngineError(error: unknown): boolean {
   return error instanceof EngineError && error.retryable;
 }
