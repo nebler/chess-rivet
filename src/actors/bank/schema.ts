@@ -1,5 +1,18 @@
 import type { RawAccess } from "rivetkit/db";
 
+async function ensureColumn(
+  sql: RawAccess,
+  table: string,
+  column: string,
+  definition: string,
+): Promise<void> {
+  const cols = await sql.execute(`PRAGMA table_info(${table})`);
+  const exists = cols.some((c) => String(c.name) === column);
+  if (!exists) {
+    await sql.execute(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
 /**
  * Idempotent per-actor SQLite schema for mistakeBank[playerId].
  * Covers Step 1 (imports, games, schedule config, timeline) and
@@ -70,6 +83,7 @@ export async function migrateBankSchema(sql: RawAccess): Promise<void> {
       game_id TEXT NOT NULL,
       pgn_hash TEXT NOT NULL,
       profile_id TEXT NOT NULL,
+      profile_fingerprint TEXT,
       phase TEXT NOT NULL,
       cursor INTEGER NOT NULL DEFAULT 0,
       total_steps INTEGER NOT NULL DEFAULT 0,
@@ -83,6 +97,8 @@ export async function migrateBankSchema(sql: RawAccess): Promise<void> {
       PRIMARY KEY (game_id, pgn_hash, profile_id)
     )
   `);
+
+  await ensureColumn(sql, "reviews", "profile_fingerprint", "TEXT");
 
   await sql.execute(`
     CREATE INDEX IF NOT EXISTS idx_reviews_work

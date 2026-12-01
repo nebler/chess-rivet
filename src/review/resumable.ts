@@ -251,7 +251,9 @@ export function createResumableReviewRunner(
       };
     }
 
-    const nextDue = await input.store.getNextPendingReviewDueAt();
+    const nextDue = await input.store.getNextPendingReviewDueAt({
+      profileId: input.profile.profileId,
+    });
     return {
       status: "completed",
       gameId: input.game.gameId,
@@ -280,6 +282,9 @@ export function createResumableReviewRunner(
         leaseMs,
         ...(gameId !== undefined ? { gameId } : {}),
         profileId: profile.profileId,
+        ...(profile.profileFingerprint !== undefined
+          ? { profileFingerprint: profile.profileFingerprint }
+          : {}),
         ...(ignoreLease !== undefined ? { ignoreLease } : {}),
       });
 
@@ -290,6 +295,15 @@ export function createResumableReviewRunner(
       const { review, game } = claimed;
 
       try {
+        if (
+          profile.profileFingerprint &&
+          review.profileFingerprint &&
+          review.profileFingerprint !== profile.profileFingerprint
+        ) {
+          throw new Error(
+            `Profile fingerprint mismatch for ${review.gameId}: stored ${review.profileFingerprint}, active ${profile.profileFingerprint}`,
+          );
+        }
         // Case 1: review moments are already committed; only nemesis.applyGame remains.
         if (review.phase === "nemesis_pending") {
           const moments = await store.getMomentsForReview(
@@ -340,7 +354,7 @@ export function createResumableReviewRunner(
             (await engine.evaluate({
               requestKey: `${review.gameId}:${review.pgnHash}:${review.profileId}:${stepKey}`,
               fen,
-              depth: profile.depth,
+              ...(profile.depth !== undefined ? { depth: profile.depth } : {}),
               ...(profile.nodes !== undefined ? { nodes: profile.nodes } : {}),
               deadlineMs: Math.min(15_000, leaseMs),
             }));
@@ -472,7 +486,9 @@ export function createResumableReviewRunner(
           maxAttempts,
           retryDelayMs,
         });
-        const nextDue = await store.getNextPendingReviewDueAt();
+        const nextDue = await store.getNextPendingReviewDueAt({
+          profileId: profile.profileId,
+        });
         return {
           status: "failed",
           gameId: review.gameId,

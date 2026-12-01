@@ -48,8 +48,9 @@ export interface ImportCursorRecord {
 export interface AnalysisProfile {
   readonly profileId: string;
   readonly profileVersion: string;
-  readonly depth: number;
+  readonly depth?: number;
   readonly nodes?: number;
+  readonly profileFingerprint?: string;
 }
 
 export const DEFAULT_ANALYSIS_PROFILE: AnalysisProfile = {
@@ -63,12 +64,14 @@ export type ReviewPhase =
   | "scanning"
   | "nemesis_pending"
   | "completed"
-  | "failed";
+  | "failed"
+  | "superseded";
 
 export interface ReviewRecord {
   readonly gameId: string;
   readonly pgnHash: string;
   readonly profileId: string;
+  readonly profileFingerprint?: string | null;
   readonly phase: ReviewPhase;
   readonly cursor: number;
   readonly totalSteps: number;
@@ -94,7 +97,7 @@ export interface PositionEvaluation {
 export interface EngineEvalRequest {
   readonly requestKey: string;
   readonly fen: string;
-  readonly depth: number;
+  readonly depth?: number;
   readonly nodes?: number;
   readonly deadlineMs?: number;
 }
@@ -200,6 +203,8 @@ export interface ApplyGameMeta {
   readonly result?: GameOutcome;
   readonly playedAt?: number;
   readonly opponent?: string;
+  readonly pgnHash?: string;
+  readonly authToken?: string;
 }
 
 export interface NemesisCommitInfo {

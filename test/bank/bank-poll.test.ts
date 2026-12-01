@@ -167,6 +167,24 @@ describe("mistakeBank Step 1: idempotent polling, restart schedule re-arm, HTTP 
     expect(rootStatusRes.status).toBe(200);
   }, 20_000);
 
+  it("rejects unsupported profileId in configure and enqueueReview without arming work alarms", async () => {
+    const bank = client.mistakeBank.getOrCreate(["nebleroni"]);
+
+    await expect(
+      bank.configure({ profileId: "unsupported-sf-v999" }),
+    ).rejects.toThrow(/Unsupported analysis profile/i);
+
+    await expect(
+      bank.enqueueReview({
+        gameId: "chesscom:live/1001",
+        profileId: "unsupported-sf-v999",
+      }),
+    ).rejects.toThrow(/Unsupported analysis profile/i);
+
+    const status = await bank.getStatus();
+    expect(status.scheduledWorkCount).toBe(0);
+  }, 20_000);
+
   it("survives SIGKILL restart, re-arms schedule from SQLite without duplicates, and wakes to poll", async () => {
     const bankBefore = client.mistakeBank.getOrCreate(["nebleroni"]);
     // Configure a short poll interval (1.5s) and persist nextPollAt in SQLite

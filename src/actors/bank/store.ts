@@ -144,6 +144,7 @@ function mapReviewRow(row: Record<string, unknown>): ReviewRecord {
     gameId: str(row.game_id),
     pgnHash: str(row.pgn_hash),
     profileId: str(row.profile_id),
+    profileFingerprint: nullableStr(row.profile_fingerprint),
     phase: str(row.phase) as ReviewPhase,
     cursor: num(row.cursor, 0),
     totalSteps: num(row.total_steps, 0),
@@ -154,6 +155,36 @@ function mapReviewRow(row: Record<string, unknown>): ReviewRecord {
     error: nullableStr(row.error),
     completedAt: nullableNum(row.completed_at),
     nemesisCommitHash: nullableStr(row.nemesis_commit_hash),
+  };
+}
+
+/**
+ * Shared SQL eligibility predicate used by both `claimReviewSlice` and
+ * `getNextPendingReviewDueAt` so the scheduler NEVER wakes for a review row
+ * that the worker cannot claim (superseded PGN revisions or unsupported profiles).
+ */
+function buildReviewEligibilityFilter(opts: {
+  readonly profileId?: string;
+  readonly gameId?: string;
+}): {
+  readonly join: string;
+  readonly clauses: string[];
+  readonly args: unknown[];
+} {
+  const clauses = [`r.phase IN ('queued', 'scanning', 'nemesis_pending')`];
+  const args: unknown[] = [];
+  if (opts.gameId) {
+    clauses.push(`r.game_id = ?`);
+    args.push(opts.gameId);
+  }
+  if (opts.profileId) {
+    clauses.push(`r.profile_id = ?`);
+    args.push(opts.profileId);
+  }
+  return {
+    join: `JOIN games g ON g.game_id = r.game_id AND g.pgn_hash = r.pgn_hash`,
+    clauses,
+    args,
   };
 }
 
@@ -500,6 +531,16 @@ export class BankStore {
         game.provider,
         game.externalId,
       );
+
+      // Explicitly mark pending reviews for superseded PGN revisions so they are
+      // never claimed or counted as due work.
+      await tx.execute(
+        `UPDATE reviews
+         SET phase = 'superseded', lease_until = 0, error = 'superseded by newer PGN revision'
+         WHERE game_id = ? AND pgn_hash != ? AND phase IN ('queued', 'scanning', 'nemesis_pending')`,
+        game.gameId,
+        game.pgnHash,
+      );
     }
 
     // Enqueue a versioned review row idempotently for (game_id, pgn_hash, profile_id).
@@ -559,6 +600,7 @@ export class BankStore {
     reviewsNemesisPending: number;
     reviewsCompleted: number;
     reviewsFailed: number;
+    reviewsSuperseded: number;
     moments: number;
   }> {
     const gameRows = await this.#sql.execute(`SELECT COUNT(*) AS cnt FROM games`);
@@ -579,6 +621,7 @@ export class BankStore {
       reviewsNemesisPending: byPhase.get("nemesis_pending") ?? 0,
       reviewsCompleted: byPhase.get("completed") ?? 0,
       reviewsFailed: byPhase.get("failed") ?? 0,
+      reviewsSuperseded: byPhase.get("superseded") ?? 0,
       moments: momentRows[0] ? num(momentRows[0].cnt, 0) : 0,
     };
   }
@@ -620,29 +663,26 @@ export class BankStore {
     leaseMs: number;
     gameId?: string;
     profileId?: string;
+    profileFingerprint?: string;
     ignoreLease?: boolean;
   }): Promise<{ review: ReviewRecord; game: GameRecord } | null> {
     return this.#sql.transaction(async (tx) => {
-      const clauses = [`r.phase IN ('queued', 'scanning', 'nemesis_pending')`];
-      const args: unknown[] = [];
+      const eligibility = buildReviewEligibilityFilter({
+        ...(opts.gameId !== undefined ? { gameId: opts.gameId } : {}),
+        ...(opts.profileId !== undefined ? { profileId: opts.profileId } : {}),
+      });
+      const clauses = [...eligibility.clauses];
+      const args: unknown[] = [...eligibility.args];
       if (!opts.ignoreLease) {
         clauses.push(`r.lease_until <= ?`);
         args.push(opts.now);
       }
       clauses.push(`r.retry_at <= ?`);
       args.push(opts.now);
-      if (opts.gameId) {
-        clauses.push(`r.game_id = ?`);
-        args.push(opts.gameId);
-      }
-      if (opts.profileId) {
-        clauses.push(`r.profile_id = ?`);
-        args.push(opts.profileId);
-      }
 
       const candidates = await tx.execute(
         `SELECT r.* FROM reviews r
-         JOIN games g ON g.game_id = r.game_id AND g.pgn_hash = r.pgn_hash
+         ${eligibility.join}
          WHERE ${clauses.join(" AND ")}
          ORDER BY
            CASE r.phase
@@ -665,14 +705,17 @@ export class BankStore {
       const nextFence = prevFence + 1;
       const nextPhase = str(picked.phase) === "queued" ? "scanning" : str(picked.phase);
       const leaseUntil = opts.now + opts.leaseMs;
+      const storedFingerprint = nullableStr(picked.profile_fingerprint);
+      const nextFingerprint = storedFingerprint ?? opts.profileFingerprint ?? null;
 
       await tx.execute(
         `UPDATE reviews
-         SET phase = ?, fence = ?, lease_until = ?, error = NULL
+         SET phase = ?, fence = ?, lease_until = ?, error = NULL, profile_fingerprint = COALESCE(profile_fingerprint, ?)
          WHERE game_id = ? AND pgn_hash = ? AND profile_id = ? AND fence = ?`,
         nextPhase,
         nextFence,
         leaseUntil,
+        nextFingerprint,
         gameId,
         pgnHash,
         profileId,
@@ -1006,15 +1049,29 @@ export class BankStore {
     );
   }
 
-  async getNextPendingReviewDueAt(): Promise<number | null> {
+  async getNextPendingReviewDueAt(opts?: {
+    readonly profileId?: string;
+    readonly gameId?: string;
+  }): Promise<number | null> {
+    const eligibility = buildReviewEligibilityFilter(opts ?? {});
     const rows = await this.#sql.execute(
-      `SELECT MIN(MAX(lease_until, retry_at)) AS due_at
-       FROM reviews
-       WHERE phase IN ('queued', 'scanning', 'nemesis_pending')`,
+      `SELECT MIN(MAX(r.lease_until, r.retry_at)) AS due_at
+       FROM reviews r
+       ${eligibility.join}
+       WHERE ${eligibility.clauses.join(" AND ")}`,
+      ...eligibility.args,
     );
     const row = rows[0];
     if (!row || row.due_at === null || row.due_at === undefined) return null;
     return num(row.due_at);
+  }
+
+  async listReviewsForGame(gameId: string): Promise<ReviewRecord[]> {
+    const rows = await this.#sql.execute(
+      `SELECT * FROM reviews WHERE game_id = ? ORDER BY completed_at DESC NULLS LAST, pgn_hash ASC`,
+      gameId,
+    );
+    return rows.map(mapReviewRow);
   }
 
   async getReviewForGame(gameId: string, profileId?: string): Promise<ReviewRecord | null> {

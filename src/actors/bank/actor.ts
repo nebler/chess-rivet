@@ -133,6 +133,14 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
   const defaultSliceSize = deps.sliceSize ?? 12;
   const defaultLeaseMs = deps.leaseMs ?? 30_000;
 
+  function assertSupportedProfileId(profileId: string): void {
+    if (profileId !== profile.profileId) {
+      throw new Error(
+        `Unsupported analysis profile "${profileId}" (worker supports "${profile.profileId}")`,
+      );
+    }
+  }
+
   async function ensurePlayerConfig(c: { key: string[]; db: any; vars: BankVars }) {
     const store = storeOf(c);
     return store.ensureConfig({
@@ -169,14 +177,19 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
 
       // Re-arm pending review work if we have an engine + review runner wired.
       if (deps.engine && reviewRunner && cfg.autoReview) {
-        const dueAt = await store.getNextPendingReviewDueAt();
-        if (dueAt !== null) {
-          await reconcileWorkSchedule(c.schedule as ActorSchedule, {
-            dueAt,
-            now: now(),
-            minDelayMs: overdueWakeGraceMs,
-          });
-        }
+        const dueAt = await store.getNextPendingReviewDueAt({
+          profileId: profile.profileId,
+        });
+        await reconcileWorkSchedule(c.schedule as ActorSchedule, {
+          dueAt,
+          now: now(),
+          minDelayMs: overdueWakeGraceMs,
+        });
+      } else {
+        await reconcileWorkSchedule(c.schedule as ActorSchedule, {
+          dueAt: null,
+          now: now(),
+        });
       }
     },
     actions: {
@@ -191,6 +204,9 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
           autoReview?: boolean;
         },
       ) => {
+        if (input?.profileId !== undefined) {
+          assertSupportedProfileId(input.profileId);
+        }
         const store = storeOf(c);
         await ensurePlayerConfig(c);
         const cfg = await store.updateConfig({
@@ -300,13 +316,18 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
           now: finishedAt,
         });
 
-        // 6. If reviews are pending and engine is wired, schedule processWork OUTSIDE tx.
-        if (deps.engine && reviewRunner && cfg.autoReview && committed.enqueuedReviews > 0) {
-          await reconcileWorkSchedule(c.schedule as ActorSchedule, {
-            dueAt: finishedAt,
-            now: finishedAt,
-            minDelayMs: 50,
+        // 6. If claimable reviews are pending and engine is wired, schedule processWork OUTSIDE tx.
+        if (deps.engine && reviewRunner && cfg.autoReview) {
+          const dueAt = await store.getNextPendingReviewDueAt({
+            profileId: profile.profileId,
           });
+          if (dueAt !== null) {
+            await reconcileWorkSchedule(c.schedule as ActorSchedule, {
+              dueAt,
+              now: finishedAt,
+              minDelayMs: 50,
+            });
+          }
         }
 
         deps.onAfterPoll?.({
@@ -415,11 +436,16 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
 
       enqueueReview: async (c, input: { gameId: string; profileId?: string }) => {
         const cfg = await ensurePlayerConfig(c);
+        const targetProfileId = input.profileId ?? cfg.profileId;
+        assertSupportedProfileId(targetProfileId);
         const store = storeOf(c);
-        const review = await store.enqueueReview(input.gameId, input.profileId ?? cfg.profileId);
+        const review = await store.enqueueReview(input.gameId, targetProfileId);
         if (review && deps.engine && reviewRunner && cfg.autoReview) {
+          const dueAt = await store.getNextPendingReviewDueAt({
+            profileId: profile.profileId,
+          });
           await reconcileWorkSchedule(c.schedule as ActorSchedule, {
-            dueAt: now(),
+            dueAt,
             now: now(),
             minDelayMs: 50,
           });
@@ -474,7 +500,9 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
           }
         }
 
-        const dueAt = await store.getNextPendingReviewDueAt();
+        const dueAt = await store.getNextPendingReviewDueAt({
+          profileId: profile.profileId,
+        });
         if (input?.rearmNext !== false && cfg.autoReview) {
           await reconcileWorkSchedule(c.schedule as ActorSchedule, {
             dueAt,
