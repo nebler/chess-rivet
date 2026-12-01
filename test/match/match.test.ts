@@ -23,6 +23,7 @@ it("deduplicates owner moves and recovers exactly one bot reply after a runner k
   const match = client.match.getOrCreate([matchId]);
   await match.start({ playerId: "owner", ownerColor: "white" });
   const input = { matchId, ply: 0, uci: "e2e4", clientMoveId: "first" };
+  await expect(match.move({ ...input, uci: "e2e4q" })).rejects.toThrow("Illegal promotion");
   expect(await match.move(input)).toMatchObject({ botThinking: true, history: [{ uci: "e2e4" }] });
   expect((await match.move(input)).history).toHaveLength(1);
   await expect(match.move({ ...input, uci: "d2d4" })).rejects.toThrow("Move ID already used");

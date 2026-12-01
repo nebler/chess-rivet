@@ -35,10 +35,16 @@ function play(chess: Chess, uci: string) {
     throw new UserError("Invalid UCI move", { code: "invalid_move" });
   }
   try {
-    return chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), ...(uci[4] ? { promotion: uci[4] } : {}) });
+    const move = chess.move({
+      from: uci.slice(0, 2),
+      to: uci.slice(2, 4),
+      ...(uci[4] ? { promotion: uci[4] } : {}),
+    });
+    if (move.lan === uci) return move;
   } catch {
     throw new UserError("Illegal move", { code: "invalid_move" });
   }
+  throw new UserError("Illegal promotion", { code: "invalid_move" });
 }
 
 function terminal(chess: Chess): Pick<MatchState, "status" | "result"> {
