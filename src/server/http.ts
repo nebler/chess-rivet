@@ -8,6 +8,8 @@ import {
 } from "../actors/nemesis/index.ts";
 import type { ChessRegistry } from "../registry.ts";
 
+import { renderNemesis, renderTimeline } from "./views/launch.ts";
+
 export const DEFAULT_MAX_JSON_BODY_BYTES = 64 * 1024;
 export const MAX_LIST_LIMIT = 500;
 export const MAX_LIST_OFFSET = 100_000;
@@ -385,6 +387,21 @@ export function createBankHttpHandler(
           ...(sliceSize !== undefined ? { sliceSize } : {}),
         });
         sendJson(res, 200, result);
+        return;
+      }
+
+      if (method === "GET" && (rest === "views/nemesis" || rest === "views/timeline")) {
+        const gameId = parseBoundedString("gameId", url.searchParams.get("gameId"), MAX_GAME_ID_LENGTH);
+        const html = rest === "views/nemesis"
+          ? await renderNemesis(client, playerId)
+          : await renderTimeline(client, playerId, gameId);
+        res.writeHead(200, {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+          "x-content-type-options": "nosniff",
+        });
+        res.end(html);
         return;
       }
 
