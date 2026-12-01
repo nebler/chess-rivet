@@ -555,7 +555,9 @@ async function handleMatchRoute(
     return true;
   } catch (err) {
     const code = err && typeof err === "object" && "code" in err ? err.code : undefined;
-    const status = code === "match_not_found" || code === "actor_not_found" ? 404
+    const missingActor = code === "not_found" && err && typeof err === "object" &&
+      "group" in err && err.group === "actor";
+    const status = code === "match_not_found" || missingActor ? 404
       : code === "move_conflict" ? 409
       : code === "invalid_move" || code === "invalid_match" ? 400 : undefined;
     if (status) throw new HttpRequestError(status, err instanceof Error ? err.message : "Match request failed");

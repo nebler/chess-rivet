@@ -1,6 +1,6 @@
 # Rematch HTTP API
 
-Use `Authorization: Bearer <owner token>` for all routes. Paths below are relative to
+All routes require `Authorization: Bearer <owner token>`. Paths are relative to
 `/api/players/:id/matches`. JSON responses use the shared `MatchState` interface.
 
 | Method and path | Request | Success |
@@ -11,10 +11,11 @@ Use `Authorization: Bearer <owner token>` for all routes. Paths below are relati
 | `POST /:matchId/resign` | | 200 with final state |
 | `GET /:matchId/events` | | 200 with a server-sent event stream |
 
-Omit `initialFen` for standard chess. The color defaults to `random`. Set `ply`
-to the current `history.length`. Reuse the same move ID, ply, and UCI when
-retrying a submission. A matching retry returns current state. Illegal moves
-return 400. Stale plies and reuse of a move ID for another submission return 409.
+The default starting position is standard chess. The color defaults to
+`random`. The expected `ply` is the current `history.length`. A retry with the
+same move ID, ply, and UCI returns current state. Illegal moves return 400.
+A missing match or a match for another player returns 404. Stale plies and
+reuse of a move ID for another submission return 409.
 
 The stream sends `state` snapshots and the actor's `movePlayed` and `finished`
 events. Each data field is a complete JSON `MatchState`. Use a streaming

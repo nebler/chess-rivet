@@ -25,6 +25,7 @@ it("deduplicates owner moves and recovers exactly one bot reply after a runner k
   const input = { matchId, ply: 0, uci: "e2e4", clientMoveId: "first" };
   expect(await match.move(input)).toMatchObject({ botThinking: true, history: [{ uci: "e2e4" }] });
   expect((await match.move(input)).history).toHaveLength(1);
+  await expect(match.move({ ...input, uci: "d2d4" })).rejects.toThrow("Move ID already used");
   await expect(match.move({ ...input, clientMoveId: "stale" })).rejects.toThrow("current turn");
   await harness.waitForEvent((event) => event.seed === "recovery:1", 10_000, "bot computation");
   await harness.restart({ TEST_PAUSE_REPLY: "0" });
@@ -64,6 +65,7 @@ it("authenticates match routes and streams live match events", async () => {
   expect(started.status).toBe(201);
   const { matchId } = await started.json();
   const path = `${base}/${matchId}`;
+  expect((await fetch(`${base}/00000000-0000-0000-0000-000000000000`, { headers })).status).toBe(404);
   expect((await fetch(path.replace("web-owner", "other-owner"), { headers })).status).toBe(404);
   const controller = new AbortController();
   try {

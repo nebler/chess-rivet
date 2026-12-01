@@ -16,7 +16,7 @@ const registry = createChessRegistry({
   match: {
     choose: async ({ fen, seed }) => {
       process.send?.({ event: "choosing", seed });
-      if (process.env.TEST_PAUSE_REPLY === "1") await new Promise<void>(() => {});
+      if (seed === "recovery:1" && process.env.TEST_PAUSE_REPLY === "1") await new Promise<void>(() => {});
       if (seed.startsWith("repetition:")) {
         return { uci: Number(seed.split(":")[1]) % 4 === 1 ? "g8f6" : "f6g8" };
       }
