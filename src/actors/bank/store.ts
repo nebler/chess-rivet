@@ -318,13 +318,28 @@ export class BankStore {
       const provider = patch.provider ?? current?.provider ?? "chesscom";
       const account = (patch.account ?? current?.account ?? "").trim().toLowerCase();
       const pollIntervalMs = patch.pollIntervalMs ?? current?.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+      // Only a real interval change moves the persisted deadline. Re-sending the same configuration (as the
+      // production entry point does on every start) must keep the saved deadline, or restarts keep postponing polls.
+      const intervalChanged = patch.pollIntervalMs !== undefined && patch.pollIntervalMs !== current?.pollIntervalMs;
       const nextPollAt =
         patch.nextPollAt ??
-        (patch.pollIntervalMs !== undefined
-          ? patch.now + patch.pollIntervalMs
+        (intervalChanged
+          ? patch.now + pollIntervalMs
           : (current?.nextPollAt ?? patch.now + pollIntervalMs));
       const profileId = patch.profileId ?? current?.profileId ?? DEFAULT_ANALYSIS_PROFILE.profileId;
       const autoReview = patch.autoReview ?? current?.autoReview ?? true;
+      if (
+        current !== null &&
+        patch.nextPollAt === undefined &&
+        current.provider === provider &&
+        current.account === account &&
+        current.pollIntervalMs === pollIntervalMs &&
+        current.profileId === profileId &&
+        current.autoReview === autoReview
+      ) {
+        // Unchanged configuration: no generation bump, no lease reset, no new deadline.
+        return current;
+      }
       const pollGeneration = (current?.pollGeneration ?? 0) + 1;
       const configGeneration = (current?.configGeneration ?? 0) + 1;
       const accountChanged =

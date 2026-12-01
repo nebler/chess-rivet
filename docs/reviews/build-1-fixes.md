@@ -21,3 +21,10 @@ Full reviews: see the T3 threads "Review 1 (Sol): correctness, Rivet usage, exac
 - P1-9 (nemesis side) protect mutation and token-rotation actions (owner only / internal only), stream or bound git request/response sizes and concurrent pack work; export a mountable git handler for the production server.
 - P2 Lifecycle like grove: `Repository.migrate()` in onMigrate, `init()` in onCreate; test reopening a populated repo after a schema upgrade.
 - Investigate the one-off `incompatible_engine` (engine v2 vs RivetKit v3) failure in test/nemesis setup: find the cause (e.g. a stale engine binary/process or parallel test engines) and make tests deterministic.
+
+## Re-check (Sol, 2026-12-01) follow-ups
+- DONE: P1 production restart postponed the next poll (unchanged `configure` reset `nextPollAt`). Fixed in
+  `store.updateConfig` (unchanged config is a no-op; only a real interval change moves the deadline) with a test.
+- OPEN (P2): slice-budget tests call `runSlice` directly, so the bank action's deadline/cancellation forwarding has no
+  actor-level test; the grove migration test calls helpers directly instead of reopening a populated actor through
+  the registry lifecycle. Add an actor-level slow-engine test and a lifecycle reopen test.

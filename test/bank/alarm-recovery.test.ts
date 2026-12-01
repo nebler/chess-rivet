@@ -112,6 +112,22 @@ describe("P1-3 coalescing, P1-4 lost-alarm recovery & natural sleep, P1-7 persis
     }
   }, 30_000);
 
+  it("re-sending an unchanged configuration (as on every server start) keeps the persisted poll deadline", async () => {
+    const player = "restart-config-player";
+    gamesByPlayer.set(player, []);
+    const bank = client.mistakeBank.getOrCreate([player]);
+    await bank.configure({ account: player, pollIntervalMs: 60_000 });
+    const before = await bank.getStatus();
+    await new Promise((r) => setTimeout(r, 50));
+    await bank.configure({ account: player, pollIntervalMs: 60_000 });
+    const after = await bank.getStatus();
+    expect(after.nextPollAt).toBe(before.nextPollAt);
+    // A real change still moves the deadline.
+    await bank.configure({ account: player, pollIntervalMs: 90_000 });
+    const changed = await bank.getStatus();
+    expect(changed.nextPollAt).not.toBe(before.nextPollAt);
+  }, 30_000);
+
   it("P1-3: coalesces concurrent timer and manual pollArchives calls into 1 upstream fetch and serializes schedule reconciliation", async () => {
     const player = "coalesce-player";
     gamesByPlayer.set(player, [makeGame(3001, player)]);
