@@ -193,3 +193,27 @@ export interface TimelineRecord {
   readonly detail: string | null;
 }
 
+/** Optional game context for nemesis.applyGame when a game has zero moments. */
+export interface ApplyGameMeta {
+  readonly opening?: string;
+  readonly color?: Color;
+  readonly result?: GameOutcome;
+  readonly playedAt?: number;
+  readonly opponent?: string;
+}
+
+export interface NemesisCommitInfo {
+  readonly oid: string;
+  readonly tree: string;
+  readonly parents: ReadonlyArray<string>;
+  readonly author: string;
+  readonly committer: string;
+  readonly message: string;
+}
+
+export interface NemesisDiffEntry {
+  readonly path: string;
+  readonly status: "added" | "deleted" | "modified";
+}
+
+
