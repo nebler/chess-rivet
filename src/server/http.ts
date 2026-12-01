@@ -1,5 +1,5 @@
 import { serveDrillWeb } from "../web/serve.ts";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Client } from "rivetkit";
@@ -427,6 +427,7 @@ export function createBankHttpHandler(
         return;
       }
 
+      if (await handleMatchRoute(client, req, res, playerId, rest, maxBodyBytes)) return;
       sendJson(res, 404, { error: "Not found", path });
     } catch (err) {
       if (err instanceof HttpRequestError) {
@@ -471,4 +472,93 @@ export async function startHttpServer(
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
+}
+
+async function handleMatchRoute(
+  client: Client<ChessRegistry>,
+  req: IncomingMessage,
+  res: ServerResponse,
+  playerId: string,
+  path: string,
+  maxBodyBytes: number,
+): Promise<boolean> {
+  const matchRoute = /^matches\/([a-f0-9-]{36})(?:\/(moves|resign|events))?$/.exec(path);
+  try {
+    if (path === "matches" && req.method === "POST") {
+      const body = await readBoundedJsonBody(req, maxBodyBytes);
+      const ownerColor = body.ownerColor ?? "random";
+      if (ownerColor !== "white" && ownerColor !== "black" && ownerColor !== "random") {
+        throw new HttpRequestError(400, "Invalid owner color");
+      }
+      const initialFen = parseBoundedString("initialFen", body.initialFen, 160);
+      const state = await client.match.getOrCreate([randomUUID()]).start({
+        playerId, ownerColor, ...(initialFen !== undefined ? { initialFen } : {}),
+      });
+      sendJson(res, 201, state);
+      return true;
+    }
+    if (!matchRoute) return false;
+    const [, matchId, action] = matchRoute;
+    const lookup = { matchId: matchId!, playerId };
+    const match = client.match.get([lookup.matchId]);
+    if (req.method === "POST" && action === "moves") {
+      const body = await readBoundedJsonBody(req, maxBodyBytes);
+      const ply = parseBoundedBodyInt("ply", body.ply, 0, Number.MAX_SAFE_INTEGER);
+      const uci = parseBoundedString("uci", body.uci, 5);
+      const clientMoveId = parseBoundedString("clientMoveId", body.clientMoveId, 128);
+      if (ply === undefined || !uci || !clientMoveId) throw new HttpRequestError(400, "Missing move fields");
+      sendJson(res, 200, await match.move({ ...lookup, ply, uci, clientMoveId }));
+      return true;
+    }
+    if (req.method === "POST" && action === "resign") {
+      await readBoundedJsonBody(req, maxBodyBytes);
+      sendJson(res, 200, await match.resign(lookup));
+      return true;
+    }
+    if (req.method !== "GET") return false;
+    if (!action) {
+      sendJson(res, 200, await match.get(lookup));
+      return true;
+    }
+    if (action !== "events") return false;
+    const initial = await match.get(lookup);
+    if (res.destroyed) return true;
+    res.writeHead(200, {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-store",
+      "x-accel-buffering": "no",
+    });
+    const connection = match.connect();
+    const send = (event: string, state: import("../domain/types.ts").MatchState) => {
+      if (res.destroyed || res.writableEnded) return;
+      if (res.writableNeedDrain) {
+        res.end();
+        return;
+      }
+      res.write(`event: ${event}\ndata: ${JSON.stringify(state)}\n\n`);
+    };
+    connection.on("movePlayed", (state: import("../domain/types.ts").MatchState) => send("movePlayed", state));
+    connection.on("finished", (state: import("../domain/types.ts").MatchState) => send("finished", state));
+    connection.onOpen(() => {
+      void match.get(lookup).then((state) => send("state", state), () => res.end());
+    });
+    connection.onClose(() => res.end());
+    connection.onError(() => res.end());
+    const heartbeat = setInterval(() => {
+      if (!res.destroyed && !res.writableEnded && !res.writableNeedDrain) res.write(": heartbeat\n\n");
+    }, 15_000);
+    res.once("close", () => {
+      clearInterval(heartbeat);
+      void connection.dispose().catch(() => {});
+    });
+    send("state", initial);
+    return true;
+  } catch (err) {
+    const code = err && typeof err === "object" && "code" in err ? err.code : undefined;
+    const status = code === "match_not_found" || code === "actor_not_found" ? 404
+      : code === "move_conflict" ? 409
+      : code === "invalid_move" || code === "invalid_match" ? 400 : undefined;
+    if (status) throw new HttpRequestError(status, err instanceof Error ? err.message : "Match request failed");
+    throw err;
+  }
 }
