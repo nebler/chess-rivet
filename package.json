@@ -6,19 +6,26 @@
   "scripts": {
     "dev": "tsx watch src/server/main.ts",
     "check": "tsc --noEmit -p .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:web": "vite build --config src/web/vite.config.ts",
+    "test:drill:browser": "node test/drill/smoke.mjs"
   },
   "dependencies": {
-    "rivetkit": "3.1.2-rc.9",
-    "effect": "4.1.7",
+    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82",
     "chess.js": "1.4.0",
+    "effect": "4.1.7",
+    "grove-format-napi": "link:../ai/grove/crates/format-napi",
     "grove-store": "link:../ai/grove/packages/store",
-    "grove-format-napi": "link:../ai/grove/crates/format-napi"
+    "rivetkit": "3.1.2-rc.9"
   },
   "devDependencies": {
-    "typescript": "5.9.3",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "22.20.5",
+    "puppeteer-core": "^25.19.0",
+    "tailwindcss": "4.3.5",
     "tsx": "4.19.2",
-    "vitest": "3.2.4",
-    "@types/node": "22.20.5"
+    "typescript": "5.9.3",
+    "vite": "8.3.6",
+    "vitest": "3.2.4"
   }
 }

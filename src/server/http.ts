@@ -1,3 +1,4 @@
+import { serveDrillWeb } from "../web/serve.ts";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -223,6 +224,8 @@ export function createBankHttpHandler(
         return;
       }
 
+      if (method === "GET" && await serveDrillWeb(path, res)) return;
+
       // P1-9: Authenticate ALL owner API routes BEFORE any actor lookup or creation!
       if (!expectedOwnerToken) {
         sendJson(res, 503, { error: "Owner authentication token is not configured" });
@@ -264,6 +267,25 @@ export function createBankHttpHandler(
         return;
       }
       const rest = playerMatch[2] ?? "";
+
+      if (method === "GET" && rest === "drills/next") {
+        sendJson(res, 200, await client.mistakeBank.getOrCreate([playerId]).nextDrill());
+        return;
+      }
+
+      if (method === "POST" && rest === "drills/attempts") {
+        const input = await readBoundedJsonBody(req, maxBodyBytes);
+        const { assignmentId, attemptId, move, square } = input;
+        if (typeof assignmentId !== "string" || typeof attemptId !== "string" ||
+          typeof move !== "string" || (square !== null && typeof square !== "string")) {
+          throw new HttpRequestError(400, "Invalid drill submission");
+        }
+        const result = await client.mistakeBank.getOrCreate([playerId]).submitAttempt({
+          assignmentId, attemptId, move, square,
+        });
+        sendJson(res, 200, result);
+        return;
+      }
 
       // Validate request parameters BEFORE resolving/creating the actor.
       if (method === "GET" && rest === "status") {
