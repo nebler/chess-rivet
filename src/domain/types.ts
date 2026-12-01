@@ -232,3 +232,22 @@ export interface NemesisDiffEntry {
 }
 
 
+// Rematch
+export type { NemesisStyle } from "../actors/nemesis/update.ts";
+
+export interface BotInput {
+  fen: string;
+  history: string[];
+  targetElo: number;
+  style: import("../actors/nemesis/update.ts").NemesisStyle;
+  seed: string;
+  deadlineMs: number;
+}
+
+export interface BotMove {
+  uci: string;
+  san: string;
+  source: "maia" | "stockfish-limited";
+  reason?: string;
+  candidates: Array<{ uci: string; prior: number; safetyCp: number; exploit: number }>;
+}
