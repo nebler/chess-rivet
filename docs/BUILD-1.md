@@ -37,11 +37,10 @@ with a top comment `// HAND-WRITTEN CORE: author to rewrite by hand; keep the te
   win-chance drop only (`src/domain/classify.ts`, marked); the real rules come later from `docs/chess/01–02`.
 - nemesis update rule (`src/actors/nemesis/update.ts`, marked).
 
-## Known setup issue
-`grove-store` is linked from `/Users/noah/code/ai/grove/packages/store` and imports `grove-format-napi`, which does not
-resolve from there yet (grove's own `node_modules` may not be installed). Builder B fixes the wiring without editing
-grove's source (e.g. `pnpm install` inside /Users/noah/code/ai/grove, or adjusting chess-rivet's resolution). The
-native addon is already built at /Users/noah/code/ai/grove/crates/format-napi/grove-format.node.
+## Grove wiring (resolved)
+`grove-store` is linked from `/Users/noah/code/ai/grove/packages/store` and `grove-format-napi` is linked from
+`/Users/noah/code/ai/grove/crates/format-napi` in `package.json` (with `pnpm-workspace.yaml` `allowBuilds` enabled for
+`cbor-extract` and `esbuild`). Resolution and native addon loading work cleanly in `pnpm check` and `pnpm test`.
 
 ## Done when
 - `pnpm check` clean, `pnpm test` green.

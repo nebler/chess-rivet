@@ -4,6 +4,12 @@ Revised 2026-12-01. Launch by the evening of **December 9, 2026**. The previous 
 launch) is kept in `archive/MVP-v1-challenge.md`; most of its acceptance criteria still apply to the shared base and
 are referenced below. Chess rules come from `chess/01–04` ("Implementable rules").
 
+> **Build 1 scope override (author, 2026-12-01; see `docs/BUILD-1.md`):**
+> - **Self-hosted Rivet** (local embedded engine / `registry.startAndWait()`), no Rivet Cloud for now.
+> - **Chess.com only** (monthly archive polling every 5 minutes); Lichess import is deferred.
+> - **No notifications / Telegram outbox** for now; actor timeline rows (`poll`, `reviewCommitted`, `nemesisCommit`) stay.
+> - **grove in `nemesis[playerId]`** stays as a hard requirement (linked via `grove-store` + `grove-format-napi`, working end-to-end).
+
 ## The journey (and the demo)
 You play a rated game. **Nothing happens during the game** (no engine help while a game is running; fair play).
 When the game ends, your phone buzzes within a minute or two:
