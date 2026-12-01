@@ -1,2 +1,195 @@
 // Shared domain types between the bank (builder A) and nemesis/engines (builder B). Append-only.
-export {}
+
+export type Provider = "chesscom";
+export type Color = "white" | "black";
+export type GameOutcome = "win" | "loss" | "draw";
+export type TimeClass = "rapid" | "blitz" | "bullet" | "daily";
+
+export interface ImportedGame {
+  readonly gameId: string;
+  readonly provider: Provider;
+  readonly externalId: string;
+  readonly pgnHash: string;
+  readonly pgn: string;
+  /** Unix epoch seconds when the game ended. */
+  readonly playedAt: number;
+  readonly color: Color;
+  readonly result: GameOutcome;
+  readonly termination: string;
+  readonly rated: boolean;
+  readonly timeControl: string;
+  readonly timeClass: TimeClass | null;
+  readonly myRating: number;
+  readonly opponentRating: number;
+  readonly opponent: string;
+  readonly opening: string;
+  readonly url: string;
+}
+
+export interface GameRecord extends ImportedGame {
+  /** Unix epoch milliseconds when first imported. */
+  readonly importedAt: number;
+  readonly reviewPhase: ReviewPhase | null;
+  readonly momentCount: number;
+}
+
+export interface ImportCursorRecord {
+  readonly provider: Provider;
+  readonly account: string;
+  readonly month: string;
+  readonly etag: string | null;
+  readonly lastModified: string | null;
+  readonly nextPollAt: number;
+  readonly lastPollAt: number | null;
+  readonly failures: number;
+  readonly lastError: string | null;
+}
+
+export interface AnalysisProfile {
+  readonly profileId: string;
+  readonly profileVersion: string;
+  readonly depth: number;
+  readonly nodes?: number;
+}
+
+export const DEFAULT_ANALYSIS_PROFILE: AnalysisProfile = {
+  profileId: "sf-depth12-v1",
+  profileVersion: "v1",
+  depth: 12,
+};
+
+export type ReviewPhase =
+  | "queued"
+  | "scanning"
+  | "nemesis_pending"
+  | "completed"
+  | "failed";
+
+export interface ReviewRecord {
+  readonly gameId: string;
+  readonly pgnHash: string;
+  readonly profileId: string;
+  readonly phase: ReviewPhase;
+  readonly cursor: number;
+  readonly totalSteps: number;
+  readonly leaseUntil: number;
+  readonly fence: number;
+  readonly retryAt: number;
+  readonly attempts: number;
+  readonly error: string | null;
+  readonly completedAt: number | null;
+  readonly nemesisCommitHash: string | null;
+}
+
+export interface PositionEvaluation {
+  /** Centipawns from the side to move; mates mapped to +-10000 -/+ distance. */
+  readonly cp: number;
+  readonly mate: boolean;
+  /** Signed mate distance from side-to-move POV (+N mates in N, -N mated in N, 0 checkmated). */
+  readonly mateIn?: number | null;
+  readonly pv: ReadonlyArray<string>;
+  readonly nodes?: number;
+}
+
+export interface EngineEvalRequest {
+  readonly requestKey: string;
+  readonly fen: string;
+  readonly depth: number;
+  readonly nodes?: number;
+  readonly deadlineMs?: number;
+}
+
+export interface EngineService {
+  readonly evaluate: (request: EngineEvalRequest) => Promise<PositionEvaluation>;
+}
+
+export type MomentKind =
+  | "blunder"
+  | "mistake"
+  | "missed-threat"
+  | "thrown-win"
+  | "hung-material"
+  | "allowed-mate"
+  | "missed-mate"
+  | "other";
+
+export interface LineStep {
+  readonly san: string;
+  readonly uci: string;
+  readonly fen: string;
+  readonly from: string;
+  readonly to: string;
+}
+
+export interface MomentEvidence {
+  readonly bestLine: ReadonlyArray<LineStep>;
+  readonly punishLine: ReadonlyArray<LineStep>;
+  readonly cpBefore: number;
+  readonly cpAfter: number;
+  readonly mateBefore: number | null;
+  readonly mateAfter: number | null;
+  readonly classifierVersion: string;
+}
+
+export interface MomentRecord {
+  readonly momentId: string;
+  readonly revisionId: string;
+  readonly gameId: string;
+  readonly pgnHash: string;
+  readonly profileId: string;
+  readonly ply: number;
+  readonly moveNumber: number;
+  readonly kind: MomentKind;
+  readonly tags: ReadonlyArray<MomentKind>;
+  readonly patternKey: string;
+  readonly beforeWin: number;
+  readonly afterWin: number;
+  readonly drop: number;
+  readonly fen: string;
+  readonly playedUci: string;
+  readonly playedSan: string;
+  readonly bestUci: string | null;
+  readonly bestSan: string | null;
+  readonly evidence: MomentEvidence;
+}
+
+/** Compact summary sent from mistakeBank to nemesis.applyGame. */
+export interface MomentSummary {
+  readonly momentId: string;
+  readonly gameId: string;
+  readonly ply: number;
+  readonly moveNumber: number;
+  readonly kind: MomentKind;
+  readonly tags: ReadonlyArray<MomentKind>;
+  readonly patternKey: string;
+  readonly beforeWin: number;
+  readonly afterWin: number;
+  readonly drop: number;
+  readonly fen: string;
+  readonly playedUci: string;
+  readonly playedSan: string;
+  readonly bestUci: string | null;
+  readonly bestSan: string | null;
+  readonly opening: string;
+  readonly color: Color;
+  readonly result: GameOutcome;
+  readonly playedAt: number;
+  readonly opponent: string;
+}
+
+export interface ApplyGameResult {
+  readonly commitHash: string;
+  readonly alreadyApplied?: boolean;
+}
+
+export type TimelineStep = "poll" | "reviewCommitted" | "nemesisCommit";
+
+export interface TimelineRecord {
+  readonly id: number;
+  readonly gameId: string | null;
+  readonly step: TimelineStep;
+  readonly at: number;
+  readonly ref: string | null;
+  readonly detail: string | null;
+}
+
