@@ -12,7 +12,6 @@ export interface GameContext {
   opponent: string;
   moveNumber: number;
   playedSan: string;
-  bestSan: string | null;
 }
 
 export interface OwnAssignment {
@@ -20,7 +19,7 @@ export interface OwnAssignment {
   id: string;
   fen: string;
   kind: string;
-  context: Omit<GameContext, "bestSan">;
+  context: GameContext;
   hints: Hints;
   needsSquare: boolean;
 }

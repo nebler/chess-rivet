@@ -155,13 +155,13 @@ export class DrillStore {
     const id = active ? String(active.id) : randomUUID();
     const context = {
       opponent: String(row.opponent), moveNumber: Number(row.move_number),
-      playedSan: String(row.played_san), bestSan: row.best_san == null ? null : String(row.best_san),
+      playedSan: String(row.played_san),
     };
     const position: DrillPosition = active ? drillPosition(active.position) : {
       fen: String(row.fen), ply: Number(row.ply), kind: String(row.kind), pgn: String(row.pgn),
       fingerprint: row.profile_fingerprint == null ? null : String(row.profile_fingerprint),
       evidence: JSON.parse(String(row.evidence_json)),
-      review: { context, themes: focusFor(row).themes, profileId },
+      review: { themes: focusFor(row).themes, profileId },
     };
     if (!active) {
       await tx.execute(`INSERT INTO drill_assignments
@@ -178,7 +178,7 @@ export class DrillStore {
     const hints = lineHints(position.evidence.bestLine[0], prompt, threat?.square);
     return {
       source: "own" as const, id, fen: position.fen, kind: position.kind, hints, needsSquare: Boolean(threat),
-      context: { opponent: context.opponent, moveNumber: context.moveNumber, playedSan: context.playedSan },
+      context,
     };
   }
 

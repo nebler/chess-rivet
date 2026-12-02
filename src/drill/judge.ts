@@ -1,6 +1,5 @@
 import { Chess } from "chess.js";
 import { winChance } from "../domain/classify.ts";
-import type { GameContext } from "../puzzles/types.ts";
 import type { EngineEvalRequest, EngineService, MomentEvidence, PositionEvaluation } from "../domain/types.ts";
 
 export interface DrillPosition {
@@ -10,7 +9,7 @@ export interface DrillPosition {
   kind: string;
   fingerprint: string | null;
   evidence: MomentEvidence;
-  review?: { context: GameContext; themes: readonly string[]; profileId: string };
+  review?: { themes: readonly string[]; profileId: string };
 }
 export interface Submission {
   assignmentId: string;
