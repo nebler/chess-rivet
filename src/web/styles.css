@@ -1,50 +1,35 @@
 @import "tailwindcss";
 
-/* Calm obsidian dark studio: subtle tonal elevation, hairline borders, colour reserved for chess data.
-   Data hues: lime #8FB84E = good/best, red #E65353 = mistake/loss, orange #EF964D = threat/warning. */
+/* Warm squares carry the color. Chrome and score sheets stay neutral. */
 :root {
-  --ground: #0B0D11;
-  --surface: #13161C;
-  --surface-hover: #181C24;
-  --raised: #1B1F28;
-  --nested: #252B37;
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.15);
-  --control: rgba(255, 255, 255, 0.16);
-  --text: #F2F4F8;
-  --muted: #A7B0C0;
-  --faint: #7E8799;
-  --good: #8FB84E;
-  --bad: #E65353;
-  --threat: #EF964D;
+  --ground: #141412;
+  --surface: #1c1c19;
+  --surface-hover: #22221f;
+  --raised: #262623;
+  --nested: #30302b;
+  --border: #34342e;
+  --border-strong: #464640;
+  --control: #54544c;
+  --text: #f5f2e9;
+  --muted: #bbb8ae;
+  --faint: #918e85;
+  --focus: #f5d875;
+  --good: #8fb84e;
+  --bad: #e65353;
+  --threat: #ef964d;
   --good-bg: rgba(143, 184, 78, 0.14);
   --bad-bg: rgba(230, 83, 83, 0.14);
   --threat-bg: rgba(239, 150, 77, 0.14);
   --good-border: rgba(143, 184, 78, 0.30);
   --bad-border: rgba(230, 83, 83, 0.30);
   --threat-border: rgba(239, 150, 77, 0.30);
-  --sq-light: #D5CEC0;
-  --sq-dark: #857B6D;
-  --radius-card: 16px;
+  --sq-light: #ead6b6;
+  --radius-card: 8px;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   color-scheme: dark;
 }
-
-html, body {
-  background: var(--ground);
-  color: var(--text);
-  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
-}
-body {
-  font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-  font-size: 14px;
-  line-height: 1.5;
-  letter-spacing: -0.011em;
-  text-rendering: optimizeLegibility;
-  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
+html, body { background: var(--ground); color: var(--text); }
+body { font: 15px/1.5 "Avenir Next", "Segoe UI", sans-serif; text-rendering: optimizeLegibility; }
 .num { font-variant-numeric: tabular-nums; }
 
 /* A moved piece slides in from its origin square; --dx/--dy are in squares. */
@@ -67,10 +52,6 @@ body {
 @keyframes badge-pop { from { opacity: 0; transform: scale(0.4); } to { opacity: 1; transform: none; } }
 .badge-pop { animation: badge-pop 220ms var(--ease-out) 180ms both; }
 
-.square:focus-visible, button:focus-visible, input:focus-visible {
-  outline: 2px solid var(--text); outline-offset: -2px;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .piece-slide, .arrow-line, .arrow-head, .verdict-pop, .badge-pop { animation: none; }
   .eval-fill, .press { transition: none; }
@@ -79,7 +60,6 @@ body {
 
 /* === Board (designer A) === */
 .board {
-  --sq-light: #EAD6B6;
   --sq-dark: #AC805B;
   --sq-coord-on-light: #8A6141;
   --sq-coord-on-dark: #F3E5CE;
@@ -87,9 +67,7 @@ body {
   --sq-last-dark: rgba(218, 195, 58, 0.48);
   --sq-sel-light: rgba(246, 206, 60, 0.72);
   --sq-sel-dark: rgba(232, 190, 44, 0.64);
-  box-shadow:
-    0 14px 34px rgba(0, 0, 0, 0.58),
-    0 0 0 1px rgba(255, 255, 255, 0.09);
+  box-shadow: 0 0 0 1px #ffffff18;
 }
 
 .board::after {
@@ -236,9 +214,7 @@ body {
 }
 
 .board-result-pill {
-  background: rgba(14, 16, 22, 0.90);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: #25231e;
   box-shadow:
     0 12px 28px rgba(0, 0, 0, 0.56),
     0 0 0 1px rgba(255, 255, 255, 0.13);
@@ -246,6 +222,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .piece-slide,
   .board-arrow,
   .check-glow,
   .mate-king-glow,
@@ -269,13 +246,9 @@ body {
 }
 @media (prefers-reduced-motion: reduce) { .board-hint { animation: none; } }
 
-main { width: min(1060px, calc(100% - 32px)); margin: 32px auto; }
-.drill-header { border-bottom: 1px solid var(--border); margin-bottom: 24px; padding-bottom: 14px; }
-.drill-header span, .drill-meta { color: var(--muted); font-size: .85rem; }
-h1 { font-size: 1.8rem; font-weight: 650; }
-h2 { font-size: 1.35rem; font-weight: 650; }
+.drill-meta { color: var(--muted); font-size: .85rem; }
 .drill-layout { display: grid; grid-template-columns: minmax(0, 620px) minmax(240px, 1fr); align-items: start; gap: 20px; }
-.drill-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px; }
+.drill-card { background: var(--surface); border: 1px solid var(--border); padding: 20px; }
 .drill-card > *, .replay > * { margin-bottom: 12px; }
 .drill-card > :last-child, .replay > :last-child { margin-bottom: 0; }
 .drill-card button { padding: 7px 12px; background: var(--raised); border: 1px solid var(--control); border-radius: 8px; cursor: pointer; }
@@ -286,35 +259,22 @@ h2 { font-size: 1.35rem; font-weight: 650; }
 .access-form label, .access-form input { display: block; width: 100%; }
 .access-form input { margin-top: 4px; background: var(--ground); border: 1px solid var(--control); border-radius: 8px; padding: 8px; }
 @media (max-width: 650px) {
-  main { margin: 16px auto; }
   .drill-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 }
-
-/* The board's warm squares carry the color. Chrome and score sheets stay neutral. */
-:root {
-  --ground: #141412;
-  --surface: #1c1c19;
-  --raised: #262623;
-  --nested: #30302b;
-  --border: #34342e;
-  --control: #54544c;
-  --text: #f5f2e9;
-  --muted: #bbb8ae;
-  --focus: #f5d875;
-  --radius-card: 8px;
-}
-body { font: 15px/1.5 "Avenir Next", "Segoe UI", sans-serif; letter-spacing: normal; }
 main { width: min(1120px, calc(100% - 32px)); margin: 0 auto 32px; }
-.app-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 24px; min-height: 54px; border-bottom: 1px solid var(--border); }
-.wordmark { font-weight: 650; white-space: nowrap; }
+.app-header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; min-height: 54px; border-bottom: 1px solid var(--border); }
+.wordmark { font-weight: 650; white-space: nowrap; margin-right: auto; }
 .wordmark span { font: 1.5rem/1 Georgia, serif; color: var(--focus); vertical-align: -.1em; }
 .app-nav { display: flex; flex-wrap: wrap; gap: 4px 18px; }
 .app-nav a { position: relative; display: inline-flex; align-items: center; min-height: 44px; color: var(--muted); text-decoration: none; }
 .app-nav a:hover, .app-nav a[aria-current="page"] { color: var(--text); }
 .app-nav a[aria-current="page"] { font-weight: 650; box-shadow: inset 0 -2px var(--text); }
-.page-heading { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; justify-content: space-between; margin-block: 22px 18px; }
+.page-heading { margin-block: 22px 18px; }
+main:has(#app > .owner-frame) > .page-heading { display: none; }
+#app > .owner-frame { margin-top: 18px; }
+#switch-account { font-size: .8rem; }
 h1 { font: 700 clamp(1.65rem, 3vw, 2rem)/1.15 Georgia, serif; }
-h2 { line-height: 1.22; }
+h2 { font-size: 1.35rem; font-weight: 650; line-height: 1.22; }
 .drill-card { min-width: 0; overflow-wrap: anywhere; border-radius: var(--radius-card); }
 .drill-card button, .control, .drill-card select { min-height: 42px; }
 .control, .drill-card select { padding: 7px 12px; background: var(--raised); border: 1px solid var(--control); border-radius: 8px; }
@@ -328,11 +288,9 @@ button.control { cursor: pointer; }
 .owner-frame { display: block; width: 100%; min-height: 70vh; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
 :where(a, button, input, select, summary, ol):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .square:focus-visible { outline: 3px solid #fff; outline-offset: -4px; z-index: 1; box-shadow: inset 0 0 0 5px #26231b; }
-.board { box-shadow: 0 0 0 1px #ffffff18; }
-.board-result-pill { background: #25231e; backdrop-filter: none; -webkit-backdrop-filter: none; }
 @media (max-width: 650px) {
   .app-header { padding-top: 9px; gap: 0 16px; }
-  .app-nav { gap: 4px 14px; }
+  .app-nav { order: 1; width: 100%; gap: 4px 14px; }
   .page-heading { margin-block: 17px 14px; }
   .drill-card { padding: 14px; }
   .drill-card button { min-height: 44px; }

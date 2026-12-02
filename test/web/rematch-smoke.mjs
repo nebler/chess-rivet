@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { Chess } from "chess.js";
 import puppeteer from "puppeteer-core";
+import { renderNemesis, renderTimeline } from "../../src/server/views/launch.ts";
 import { serveDrillWeb } from "../../src/web/serve.ts";
 
 const output = process.env.REMATCH_SMOKE_OUTPUT ?? "/tmp/chess-rivet-rematch";
@@ -15,6 +16,56 @@ const chrome = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Conte
 assert(token, "Set CHESS_OWNER_TOKEN when testing a live server.");
 await mkdir(output, { recursive: true });
 
+const checkmateFen = "7k/5Q2/6K1/8/8/8/8/8 w - - 0 1";
+const stalemateFen = checkmateFen.replace(" w ", " b ");
+const promotionFen = "7k/P7/6K1/8/8/8/8/8 w - - 0 1";
+const longName = "LongOpeningName".repeat(12);
+const stats = { games: 500, wins: 210, draws: 90, losses: 200, moments: 55, lastPlayedAt: 1 };
+const weakness = { patternKey: "missed-threat:fork", kind: "missed-threat", count: 40,
+  recent: [{ moveNumber: 14, playedSan: "Rd1" }] };
+const ownerFixture = {
+  nemesis: { get: () => ({
+    log: async () => [{ oid: "1234567890", parents: ["parent"], message: "Reviewed the game" }],
+    diff: async () => Array.from({ length: 500 }, (_, i) =>
+      ({ path: i === 0 ? "weaknesses.json" : i === 1 ? "openings.json" : `receipts/${i}.json`, status: "modified" })),
+    readFile: async (path, commit) => ({
+      "weaknesses.json": JSON.stringify({ gamesAnalyzed: commit === "parent" ? 499 : 500,
+        patterns: { [weakness.patternKey]: { ...weakness, count: commit === "parent" ? 39 : 40 } },
+        history: "long".repeat(55_000) }),
+      "openings.json": JSON.stringify({ white: { [longName]: { ...stats, games: commit === "parent" ? 499 : 500 } } }),
+      "style.json": JSON.stringify({ generation: 4, targetPatterns: [{ ...weakness, gamesSeen: 38 }] }),
+      "README.md": "# Nemesis",
+    })[path],
+  }) },
+  mistakeBank: { get: () => ({
+    listGames: async () => ({ games: [{ gameId: "demo" }] }),
+    getReview: async (input) => ({
+      game: { gameId: input.gameId, opponent: longName, playedAt: 1, importedAt: 2000, color: "black" },
+      review: { phase: "completed" },
+      moments: [{ fen: checkmateFen, playedUci: "f7g7", playedSan: "Qg7#", bestSan: "Qg7#",
+        beforeWin: 90, afterWin: 37, drop: 53 }],
+      timeline: [{ step: "reviewCommitted", at: 3000 }, { step: "nemesisCommit", at: 4000, ref: "a1b2c3d4e5" }],
+    }),
+    getTimeline: async () => [{ step: "poll", at: 2000 }],
+  }) },
+};
+/** @returns {import("../../src/progress/query.ts").PlayerProgress} */
+function progressFixture(games) {
+  const count = (gamesReviewed, moments, fork) => ({
+    gamesReviewed, moments, byKind: { "missed-threat": moments, "thrown-win": 0, blunder: 0 }, byMotif: { fork },
+  });
+  const monday = new Date();
+  monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7 - 77);
+  const weekly = Array.from({ length: 12 }, (_, i) => {
+    const weekStart = monday.toISOString().slice(0, 10);
+    monday.setUTCDate(monday.getUTCDate() + 7);
+    return { weekStart, ...count(6, (i * 3) % 8 + 1, i % 4) };
+  });
+  return { playerId: player, profileId: "smoke", totals: count(500, 300, 150), weekly,
+    lastGames: { limit: games, ...count(games, Math.round(games / 2), Math.round(games / 4)) },
+    practiceByTheme: [{ theme: "fork", attempts: 80, clean: 60 }, { theme: "endgame", attempts: 30, clean: 12 }] };
+}
+
 const api = `/api/players/${encodeURIComponent(player)}`;
 const matches = new Map();
 const send = (res, code, body) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
@@ -23,12 +74,18 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
   if (req.method === "GET" && await serveDrillWeb(url.pathname, res)) return;
   if (req.headers.authorization !== `Bearer ${token}`) return send(res, 401, { error: "Unauthorized" });
   const path = url.pathname.slice(api.length);
-  if (path === "/views/nemesis") {
-    return res.writeHead(200, { "content-type": "text/html" }).end(
-      '<section><h2>style.json</h2><pre>{"targetPatterns":[{"kind":"missed-threat"}]}</pre></section>',
-    );
+  if (path === "/views/nemesis" || path === "/views/timeline") {
+    const html = path.endsWith("nemesis") ? await renderNemesis(ownerFixture, player)
+      : await renderTimeline(ownerFixture, player, url.searchParams.get("gameId") ?? undefined);
+    return res.writeHead(200, { "content-type": "text/html" }).end(html);
   }
-  if (path === "/views/timeline") return res.end("<h1>Actor timeline</h1>");
+  if (path === "/progress") return send(res, 200, progressFixture(Number(url.searchParams.get("games"))));
+  if (path === "/drills/next") return send(res, 200, {
+    due: 1, nextDueAt: null, catalog: "ready", total: 6, completed: 0, clean: 0, streak: 0,
+    assignment: { source: "own", id: "smoke", fen: checkmateFen, kind: "missed-threat",
+      context: { opponent: longName, moveNumber: 14, playedSan: "Rd1" }, needsSquare: false,
+      hints: { threat: "Look at the black king.", square: "f7", answer: "Qg7#" } },
+  });
   if (path === "/review") {
     assert(matches.has(url.searchParams.get("gameId")?.replace(/^rematch:/, "")));
     return send(res, 200, { review: { phase: "completed" } });
@@ -38,12 +95,13 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
   const input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null;
   if (path === "/matches" && req.method === "POST") {
     const matchId = String(matches.size + 1);
-    const chess = new Chess();
+    const chess = new Chess(input.initialFen);
     const state = {
-      matchId, playerId: player, ownerColor: input.ownerColor, fen: chess.fen(),
+      matchId, playerId: player, ownerColor: input.ownerColor === "random" ? "black" : input.ownerColor, fen: chess.fen(),
       history: [], status: "ongoing", botThinking: false,
     };
-    if (state.ownerColor === "black") {
+    endIfTerminal(chess, state);
+    if (!input.initialFen && state.ownerColor === "black") {
       const first = chess.move("e2e4");
       state.fen = chess.fen();
       state.history.push({ uci: first.lan, san: first.san, by: "bot", at: Date.now() });
@@ -63,7 +121,13 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
     res.on("close", () => listeners.delete(res));
     return;
   }
-  if (!action) match.polls++;
+  if (!action) {
+    match.polls++;
+    if (match.failGet) {
+      match.failGet = false;
+      return send(res, 503, { error: "Connection interrupted" });
+    }
+  }
   const play = (uci, by) => {
     const move = chess.move(uci);
     state.history.push({ uci, san: move.san, by, at: Date.now() });
@@ -74,10 +138,13 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
     assert.ok(input.clientMoveId);
     if (match.reject) {
       match.reject = false;
+      match.failGet = true;
       await new Promise((resolve) => setTimeout(resolve, 600));
       return send(res, 409, { error: "Move rejected by smoke fixture" });
     }
     play(input.uci, "owner");
+    endIfTerminal(chess, state);
+    if (state.status !== "ongoing") return send(res, 200, state);
     state.botThinking = true;
     setTimeout(() => {
       if (state.status !== "ongoing") return;
@@ -90,6 +157,12 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
   return send(res, 200, state);
 });
 
+function endIfTerminal(chess, state) {
+  if (chess.isCheckmate()) Object.assign(state, { status: "checkmate", result: chess.turn() === "w" ? "0-1" : "1-0" });
+  else if (chess.isStalemate()) Object.assign(state, { status: "stalemate", result: "1/2-1/2" });
+  else if (chess.isDraw()) Object.assign(state, { status: "draw", result: "1/2-1/2" });
+}
+
 if (mock) await new Promise((resolve) => mock.listen(0, "127.0.0.1", resolve));
 const origin = liveOrigin ?? `http://127.0.0.1:${mock.address().port}`;
 let browser;
@@ -99,13 +172,57 @@ try {
     const page = await browser.newPage();
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
+    await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
     await page.setViewport({ width, height: width === 390 ? 844 : 900, isMobile: width === 390, hasTouch: width === 390 });
+    let initialFen;
+    let failProgress = Boolean(mock);
+    await page.setRequestInterception(true);
+    page.on("request", (req) => {
+      if (failProgress && req.url().startsWith(origin + api + "/progress?")) {
+        failProgress = false;
+        return req.respond({ status: 503, contentType: "application/json", body: "{}" });
+      }
+      if (initialFen && req.method() === "POST" && req.url() === origin + api + "/matches") {
+        const input = JSON.parse(req.postData());
+        const fen = initialFen;
+        initialFen = undefined;
+        return req.continue({ postData: JSON.stringify({ ...input, initialFen: fen }) });
+      }
+      return req.continue();
+    });
+    const signIn = async (asPlayer = player) => {
+      await page.$eval("[name=player]", (node, value) => { node.value = value; }, asPlayer);
+      await page.type("[name=token]", token);
+      await page.click("#login button");
+    };
+    const screenshot = async (name) => {
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} overflow at ${width}px`);
+      const path = join(output, `${name}-${width}.png`);
+      await page.screenshot({ path, fullPage: true });
+      console.log(path);
+    };
+    if (!mock) {
+      const freshPlayer = `ui-empty-${width}`;
+      await page.goto(origin + "/nemesis");
+      await signIn(freshPlayer);
+      const empty = await (await page.waitForSelector("iframe[srcdoc]")).contentFrame();
+      await empty.waitForSelector("h1");
+      assert.match(await empty.$eval("main", (node) => node.textContent), /No profile commits yet/);
+      await screenshot("nemesis-empty");
+      await page.goto(origin + "/progress");
+      await signIn(freshPlayer);
+      await page.waitForSelector(".progress-intro");
+      assert.match(await page.$eval(".progress-intro", (node) => node.textContent), /Once Chess Rivet reviews a finished game/);
+      await screenshot("progress-empty");
+    }
     await page.goto(origin + "/drills");
     await page.click('.app-nav a[href="/rematch"]');
     await page.waitForFunction(() => location.pathname === "/rematch");
-    await page.$eval("[name=player]", (node, value) => { node.value = value; }, player);
-    await page.type("[name=token]", token);
-    await page.click("#login button");
+    await page.waitForSelector('.app-nav [aria-current="page"]');
+    assert.equal(await page.$eval('.app-nav [aria-current="page"]', (node) => node.getAttribute("href")), "/rematch");
+    await signIn();
+    await page.waitForSelector(".rematch-score h2");
+    await screenshot("rematch-start");
     const button = (label) => page.locator(`::-p-xpath(//button[normalize-space(.)=${JSON.stringify(label)}])`);
     const status = (label) => page.waitForFunction((text) => document.querySelector(".rematch-score h2")?.textContent === text, {}, label);
     const cell = (square) => `[data-square="${square}"]`;
@@ -123,6 +240,7 @@ try {
         await page.mouse.up();
       }
     };
+    const openingId = String(matches.size + 1);
     await button(width === 390 ? "Black" : "White").click();
     await page.waitForSelector(".board.playable");
     assert.equal(await page.$eval(".board", (board) => board.dataset.flipped), String(width === 390));
@@ -132,6 +250,9 @@ try {
       await page.waitForSelector(`${cell("e4")} .board-piece`);
       await page.waitForFunction(() => document.querySelector('[role="alert"]')?.textContent.includes("Move rejected"));
       await page.waitForSelector(`${cell("e2")} .board-piece`);
+      await status("Syncing game…");
+      await page.waitForFunction(() => document.querySelector(".rematch [role=status]:not(h2)")?.textContent.includes("Connection interrupted"));
+      await status("Your move");
     }
     await play();
     if (mock) await status("Nemesis is thinking…");
@@ -142,33 +263,113 @@ try {
     }, {}, width === 390);
     await status("Your move");
     if (mock) {
-      const match = matches.get(width === 1280 ? "1" : "2");
+      const match = matches.get(openingId);
       assert.equal(match.polls > 0, width === 1280);
     }
-    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    const playing = join(output, `rematch-${width}-playing.png`);
-    await page.screenshot({ path: playing, fullPage: true });
+    await screenshot("rematch-playing");
     await button("Resign").click();
     await button("Confirm resignation").click();
     await status("Nemesis won");
+    assert.match(await page.$eval(".match-result", (node) => node.textContent), /You resigned/);
     const review = '.rematch a[href*="/views/timeline"]';
     await page.waitForSelector(review, { timeout: 90_000 });
-    const finished = join(output, `rematch-${width}-finished.png`);
-    await page.screenshot({ path: finished, fullPage: true });
+    await screenshot("rematch-resigned");
     await page.click(review);
     const frame = await page.waitForSelector("iframe[srcdoc]");
     const reviewFrame = await frame.contentFrame();
     await reviewFrame.waitForSelector("h1");
-    assert.equal(await reviewFrame.$eval("h1", (heading) => heading.textContent), "Actor timeline");
+    assert.equal(await reviewFrame.$eval("h1", (heading) => heading.textContent), "Game review");
+    await screenshot("rematch-review");
     await button("Close view").click();
-    await page.click('.rematch a[href$="/views/nemesis"]');
+
+    initialFen = checkmateFen;
+    await button("White").click();
+    await page.waitForSelector(".board.playable");
+    await page.focus(cell("f7"));
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(`${cell("g7")}.is-target`);
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset.square), "g7");
+    await page.keyboard.press("Space");
+    await status("You won");
+    assert.match(await page.$eval(".match-result", (node) => node.textContent), /Checkmate/);
+    await screenshot("rematch-checkmate");
+
+    initialFen = stalemateFen;
+    await button("White").click();
+    await status("Draw");
+    assert.match(await page.$eval(".match-result", (node) => node.textContent), /Stalemate/);
+    await screenshot("rematch-stalemate");
+
+    initialFen = promotionFen;
+    await button("White").click();
+    await page.waitForSelector(".board.playable");
+    const activate = (square) => width === 390 ? page.tap(cell(square)) : page.click(cell(square));
+    await activate("a7");
+    await activate("a8");
+    await page.waitForSelector("dialog[open]");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("dialog", { hidden: true });
+    await activate("a7");
+    await activate("a8");
+    await page.waitForSelector("dialog[open]");
+    await screenshot("rematch-promotion");
+    await button("Knight").click();
+    await status("Draw");
+    assert.match(await page.$eval(".match-result", (node) => node.textContent), /Insufficient material/);
+    assert.match(await page.$eval(`${cell("a8")} img`, (node) => node.getAttribute("src")), /wN\.svg$/);
+    await screenshot("rematch-draw");
+
+    await button("Random").click();
+    await status("Your move");
+    const side = await page.$eval(".match-status .drill-meta", (node) => node.textContent);
+    assert.match(side, /You play (black|white)/);
+    assert.equal(await page.$eval(".board", (board) => board.dataset.flipped), String(side.endsWith("black")));
+
+    await page.goto(origin + "/nemesis");
+    await signIn();
     const profileFrame = await (await page.waitForSelector("iframe[srcdoc]")).contentFrame();
-    await profileFrame.waitForSelector(mock ? "pre" : "h1");
-    await page.click('.app-nav a[href="/drills"]');
-    await page.waitForFunction(() => location.pathname === "/drills");
+    await profileFrame.waitForSelector("h1");
+    if (mock) {
+      assert.match(await profileFrame.$eval("main", (node) => node.textContent), /500 games reviewed/);
+      await profileFrame.click(".proof > summary");
+      await profileFrame.click('.proof details > summary');
+      assert.match(await profileFrame.$eval(".proof", (node) => node.textContent), /Showing 12,000 of/);
+      assert(await profileFrame.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await profileFrame.click(".proof > summary");
+    }
+    await screenshot("nemesis");
+
+    await page.goto(origin + "/timeline");
+    await signIn();
+    const timelineFrame = await (await page.waitForSelector("iframe[srcdoc]")).contentFrame();
+    await timelineFrame.waitForSelector("h1");
+    assert(await timelineFrame.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await screenshot("timeline");
+
+    await page.goto(origin + "/progress");
+    await signIn();
+    if (mock) {
+      await page.waitForSelector("#app [role=alert]");
+      await button("Try again").click();
+    }
+    await page.waitForSelector(".progress-grid");
+    if (mock) {
+      await page.select(".progress-filter select", "fork");
+      assert.equal(await page.$eval(".trend-bars", (node) => node.children.length), 12);
+      await page.select(".progress-grid select", "500");
+      await page.waitForFunction(() => document.querySelector(".progress-summary")?.textContent.startsWith("500 reviewed"));
+    }
+    await screenshot("progress");
+
+    await page.goto(origin + "/drills");
+    await signIn();
+    await page.waitForSelector('#app .puzzle-panel[aria-busy="false"], #app .puzzle-finish[aria-busy="false"]');
+    assert.equal(await page.$('[role="alert"]'), null);
+    await screenshot("puzzles");
     assert.deepEqual(errors, []);
     await page.close();
-    console.log(playing, finished);
+    console.log(`Rematch smoke passed at ${width}px (${mock ? "mock" : "live"}).`);
   }
 } finally {
   await browser?.close();

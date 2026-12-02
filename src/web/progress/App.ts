@@ -47,7 +47,7 @@ function puzzleLink() {
   return link;
 }
 
-function trend(data: PlayerProgress, activeMotif: Motif | "") {
+function trend(data: PlayerProgress) {
   const motifs = new Set(data.weekly.flatMap((week) => Object.keys(week.byMotif) as Motif[]));
   const select = el("select", ...[["", "All mistakes"], ...[...motifs].sort().map((motif) => [motif, label(motif)])]
     .map(([value, name]) => {
@@ -55,7 +55,6 @@ function trend(data: PlayerProgress, activeMotif: Motif | "") {
       option.value = value!;
       return option;
     }));
-  select.value = activeMotif;
   const caption = el("p", "Each bar counts mistakes recorded in games played that week.");
   caption.className = "drill-meta";
   const chart = el("div");
@@ -97,12 +96,11 @@ function trend(data: PlayerProgress, activeMotif: Motif | "") {
   draw();
   const selectLabel = el("label", el("span", "Motif"), select);
   selectLabel.className = "progress-filter";
-  return { section: card(el("h2", "Mistakes over time"), caption, selectLabel, chart), select };
+  return card(el("h2", "Mistakes over time"), caption, selectLabel, chart);
 }
 
 export async function openProgress(mount: HTMLElement, credentials: Credentials) {
   let games = 30;
-  let activeMotif: Motif | "" = "";
   let pending: AbortController | undefined;
   const windowSize = el("select", ...[10, 30, 50, 100, 500].map((size) => {
     const option = el("option", String(size));
@@ -152,14 +150,12 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
       );
       const grid = el("div", recent, practiceCard);
       grid.className = "progress-grid";
-      const graph = trend(data, activeMotif);
-      graph.select.addEventListener("change", () => { activeMotif = graph.select.value as Motif | ""; });
       const intro = data.totals.gamesReviewed === 0
         ? "Once Chess Rivet reviews a finished game, its mistakes will appear here."
         : `${number.format(data.totals.gamesReviewed)} games reviewed · ${number.format(data.totals.moments)} mistakes recorded`;
       const summaryLine = el("p", intro);
       summaryLine.className = "progress-intro";
-      mount.replaceChildren(summaryLine, graph.section, grid);
+      mount.replaceChildren(summaryLine, trend(data), grid);
     } catch (error) {
       if (controller.signal.aborted) return;
       const target = first ? mount : recentBody;

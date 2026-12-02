@@ -1,6 +1,7 @@
 import { Chess } from "chess.js";
 import type { Client } from "rivetkit";
 import type { Color, MomentRecord, TimelineRecord } from "../../domain/types.ts";
+import type { NemesisOpenings, NemesisStyle, NemesisWeaknesses, PatternStats } from "../../actors/nemesis/update.ts";
 import type { ChessRegistry } from "../../registry.ts";
 
 const profileFiles = ["weaknesses.json", "openings.json", "style.json", "README.md"];
@@ -13,23 +14,33 @@ function page(title: string, player: string, body: string): string {
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title}</title>
 <style>
-*{box-sizing:border-box} body{margin:0;background:#f4efe5;color:#202720;font:17px/1.5 system-ui,sans-serif}
-main{width:min(55rem,100%);margin:auto;padding:2rem clamp(1rem,5vw,3rem)}
-h1{font:700 clamp(2.15rem,6vw,4rem)/1.04 Georgia,serif;margin:.3rem 0 1.4rem}
-h2{font:700 1.4rem Georgia,serif} section{border-top:1px solid #bfb9aa;padding:.7rem 0}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#fffaf0;padding:1rem;border-radius:.35rem}
-code,time{font-variant-numeric:tabular-nums} li{margin:.5rem 0;overflow-wrap:anywhere}
-.position{display:flex;flex-wrap:wrap;gap:1.25rem;align-items:center;margin-bottom:1.5rem}
-.board{display:grid;grid-template-columns:repeat(8,1fr);width:min(100%,19rem);border:2px solid #425746}
-.square{aspect-ratio:1;display:grid;place-items:center;background:#e6d9bb;font:clamp(1rem,6vw,2rem)/1 Georgia,serif}
-.dark{background:#839982}.move{box-shadow:inset 0 0 0 3px #aa501d}
-summary{cursor:pointer} .meta{color:#4d5b50} .timeline li{padding:.35rem 0;border-bottom:1px solid #d5cfc0}
+:root{color-scheme:dark;--ground:#1c1c19;--text:#f5f2e9;--muted:#bbb8ae;--line:#464640;--accent:#f5d875}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ground);color:var(--text);font:15px/1.5 "Avenir Next","Segoe UI",sans-serif}
+main{width:min(100%,54rem);margin:auto;padding:clamp(1rem,4vw,2rem);overflow-wrap:anywhere}
+h1,h2,h3,p{margin:0} h1{font:700 clamp(1.55rem,4vw,2rem)/1.16 Georgia,serif;margin:3px 0 16px}
+h2{font-size:1.13rem} h3{font-size:1rem} p+p{margin-top:.65rem}
+section,details.proof{border-top:1px solid var(--line);margin-top:16px;padding-top:16px}
+section>h2{margin-bottom:8px} ol,ul{padding-left:1.3rem;margin-block:.6rem} li+li{margin-top:.5rem}
+pre{max-height:14rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#141412;padding:.8rem;border:1px solid var(--line);border-radius:6px}
+code,time{font-variant-numeric:tabular-nums} summary{cursor:pointer;min-height:32px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.meta,time{color:var(--muted);font-size:.875rem}
+.timeline li{padding:.35rem 0;border-bottom:1px solid var(--line)}
+.position{display:flex;flex-wrap:wrap;gap:1rem;align-items:center;margin-bottom:1rem}
+.board{flex:none;display:grid;grid-template-columns:repeat(8,1fr);width:min(100%,18rem);border-radius:6px;overflow:hidden}
+.square{aspect-ratio:1;display:grid;place-items:center;background:#ead6b6}
+.square{color:#151411;font:clamp(1rem,5vw,1.8rem)/1 Georgia,serif}
+.dark{background:#ac805b}.move{box-shadow:inset 0 0 0 3px #8a460c}
+.proof details{margin-top:.65rem}
 </style>
 <main><div class="meta">${escapeHtml(player)}</div><h1>${title}</h1>${body}</main></html>`;
 }
 
 function board(moment: MomentRecord, color: Color): string {
-  const ranks = new Chess(moment.fen).board();
+  let ranks: ReturnType<Chess["board"]>;
+  try { ranks = new Chess(moment.fen).board(); }
+  catch { return "<p>This position is unavailable.</p>"; }
   const oriented = color === "black" ? ranks.reverse().map((rank) => rank.reverse()) : ranks;
   const pieces = { p: "♟", n: "♞", b: "♝", r: "♜", q: "♛", k: "♚" };
   const whitePieces = { p: "♙", n: "♘", b: "♗", r: "♖", q: "♕", k: "♔" };
@@ -43,7 +54,8 @@ function board(moment: MomentRecord, color: Color): string {
       return `<span aria-hidden="true" class="${classes.join(" ")}">${piece ? (piece.color === "w" ? whitePieces : pieces)[piece.type] : ""}</span>`;
     })
   ).join("")}</div><p><strong>Played ${escapeHtml(moment.playedSan)}</strong><br>
-Estimated win chance ${moment.beforeWin}% → ${moment.afterWin}%</p></div>`;
+Estimated win chance ${Math.round(moment.beforeWin)}% → ${Math.round(moment.afterWin)}%
+${moment.bestSan ? `<br>Engine's choice: ${escapeHtml(moment.bestSan)}` : ""}</p></div>`;
 }
 
 const labels = {
@@ -72,7 +84,7 @@ export async function renderTimeline(client: Client<ChessRegistry>, player: stri
   const bank = client.mistakeBank.get([player]);
   const selected = gameId ?? (await bank.listGames({ limit: 1 }).catch(emptyIfActorMissing))?.games[0]?.gameId;
   const review = selected ? await bank.getReview({ gameId: selected }).catch(emptyIfActorMissing) : null;
-  if (!review) return page("Actor timeline", player, "<p>No imported game found.</p>");
+  if (!review) return page("Game review", player, "<p>No imported game found. Once Chess Rivet imports a game, its review will appear here.</p>");
 
   const recent = await bank.getTimeline({ limit: 500 });
   // Poll rows are account-wide. Match the first import timestamp exactly.
@@ -80,37 +92,103 @@ export async function renderTimeline(client: Client<ChessRegistry>, player: stri
   const moment = review.moments.reduce<MomentRecord | undefined>(
     (best, item) => !best || item.drop > best.drop ? item : best, undefined);
   const rows = [...(poll ? [poll] : []), ...review.timeline];
-  return page("Actor timeline", player,
-    `<p class="meta">${escapeHtml(review.game.gameId)} · ${new Date(review.game.playedAt * 1000).toISOString().slice(0, 10)}</p>
-    ${moment ? board(moment, review.game.color) : ""}
-    <ol class="timeline">${rows.map(timelineRow).join("")}</ol>
-    ${poll ? "" : "<p>Matching archive poll row unavailable.</p>"}
-    ${review.review?.phase === "completed" ? "" : "<p>Review and publication may still be pending.</p>"}`);
+  const completed = review.review?.phase === "completed";
+  return page("Game review", player,
+    `<p class="meta">${review.game.opponent ? `vs ${escapeHtml(review.game.opponent)} · ` : ""}${new Date(review.game.playedAt * 1000).toISOString().slice(0, 10)}</p>
+    <section><h2>${moment ? "Turning point" : completed ? "No mistakes recorded" : "Review pending"}</h2>
+    ${moment ? board(moment, review.game.color) : completed ? "<p>The review found no moments to save from this game.</p>"
+      : "<p>Chess Rivet is still reviewing this game.</p>"}</section>
+    <details class="proof"><summary>Import and review timeline</summary>
+      <p class="meta"><code>${escapeHtml(review.game.gameId)}</code></p>
+      ${review.game.nemesisCommit ? `<p class="meta">Opponent profile <code title="${escapeHtml(review.game.nemesisCommit)}">${escapeHtml(review.game.nemesisCommit.slice(0, 8))}</code></p>` : ""}
+      ${rows.length ? `<ol class="timeline">${rows.map(timelineRow).join("")}</ol>` : "<p>No events recorded yet.</p>"}
+      ${poll ? "" : "<p class='meta'>Matching archive poll row unavailable.</p>"}
+    </details>`);
 }
+
+const patternNames: Readonly<Record<string, string>> = {
+  "missed-threat": "Missed threats", "thrown-win": "Lost winning positions", "blunder": "Blunders",
+  "hung-material": "Hanging pieces", "allowed-mate": "Allowed mates", "missed-mate": "Missed mates",
+};
+
+function patternName(pattern: Pick<PatternStats, "patternKey" | "kind">): string {
+  const motif = pattern.patternKey.split(":").at(-1) ?? pattern.kind;
+  return patternNames[motif] ?? motif.replace(/([a-z])([A-Z0-9])/g, "$1 $2")
+    .replace(/[-_]/g, " ").replace(/^./, (c) => c.toUpperCase());
+}
+
+function parseFile<T>(content: string | null | undefined): T | null {
+  try { return content ? JSON.parse(content) as T : null; }
+  catch { return null; }
+}
+
+function preview(content: string | null): string {
+  const limit = 12_000;
+  if (content === null) return "<pre>(absent)</pre>";
+  return `<pre tabindex="0">${escapeHtml(content.slice(0, limit))}</pre>${content.length > limit
+    ? `<p class="meta">Showing ${limit.toLocaleString("en")} of ${content.length.toLocaleString("en")} characters. The full file is in the Git repository.</p>` : ""}`;
+}
+
 
 export async function renderNemesis(client: Client<ChessRegistry>, player: string) {
   const nemesis = client.nemesis.get([player]);
   const history = await nemesis.log(8).catch(emptyIfActorMissing) ?? [];
   const tip = history[0];
-  if (!tip) return page("What my nemesis knows", player, "<p>No profile commits yet.</p>");
+  const title = "How your nemesis changed";
+  if (!tip) return page(title, player, "<p>No profile commits yet. After your first game review, you’ll see what your nemesis learned.</p>");
   const parent = tip.parents[0];
   const [files, changes] = await Promise.all([
     Promise.all(profileFiles.map(async (path) => ({ path, content: await nemesis.readFile(path, tip.oid) }))),
     parent ? nemesis.diff(parent, tip.oid) : Promise.resolve([]),
   ]);
-  const previous = await Promise.all(changes.filter(({ path }) => profileFiles.includes(path))
-    .map(async ({ path, status }) => ({
-      path, content: status === "added" ? null : await nemesis.readFile(path, parent),
-    })));
-  const diff = parent ? `<ul>${changes.map(({ path, status }) =>
-    `<li><code>${escapeHtml(path)}</code> · ${status}</li>`).join("")}</ul>` :
-    "<p>Initial commit. The profile files below are new.</p>";
-  return page("What my nemesis knows", player, `
-    <section><h2>Latest diff</h2>${diff}${previous.map(({ path, content }) =>
-      `<details><summary>${escapeHtml(path)} before and after</summary>
-      <pre>${escapeHtml(content ?? "(absent)")}</pre>
-      <pre>${escapeHtml(files.find((file) => file.path === path)?.content ?? "(absent)")}</pre></details>`).join("")}</section>
-    <section><h2>Commit history</h2><pre>${history.map(({ oid, message }) =>
-      escapeHtml(`${oid.slice(0, 8)} ${message.split("\n")[0]}`)).join("\n")}</pre></section>
-    ${files.map(({ path, content }) => `<section><h2>${path}</h2><pre>${escapeHtml(content ?? "(absent)")}</pre></section>`).join("")}`);
+  const prior = new Map(await Promise.all(changes.filter(({ path }) => profileFiles.includes(path))
+    .map(async ({ path, status }) => [path, status === "added" ? null : await nemesis.readFile(path, parent)] as const)));
+  const current = new Map(files.map(({ path, content }) => [path, content]));
+  const before = (path: string) => parent ? (prior.has(path) ? prior.get(path) : current.get(path)) : null;
+  const weaknesses = parseFile<NemesisWeaknesses>(current.get("weaknesses.json"));
+  const oldWeaknesses = parseFile<NemesisWeaknesses>(before("weaknesses.json"));
+  const style = parseFile<NemesisStyle>(current.get("style.json"));
+  const oldStyle = parseFile<NemesisStyle>(before("style.json"));
+  const openings = parseFile<NemesisOpenings>(current.get("openings.json"));
+  const oldOpenings = parseFile<NemesisOpenings>(before("openings.json"));
+  const updatedPatterns = Object.entries(weaknesses?.patterns ?? {}).map(([key, pattern]) => ({
+    pattern,
+    delta: pattern.count - (oldWeaknesses?.patterns?.[key]?.count ?? 0),
+  })).filter(({ delta }) => delta !== 0).sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+  const updatedOpenings = (["white", "black"] as const).flatMap((color) =>
+    Object.entries(openings?.[color] ?? {}).flatMap(([name, line]) =>
+      name && name.toLowerCase() !== "unknown" && (line.games !== (oldOpenings?.[color]?.[name]?.games ?? 0)
+        || line.moments !== (oldOpenings?.[color]?.[name]?.moments ?? 0))
+        ? [{ color, name, line }] : []));
+  const targets = style?.targetPatterns ?? [];
+  const top = targets[0];
+  const priorTargets = new Set(oldStyle?.targetPatterns?.map((pattern) => pattern.patternKey));
+  const proof = parent ? `<ul>${changes.slice(0, 16).map(({ path, status }) =>
+    `<li><code>${escapeHtml(path)}</code> · ${status}</li>`).join("")}</ul>
+    ${changes.length > 16 ? `<p class="meta">${changes.length - 16} more changes in Git.</p>` : ""}` :
+    "<p>First commit. The profile files were created here.</p>";
+  return page(title, player, `
+    <p class="meta">${weaknesses ? `${weaknesses.gamesAnalyzed.toLocaleString("en")} games reviewed` : "Nemesis profile"}
+      ${style ? ` · Generation ${style.generation}` : ""}</p>
+    <section><h2>Latest game</h2>
+      ${updatedPatterns.length ? `<ul>${updatedPatterns.slice(0, 6).map(({ pattern, delta }) => `<li><strong>${escapeHtml(patternName(pattern))}</strong>
+        · ${pattern.count} recorded (${delta > 0 ? "+" : ""}${delta})
+        ${pattern.recent[0] && delta > 0 ? ` · Move ${pattern.recent[0].moveNumber}, ${escapeHtml(pattern.recent[0].playedSan)}` : ""}</li>`).join("")}</ul>`
+        : "<p>The latest profile update recorded no new mistake patterns.</p>"}
+      ${updatedOpenings.length ? `<ul>${updatedOpenings.slice(0, 4).map(({ color, name, line }) => `<li>${escapeHtml(name)} as ${color}
+        · ${line.wins} won, ${line.draws} drawn, ${line.losses} lost</li>`).join("")}</ul>` : ""}
+    </section>
+    <section><h2>What it will look for in Rematch</h2>
+      ${top ? `<span data-nemesis-focus hidden>${escapeHtml(patternName(top).toLowerCase())}</span>
+      <ul>${targets.slice(0, 6).map((target) => `<li><strong>${escapeHtml(patternName(target))}</strong>
+        · Seen in ${target.gamesSeen} ${target.gamesSeen === 1 ? "game" : "games"}${priorTargets.has(target.patternKey) ? "" : " · New target"}</li>`).join("")}</ul>`
+        : "<p>Repeat mistakes across several games will shape what your nemesis plays for.</p>"}
+    </section>
+    <details class="proof"><summary>Git proof · <code title="${escapeHtml(tip.oid)}">${escapeHtml(tip.oid.slice(0, 8))}</code></summary>
+      <h2>Latest diff</h2>${proof}
+      <h2>Commit history</h2><pre tabindex="0">${history.slice(0, 8).map(({ oid, message }) =>
+        escapeHtml(`${oid.slice(0, 8)} ${message.split("\n")[0]?.slice(0, 240) ?? ""}`)).join("\n")}</pre>
+      ${files.map(({ path, content }) => `<details><summary>${path}</summary>
+        ${prior.has(path) ? `<h3>Before</h3>${preview(prior.get(path) ?? null)}<h3>After</h3>` : ""}${preview(content)}</details>`).join("")}
+    </details>`);
 }
