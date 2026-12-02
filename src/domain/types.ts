@@ -109,6 +109,7 @@ export interface EngineEvalRequest {
 }
 
 export interface EngineService {
+  readonly backgroundConcurrency?: number;
   readonly evaluate: (request: EngineEvalRequest) => Promise<PositionEvaluation>;
 }
 
@@ -116,6 +117,7 @@ export type MomentKind =
   | "blunder"
   | "mistake"
   | "missed-threat"
+  | "missed-tactic"
   | "thrown-win"
   | "hung-material"
   | "allowed-mate"
@@ -134,6 +136,8 @@ export interface MomentEvidence {
   /** Verified pre-move capture and the victim square (which can differ for en passant). */
   readonly threat?: { readonly square: string; readonly uci: string } | import("./threats.ts").ConfirmedThreat;
   readonly explanation?: ReadonlyArray<string>;
+  /** The confirmed line demonstrates a tactic that can be used as a drill. */
+  readonly tacticalLesson?: boolean;
   readonly conversion?: ConversionEvidence;
   readonly bestLine: ReadonlyArray<LineStep>;
   readonly punishLine: ReadonlyArray<LineStep>;
@@ -217,6 +221,8 @@ export interface ApplyGameMeta {
   readonly opponent?: string;
   readonly pgnHash?: string;
   readonly authToken?: string;
+  readonly pgn?: string;
+  readonly insights?: ReadonlyArray<GameInsight>;
 }
 
 export interface NemesisCommitInfo {
@@ -266,7 +272,7 @@ export interface MatchState {
 }
 
 // Build 2 · Rules
-export type MomentRuleKind = "missed-threat" | "thrown-win" | "blunder";
+export type MomentRuleKind = "missed-threat" | "missed-tactic" | "thrown-win" | "blunder";
 export type MomentSide = "defend" | "attack";
 export type MomentPhase = "opening" | "middlegame" | "endgame";
 export type MomentMotif =
@@ -279,6 +285,7 @@ export type MomentMotif =
   | "backRankMate"
   | "mateIn1"
   | "mateIn2"
+  | "mateIn3"
   | "trappedPiece"
   | "deflection"
   | "capturingDefender"
@@ -323,4 +330,35 @@ export interface MatchState {
 export interface ImportedGame {
   /** The Rematch opponent's pinned commit, when available. */
   readonly nemesisCommit?: string;
+}
+
+
+// Build 3 · Rules
+export type GameInsightKind =
+  /** A costly move played with little time left. */
+  | "time-pressure"
+  /** A costly move played quickly while time remained. */
+  | "too-fast"
+  /** A resignation while the position was still playable. */
+  | "resign-in-non-lost"
+  /** A flag while the position was still playable. */
+  | "flag-in-non-lost"
+  /** A decisive disadvantage established by move twelve. */
+  | "opening-loss"
+  /** A winning advantage that slipped in a game the player did not win. */
+  | "thrown-win"
+  /** A move or immediate threat that creates a stalemate. */
+  | "stalemate"
+  /** A winning endgame advantage the player converted. */
+  | "conversion"
+  /** A lesson from the game's selected practice moments. */
+  | "moment"
+  /** A concrete turning point, successful decision, or result when no other insight applies. */
+  | "game-summary";
+
+export interface GameInsight {
+  readonly kind: GameInsightKind;
+  readonly explanation: string;
+  /** Zero-based ply in the game when the lesson is tied to a move. */
+  readonly ply?: number;
 }
