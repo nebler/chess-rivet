@@ -282,6 +282,7 @@ export type MomentMotif =
   | "skewer"
   | "hangingPiece"
   | "discoveredAttack"
+  | "recapture"
   | "doubleCheck"
   | "backRankMate"
   | "mateIn1"

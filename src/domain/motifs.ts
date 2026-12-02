@@ -130,9 +130,19 @@ export function lineTactics(root: Chess, line: ReadonlyArray<LineStep>, mateIn?:
     const reply = moves[index + 1];
     const payoff = moves[index + 2];
     if (!reply || !payoff?.captured || captureExchange(new Chess(payoff.before), payoff) < 100) continue;
-    if (slider(payoff.piece) && payoff.from !== move.to && onRay(payoff.from, move.from, payoff.to) &&
-      child.attackers(payoff.to, move.color).includes(payoff.from)) {
-      show("discoveredAttack", `${move.san} uncovers an attack on ${captureText(payoff)}, which can fall to ${payoff.san}.`);
+    const targetSquare = victimSquare(payoff);
+    const targetAfterDiscovery = child.get(targetSquare);
+    const sameTarget = targetAfterDiscovery?.color === reply.color &&
+      targetAfterDiscovery.type === payoff.captured && reply.from !== targetSquare && reply.to !== targetSquare;
+    if (slider(payoff.piece) && payoff.from !== move.to && onRay(payoff.from, move.from, targetSquare) &&
+      child.attackers(targetSquare, move.color).includes(payoff.from)) {
+      if (sameTarget) {
+        show("discoveredAttack", `${move.san} uncovers an attack on ${captureText(payoff)}, which can fall to ${payoff.san}.`);
+      } else if (reply.captured && reply.to === targetSquare) {
+        const color = reply.color === "w" ? "White" : "Black";
+        const recapture = `If ${color} takes the ${PIECE_NAMES[reply.captured]} on ${targetSquare} with ${reply.san}, ${payoff.san} recaptures the ${PIECE_NAMES[payoff.captured]}.`;
+        show("recapture", `${move.san} ${move.captured ? `takes ${captureText(move)}` : "opens the line for a recapture"}. ${recapture}`);
+      }
     }
     if (pinnedRecapture(payoff)) {
       show("pin", `${payoff.san} takes ${captureText(payoff)} because a pinned defender cannot recapture.`);
@@ -156,14 +166,13 @@ export function lineTactics(root: Chess, line: ReadonlyArray<LineStep>, mateIn?:
         show("deflection", `${move.san} can draw the ${PIECE_NAMES[reply.piece]} ${target}.`);
       }
     }
-    if (slider(move.piece) && payoff.from === move.to && onRay(move.to, reply.from, payoff.to) &&
+    if (sameTarget && slider(move.piece) && payoff.from === move.to && onRay(move.to, reply.from, payoff.to) &&
       child.attackers(reply.from, move.color).includes(move.to) &&
       value[reply.piece] > value[payoff.captured]) {
       show("skewer", `${move.san} skewers the ${PIECE_NAMES[reply.piece]} and ${PIECE_NAMES[payoff.captured]}, opening ${payoff.san} when the ${PIECE_NAMES[reply.piece]} moves.`);
     }
 
-    if (payoff.from === move.to && child.attackers(payoff.to, move.color).includes(move.to) &&
-      child.get(payoff.to)?.color === child.turn() &&
+    if (sameTarget && payoff.from === move.to && child.attackers(payoff.to, move.color).includes(move.to) &&
       !child.moves({ verbose: true }).some((answer) => answer.to === move.to && answer.captured)) {
       const target = child.board().flat().find((piece) => piece?.color === child.turn() &&
         piece.square !== payoff.to && piece.type !== "p" &&

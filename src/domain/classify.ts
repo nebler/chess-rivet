@@ -12,7 +12,7 @@ import type {
   PositionEvaluation,
 } from "./types.ts";
 
-export const CLASSIFIER_VERSION = "game-lessons-v4";
+export const CLASSIFIER_VERSION = "game-lessons-v5";
 export const MISTAKE_DROP_THRESHOLD = DROP_THRESHOLD;
 export const BLUNDER_DROP_THRESHOLD = 25;
 export const DEFAULT_MAX_MOMENTS_PER_GAME = 2;
@@ -24,7 +24,7 @@ const SATURATED_TACTICAL_CP_DROP = 180;
 export const SCAN_MARGIN = 4;
 const TACTIC_PRIORITY: ReadonlyArray<MomentMotif> = [
   "mateIn1", "mateIn2", "mateIn3", "backRankMate", "fork", "skewer", "pin", "discoveredAttack",
-  "trappedPiece", "promotion", "capturingDefender", "deflection", "hangingPiece", "defensiveMove", "doubleCheck",
+  "trappedPiece", "promotion", "capturingDefender", "deflection", "recapture", "hangingPiece", "defensiveMove", "doubleCheck",
 ];
 
 export interface ConfirmationProfile {
@@ -278,12 +278,47 @@ function annotate(
   };
 }
 
-function rankMoments(candidates: ClassifiedCandidate[], maxMoments = DEFAULT_MAX_MOMENTS_PER_GAME) {
-  const capacity = Math.max(0, Math.min(maxMoments, DEFAULT_MAX_MOMENTS_PER_GAME));
-  return candidates.sort((a, b) =>
+interface LessonCandidate {
+  readonly moment: ClassifiedCandidate;
+  readonly key: string;
+}
+
+function lessonCandidate(moment: ClassifiedCandidate, before: Chess): LessonCandidate {
+  const [placement, turn, castling, ep, halfmove] = before.fen().split(" ");
+  const clock = Number(halfmove);
+  const drawingMoves: string[] = [];
+  // Eight reversible plies are needed for a third occurrence. A near-50-move
+  // position can also change the lesson even when the answer does not draw at once.
+  if (clock >= 7) {
+    for (const move of before.moves({ verbose: true })) {
+      before.move(move);
+      if (before.isThreefoldRepetition() || before.isDrawByFiftyMoves() && !before.isCheckmate()) {
+        drawingMoves.push(move.lan);
+      }
+      before.undo();
+    }
+  }
+  const answer = moment.bestLine[0]?.uci;
+  const key = JSON.stringify([placement, turn, castling, ep, answer ?? moment.ply, moment.threat?.square,
+    clock >= 94 ? clock : null, drawingMoves.sort()]);
+  return { moment, key };
+}
+
+function uniqueMoments(candidates: LessonCandidate[]) {
+  candidates.sort(({ moment: a }, { moment: b }) =>
     Number(b.kind === "thrown-win") - Number(a.kind === "thrown-win") ||
     Number(b.tacticalLesson) - Number(a.tacticalLesson) ||
-    b.drop - a.drop || a.ply - b.ply).slice(0, capacity).sort((a, b) => a.ply - b.ply);
+    b.drop - a.drop || a.ply - b.ply);
+  const unique = new Map<string, ClassifiedCandidate>();
+  for (const { key, moment } of candidates) {
+    if (!unique.has(key)) unique.set(key, moment);
+  }
+  return [...unique.values()];
+}
+
+function rankMoments(candidates: LessonCandidate[], maxMoments = DEFAULT_MAX_MOMENTS_PER_GAME) {
+  const capacity = Math.max(0, Math.min(maxMoments, DEFAULT_MAX_MOMENTS_PER_GAME));
+  return uniqueMoments(candidates).slice(0, capacity).sort((a, b) => a.ply - b.ply);
 }
 
 /** Scan-only projection for callers without a search service. It never asserts a confirmed threat. */
@@ -293,7 +328,7 @@ export function selectMomentsByWinDrop(
   options?: { maxMoments?: number },
 ): ClassifiedCandidate[] {
   const player = chessColor(playerColor);
-  const candidates: ClassifiedCandidate[] = [];
+  const candidates: LessonCandidate[] = [];
   for (const m of moves) {
     if (m.moverColor !== playerColor) continue;
     const before = new Chess(m.fenBefore);
@@ -306,7 +341,7 @@ export function selectMomentsByWinDrop(
     const played = { ...raw, cp: -raw.cp, mateIn: raw.mateIn == null ? null : -raw.mateIn };
     const candidate = annotate(m, before, after, m.evalBefore, played, { beforeWin, afterWin },
       playLine(after, m.evalAfter.pv).steps, undefined, undefined, false);
-    if (candidate) candidates.push(candidate);
+    if (candidate) candidates.push(lessonCandidate(candidate, before));
   }
   return rankMoments(candidates, options?.maxMoments);
 }
@@ -345,7 +380,7 @@ export async function classifyReviewedGame(input: {
   const firstFen = moves[0]!.before;
   const board = new Chess(firstFen);
   const player = chessColor(playerColor);
-  const candidates: ClassifiedCandidate[] = [];
+  const candidates: LessonCandidate[] = [];
   const scan: ScanCandidate[] = [];
   let entry: Pick<ConversionEvidence, "entry" | "entryPly"> | undefined;
 
@@ -447,7 +482,7 @@ export async function classifyReviewedGame(input: {
         evalBefore: evaluations[ply]!, evalAfter: evaluations[ply + 1]!,
       }, before, after, confirmed.best, confirmed.played, confirmed, confirmed.punishLine,
       confirmed.threat ?? undefined, conversion, true, confirmed.attack);
-      if (candidate) candidates.push(candidate);
+      if (candidate) candidates.push(lessonCandidate(candidate, before));
     }
   }
 
@@ -464,7 +499,7 @@ export async function classifyReviewedGame(input: {
     .sort((a, b) => b.priority - a.priority || a.ply - b.ply)
     .slice(0, profile.maxCandidates ?? MAX_CONFIRMATION_CANDIDATES);
   for (let start = 0; start < ordinary.length;) {
-    const remaining = capacity - candidates.filter(({ tacticalLesson }) => tacticalLesson).length;
+    const remaining = capacity - uniqueMoments(candidates).filter(({ tacticalLesson }) => tacticalLesson).length;
     if (remaining <= 0) break;
     const batch = ordinary.slice(start, start + Math.min(concurrency, remaining));
     await confirmBatch(batch);
