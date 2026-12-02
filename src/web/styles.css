@@ -155,47 +155,8 @@ body { font: 15px/1.5 "Avenir Next", "Segoe UI", sans-serif; text-rendering: opt
   animation: board-arrow-in 220ms var(--ease-out) both;
 }
 
-@keyframes check-glow-in {
-  0% {
-    opacity: 0.45;
-    transform: scale(0.88);
-  }
-  60% {
-    opacity: 1;
-    transform: scale(1.03);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-.check-glow {
-  background: radial-gradient(
-    circle at 50% 50%,
-    rgba(238, 66, 56, 0.96) 0%,
-    rgba(224, 48, 48, 0.64) 44%,
-    rgba(196, 28, 28, 0.16) 74%,
-    transparent 90%
-  );
-  animation: check-glow-in 260ms var(--ease-out) both;
-}
-
-.mate-king-glow {
-  background: radial-gradient(
-    circle at 50% 50%,
-    rgba(225, 42, 42, 0.96) 0%,
-    rgba(185, 28, 28, 0.74) 52%,
-    rgba(127, 29, 29, 0.28) 84%,
-    transparent 100%
-  );
-  animation: check-glow-in 280ms var(--ease-out) both;
-}
-
-@keyframes board-fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
+.check-square { background: #d15445a3; }
+.mated-square { background: #b63a30cd; }
 
 @keyframes board-pill-in {
   from {
@@ -206,11 +167,6 @@ body { font: 15px/1.5 "Avenir Next", "Segoe UI", sans-serif; text-rendering: opt
     opacity: 1;
     transform: translateY(0) scale(1);
   }
-}
-
-.board-result-vignette {
-  background: radial-gradient(circle at 50% 50%, transparent 45%, rgba(0, 0, 0, 0.34) 100%);
-  animation: board-fade-in 240ms var(--ease-out) both;
 }
 
 .board-result-pill {
@@ -224,9 +180,6 @@ body { font: 15px/1.5 "Avenir Next", "Segoe UI", sans-serif; text-rendering: opt
 @media (prefers-reduced-motion: reduce) {
   .piece-slide,
   .board-arrow,
-  .check-glow,
-  .mate-king-glow,
-  .board-result-vignette,
   .board-result-pill {
     animation: none;
   }
@@ -263,8 +216,7 @@ body { font: 15px/1.5 "Avenir Next", "Segoe UI", sans-serif; text-rendering: opt
 }
 main { width: min(1120px, calc(100% - 32px)); margin: 0 auto 32px; }
 .app-header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; min-height: 54px; border-bottom: 1px solid var(--border); }
-.wordmark { font-weight: 650; white-space: nowrap; margin-right: auto; }
-.wordmark span { font: 1.5rem/1 Georgia, serif; color: var(--focus); vertical-align: -.1em; }
+.wordmark { display: flex; align-items: center; gap: 5px; font-weight: 650; white-space: nowrap; margin-right: auto; }
 .app-nav { display: flex; flex-wrap: wrap; gap: 4px 18px; }
 .app-nav a { position: relative; display: inline-flex; align-items: center; min-height: 44px; color: var(--muted); text-decoration: none; }
 .app-nav a:hover, .app-nav a[aria-current="page"] { color: var(--text); }

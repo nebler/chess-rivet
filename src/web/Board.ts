@@ -497,10 +497,10 @@ export const Board = <M>(h: Html.H<M>, o: {
           .children(
             tintStyle ? h.span.class("pointer-events-none absolute inset-0").attr("style", tintStyle) : null,
             isChecked
-              ? h.span.key(`check-${name}-${o.fen}`).class("check-glow pointer-events-none absolute inset-0")
+              ? h.span.key(`check-${name}-${o.fen}`).class("check-square pointer-events-none absolute inset-0")
               : null,
             isMated
-              ? h.span.key(`mated-${name}-${o.fen}`).class("mate-king-glow pointer-events-none absolute inset-0")
+              ? h.span.key(`mated-${name}-${o.fen}`).class("mated-square pointer-events-none absolute inset-0")
               : null,
             o.hint === name
               ? h.span.key(`hint-${name}`).class("board-hint pointer-events-none absolute inset-[3%] rounded-full")
@@ -583,7 +583,6 @@ export const Board = <M>(h: Html.H<M>, o: {
         .key(`result-${status.kind}-${o.fen}`)
         .class("pointer-events-none absolute inset-0 z-[24]")
         .children(
-          h.div.class("board-result-vignette absolute inset-0"),
           h.div
             .attr("role", "status")
             .class(
