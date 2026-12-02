@@ -19,6 +19,13 @@ import {
   resolvePinnedBinaryPath,
 } from "./profile.ts";
 
+export interface EngineVariation {
+  readonly cp: number;
+  /** Signed mate distance from the side to move. */
+  readonly mate?: number;
+  readonly pv: ReadonlyArray<string>;
+}
+
 export interface EngineEvaluation extends PositionEvaluation {
   /** Centipawns from the side to move; mates mapped to +-10000 -/+ distance. */
   readonly cp: number;
@@ -31,12 +38,14 @@ export interface EngineEvaluation extends PositionEvaluation {
   readonly profileHash: string;
   readonly profileFingerprint: string;
   readonly provenance: EngineProvenance;
+  readonly variations?: ReadonlyArray<EngineVariation>;
 }
 
 export interface WorkerEvalRequest {
   readonly fen: string;
   readonly history?: ReadonlyArray<string> | undefined;
   readonly searchMove?: string | undefined;
+  readonly searchMoves?: ReadonlyArray<string> | undefined;
   readonly searchNodes?: number | undefined;
   readonly profile: EngineProfile;
   readonly deadlineAt: number;
@@ -63,6 +72,8 @@ type WaiterEvent =
 
 const CONTROL_CHARS = /[\r\n\0]/;
 const SCORE_RE = /\bscore (cp|mate) (-?\d+)\b/;
+const MULTIPV_RE = /\bmultipv (\d+)\b/;
+const ROOT_MOVE_RE = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
 const DEPTH_RE = /\bdepth (\d+)\b/;
 const NODES_RE = /\bnodes (\d+)\b/;
 const EVAL_FILE_OPT_RE = /^option name EvalFile type string default (.+)$/;
@@ -114,10 +125,6 @@ function buildGoCommand(profile: EngineProfile): string {
   return parts.join(" ");
 }
 
-function optionKeyOf(profile: EngineProfile): string {
-  return `${profile.threads}:${profile.hashMb}:${profile.multiPv}`;
-}
-
 export class UciWorker {
   readonly #binaryPath: string;
   readonly #args: ReadonlyArray<string>;
@@ -128,7 +135,7 @@ export class UciWorker {
   #proc: ChildProcessByStdio<Writable, Readable, Readable> | null = null;
   #rl: ReadlineInterface | null = null;
   #waiter: ((event: WaiterEvent) => void) | null = null;
-  #configuredKey: string | null = null;
+  #configuredProfile: EngineProfile | null = null;
   #stderrTail = "";
   #engineIdName: string | null = null;
   #evalFile: string | null = null;
@@ -182,7 +189,7 @@ export class UciWorker {
     const rl = this.#rl;
     this.#proc = null;
     this.#rl = null;
-    this.#configuredKey = null;
+    this.#configuredProfile = null;
     this.#waiter = null;
 
     rl?.close();
@@ -311,7 +318,7 @@ export class UciWorker {
     });
     trackEngineProcess(p);
     this.#proc = p;
-    this.#configuredKey = null;
+    this.#configuredProfile = null;
 
     p.stdin.on("error", () => {});
     p.stderr.on("data", (chunk: Buffer) => {
@@ -333,7 +340,7 @@ export class UciWorker {
       if (this.#proc !== p) return;
       this.#proc = null;
       this.#rl = null;
-      this.#configuredKey = null;
+      this.#configuredProfile = null;
       this.#waiter?.({ kind: "exit", code, signal: signalCode });
     };
 
@@ -381,15 +388,16 @@ export class UciWorker {
     deadlineAt: number,
     signal?: AbortSignal,
   ): Promise<void> {
-    const key = optionKeyOf(profile);
-    if (this.#configuredKey === key) return;
+    const previous = this.#configuredProfile;
+    if (previous?.threads === profile.threads && previous.hashMb === profile.hashMb &&
+      previous.multiPv === profile.multiPv) return;
 
-    this.#send(`setoption name Threads value ${profile.threads}`);
-    this.#send(`setoption name Hash value ${profile.hashMb}`);
-    this.#send(`setoption name MultiPV value ${profile.multiPv}`);
+    if (previous?.threads !== profile.threads) this.#send(`setoption name Threads value ${profile.threads}`);
+    if (previous?.hashMb !== profile.hashMb) this.#send(`setoption name Hash value ${profile.hashMb}`);
+    if (previous?.multiPv !== profile.multiPv) this.#send(`setoption name MultiPV value ${profile.multiPv}`);
     this.#send("isready");
     await this.#waitUntil((line) => line === "readyok", deadlineAt, undefined, signal);
-    this.#configuredKey = key;
+    this.#configuredProfile = profile;
   }
 
   async probeProvenance(
@@ -409,11 +417,20 @@ export class UciWorker {
     if (Date.now() >= req.deadlineAt) throw new EngineTimeoutError();
 
     const posCmd = buildPositionCommand(req.fen, req.history);
-    if (req.searchMove !== undefined) validateUciToken("root move", req.searchMove);
+    if (req.searchMove !== undefined && req.searchMoves !== undefined) {
+      throw new EngineProtocolError("Specify either searchMove or searchMoves");
+    }
+    const rootMoves = req.searchMoves ?? (req.searchMove === undefined ? undefined : [req.searchMove]);
+    if (rootMoves && (rootMoves.length === 0 || rootMoves.length > 256 || !rootMoves.every((move) => ROOT_MOVE_RE.test(move)))) {
+      throw new EngineProtocolError("Invalid UCI root moves");
+    }
+    if (!Number.isInteger(req.profile.multiPv) || req.profile.multiPv < 1 || req.profile.multiPv > 256) {
+      throw new EngineProtocolError(`Invalid MultiPV: ${req.profile.multiPv}`);
+    }
     const searchProfile = req.searchNodes === undefined ? req.profile
       : { ...req.profile, depth: undefined, nodes: req.searchNodes };
     const goCmd = buildGoCommand(searchProfile) +
-      (req.searchMove === undefined ? "" : ` searchmoves ${req.searchMove}`);
+      (rootMoves === undefined ? "" : ` searchmoves ${rootMoves.join(" ")}`);
     const profileHash = computeProfileHash(req.profile);
 
     if (this.#proc === null) {
@@ -451,6 +468,8 @@ export class UciWorker {
     let depth = 0;
     let hasPvScore = false;
     let hasExactScore = false;
+    const variations = new Map<number, EngineVariation>();
+    const exactByRoot = new Map<string, EngineVariation>();
     let runtimeEvalFileMismatch: string | null = null;
 
     this.#send(posCmd);
@@ -496,17 +515,20 @@ export class UciWorker {
                 .filter((token) => token.length > 0)
             : [];
 
-        if (linePv.length === 0 && hasPvScore) return;
-
-        if (kind === "mate") {
-          mate = true;
-          mateIn = raw;
-          cp = raw > 0 ? 10000 - raw : raw < 0 ? -10000 - raw : -10000;
-        } else {
-          mate = false;
-          mateIn = null;
-          cp = raw;
+        const score = kind === "mate"
+          ? (raw > 0 ? 10000 - raw : raw < 0 ? -10000 - raw : -10000)
+          : raw;
+        const rank = Number(MULTIPV_RE.exec(line)?.[1] ?? 1);
+        if (req.profile.multiPv > 1 && linePv.length > 0) {
+          const variation = { cp: score, ...(kind === "mate" && { mate: raw }), pv: linePv };
+          variations.set(rank, variation);
+          if (rootMoves !== undefined) exactByRoot.set(linePv[0]!, variation);
         }
+        if (rank !== 1 || linePv.length === 0 && hasPvScore) return;
+
+        mate = kind === "mate";
+        mateIn = mate ? raw : null;
+        cp = score;
         hasExactScore = true;
 
         if (linePv.length > 0) {
@@ -538,6 +560,24 @@ export class UciWorker {
       pv = [bestmoveToken];
     }
 
+    const variationRoots = new Set<string>();
+    const ranked = [...variations.entries()].sort(([a], [b]) => a - b).flatMap(([, variation]) => {
+      const root = variation.pv[0]!;
+      if (variationRoots.has(root)) return [];
+      variationRoots.add(root);
+      return [variation];
+    });
+
+    // A node budget can stop between ranks. Keep the last exact line for a
+    // restricted root even if a partial iteration moved it to another rank.
+    for (const root of rootMoves ?? []) {
+      const variation = exactByRoot.get(root);
+      if (variation && !variationRoots.has(root) && ranked.length < req.profile.multiPv) {
+        variationRoots.add(root);
+        ranked.push(variation);
+      }
+    }
+
     return {
       cp,
       mate,
@@ -548,6 +588,7 @@ export class UciWorker {
       profileHash,
       profileFingerprint,
       provenance,
+      ...(req.profile.multiPv > 1 && { variations: ranked }),
     };
   }
 

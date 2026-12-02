@@ -12,6 +12,8 @@ export {
 export {
   DEFAULT_PINNED_PROFILE,
   DEFAULT_PINNED_PROFILE_HASH,
+  REVIEW_SCAN_NODES,
+  REVIEW_CONFIRM_NODES,
   assertProfileFingerprintMatch,
   computeProfileFingerprint,
   computeProfileHash,
@@ -28,4 +30,4 @@ export {
   type EvaluateRequest,
 } from "./service.ts";
 export type { LaneConfig, LaneStats } from "./lane.ts";
-export type { EngineEvaluation } from "./worker.ts";
+export type { EngineEvaluation, EngineVariation } from "./worker.ts";

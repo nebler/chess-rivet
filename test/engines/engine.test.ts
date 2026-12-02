@@ -573,3 +573,37 @@ describe("SupervisedEngineService", () => {
     ).rejects.toThrow(EngineProtocolError);
   }, 15_000);
 });
+
+it("reuses normalized cold scan positions without conflating clocks, search limits, or history", async () => {
+  const engine = makeService();
+  const fen = OPEN_GAME_FEN.replace(/ \d+$/, " 1");
+  const samePosition = fen.replace(/ 1$/, " 32");
+  const clockChanged = fen.replace(/ \d+ 1$/, " 12 1");
+
+  const first = await engine.evaluate({ fen, searchNodes: 1_000 });
+  await expect(engine.evaluate({ fen: samePosition, searchNodes: 1_000 })).resolves.toEqual(first);
+  await engine.evaluate({ fen: clockChanged, searchNodes: 1_000 });
+  await engine.evaluate({ fen, searchNodes: 2_000 });
+  await engine.evaluate({ fen: "startpos", history: ["e2e4"], searchNodes: 1_000 });
+  expect(engine.evaluationStats()).toEqual({ hits: 1, cached: 3, submitted: 4 });
+  await engine.close();
+  await expect(engine.evaluate({ fen, searchNodes: 1_000 })).rejects.toThrow();
+}, 30_000);
+
+it("reports exact ranked lines for a restricted MultiPV search and keeps the primary score", async () => {
+  const engine = makeService();
+  const searchMoves = ["e2e4", "d2d4", "g1f3"];
+  const opts = { multiPv: searchMoves.length };
+  const expectedProfileFingerprint = engine.fingerprintFor(opts);
+  const result = await engine.evaluate({
+    fen: "startpos", searchMoves, ...opts, expectedProfileFingerprint, searchNodes: 10_000,
+  });
+  expect(result.profileFingerprint).toBe(expectedProfileFingerprint);
+  expect(result.profileFingerprint).not.toBe(engine.defaultProfileFingerprint);
+  expect(result.variations?.map((variation) => variation.pv[0]).sort()).toEqual([...searchMoves].sort());
+  expect(result.variations?.[0]).toMatchObject({ cp: result.cp, pv: result.pv });
+  expect(engine.evaluationStats().cached).toBe(0);
+  const single = await engine.evaluate({ fen: "startpos", searchNodes: 1_000 });
+  expect(single.variations).toBeUndefined();
+  await expect(engine.evaluate({ fen: "startpos", searchMoves: [] })).rejects.toThrow("Invalid UCI root moves");
+}, 30_000);

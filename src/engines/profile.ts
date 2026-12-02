@@ -170,6 +170,11 @@ export function assertProfileFingerprintMatch(
   }
 }
 
+// Separate budgets under the same provenance pin. Review checkpoints version the
+// scan algorithm when one of these budgets changes.
+export const REVIEW_SCAN_NODES = 15_000;
+export const REVIEW_CONFIRM_NODES = 300_000;
+
 export const DEFAULT_PINNED_PROFILE_HASH = computeProfileHash(
   DEFAULT_PINNED_PROFILE,
 );
@@ -180,9 +185,11 @@ export function resolveEffectiveProfile(
     readonly profile?: EngineProfile | undefined;
     readonly depth?: number | undefined;
     readonly nodes?: number | undefined;
+    readonly multiPv?: number | undefined;
   },
 ): EngineProfile {
-  const target = overrides.profile ?? base;
+  const pinned = overrides.profile ?? base;
+  const target = overrides.multiPv === undefined ? pinned : { ...pinned, multiPv: overrides.multiPv };
 
   if (overrides.depth === undefined && overrides.nodes === undefined) {
     return target;

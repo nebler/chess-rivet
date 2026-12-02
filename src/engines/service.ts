@@ -1,8 +1,10 @@
+import { availableParallelism } from "node:os";
+import { DEFAULT_POSITION } from "chess.js";
 import type {
   AnalysisProfile,
   EngineService as DomainEngineService,
 } from "../domain/types.ts";
-import type { EngineLane } from "./errors.ts";
+import { EngineClosedError, EngineTimeoutError, type EngineLane } from "./errors.ts";
 import { EngineLanePool, type LaneConfig, type LaneStats } from "./lane.ts";
 import {
   DEFAULT_PINNED_PROFILE,
@@ -21,6 +23,8 @@ export interface EvaluateRequest {
   /** Optional UCI move list played from `fen` (or from `startpos`). */
   readonly history?: ReadonlyArray<string> | undefined;
   readonly searchMove?: string | undefined;
+  readonly searchMoves?: ReadonlyArray<string> | undefined;
+  readonly multiPv?: number | undefined;
   readonly searchNodes?: number | undefined;
   /** Pinned engine profile; defaults to the service's default pinned profile. */
   readonly profile?: EngineProfile | undefined;
@@ -63,6 +67,18 @@ export interface EngineServiceOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const MAX_BACKGROUND_WORKERS = 4;
+const MAX_CACHED_EVALUATIONS = 8_192;
+
+/** Preserve the rule-50 clock and EP/castling rights. The fullmove counter is notation. */
+function normalizeFen(fen: string): string | null {
+  if (/[\r\n\0]/.test(fen)) return null;
+  if (fen.trim() === "startpos") return DEFAULT_POSITION;
+  const fields = fen.trim().split(/\s+/);
+  if (fields.length !== 6 || !/^\d+$/.test(fields[5]!)) return null;
+  fields[5] = "1";
+  return fields.join(" ");
+}
 
 function computeDeadlineAt(
   request: EvaluateRequest,
@@ -89,6 +105,11 @@ export class SupervisedEngineService implements EngineService {
   readonly defaultProfileFingerprint: string;
   readonly #defaultTimeoutMs: number;
   readonly #lanes: Record<EngineLane, EngineLanePool>;
+  readonly backgroundConcurrency: number;
+  readonly #evaluationCache = new Map<string, EngineEvaluation>();
+  #cacheHits = 0;
+  #searches = 0;
+  #closed = false;
   #verifiedProvenance: EngineProvenance | null = null;
 
   constructor(options: EngineServiceOptions = {}) {
@@ -108,12 +129,14 @@ export class SupervisedEngineService implements EngineService {
       verifyProvenance: options.verifyProvenance,
     };
 
+    this.backgroundConcurrency = options.lanes?.background?.concurrency ??
+      Math.max(1, Math.min(MAX_BACKGROUND_WORKERS, availableParallelism() - 1));
     this.#lanes = {
       judge: new EngineLanePool("judge", workerOptions, options.lanes?.judge),
       background: new EngineLanePool(
         "background",
         workerOptions,
-        options.lanes?.background,
+        { ...options.lanes?.background, concurrency: this.backgroundConcurrency },
       ),
     };
   }
@@ -128,6 +151,7 @@ export class SupervisedEngineService implements EngineService {
       readonly profile?: EngineProfile | undefined;
       readonly depth?: number | undefined;
       readonly nodes?: number | undefined;
+      readonly multiPv?: number | undefined;
     } = {},
   ): string {
     const effective = resolveEffectiveProfile(this.defaultProfile, overrides);
@@ -154,6 +178,7 @@ export class SupervisedEngineService implements EngineService {
       readonly profile?: EngineProfile | undefined;
       readonly depth?: number | undefined;
       readonly nodes?: number | undefined;
+      readonly multiPv?: number | undefined;
     } = {},
     context = "review resume",
   ): void {
@@ -169,6 +194,7 @@ export class SupervisedEngineService implements EngineService {
     overrides: {
       readonly depth?: number | undefined;
       readonly nodes?: number | undefined;
+      readonly multiPv?: number | undefined;
     } = {},
   ): AnalysisProfile {
     const effective = resolveEffectiveProfile(this.defaultProfile, overrides);
@@ -196,6 +222,7 @@ export class SupervisedEngineService implements EngineService {
   }
 
   evaluate = async (request: EvaluateRequest): Promise<EngineEvaluation> => {
+    if (this.#closed) throw new EngineClosedError();
     const lane = request.lane ?? "background";
     const profile = resolveEffectiveProfile(this.defaultProfile, request);
     const deadlineAt = computeDeadlineAt(request, this.#defaultTimeoutMs);
@@ -208,10 +235,36 @@ export class SupervisedEngineService implements EngineService {
       );
     }
 
+    if (request.signal?.aborted || deadlineAt <= Date.now()) {
+      throw new EngineTimeoutError();
+    }
+
+    // Only standalone, unrestricted, cold, single-thread background searches
+    // are interchangeable. A move history changes repetition semantics.
+    const normalized = lane === "background" && !request.history?.length &&
+      request.searchMove === undefined && request.searchMoves === undefined && profile.resetHashPerEval && profile.threads === 1
+      ? normalizeFen(request.fen) : null;
+    const cacheKey = normalized === null ? null : JSON.stringify([
+      normalized,
+      computeProfileHash(profile),
+      request.searchNodes ?? null,
+    ]);
+    if (cacheKey !== null) {
+      const cached = this.#evaluationCache.get(cacheKey);
+      if (cached) {
+        this.#cacheHits++;
+        this.#evaluationCache.delete(cacheKey);
+        this.#evaluationCache.set(cacheKey, cached);
+        return cached;
+      }
+    }
+
+    this.#searches++;
     const result = await this.#lanes[lane].submit({
-      fen: request.fen,
+      fen: normalized ?? request.fen,
       history: request.history,
       searchMove: request.searchMove,
+      searchMoves: request.searchMoves,
       searchNodes: request.searchNodes,
       profile,
       deadlineAt,
@@ -219,6 +272,12 @@ export class SupervisedEngineService implements EngineService {
       signal: request.signal,
     });
     this.#verifiedProvenance ??= result.provenance;
+    if (cacheKey !== null && !this.#closed) {
+      this.#evaluationCache.set(cacheKey, result);
+      if (this.#evaluationCache.size > MAX_CACHED_EVALUATIONS) {
+        this.#evaluationCache.delete(this.#evaluationCache.keys().next().value!);
+      }
+    }
     return result;
   };
 
@@ -227,6 +286,10 @@ export class SupervisedEngineService implements EngineService {
       judge: this.#lanes.judge.stats(),
       background: this.#lanes.background.stats(),
     };
+  }
+
+  evaluationStats() {
+    return { cached: this.#evaluationCache.size, hits: this.#cacheHits, submitted: this.#searches };
   }
 
   getWorkerPids(lane?: EngineLane): number[] {
@@ -238,6 +301,8 @@ export class SupervisedEngineService implements EngineService {
   }
 
   async close(): Promise<void> {
+    this.#closed = true;
+    this.#evaluationCache.clear();
     await Promise.all([this.#lanes.judge.close(), this.#lanes.background.close()]);
   }
 }
