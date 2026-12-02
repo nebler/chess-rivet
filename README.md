@@ -86,6 +86,10 @@ See [`docs/HANDWRITTEN.md`](docs/HANDWRITTEN.md). The following files contain mi
 - **Additive placeholder nemesis rule**: Until `src/actors/nemesis/update.ts` is rewritten to aggregate from per-game contributions, revised PGNs for an already-applied `(gameId, profileVersion)` are recorded via a durable skip receipt in grove without re-aggregating `weaknesses.json` / `openings.json`.
 - **Single-process self-hosted mode**: Embedded Rivet Engine + local Stockfish pool; Rivet Cloud and distributed multi-host worker pools are out of Build 1 scope.
 
+## Load puzzles for daily practice
+
+Run `python3 scripts/puzzles/import.py` with Python 3 and `zstd` installed. Open **Puzzles** at `/drills` for due mistakes from your games and matched Lichess positions. The import and server share the optional `CHESS_PUZZLES_DIR` setting. [Catalog setup](scripts/puzzles/README.md)
+
 ## Enable Maia for Rematch
 
 Rematch uses Stockfish with a limited node budget when Maia is unavailable. On macOS, install lc0 and download a Maia v1.0 model to a directory outside the checkout.
