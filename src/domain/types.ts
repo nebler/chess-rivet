@@ -142,7 +142,7 @@ export interface MomentEvidence {
   readonly classifierVersion: string;
 }
 
-export interface MomentRecord {
+export interface MomentRecord extends Partial<MomentRuleTags> {
   readonly momentId: string;
   readonly revisionId: string;
   readonly gameId: string;
@@ -165,7 +165,7 @@ export interface MomentRecord {
 }
 
 /** Compact summary sent from mistakeBank to nemesis.applyGame. */
-export interface MomentSummary {
+export interface MomentSummary extends Partial<MomentRuleTags> {
   readonly momentId: string;
   readonly gameId: string;
   readonly ply: number;
@@ -261,4 +261,35 @@ export interface MatchState {
   status: "ongoing" | "checkmate" | "stalemate" | "draw" | "resigned";
   result?: "1-0" | "0-1" | "1/2-1/2";
   botThinking: boolean;
+}
+
+// Build 2 · Rules
+export type MomentRuleKind = "missed-threat" | "thrown-win" | "blunder";
+export type MomentSide = "defend" | "attack";
+export type MomentPhase = "opening" | "middlegame" | "endgame";
+export type MomentMotif =
+  | "fork"
+  | "pin"
+  | "skewer"
+  | "hangingPiece"
+  | "discoveredAttack"
+  | "doubleCheck"
+  | "backRankMate"
+  | "mateIn1"
+  | "mateIn2"
+  | "trappedPiece"
+  | "deflection"
+  | "promotion"
+  | "rookEndgame"
+  | "pawnEndgame"
+  | "queenEndgame"
+  | "queenRookEndgame"
+  | "bishopEndgame"
+  | "knightEndgame"
+  | "defensiveMove";
+
+export interface MomentRuleTags {
+  readonly motif: ReadonlyArray<MomentMotif>;
+  readonly side: MomentSide;
+  readonly phase: MomentPhase;
 }
