@@ -99,7 +99,6 @@ const OWNER_TOKEN_SETTING_KEY = "ownerToken";
 const NO_ACCESS: Access = { read: false, write: false };
 const READ_ONLY_ACCESS: Access = { read: true, write: false };
 const LOG_PAGE_SIZE = 100;
-const SKIP_REASON_REVISED_PGN = "revised_pgn_already_applied";
 
 export const DEFAULT_PGN_HASH = "unspecified";
 
@@ -200,6 +199,15 @@ export async function migrateNemesisTables(raw: RawAccess): Promise<void> {
       "ALTER TABLE applied ADD COLUMN outcome TEXT NOT NULL DEFAULT 'applied'",
     );
   }
+
+  await raw.execute(`
+    CREATE TABLE IF NOT EXISTS applied_games (
+      gameId TEXT PRIMARY KEY NOT NULL,
+      profileVersion TEXT NOT NULL,
+      pgnHash TEXT NOT NULL,
+      commitHash TEXT NOT NULL
+    )
+  `);
 
   await raw.execute(`
     CREATE TABLE IF NOT EXISTS settings (
@@ -342,25 +350,77 @@ async function authorizePrivilegedAction(
   );
 }
 
-function matchesReceiptTrailer(message: string, receiptKey: string): boolean {
-  return message.includes(`\nNemesis-Receipt: ${receiptKey}\n`);
+type GameReceipt = {
+  readonly gameId: string;
+  readonly profileVersion: string;
+  readonly pgnHash: string;
+};
+
+function gameReceiptPath(gameId: string): string {
+  const digest = createHash("sha256").update(gameId).digest("hex");
+  return `receipts/by-game/${digest}.json`;
 }
 
-async function findCommitOidForReceipt(
-  repo: Repository,
-  tip: string,
-  receiptKey: string,
-): Promise<string> {
+async function* gameHistory(repo: Repository, ref: string) {
   for (let offset = 0; ; offset += LOG_PAGE_SIZE) {
-    const page = await repo.log(DEFAULT_BRANCH, { limit: LOG_PAGE_SIZE, offset });
-    if (page.length === 0) break;
-    const found = page.find((entry) =>
-      matchesReceiptTrailer(entry.message, receiptKey),
-    );
-    if (found) return found.oid;
-    if (page.length < LOG_PAGE_SIZE) break;
+    const page = await repo.log(ref, { limit: LOG_PAGE_SIZE, offset });
+    yield* page;
+    if (page.length < LOG_PAGE_SIZE) return;
   }
-  return tip;
+}
+
+async function recordGameReceipt(db: RawAccess, receipt: GameReceipt, commitHash: string) {
+  await db.execute(
+    `INSERT OR IGNORE INTO applied_games (gameId, profileVersion, pgnHash, commitHash)
+     VALUES (?, ?, ?, ?)`,
+    receipt.gameId, receipt.profileVersion, receipt.pgnHash, commitHash,
+  );
+}
+
+export async function backfillGameReceipts(db: RawAccess, repo: Repository, tip: string | null) {
+  const setting = "game_receipts_backfilled";
+  const [complete] = await db.execute("SELECT 1 FROM settings WHERE key = ?", setting);
+  if (complete) return;
+
+  const legacy = await db.execute<GameReceipt & { commitHash: string }>(
+    `SELECT gameId, profileVersion, pgnHash, commitHash FROM applied
+     WHERE outcome = 'applied' ORDER BY appliedAt ASC, rowid ASC`,
+  );
+  const legacyByCommit = new Map(legacy.map((receipt) => [receipt.commitHash, receipt]));
+  const oldest = new Map<string, GameReceipt & { commitHash: string }>();
+
+  // Grove history includes commits made before their SQLite receipt was recorded.
+  // The log is newest first, so an older publication replaces a newer duplicate.
+  if (tip !== null) {
+    for await (const entry of gameHistory(repo, tip)) {
+      const lines = entry.message.trimEnd().split("\n");
+      const trailer = (name: string) => lines.findLast((line) => line.startsWith(`${name}: `))
+        ?.slice(name.length + 2);
+      if (trailer("Nemesis-Outcome") === "skipped_revision") continue;
+      const gameId = trailer("Nemesis-Game");
+      const profileVersion = trailer("Nemesis-Profile");
+      const receipt = gameId && profileVersion
+        ? { gameId, profileVersion, pgnHash: trailer("Nemesis-Pgn-Hash") ?? DEFAULT_PGN_HASH, commitHash: entry.oid }
+        : legacyByCommit.get(entry.oid);
+      if (receipt) oldest.set(receipt.gameId, receipt);
+    }
+  }
+
+  await db.transaction(async (tx) => {
+    for (const receipt of oldest.values()) await recordGameReceipt(tx, receipt, receipt.commitHash);
+    for (const receipt of legacy) {
+      if (!oldest.has(receipt.gameId)) await recordGameReceipt(tx, receipt, receipt.commitHash);
+    }
+    await tx.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, '1')", setting);
+  });
+}
+
+async function findGameReceiptCommit(repo: Repository, tip: string, receipt: GameReceipt) {
+  const key = receiptKeyFor(receipt.gameId, receipt.profileVersion, receipt.pgnHash);
+  for await (const entry of gameHistory(repo, tip)) {
+    if (entry.message.includes(`\nNemesis-Receipt: ${key}\n`)) return entry.oid;
+  }
+  throw new Error(`Missing grove commit for game receipt ${receipt.gameId}`);
 }
 
 async function readJsonFromRepo<T>(
@@ -371,25 +431,6 @@ async function readJsonFromRepo<T>(
   const raw = decodeUtf8(await repo.read(ref, path));
   if (raw === null) return null;
   return JSON.parse(raw) as T;
-}
-
-function toApplyGameResult(
-  commitHash: string,
-  alreadyApplied: boolean,
-  outcome: NemesisApplicationOutcome,
-): ApplyGameResult {
-  if (outcome === "skipped_revision") {
-    return {
-      commitHash,
-      alreadyApplied,
-      skipped: true,
-      skipReason: SKIP_REASON_REVISED_PGN,
-    };
-  }
-  return {
-    commitHash,
-    alreadyApplied,
-  };
 }
 
 export function createNemesisActor(options: NemesisActorOptions = {}) {
@@ -470,164 +511,26 @@ export function createNemesisActor(options: NemesisActorOptions = {}) {
           );
 
           const pgnHash = normalizePgnHash(gameMeta?.pgnHash);
-          const receiptKey = receiptKeyFor(gameId, profileVersion, pgnHash);
-          const revisionReceiptPath = revisionReceiptPathFor(
-            gameId,
-            profileVersion,
-            pgnHash,
-          );
-          const gameMarkerPath = gameMarkerPathFor(gameId, profileVersion);
-
-          // 1. Fast path: exact (gameId, profileVersion, pgnHash) already recorded in SQLite.
-          const existing = await c.db.execute<{
-            commitHash: string;
-            outcome: NemesisApplicationOutcome;
-          }>(
-            "SELECT commitHash, outcome FROM applied WHERE gameId = ? AND profileVersion = ? AND pgnHash = ?",
-            gameId,
-            profileVersion,
-            pgnHash,
-          );
-          if (existing[0]) {
-            return toApplyGameResult(
-              existing[0].commitHash,
-              true,
-              existing[0].outcome,
-            );
-          }
-
           const repo = repoOf(c, limits, admission);
           const tip = await repo.resolve(DEFAULT_BRANCH);
+          await backfillGameReceipts(c.db, repo, tip);
 
-          // 2. Durable receipt recovery from grove (O(1) lookup at any repo history depth).
+          const [existing] = await c.db.execute<{ commitHash: string }>(
+            "SELECT commitHash FROM applied_games WHERE gameId = ?", gameId,
+          );
+          if (existing) return { commitHash: existing.commitHash, alreadyApplied: true };
+
+          const path = gameReceiptPath(gameId);
           if (tip !== null) {
-            const existingReceipt =
-              await readJsonFromRepo<NemesisRevisionReceipt>(
-                repo,
-                tip,
-                revisionReceiptPath,
-              );
-            if (existingReceipt) {
-              const recoveredOid = await findCommitOidForReceipt(
-                repo,
-                tip,
-                receiptKey,
-              );
-              await c.db.execute(
-                `INSERT OR IGNORE INTO applied
-                  (gameId, profileVersion, pgnHash, commitHash, outcome, appliedAt)
-                 VALUES (?, ?, ?, ?, ?, ?)`,
-                gameId,
-                profileVersion,
-                pgnHash,
-                recoveredOid,
-                existingReceipt.outcome,
-                Date.now(),
-              );
-              return toApplyGameResult(
-                recoveredOid,
-                true,
-                existingReceipt.outcome,
-              );
+            const receipt = await readJsonFromRepo<GameReceipt>(repo, tip, path);
+            if (receipt) {
+              const commitHash = await findGameReceiptCommit(repo, tip, receipt);
+              await recordGameReceipt(c.db, receipt, commitHash);
+              return { commitHash, alreadyApplied: true };
             }
           }
-
-          // 3. Detect revised PGN for an already-applied (gameId, profileVersion).
-          // Build 1's hand-written core update.ts is additive; explicitly skip re-aggregating
-          // revised PGNs so aggregates are never double-counted, while writing a durable receipt.
-          const existingGameRows = await c.db.execute<{
-            pgnHash: string;
-            commitHash: string;
-          }>(
-            `SELECT pgnHash, commitHash FROM applied
-             WHERE gameId = ? AND profileVersion = ? AND outcome = 'applied'
-             ORDER BY appliedAt ASC LIMIT 1`,
-            gameId,
-            profileVersion,
-          );
-          const existingGameMarker =
-            tip !== null
-              ? await readJsonFromRepo<NemesisGameMarker>(repo, tip, gameMarkerPath)
-              : null;
-
-          const priorPgnHash =
-            existingGameRows[0]?.pgnHash ?? existingGameMarker?.initialPgnHash ?? null;
 
           const playerId = c.key[0] ?? "unknown";
-
-          if (priorPgnHash !== null && priorPgnHash !== pgnHash) {
-            const receipt: NemesisRevisionReceipt = {
-              version: 1,
-              receiptKey,
-              gameId,
-              profileVersion,
-              pgnHash,
-              outcome: "skipped_revision",
-              priorPgnHash,
-              momentCount: momentSummaries.length,
-            };
-            const skippedRevisions = existingGameMarker?.skippedRevisions.includes(
-              pgnHash,
-            )
-              ? existingGameMarker.skippedRevisions
-              : [...(existingGameMarker?.skippedRevisions ?? []), pgnHash];
-            const nextMarker: NemesisGameMarker = {
-              version: 1,
-              gameId,
-              profileVersion,
-              initialPgnHash: priorPgnHash,
-              skippedRevisions,
-            };
-
-            const skipMessage = [
-              `game ${gameId} (${profileVersion}): skipped revised PGN ${pgnHash} (prior ${priorPgnHash} already applied)`,
-              "",
-              `Nemesis-Game: ${gameId}`,
-              `Nemesis-Profile: ${profileVersion}`,
-              `Nemesis-Pgn-Hash: ${pgnHash}`,
-              `Nemesis-Receipt: ${receiptKey}`,
-              "Nemesis-Outcome: skipped_revision",
-              "",
-            ].join("\n");
-
-            const committed = await repo.commit({
-              branch: DEFAULT_BRANCH,
-              expect: tip,
-              message: skipMessage,
-              changes: {
-                [revisionReceiptPath]: formatJson(receipt),
-                [gameMarkerPath]: formatJson(nextMarker),
-              },
-              author: { name: "nemesis", email: "nemesis@chess-rivet.local" },
-            });
-
-            if (options.onAfterGroveCommit) {
-              await options.onAfterGroveCommit({
-                playerId,
-                gameId,
-                profileVersion,
-                pgnHash,
-                commitHash: committed.commit,
-                outcome: "skipped_revision",
-              });
-            }
-
-            await c.db.execute(
-              `INSERT OR IGNORE INTO applied
-                (gameId, profileVersion, pgnHash, commitHash, outcome, appliedAt)
-               VALUES (?, ?, ?, ?, ?, ?)`,
-              gameId,
-              profileVersion,
-              pgnHash,
-              committed.commit,
-              "skipped_revision",
-              Date.now(),
-            );
-
-            return toApplyGameResult(committed.commit, false, "skipped_revision");
-          }
-
-          // 4. First-time application for (gameId, profileVersion, pgnHash).
           const current: CurrentNemesisFiles =
             tip === null
               ? {
@@ -657,24 +560,8 @@ export function createNemesisActor(options: NemesisActorOptions = {}) {
             current,
           });
 
-          const receipt: NemesisRevisionReceipt = {
-            version: 1,
-            receiptKey,
-            gameId,
-            profileVersion,
-            pgnHash,
-            outcome: "applied",
-            priorPgnHash: null,
-            momentCount: momentSummaries.length,
-          };
-          const marker: NemesisGameMarker = {
-            version: 1,
-            gameId,
-            profileVersion,
-            initialPgnHash: pgnHash,
-            skippedRevisions: [],
-          };
-
+          const receipt = { gameId, profileVersion, pgnHash };
+          const receiptKey = receiptKeyFor(gameId, profileVersion, pgnHash);
           const message = `${update.message}Nemesis-Receipt: ${receiptKey}\nNemesis-Outcome: applied\n`;
 
           const committed = await repo.commit({
@@ -683,8 +570,7 @@ export function createNemesisActor(options: NemesisActorOptions = {}) {
             message,
             changes: {
               ...update.files,
-              [revisionReceiptPath]: formatJson(receipt),
-              [gameMarkerPath]: formatJson(marker),
+              [path]: formatJson(receipt),
             },
             author: { name: "nemesis", email: "nemesis@chess-rivet.local" },
           });
@@ -700,19 +586,8 @@ export function createNemesisActor(options: NemesisActorOptions = {}) {
             });
           }
 
-          await c.db.execute(
-            `INSERT OR IGNORE INTO applied
-              (gameId, profileVersion, pgnHash, commitHash, outcome, appliedAt)
-             VALUES (?, ?, ?, ?, ?, ?)`,
-            gameId,
-            profileVersion,
-            pgnHash,
-            committed.commit,
-            "applied",
-            Date.now(),
-          );
-
-          return toApplyGameResult(committed.commit, false, "applied");
+          await recordGameReceipt(c.db, receipt, committed.commit);
+          return { commitHash: committed.commit, alreadyApplied: false };
         }),
 
       log: async (
@@ -786,7 +661,7 @@ export function createNemesisActor(options: NemesisActorOptions = {}) {
       ): Promise<string | null> => {
         if (pgnHash !== undefined) {
           const rows = await c.db.execute<{ commitHash: string }>(
-            "SELECT commitHash FROM applied WHERE gameId = ? AND profileVersion = ? AND pgnHash = ?",
+            "SELECT commitHash FROM applied_games WHERE gameId = ? AND profileVersion = ? AND pgnHash = ?",
             gameId,
             profileVersion,
             normalizePgnHash(pgnHash),
@@ -794,7 +669,7 @@ export function createNemesisActor(options: NemesisActorOptions = {}) {
           return rows[0]?.commitHash ?? null;
         }
         const rows = await c.db.execute<{ commitHash: string }>(
-          "SELECT commitHash FROM applied WHERE gameId = ? AND profileVersion = ? ORDER BY appliedAt ASC LIMIT 1",
+          "SELECT commitHash FROM applied_games WHERE gameId = ? AND profileVersion = ?",
           gameId,
           profileVersion,
         );

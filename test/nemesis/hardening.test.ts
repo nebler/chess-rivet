@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { Repository, type Sql } from "grove-store";
+import { backfillGameReceipts, revisionReceiptPathFor } from "../../src/actors/nemesis/actor.ts";
 import type { RawAccess } from "rivetkit/db";
 import { describe, expect, it } from "vitest";
 import {
@@ -161,6 +162,43 @@ describe("P1-9 (nemesis git HTTP bounds) & P2 (grove lifecycle / schema upgrade)
     const fakeReq = { url: "/api/players/nebleroni/games", method: "GET" } as any;
     const fakeRes = {} as any;
     expect(await handler(fakeReq, fakeRes)).toBe(false);
+  });
+
+  it("backfills the original publication from grove history when revision receipts lack SQLite rows", async () => {
+    const raw = createSqliteRawAccess();
+    try {
+      const repo = new Repository(raw as unknown as Sql);
+      await repo.migrate();
+      await repo.init({ defaultBranch: "main" });
+      await migrateNemesisTables(raw);
+      const gameId = "game-legacy-receipt";
+      let tip: string | null = null;
+      const commits: string[] = [];
+      for (const [profileVersion, pgnHash, outcome] of [
+        ["v1", "original", "applied"],
+        ["v1", "revised", "skipped_revision"],
+        ["v2", "revised", "applied"],
+      ] as const) {
+        const commit = await repo.commit({
+          branch: "main", expect: tip,
+          message: `legacy game\n\nNemesis-Game: ${gameId}\nNemesis-Profile: ${profileVersion}\n` +
+            `Nemesis-Pgn-Hash: ${pgnHash}\nNemesis-Outcome: ${outcome}\n`,
+          changes: { [revisionReceiptPathFor(gameId, profileVersion, pgnHash)]: JSON.stringify({ outcome }) },
+          author: { name: "nemesis", email: "nemesis@chess-rivet.local" },
+        });
+        tip = commit.commit;
+        commits.push(tip);
+      }
+
+      await backfillGameReceipts(raw, repo, tip);
+      await backfillGameReceipts(raw, repo, tip);
+      expect(await raw.execute("SELECT * FROM applied_games")).toEqual([
+        { gameId, profileVersion: "v1", pgnHash: "original", commitHash: commits[0] },
+      ]);
+      expect(await repo.resolve("main")).toBe(commits[2]);
+    } finally {
+      await raw.close();
+    }
   });
 
   it("P2: reopens a populated grove repo after v1->v2 schema migration without re-initializing", async () => {

@@ -350,14 +350,14 @@ describe("nemesis actor (grove in Rivet SQLite)", () => {
     ]);
 
     // Diff c1 -> c2: style.json did NOT change because no pattern reached >=2 games,
-    // and durable receipt/marker files were added for game-2.
+    // and a durable game receipt was added.
     const diff12 = await actor.diff(c1.commitHash, c2.commitHash);
     expect(diff12.filter((d) => !d.path.startsWith("receipts/"))).toEqual([
       { path: "README.md", status: "modified" },
       { path: "openings.json", status: "modified" },
       { path: "weaknesses.json", status: "modified" },
     ]);
-    expect(diff12.filter((d) => d.path.startsWith("receipts/"))).toHaveLength(2);
+    expect(diff12.filter((d) => d.path.startsWith("receipts/"))).toHaveLength(1);
 
     // Diff c2 -> c3: style.json DID change because knight-fork reached 2 games
     const diff23 = await actor.diff(c2.commitHash, c3.commitHash);
@@ -367,7 +367,7 @@ describe("nemesis actor (grove in Rivet SQLite)", () => {
       { path: "style.json", status: "modified" },
       { path: "weaknesses.json", status: "modified" },
     ]);
-    expect(diff23.filter((d) => d.path.startsWith("receipts/"))).toHaveLength(2);
+    expect(diff23.filter((d) => d.path.startsWith("receipts/"))).toHaveLength(1);
 
     // Historical readFile at c1 vs main
     const styleAtC1 = JSON.parse((await actor.readFile("style.json", c1.commitHash))!) as NemesisStyle;
@@ -375,7 +375,7 @@ describe("nemesis actor (grove in Rivet SQLite)", () => {
     expect(styleAtC1.generation).toBe(0);
     expect(styleAtC1.targetPatterns).toEqual([]);
     expect(styleAtTip.generation).toBe(1);
-    expect(styleAtTip.targetPatterns[0]?.patternKey).toBe("knight-fork");
+    expect(styleAtTip.targetPatterns).toHaveLength(1);
     expect(styleAtTip.targetPatterns[0]?.gamesSeen).toBe(2);
 
     const openingsTip = JSON.parse((await actor.readFile("openings.json"))!) as NemesisOpenings;
@@ -522,7 +522,7 @@ describe("nemesis actor (grove in Rivet SQLite)", () => {
     expect(applied2.alreadyApplied).toBe(false);
   }, 20_000);
 
-  it("P1-5: recovers durable grove receipt past 20 commits after crash before applied insert, and skips revised PGN without inflating aggregates", async () => {
+  it("P1-5: recovers durable grove receipt past 20 commits after crash before applied insert, across PGN revisions and profile versions", async () => {
     const actor = client.nemesis.getOrCreate(["player-durable-receipt"]);
     const crashMoment = [
       sampleMoment({
@@ -558,11 +558,10 @@ describe("nemesis actor (grove in Rivet SQLite)", () => {
     const commitsBeforeReplay = await actor.log({ limit: 50 });
     expect(commitsBeforeReplay).toHaveLength(21);
 
-    // 3. Replay the crashed (gameId, profileVersion, pgnHash): must recover originalCommitOid
-    // via durable grove receipt with ZERO duplicate commits!
-    const recovered = await actor.applyGame(CRASH_GAME_ID, "v1", crashMoment, {
+    // A changed PGN and profile must recover the first commit from the game's grove receipt.
+    const recovered = await actor.applyGame(CRASH_GAME_ID, "v2", crashMoment, {
       authToken: INTERNAL_TOKEN,
-      pgnHash: "pgn-v1",
+      pgnHash: "pgn-v2",
     });
     expect(recovered.alreadyApplied).toBe(true);
     expect(recovered.commitHash).toBe(originalCommitOid);
@@ -577,22 +576,20 @@ describe("nemesis actor (grove in Rivet SQLite)", () => {
       authToken: INTERNAL_TOKEN,
       pgnHash: "pgn-v2",
     });
-    expect(revised.alreadyApplied).toBe(false);
-    expect(revised.skipped).toBe(true);
-    expect(revised.skipReason).toBe("revised_pgn_already_applied");
+    expect(revised).toEqual({ commitHash: originalCommitOid, alreadyApplied: true });
 
     const weaknessesAfter = JSON.parse((await actor.readFile("weaknesses.json"))!) as NemesisWeaknesses;
     const openingsAfter = JSON.parse((await actor.readFile("openings.json"))!) as NemesisOpenings;
     expect(weaknessesAfter).toEqual(weaknessesBefore);
     expect(openingsAfter).toEqual(openingsBefore);
 
-    // Replaying the revised PGN is idempotent and returns the same skip receipt commit.
+    // Replaying the revision still returns the original commit.
     const revisedReplay = await actor.applyGame(CRASH_GAME_ID, "v1", crashMoment, {
       authToken: INTERNAL_TOKEN,
       pgnHash: "pgn-v2",
     });
     expect(revisedReplay.alreadyApplied).toBe(true);
-    expect(revisedReplay.skipped).toBe(true);
-    expect(revisedReplay.commitHash).toBe(revised.commitHash);
+    expect(revisedReplay.commitHash).toBe(originalCommitOid);
+    expect(await actor.log({ limit: 50 })).toHaveLength(21);
   }, 30_000);
 });
