@@ -29,6 +29,13 @@ it("recognizes a discovered attack when the original target stays on the square"
     .toBe("Ba6 uncovers an attack on the queen on e7, which can fall to Rxe7.");
 });
 
+it("names the captured pawn's square when the reply is en passant", () => {
+  const board = new Chess("k7/8/8/8/4p3/8/3P4/K2R4 w - - 0 1");
+  const line = uci(board.fen(), ["d4", "exd3", "Rxd3"]);
+  expect(lineTactics(board, playLine(board, line).steps).get("recapture"))
+    .toBe("d4 opens the line for a recapture. If Black takes the pawn on d4 with exd3, Rxd3 recaptures the pawn.");
+});
+
 it("uses the second lesson slot for a different position in game 147457957422", async () => {
   const board = new Chess();
   for (const san of repeatedLesson.split(/\s+/)) board.move(san);

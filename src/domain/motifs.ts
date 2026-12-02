@@ -140,7 +140,7 @@ export function lineTactics(root: Chess, line: ReadonlyArray<LineStep>, mateIn?:
         show("discoveredAttack", `${move.san} uncovers an attack on ${captureText(payoff)}, which can fall to ${payoff.san}.`);
       } else if (reply.captured && reply.to === targetSquare) {
         const color = reply.color === "w" ? "White" : "Black";
-        const recapture = `If ${color} takes the ${PIECE_NAMES[reply.captured]} on ${targetSquare} with ${reply.san}, ${payoff.san} recaptures the ${PIECE_NAMES[payoff.captured]}.`;
+        const recapture = `If ${color} takes ${captureText(reply)} with ${reply.san}, ${payoff.san} recaptures the ${PIECE_NAMES[payoff.captured]}.`;
         show("recapture", `${move.san} ${move.captured ? `takes ${captureText(move)}` : "opens the line for a recapture"}. ${recapture}`);
       }
     }
