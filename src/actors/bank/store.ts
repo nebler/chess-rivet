@@ -170,6 +170,7 @@ function mapGameRow(row: Record<string, unknown>): GameRecord {
     opponent: str(row.opponent),
     opening: str(row.opening),
     url: str(row.url),
+    ...(row.nemesis_commit != null ? { nemesisCommit: str(row.nemesis_commit) } : {}),
     importedAt: num(row.imported_at),
     reviewPhase: nullableStr(row.review_phase) as ReviewPhase | null,
     momentCount: num(row.moment_count, 0),
@@ -237,6 +238,9 @@ function mapMomentRow(row: Record<string, unknown>): MomentRecord {
     kind: str(row.kind) as MomentKind,
     tags: JSON.parse(str(row.tags, "[]")) as MomentKind[],
     patternKey: str(row.pattern_key),
+    ...(row.motif != null ? { motif: JSON.parse(str(row.motif)) as NonNullable<MomentRecord["motif"]> } : {}),
+    ...(row.side != null ? { side: row.side as NonNullable<MomentRecord["side"]> } : {}),
+    ...(row.phase != null ? { phase: row.phase as NonNullable<MomentRecord["phase"]> } : {}),
     beforeWin: num(row.before_win),
     afterWin: num(row.after_win),
     drop: num(row.drop_points),
@@ -731,8 +735,8 @@ export class BankStore {
         `INSERT INTO games (
           game_id, provider, external_id, pgn_hash, pgn, played_at, color,
           result, termination, rated, time_control, time_class,
-          my_rating, opponent_rating, opponent, opening, url, imported_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          my_rating, opponent_rating, opponent, opening, url, imported_at, nemesis_commit
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         game.gameId,
         game.provider,
         game.externalId,
@@ -751,6 +755,7 @@ export class BankStore {
         game.opening,
         game.url,
         now,
+        game.nemesisCommit ?? null,
       );
     } else {
       await tx.execute(
@@ -989,6 +994,15 @@ export class BankStore {
     });
   }
 
+  async countScanEvaluations(gameId: string, pgnHash: string, profileId: string): Promise<number> {
+    const [row] = await this.#sql.execute(
+      `SELECT COUNT(*) AS count FROM evaluations
+       WHERE game_id = ? AND pgn_hash = ? AND profile_id = ? AND step_key GLOB 'ply:*'`,
+      gameId, pgnHash, profileId,
+    );
+    return num(row?.count);
+  }
+
   async getEvaluations(
     gameId: string,
     pgnHash: string,
@@ -1121,8 +1135,8 @@ export class BankStore {
             moment_id, revision_id, game_id, pgn_hash, profile_id,
             ply, move_number, kind, tags, pattern_key,
             before_win, after_win, drop_points, fen,
-            played_uci, played_san, best_uci, best_san, evidence_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            played_uci, played_san, best_uci, best_san, evidence_json, motif, side, phase
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           m.momentId,
           m.revisionId,
           m.gameId,
@@ -1142,6 +1156,9 @@ export class BankStore {
           m.bestUci,
           m.bestSan,
           JSON.stringify(m.evidence),
+          m.motif ? JSON.stringify(m.motif) : null,
+          m.side ?? null,
+          m.phase ?? null,
         );
         await publishDrill(tx, m, input.now);
       }

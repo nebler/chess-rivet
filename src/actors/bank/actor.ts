@@ -17,6 +17,13 @@ import {
   type ChessComImporter,
 } from "../../import/chesscom.ts";
 import { createResumableReviewRunner } from "../../review/index.ts";
+import {
+  DEFAULT_PROGRESS_GAMES,
+  DEFAULT_PROGRESS_WEEKS,
+  MAX_PROGRESS_GAMES,
+  MAX_PROGRESS_WEEKS,
+  getPlayerProgress,
+} from "../../progress/query.ts";
 import { migrateBankSchema } from "./schema.ts";
 import {
   POLL_ACTION,
@@ -381,6 +388,8 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         if (!input || typeof input.assignmentId !== "string" || !/^[\w-]{1,128}$/.test(input.assignmentId)
           || typeof input.attemptId !== "string" || !/^[\w-]{1,128}$/.test(input.attemptId)
           || typeof input.move !== "string" || !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(input.move)
+          || ("hinted" in input && typeof input.hinted !== "boolean")
+          || ("step" in input && (typeof input.step !== "number" || !Number.isSafeInteger(input.step) || input.step < 0))
           || (input.square !== null && (typeof input.square !== "string" || !/^[a-h][1-8]$/.test(input.square)))) {
           return { status: "invalid" } as const;
         }
@@ -720,6 +729,17 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         };
       },
 
+      getProgress: async (c, opts?: { games?: number; weeks?: number }) => {
+        const cfg = await ensurePlayerConfig(c);
+        return getPlayerProgress(c.db, {
+          playerId: playerIdOf(c.key),
+          profileId: cfg.profileId,
+          games: Math.max(1, Math.min(MAX_PROGRESS_GAMES, num(opts?.games, DEFAULT_PROGRESS_GAMES))),
+          weeks: Math.max(1, Math.min(MAX_PROGRESS_WEEKS, num(opts?.weeks, DEFAULT_PROGRESS_WEEKS))),
+          now: now(),
+        });
+      },
+
       getStatus: async (c) => {
         const cfg = await ensurePlayerConfig(c);
         const store = storeOf(c);
@@ -764,16 +784,16 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         const moments = review
           ? await store.getMomentsForReview(review.gameId, review.pgnHash, review.profileId)
           : [];
-        const evaluations = review
-          ? [...(await store.getEvaluations(review.gameId, review.pgnHash, review.profileId)).values()]
-          : [];
+        const evaluationCount = review
+          ? await store.countScanEvaluations(review.gameId, review.pgnHash, review.profileId)
+          : 0;
         const timeline = await store.listTimeline({ gameId: input.gameId, limit: 50 });
 
         return {
           game,
           review,
           moments,
-          evaluationCount: evaluations.length,
+          evaluationCount,
           timeline,
         };
       },
@@ -828,6 +848,10 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         },
       ) => {
         const cfg = await ensurePlayerConfig(c);
+        const store = storeOf(c);
+        if (input?.gameId !== undefined && !await store.getGame(input.gameId)) {
+          throw new UserError("Game not found", { code: "game_not_found" });
+        }
         if (!deps.engine || !reviewRunner) {
           return {
             slicesRun: 0,
@@ -846,7 +870,6 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
           );
         }
 
-        const store = storeOf(c);
         const startedAt = now();
         const actionDeadlineAt = startedAt + Math.max(200, actionTimeoutMs - actionReserveMs);
         const maxSlices = Math.max(1, Math.min(20, num(input?.maxSlices, 1)));

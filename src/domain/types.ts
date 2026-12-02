@@ -293,3 +293,14 @@ export interface MomentRuleTags {
   readonly side: MomentSide;
   readonly phase: MomentPhase;
 }
+
+// Build 2 · Progress and backend hardening
+export interface MatchState {
+  /** The grove commit used for the bot profile, or null if no commit was pinned. */
+  nemesisCommit: string | null;
+}
+
+export interface ImportedGame {
+  /** The Rematch opponent's pinned commit, when available. */
+  readonly nemesisCommit?: string;
+}

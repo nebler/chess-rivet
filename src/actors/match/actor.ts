@@ -5,7 +5,7 @@ import { Chess } from "chess.js";
 import { actor, UserError, type ActorSchedule } from "rivetkit";
 import { db, type RawAccess } from "rivetkit/db";
 import { hashPgn, makeGameId } from "../../domain/game-identity.ts";
-import type { BotInput, Color, ImportedGame, MatchState } from "../../domain/types.ts";
+import type { BotInput, Color, ImportedGame, MatchState, NemesisCommitInfo } from "../../domain/types.ts";
 
 export interface MatchDeps {
   choose?: (input: BotInput) => Promise<{ uci: string }>;
@@ -26,7 +26,10 @@ type Context = {
       importRematch: (game: ImportedGame, token: string) => Promise<void>;
       listGames: (input: { limit: number }) => Promise<{ games: ImportedGame[] }>;
     } };
-    nemesis: { getOrCreate: (key: string[]) => { readFile: (path: string) => Promise<string | null> } };
+    nemesis: { getOrCreate: (key: string[]) => {
+      log: (limit: number) => Promise<NemesisCommitInfo[]>;
+      readFile: (path: string, commit: string) => Promise<string | null>;
+    } };
   };
 };
 
@@ -73,6 +76,7 @@ async function load(sql: RawAccess, matchId: string) {
   const state: MatchState = {
     matchId, playerId: String(row.player_id), ownerColor, fen: chess.fen(), history, status,
     ...(row.result ? { result: row.result as NonNullable<MatchState["result"]> } : {}),
+    nemesisCommit: row.nemesis_commit == null ? null : String(row.nemesis_commit),
     botThinking: status === "ongoing" && chess.turn() !== ownerColor[0],
   };
   return { state, chess, moves, imported: Boolean(row.imported), finishedAt: Number(row.finished_at),
@@ -140,6 +144,7 @@ export function createMatchActor(deps: MatchDeps = {}) {
       termination: state.status, rated: false, timeControl: "-", timeClass: null,
       myRating: botInput.targetElo - 125, opponentRating: botInput.targetElo,
       opponent: "Nemesis", opening: "", url: "",
+      ...(state.nemesisCommit ? { nemesisCommit: state.nemesisCommit } : {}),
     }, deps.internalToken ?? "");
     await c.db.execute("UPDATE matches SET imported = 1 WHERE id = ?", matchId);
   }
@@ -163,8 +168,12 @@ export function createMatchActor(deps: MatchDeps = {}) {
         id TEXT PRIMARY KEY, player_id TEXT NOT NULL, owner_color TEXT NOT NULL,
         initial_fen TEXT NOT NULL, bot_input TEXT NOT NULL, status TEXT NOT NULL,
         result TEXT, finished_at INTEGER, fence INTEGER NOT NULL DEFAULT 0,
-        imported INTEGER NOT NULL DEFAULT 0
+        imported INTEGER NOT NULL DEFAULT 0, nemesis_commit TEXT
       )`);
+      const columns = await sql.execute("PRAGMA table_info(matches)");
+      if (!columns.some(({ name }) => name === "nemesis_commit")) {
+        await sql.execute("ALTER TABLE matches ADD COLUMN nemesis_commit TEXT");
+      }
       await sql.execute(`CREATE TABLE IF NOT EXISTS moves (
         ply INTEGER PRIMARY KEY, uci TEXT NOT NULL, side TEXT NOT NULL, at INTEGER NOT NULL,
         client_move_id TEXT UNIQUE, seed TEXT
@@ -190,11 +199,19 @@ export function createMatchActor(deps: MatchDeps = {}) {
         const existing = await load(c.db, matchId);
         if (existing) return (await requireMatch(c, c.db, { matchId, playerId: input.playerId })).state;
         const ownerColor = input.ownerColor === "random" ? (randomInt(2) ? "white" : "black") : input.ownerColor;
-        const [styleFile, weaknessesFile, recent] = await Promise.all([
-          c.client().nemesis.getOrCreate([input.playerId]).readFile("style.json"),
-          c.client().nemesis.getOrCreate([input.playerId]).readFile("weaknesses.json"),
-          c.client().mistakeBank.getOrCreate([input.playerId]).listGames({ limit: 20 }),
+        const client = c.client();
+        const nemesis = client.nemesis.getOrCreate([input.playerId]);
+        const [[tip], recent] = await Promise.all([
+          nemesis.log(1),
+          client.mistakeBank.getOrCreate([input.playerId]).listGames({ limit: 20 }),
         ]);
+        const nemesisCommit = tip?.oid ?? null;
+        const [styleFile, weaknessesFile] = nemesisCommit
+          ? await Promise.all([
+              nemesis.readFile("style.json", nemesisCommit),
+              nemesis.readFile("weaknesses.json", nemesisCommit),
+            ])
+          : [null, null];
         const parsedStyle: BotInput["style"] = styleFile ? JSON.parse(styleFile) : {
           version: 1, generation: 0, minGamesForStyleChange: 2, aggression: 0, targetPatterns: [],
         };
@@ -203,16 +220,22 @@ export function createMatchActor(deps: MatchDeps = {}) {
           targetElo: rating + 125 };
         await wake(c);
         const outcome = terminal(chess);
-        const state = await c.db.transaction(async (tx) => {
+        const { state, created } = await c.db.transaction(async (tx) => {
           const prior = await load(tx, matchId);
-          if (prior) return (await requireMatch(c, tx, { matchId, playerId: input.playerId })).state;
+          if (prior) {
+            if (prior.state.playerId !== input.playerId) {
+              throw new UserError("Match not found", { code: "match_not_found" });
+            }
+            return { state: prior.state, created: false };
+          }
           await tx.execute(`INSERT INTO matches
-            (id, player_id, owner_color, initial_fen, bot_input, status, result, finished_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, matchId, input.playerId, ownerColor, chess.fen(),
-            JSON.stringify(botInput), outcome.status, outcome.result ?? null, outcome.result ? Date.now() : null);
-          return (await requireMatch(c, tx, { matchId })).state;
+            (id, player_id, owner_color, initial_fen, bot_input, status, result, finished_at, nemesis_commit)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, matchId, input.playerId, ownerColor, chess.fen(),
+            JSON.stringify(botInput), outcome.status, outcome.result ?? null, outcome.result ? Date.now() : null,
+            nemesisCommit);
+          return { state: (await requireMatch(c, tx, { matchId })).state, created: true };
         });
-        publish(c, state, false);
+        if (created) publish(c, state, false);
         return state;
       },
       get: async (raw, input: Lookup) => {

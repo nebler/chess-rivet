@@ -88,6 +88,8 @@ export async function migrateBankSchema(sql: RawAccess): Promise<void> {
     )
   `);
 
+  await ensureColumn(sql, "games", "nemesis_commit", "TEXT");
+
   await sql.execute(`
     CREATE INDEX IF NOT EXISTS idx_games_played
     ON games (played_at DESC, game_id DESC)
@@ -161,6 +163,10 @@ export async function migrateBankSchema(sql: RawAccess): Promise<void> {
       PRIMARY KEY (moment_id, revision_id)
     )
   `);
+
+  await ensureColumn(sql, "moments", "motif", "TEXT");
+  await ensureColumn(sql, "moments", "side", "TEXT");
+  await ensureColumn(sql, "moments", "phase", "TEXT");
 
   await sql.execute(`
     CREATE INDEX IF NOT EXISTS idx_moments_game

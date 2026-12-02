@@ -2,11 +2,13 @@ import { serveDrillWeb } from "../web/serve.ts";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { Chess } from "chess.js";
 import type { Client } from "rivetkit";
 import {
   createMountableNemesisGitHandler,
   type NemesisGitHandlerOptions,
 } from "../actors/nemesis/index.ts";
+import { MAX_PROGRESS_GAMES, MAX_PROGRESS_WEEKS } from "../progress/query.ts";
 import type { ChessRegistry } from "../registry.ts";
 
 import { renderNemesis, renderTimeline } from "./views/launch.ts";
@@ -111,7 +113,8 @@ async function readBoundedJsonBody(
 
   const chunks: Buffer[] = [];
   let total = 0;
-  for await (const chunk of req) {
+  // Keep the socket open long enough to reply when a chunk crosses the limit.
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buf.length;
     if (total > maxBytes) {
@@ -208,10 +211,14 @@ export function createBankHttpHandler(
 
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const method = req.method ?? "GET";
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    const path = url.pathname.replace(/\/+$/, "") || "/";
-
     try {
+      let url: URL;
+      try {
+        url = new URL(req.url ?? "/", "http://127.0.0.1");
+      } catch {
+        throw new HttpRequestError(400, "Invalid request URL");
+      }
+      const path = url.pathname.replace(/\/+$/, "") || "/";
       // Public liveness probe (touches zero actors).
       if (method === "GET" && path === "/health") {
         sendJson(res, 200, { ok: true });
@@ -275,13 +282,19 @@ export function createBankHttpHandler(
 
       if (method === "POST" && rest === "drills/attempts") {
         const input = await readBoundedJsonBody(req, maxBodyBytes);
-        const { assignmentId, attemptId, move, square } = input;
-        if (typeof assignmentId !== "string" || typeof attemptId !== "string" ||
-          typeof move !== "string" || (square !== null && typeof square !== "string")) {
+        const { assignmentId, attemptId, move, square, hinted } = input;
+        const step = parseBoundedBodyInt("step", input.step, 0, Number.MAX_SAFE_INTEGER);
+        if (typeof assignmentId !== "string" || !/^[\w-]{1,128}$/.test(assignmentId) ||
+          typeof attemptId !== "string" || !/^[\w-]{1,128}$/.test(attemptId) ||
+          typeof move !== "string" || !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(move) ||
+          (square !== null && (typeof square !== "string" || !/^[a-h][1-8]$/.test(square))) ||
+          (hinted !== undefined && typeof hinted !== "boolean")) {
           throw new HttpRequestError(400, "Invalid drill submission");
         }
         const result = await client.mistakeBank.getOrCreate([playerId]).submitAttempt({
           assignmentId, attemptId, move, square,
+          ...(hinted !== undefined ? { hinted } : {}),
+          ...(step !== undefined ? { step } : {}),
         });
         sendJson(res, 200, result);
         return;
@@ -399,6 +412,7 @@ export function createBankHttpHandler(
 
       if (method === "POST" && rest === "review") {
         const body = await readBoundedJsonBody(req, maxBodyBytes);
+        if (body.gameId === null) throw new HttpRequestError(400, 'Field "gameId" must be a string');
         const gameId = parseBoundedString("gameId", body.gameId, MAX_GAME_ID_LENGTH);
         const maxSlices = parseBoundedBodyInt("maxSlices", body.maxSlices, 1, MAX_WORK_SLICES);
         const sliceSize = parseBoundedBodyInt("sliceSize", body.sliceSize, 1, MAX_WORK_SLICE_SIZE);
@@ -427,15 +441,30 @@ export function createBankHttpHandler(
         return;
       }
 
+      if (method === "GET" && rest === "progress") {
+        const games = parseBoundedIntParam("games", url.searchParams.get("games"), 1, MAX_PROGRESS_GAMES);
+        const weeks = parseBoundedIntParam("weeks", url.searchParams.get("weeks"), 1, MAX_PROGRESS_WEEKS);
+        const progress = await client.mistakeBank.getOrCreate([playerId]).getProgress({
+          ...(games !== undefined ? { games } : {}),
+          ...(weeks !== undefined ? { weeks } : {}),
+        });
+        sendJson(res, 200, progress, { "cache-control": "no-store" });
+        return;
+      }
+
       if (await handleMatchRoute(client, req, res, playerId, rest, maxBodyBytes)) return;
       sendJson(res, 404, { error: "Not found", path });
     } catch (err) {
       if (err instanceof HttpRequestError) {
-        sendJson(res, err.status, { error: err.message });
+        sendJson(res, err.status, { error: err.message },
+          err.status === 413 ? { connection: "close" } : undefined);
         return;
       }
-      const message = err instanceof Error ? err.message : String(err);
-      sendJson(res, 500, { error: message });
+      if (err && typeof err === "object" && "code" in err && err.code === "game_not_found") {
+        sendJson(res, 404, { error: "Game not found" });
+        return;
+      }
+      if (!res.destroyed) sendJson(res, 500, { error: "Internal server error" });
     }
   };
 }
@@ -482,15 +511,21 @@ async function handleMatchRoute(
   path: string,
   maxBodyBytes: number,
 ): Promise<boolean> {
-  const matchRoute = /^matches\/([a-f0-9-]{36})(?:\/(moves|resign|events))?$/.exec(path);
+  const matchRoute = /^matches\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?:\/(moves|resign|events))?$/.exec(path);
   try {
     if (path === "matches" && req.method === "POST") {
       const body = await readBoundedJsonBody(req, maxBodyBytes);
-      const ownerColor = body.ownerColor ?? "random";
+      const ownerColor = body.ownerColor === undefined ? "random" : body.ownerColor;
       if (ownerColor !== "white" && ownerColor !== "black" && ownerColor !== "random") {
         throw new HttpRequestError(400, "Invalid owner color");
       }
+      if (body.initialFen === null) throw new HttpRequestError(400, "Invalid initial FEN");
       const initialFen = parseBoundedString("initialFen", body.initialFen, 160);
+      try {
+        if (initialFen !== undefined) new Chess(initialFen);
+      } catch {
+        throw new HttpRequestError(400, "Invalid initial FEN");
+      }
       const state = await client.match.getOrCreate([randomUUID()]).start({
         playerId, ownerColor, ...(initialFen !== undefined ? { initialFen } : {}),
       });
@@ -500,27 +535,29 @@ async function handleMatchRoute(
     if (!matchRoute) return false;
     const [, matchId, action] = matchRoute;
     const lookup = { matchId: matchId!, playerId };
-    const match = client.match.get([lookup.matchId]);
     if (req.method === "POST" && action === "moves") {
       const body = await readBoundedJsonBody(req, maxBodyBytes);
       const ply = parseBoundedBodyInt("ply", body.ply, 0, Number.MAX_SAFE_INTEGER);
       const uci = parseBoundedString("uci", body.uci, 5);
       const clientMoveId = parseBoundedString("clientMoveId", body.clientMoveId, 128);
       if (ply === undefined || !uci || !clientMoveId) throw new HttpRequestError(400, "Missing move fields");
+      if (!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(uci)) throw new HttpRequestError(400, "Invalid UCI move");
+      const match = client.match.get([lookup.matchId]);
       sendJson(res, 200, await match.move({ ...lookup, ply, uci, clientMoveId }));
       return true;
     }
     if (req.method === "POST" && action === "resign") {
       await readBoundedJsonBody(req, maxBodyBytes);
+      const match = client.match.get([lookup.matchId]);
       sendJson(res, 200, await match.resign(lookup));
       return true;
     }
-    if (req.method !== "GET") return false;
+    if (req.method !== "GET" || (action && action !== "events")) return false;
+    const match = client.match.get([lookup.matchId]);
     if (!action) {
       sendJson(res, 200, await match.get(lookup));
       return true;
     }
-    if (action !== "events") return false;
     const initial = await match.get(lookup);
     if (res.destroyed) return true;
     res.writeHead(200, {

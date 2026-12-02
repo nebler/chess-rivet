@@ -26,3 +26,7 @@ keep the state with more moves. At equal move counts, prefer a finished state.
 
 The final position is available immediately. Import and review run asynchronously
 under game ID `rematch:<matchId>`.
+
+`nemesisCommit` is the grove commit used for the bot profile throughout the
+match. The bank includes the same hash on the finished game. A match with no
+recorded commit returns `null`.
