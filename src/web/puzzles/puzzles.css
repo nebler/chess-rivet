@@ -1,11 +1,15 @@
 .puzzle-layout {
   display: grid;
-  grid-template-columns: minmax(0, 620px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 560px) minmax(0, 1fr);
   grid-template-areas: "board instruction" "board panel";
   grid-template-rows: auto 1fr;
   align-items: start;
   column-gap: clamp(20px, 4vw, 48px);
   row-gap: 16px;
+}
+.puzzle-layout:has(> .puzzle-explanation) {
+  grid-template-areas: "explanation explanation" "board instruction" "board panel";
+  grid-template-rows: auto auto 1fr;
 }
 .puzzle-board { grid-area: board; min-width: 0; }
 .puzzle-instruction { grid-area: instruction; overflow-wrap: anywhere; }
@@ -41,7 +45,11 @@
 .puzzle-hints dt, .puzzle-totals dt { color: var(--muted); }
 .puzzle-totals dt { font-size: 13px; }
 .puzzle-review > button { justify-self: start; }
-.puzzle-explanation { display: grid; gap: 6px; }
+.puzzle-explanation {
+  grid-area: explanation; display: grid; gap: 6px; padding: 12px 16px;
+  border-left: 3px solid var(--chart); background: var(--surface); overflow-wrap: anywhere;
+}
+.puzzle-explanation p { max-width: 72ch; }
 .puzzle-explanation:empty { display: none; }
 .puzzle-finish { width: min(100%, 620px); }
 .puzzle-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; border-block: 1px solid var(--border); padding-block: 14px; }
@@ -50,6 +58,10 @@
   .puzzle-layout {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: "instruction" "board" "panel";
+    grid-template-rows: auto;
+  }
+  .puzzle-layout:has(> .puzzle-explanation) {
+    grid-template-areas: "instruction" "explanation" "board" "panel";
     grid-template-rows: auto;
   }
   .puzzle-panel { gap: 12px; }

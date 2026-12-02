@@ -14,6 +14,9 @@
   --muted: #bbb8ae;
   --faint: #918e85;
   --focus: #f5d875;
+  --chart: #d7ad64;
+  --chart-tint: #382f22;
+  --alert: #ffaba5;
   --good: #8fb84e;
   --bad: #e65353;
   --threat: #ef964d;
@@ -27,6 +30,29 @@
   --radius-card: 8px;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --ground: #f7f5ef;
+    --surface: #fffdfa;
+    --surface-hover: #f0ede5;
+    --raised: #eeebe3;
+    --nested: #e8e3d8;
+    --border: #ded8ce;
+    --border-strong: #c9c1b4;
+    --control: #b7ad9d;
+    --text: #25231e;
+    --muted: #60594e;
+    --faint: #756d62;
+    --focus: #83470b;
+    --chart: #916027;
+    --chart-tint: #f2e7d6;
+    --alert: #9c2a24;
+    --good: #4a732d;
+    --bad: #a63b34;
+    --threat: #8d4a19;
+  }
 }
 html, body { background: var(--ground); color: var(--text); }
 body { font: 15px/1.5 "Avenir Next", "Segoe UI", sans-serif; text-rendering: optimizeLegibility; }
@@ -208,7 +234,10 @@ body { font: 15px/1.5 "Avenir Next", "Segoe UI", sans-serif; text-rendering: opt
 .drill-card button:hover, .drill-card button[aria-pressed=true] { background: var(--nested); }
 .drill-card button:disabled { opacity: .55; cursor: wait; }
 .drill-controls { display: flex; flex-wrap: wrap; gap: 6px; }
-.access-form { max-width: 380px; }
+.access-form { max-width: 420px; }
+.access-form label { font-weight: 600; }
+#login-intro { color: var(--muted); margin-bottom: 18px; }
+#login-error { color: var(--alert); }
 .access-form label, .access-form input { display: block; width: 100%; }
 .access-form input { margin-top: 4px; background: var(--ground); border: 1px solid var(--control); border-radius: 8px; padding: 8px; }
 @media (max-width: 650px) {
@@ -223,7 +252,9 @@ main { width: min(1120px, calc(100% - 32px)); margin: 0 auto 32px; }
 .app-nav a[aria-current="page"] { font-weight: 650; box-shadow: inset 0 -2px var(--text); }
 .page-heading { margin-block: 22px 18px; }
 main:has(#app > .owner-frame) > .page-heading { display: none; }
-#app > .owner-frame { margin-top: 18px; }
+#app > .owner-frame { width: min(100%, 54rem); margin-top: 18px; min-height: 0; }
+main:has(#login:not([hidden])) > :is(.page-heading, #login) { width: min(100%, 420px); margin-inline: auto; }
+main:has(#login:not([hidden])) > .page-heading { margin-top: clamp(24px, 6vw, 64px); }
 #switch-account { font-size: .8rem; }
 h1 { font: 700 clamp(1.65rem, 3vw, 2rem)/1.15 Georgia, serif; }
 h2 { font-size: 1.35rem; font-weight: 650; line-height: 1.22; }
@@ -232,17 +263,18 @@ h2 { font-size: 1.35rem; font-weight: 650; line-height: 1.22; }
 .control, .drill-card select { padding: 7px 12px; background: var(--raised); border: 1px solid var(--control); border-radius: 8px; }
 button.control { cursor: pointer; }
 .access-form button { background: var(--text); color: var(--ground); font-weight: 650; }
-.access-form button:hover { background: #dfdacf; }
+.access-form button:hover { background: color-mix(in srgb, var(--text), var(--ground) 12%); }
 .access-form input { min-height: 44px; font-size: 16px; }
 #app:focus { outline: none; }
-#app [role="alert"] { color: #ffaba5; }
+#app [role="alert"] { color: var(--alert); }
 #app a { text-decoration: underline; text-underline-offset: .22em; }
 .owner-frame { display: block; width: 100%; min-height: 70vh; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
 :where(a, button, input, select, summary, ol):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .square:focus-visible { outline: 3px solid #fff; outline-offset: -4px; z-index: 1; box-shadow: inset 0 0 0 5px #26231b; }
 @media (max-width: 650px) {
   .app-header { padding-top: 9px; gap: 0 16px; }
-  .app-nav { order: 1; width: 100%; gap: 4px 14px; }
+  .app-nav { order: 1; width: 100%; gap: 4px clamp(8px, 3vw, 14px); }
+  .app-nav a { font-size: .92rem; }
   .page-heading { margin-block: 17px 14px; }
   .drill-card { padding: 14px; }
   .drill-card button { min-height: 44px; }

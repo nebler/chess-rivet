@@ -3,23 +3,25 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Puzzles from your mistakes · Chess Rivet</title>
+  <title>About your games · Chess Rivet</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <main>
     <header class="app-header">
-      <div class="wordmark"><img src="/drills/pieces/wN.svg" alt="" width="24" height="24"> Chess Rivet</div>
+      <a class="wordmark" href="/games"><img src="/drills/pieces/wN.svg" alt="" width="24" height="24"> Chess Rivet</a>
       <nav class="app-nav" aria-label="Main">
-        <a href="/drills">Puzzles</a><a href="/rematch">Rematch</a><a href="/progress">Progress</a><a href="/nemesis">Nemesis</a>
+        <a href="/games">Games</a><a href="/drills">Puzzles</a><a href="/rematch">Rematch</a><a href="/progress">Progress</a><a href="/nemesis">Nemesis</a>
       </nav>
       <button type="button" class="control" id="switch-account" hidden>Change account</button>
     </header>
-    <div class="page-heading"><h1>Puzzles from your mistakes</h1></div>
+    <div class="page-heading"><h1>About your games</h1></div>
     <form id="login" class="drill-card access-form">
-      <label>Chess.com account <input name="player" value="nebleroni" required pattern="[a-zA-Z0-9._\-]{1,64}"></label>
+      <p id="login-intro" hidden>Import your Chess.com games to find turning points and practice the positions you actually played.</p>
+      <label>Chess.com username <input name="player" required pattern="[a-zA-Z0-9._\-]{1,64}" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
       <label>Owner token <input name="token" type="password" required autocomplete="off"></label>
-      <button>Open puzzles</button>
+      <button>Import games</button>
+      <p id="login-error" role="alert" hidden></p>
     </form>
     <div id="app" tabindex="-1"></div>
   </main>

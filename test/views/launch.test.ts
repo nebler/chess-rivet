@@ -110,3 +110,33 @@ describe("owner launch views", () => {
     }
   });
 });
+
+it("starts the account import explicitly and protects import progress with owner authentication", async () => {
+  const snapshot = { playerId: "player", gamesFound: 30, gamesReviewed: 1, gamesFailed: 0,
+    backfillPending: true, archivesFound: 2, etaSeconds: null };
+  const startImport = vi.fn(async () => snapshot);
+  const getImportProgress = vi.fn(async () => snapshot);
+  const getOrCreate = vi.fn(() => ({ startImport, getImportProgress }));
+  const server = await startHttpServer({ mistakeBank: { getOrCreate } } as unknown as Client<ChessRegistry>,
+    { ownerToken: "test-owner", port: 0, enableNemesisGit: false });
+  try {
+    const route = `${server.url}/api/players/Player`;
+    const headers = { Authorization: "Bearer test-owner" };
+    expect((await fetch(route + "/import", { method: "POST" })).status).toBe(401);
+    expect((await fetch(route + "/import-progress")).status).toBe(401);
+    expect(getOrCreate).not.toHaveBeenCalled();
+    const progress = await fetch(route + "/import-progress", { headers });
+    expect(progress.status).toBe(200);
+    expect(await progress.json()).toEqual(snapshot);
+    expect(startImport).not.toHaveBeenCalled();
+    expect((await fetch(route + "/import", { method: "POST", headers, body: "1" })).status).toBe(400);
+    expect(startImport).not.toHaveBeenCalled();
+    const accepted = await fetch(route + "/import", { method: "POST", headers });
+    expect(accepted.status).toBe(202);
+    expect(await accepted.json()).toEqual(snapshot);
+    expect(startImport).toHaveBeenCalledOnce();
+    expect(getOrCreate).toHaveBeenCalledWith(["player"]);
+  } finally {
+    await server.close();
+  }
+});

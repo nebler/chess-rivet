@@ -36,6 +36,7 @@ export interface CatalogAssignment {
 }
 
 export interface DailyQueue {
+  practice?: { gameId: string | null };
   due: number;
   nextDueAt: number | null;
   assignment: OwnAssignment | CatalogAssignment | null;

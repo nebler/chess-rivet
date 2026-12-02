@@ -2,8 +2,9 @@ import { Chess } from "chess.js";
 import type { Client } from "rivetkit";
 import { join } from "node:path";
 import { DrillStore } from "../../src/actors/bank/drills.ts";
-import { moveUci, type DrillPosition, type Submission } from "../../src/drill/judge.ts";
+import { moveUci, type DrillPosition, type Judgment, type Submission } from "../../src/drill/judge.ts";
 import type { MatchState } from "../../src/domain/types.ts";
+import { getImportProgress } from "../../src/progress/import.ts";
 import { getPlayerProgress } from "../../src/progress/query.ts";
 import type { ChessRegistry } from "../../src/registry.ts";
 import { asStep, profile, seed } from "./seed.ts";
@@ -27,7 +28,13 @@ export async function makeFixtureClient(directory: string) {
       const playerId = player!;
       const { bank, sql } = forPlayer(playerId);
       const drills = new DrillStore(sql);
+      const progress = (backfillPending: boolean) => getImportProgress(sql, {
+        playerId, profileId: profile.profileId, archivesFound: fixtures.has(playerId) ? 3 : 0,
+        backfillPending, autoReview: false,
+      });
       return {
+        startImport: () => progress(true),
+        getImportProgress: () => progress(false),
         getStatus: async () => ({ playerId, config: await bank.getConfig(), counts: await bank.getCounts() }),
         listGames: async (options?: Parameters<typeof bank.listGames>[0]) => {
           const games = await bank.listGames(options);
@@ -41,10 +48,13 @@ export async function makeFixtureClient(directory: string) {
           if (!game) return null;
           const review = await bank.getReviewForGame(gameId, profileId);
           const moments = review ? await bank.getMomentsForReview(gameId, review.pgnHash, review.profileId) : [];
-          return { game, review, moments, evaluationCount: 0, timeline: await bank.listTimeline({ gameId }) };
+          const insights = review ? await bank.getReviewInsights(gameId, review.pgnHash, review.profileId) : [];
+          return { game, review, moments, insights, evaluationCount: 0, timeline: await bank.listTimeline({ gameId }) };
         },
         getTimeline: (options?: Parameters<typeof bank.listTimeline>[0]) => bank.listTimeline(options),
-        nextDrill: () => drills.next(Date.now(), profile.profileId),
+        nextDrill: (input?: { momentId?: string }) => input?.momentId
+          ? drills.forMoment(Date.now(), profile.profileId, input.momentId)
+          : drills.next(Date.now(), profile.profileId),
         submitAttempt: (input: Parameters<typeof drills.submit>[0]) =>
           drills.submit(input, Date.now, async (position) => {
             if ("defer" in input) throw new Error("Deferral must skip judging");
@@ -98,7 +108,7 @@ export async function makeFixtureClient(directory: string) {
   }
 }
 
-function fixtureVerdict(position: DrillPosition, input: Submission) {
+function fixtureVerdict(position: DrillPosition, input: Submission): Judgment {
   const { fen, pgn, ply, evidence } = position;
   const source = new Chess();
   source.loadPgn(pgn);
@@ -107,10 +117,13 @@ function fixtureVerdict(position: DrillPosition, input: Submission) {
     const threat = evidence.threat?.square ?? null;
     const movePassed = evidence.bestLine[0]?.uci === candidate.uci;
     const original = source.history({ verbose: true })[ply];
+    const continuation = new Chess(original?.after ?? fen);
+    const punishLine = original
+      ? [asStep(original), ...evidence.punishLine.map((step) => asStep(moveUci(continuation, step.uci)))]
+      : [];
     return { status: "graded", movePassed, squarePassed: threat ? threat === input.square : null,
       threatenedSquare: threat, drop: movePassed ? 0 : 25, candidateLine: [candidate],
-      bestLine: [...evidence.bestLine], punishLine: original ? [asStep(original), ...evidence.punishLine] : [],
-      explanation: evidence.explanation ?? [] } as const;
+      bestLine: evidence.bestLine, punishLine, explanation: evidence.explanation ?? [] };
   } catch {
     return { status: "illegal" } as const;
   }

@@ -74,7 +74,14 @@ it("records a hinted own mistake once and preserves its scheduled retry and game
         '[]', side, phase FROM moments WHERE moment_id='m'`);
     const store = new DrillStore(sql);
     const now = () => Date.UTC(2026, 11, 2, 12);
+    const practice = await store.forMoment(now(), "profile", "m");
+    expect(practice).toMatchObject({ practice: { gameId: "g" }, due: 1, total: 1, assignment: { source: "own" } });
+    expect(await store.forMoment(now(), "profile", "other"))
+      .toMatchObject({ practice: { gameId: null }, assignment: null });
+    await sql.execute("UPDATE moments SET side='defend', motif='[\"mateIn1\"]' WHERE moment_id='other'");
+    expect(await store.forMoment(now(), "profile", "other")).toMatchObject({ assignment: null });
     const queue = await store.next(now(), "profile");
+    expect(queue.assignment?.id).toBe(practice.assignment?.id);
     expect(queue).toMatchObject({
       total: 2, due: 1, completed: 0,
       assignment: { source: "own", context: { opponent: "Rival", moveNumber: 23, playedSan: "Re2" },
@@ -88,6 +95,8 @@ it("records a hinted own mistake once and preserves its scheduled retry and game
     const [receipt, duplicate] = await Promise.all([store.submit(input, now, judge), store.submit(input, now, judge)]);
     expect(duplicate).toEqual(receipt);
     expect(receipt).toMatchObject({ status: "graded", clean: false, dueAt: now() + 86_400_000 });
+    expect(await store.forMoment(now(), "profile", "m"))
+      .toMatchObject({ practice: { gameId: "g" }, assignment: null, nextDueAt: now() + 86_400_000 });
     expect(await sql.execute("SELECT generation, streak FROM drills")).toEqual([{ generation: 1, streak: 0 }]);
     expect(await sql.execute("SELECT theme, clean FROM puzzle_results ORDER BY theme"))
       .toEqual([{ theme: "backRankMate", clean: 0 }, { theme: "mateIn1", clean: 0 }, { theme: "rookEndgame", clean: 0 }]);

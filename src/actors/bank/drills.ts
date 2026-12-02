@@ -58,16 +58,20 @@ export async function saveConversionEntry(
     conversion.result, conversion.termination);
 }
 
-// A published generic blunder carries a verified immediate mate or material lesson.
-// Older reviews can still teach a recorded mate in one.
+// Keep this predicate aligned with isTrainableMoment in src/puzzles/eligibility.ts.
 const eligible = `m.best_uci IS NOT NULL AND m.best_uci <> m.played_uci
   AND json_extract(m.evidence_json, '$.bestLine[0].uci') = m.best_uci AND (
     (m.kind='missed-threat' AND json_extract(m.evidence_json, '$.threat.uci') IS NOT NULL) OR
     (m.kind='thrown-win' AND json_extract(m.evidence_json, '$.conversion.source') IS NOT NULL) OR
+    (m.kind='missed-tactic' AND json_array_length(m.motif) > 0
+      AND json_array_length(m.evidence_json, '$.explanation') > 0) OR
     (m.kind='blunder' AND (
-      (m.best_san LIKE '%#' AND EXISTS (SELECT 1 FROM json_each(m.motif) WHERE value='mateIn1')) OR
-      (json_array_length(m.evidence_json, '$.explanation') > 0 AND EXISTS (
-        SELECT 1 FROM json_each(m.motif) WHERE value IN ('mateIn1','hangingPiece')
+      json_type(m.evidence_json, '$.tacticalLesson') = 'true' OR
+      (m.side IS NOT 'defend' AND json_type(m.evidence_json, '$.tacticalLesson') IS NULL AND (
+        (m.best_san LIKE '%#' AND EXISTS (SELECT 1 FROM json_each(m.motif) WHERE value='mateIn1')) OR
+        (json_array_length(m.evidence_json, '$.explanation') > 0 AND EXISTS (
+          SELECT 1 FROM json_each(m.motif) WHERE value IN ('mateIn1','hangingPiece')
+        ))
       ))
     ))
   )`;
@@ -160,7 +164,8 @@ export class DrillStore {
           assignment = catalogAssignment(String(item.assignment_id), JSON.parse(String(item.position)) as CatalogEntry,
             Number(item.cursor), Boolean(item.hinted));
         } else {
-          assignment = await this.ownAssignment(tx, item, now, profileId);
+          const { momentId, revisionId } = JSON.parse(String(item.position)) as OwnEntry;
+          assignment = await this.ownAssignment(tx, momentId, revisionId, now, profileId, String(item.id));
           if (!assignment) {
             await tx.execute("UPDATE puzzle_daily_items SET retired=1 WHERE id=?", String(item.id));
             total--;
@@ -180,8 +185,26 @@ export class DrillStore {
     });
   }
 
-  private async ownAssignment(tx: Sql, item: Row, now: number, profileId: string) {
-    const { momentId, revisionId } = JSON.parse(String(item.position)) as OwnEntry;
+  async forMoment(now: number, profileId: string, momentId: string): Promise<DailyQueue> {
+    return this.sql.transaction(async (tx) => {
+      // The report may reference a moment reviewed before drill rows were introduced.
+      await tx.execute(`INSERT OR IGNORE INTO drills (moment_id, revision_id, due_at)
+        SELECT moment_id, revision_id, ? FROM moments m
+        WHERE moment_id=? AND profile_id=? AND ${eligible}`, now, momentId, profileId);
+      const [row] = await tx.execute(`SELECT m.game_id, m.revision_id, d.due_at ${current}
+        WHERE m.moment_id=? AND m.profile_id=?`, momentId, profileId);
+      const dueAt = row ? Number(row.due_at) : null;
+      const assignment = row && dueAt !== null && dueAt <= now
+        ? await this.ownAssignment(tx, momentId, String(row.revision_id), now, profileId) : null;
+      return {
+        day: utcDay(now), practice: { gameId: row ? String(row.game_id) : null },
+        due: Number(Boolean(assignment)), nextDueAt: dueAt !== null && dueAt > now ? dueAt : null,
+        assignment, catalog: "missing", total: Number(Boolean(assignment)), completed: 0, clean: 0, streak: 0,
+      };
+    });
+  }
+
+  private async ownAssignment(tx: Sql, momentId: string, revisionId: string, now: number, profileId: string, dailyItemId?: string) {
     const [row] = await tx.execute(`SELECT m.*, d.generation, g.pgn, g.opponent, g.opening, r.profile_fingerprint
       ${current} LEFT JOIN reviews r
         ON r.game_id=m.game_id AND r.pgn_hash=m.pgn_hash AND r.profile_id=m.profile_id
@@ -209,10 +232,18 @@ export class DrillStore {
         JSON.stringify(position), now + 30 * 60_000);
     }
     await tx.execute("UPDATE puzzle_daily_items SET assignment_id=NULL WHERE assignment_id=? AND day<>?", id, utcDay(now));
-    await tx.execute("UPDATE puzzle_daily_items SET assignment_id=? WHERE id=?", id, String(item.id));
+    if (dailyItemId !== undefined) {
+      await tx.execute("UPDATE puzzle_daily_items SET assignment_id=? WHERE id=?", id, dailyItemId);
+    } else {
+      await tx.execute(`UPDATE puzzle_daily_items SET assignment_id=? WHERE profile_id=? AND day=?
+        AND source='own' AND retired=0 AND clean IS NULL
+        AND json_extract(position, '$.momentId')=? AND json_extract(position, '$.revisionId')=?`,
+        id, profileId, utcDay(now), momentId, revisionId);
+    }
     const threat = position.kind === "missed-threat" ? position.evidence.threat : undefined;
     const prompt = threat ? "Find the piece your opponent could capture on their next move."
       : position.kind === "thrown-win" ? "Look for a move that keeps your winning position."
+      : position.kind === "missed-tactic" ? "Look at your checks, captures and threats."
       : "Check what your opponent can do after your candidate move.";
     const hints = lineHints(position.evidence.bestLine[0], prompt, threat?.square);
     return {

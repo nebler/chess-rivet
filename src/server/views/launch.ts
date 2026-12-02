@@ -2,6 +2,7 @@ import { Chess } from "chess.js";
 import type { Client } from "rivetkit";
 import type { Color, MomentRecord, TimelineRecord } from "../../domain/types.ts";
 import type { NemesisOpenings, NemesisStyle, NemesisWeaknesses, PatternStats } from "../../actors/nemesis/update.ts";
+import { insightLabel } from "../../web/games/copy.ts";
 import type { ChessRegistry } from "../../registry.ts";
 
 const profileFiles = ["weaknesses.json", "openings.json", "style.json", "README.md"];
@@ -14,15 +15,16 @@ function page(title: string, player: string, body: string): string {
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title}</title>
 <style>
-:root{color-scheme:dark;--ground:#1c1c19;--text:#f5f2e9;--muted:#bbb8ae;--line:#464640;--accent:#f5d875}
+:root{color-scheme:dark;--ground:#1c1c19;--text:#f5f2e9;--muted:#bbb8ae;--line:#464640;--accent:#f5d875;--code:#141412}
+@media(prefers-color-scheme:light){:root{color-scheme:light;--ground:#fffdfa;--text:#25231e;--muted:#60594e;--line:#ded8ce;--accent:#83470b;--code:#f7f5ef}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--ground);color:var(--text);font:15px/1.5 "Avenir Next","Segoe UI",sans-serif}
 main{width:min(100%,54rem);margin:auto;padding:clamp(1rem,4vw,2rem);overflow-wrap:anywhere}
 h1,h2,h3,p{margin:0} h1{font:700 clamp(1.55rem,4vw,2rem)/1.16 Georgia,serif;margin:3px 0 16px}
 h2{font-size:1.13rem} h3{font-size:1rem} p+p{margin-top:.65rem}
 section,details.proof{border-top:1px solid var(--line);margin-top:16px;padding-top:16px}
-section>h2{margin-bottom:8px} ol,ul{padding-left:1.3rem;margin-block:.6rem} li+li{margin-top:.5rem}
-pre{max-height:14rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#141412;padding:.8rem;border:1px solid var(--line);border-radius:6px}
+section>h2{margin-bottom:8px} main>.strategy{margin-top:19px;padding:14px 0 0} .strategy li p{margin:2px 0 0} ol,ul{padding-left:1.3rem;margin-block:.6rem} li+li{margin-top:.5rem}
+pre{max-height:14rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--code);padding:.8rem;border:1px solid var(--line);border-radius:6px}
 code,time{font-variant-numeric:tabular-nums} summary{cursor:pointer;min-height:32px}
 :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .meta,time{color:var(--muted);font-size:.875rem}
@@ -92,12 +94,16 @@ export async function renderTimeline(client: Client<ChessRegistry>, player: stri
   const moment = review.moments.reduce<MomentRecord | undefined>(
     (best, item) => !best || item.drop > best.drop ? item : best, undefined);
   const rows = [...(poll ? [poll] : []), ...review.timeline];
-  const completed = review.review?.phase === "completed";
+  const completed = review.review?.phase === "completed" || review.review?.phase === "nemesis_pending";
   return page("Game review", player,
     `<p class="meta">${review.game.opponent ? `vs ${escapeHtml(review.game.opponent)} · ` : ""}${new Date(review.game.playedAt * 1000).toISOString().slice(0, 10)}</p>
+    ${review.insights?.length ? `<section><h2>Takeaways</h2><ul>${review.insights.map((insight) =>
+      `<li><strong>${escapeHtml(insightLabel[insight.kind] ?? "Takeaway")}</strong> · ${escapeHtml(insight.explanation)}</li>`
+    ).join("")}</ul></section>` : ""}
     <section><h2>${moment ? "Turning point" : completed ? "No mistakes recorded" : "Review pending"}</h2>
     ${moment ? board(moment, review.game.color) : completed ? "<p>The review found no moments to save from this game.</p>"
       : "<p>Chess Rivet is still reviewing this game.</p>"}</section>
+    ${moment?.evidence?.explanation?.map((sentence) => `<p>${escapeHtml(sentence)}</p>`).join("") ?? ""}
     <details class="proof"><summary>Import and review timeline</summary>
       <p class="meta"><code>${escapeHtml(review.game.gameId)}</code></p>
       ${review.game.nemesisCommit ? `<p class="meta">Opponent profile <code title="${escapeHtml(review.game.nemesisCommit)}">${escapeHtml(review.game.nemesisCommit.slice(0, 8))}</code></p>` : ""}
@@ -162,6 +168,7 @@ export async function renderNemesis(client: Client<ChessRegistry>, player: strin
         || line.moments !== (oldOpenings?.[color]?.[name]?.moments ?? 0))
         ? [{ color, name, line }] : []));
   const targets = style?.targetPatterns ?? [];
+  const openingTargets = style?.openingTargets ?? [];
   const top = targets[0];
   const priorTargets = new Set(oldStyle?.targetPatterns?.map((pattern) => pattern.patternKey));
   const proof = parent ? `<ul>${changes.slice(0, 16).map(({ path, status }) =>
@@ -171,6 +178,15 @@ export async function renderNemesis(client: Client<ChessRegistry>, player: strin
   return page(title, player, `
     <p class="meta">${weaknesses ? `${weaknesses.gamesAnalyzed.toLocaleString("en")} games reviewed` : "Nemesis profile"}
       ${style ? ` · Generation ${style.generation}` : ""}</p>
+    <section class="strategy"><h2>How your nemesis will try to beat you</h2>
+      ${top || openingTargets[0] ? `<span data-nemesis-focus hidden>${escapeHtml(top ? top.behavior ?? patternName(top) : openingTargets[0]!.behavior)}</span>` : ""}
+      ${targets.length || openingTargets.length ? `<ul>${targets.slice(0, 5).map((target) =>
+        `<li><strong>${escapeHtml(target.behavior ?? patternName(target))}</strong>
+        <p class="meta">Seen in ${target.gamesSeen} recent ${target.gamesSeen === 1 ? "game" : "games"}${priorTargets.has(target.patternKey) ? "" : " · New target"}</p></li>`).join("")}
+        ${openingTargets.slice(0, 3).map((target) =>
+        `<li><strong>${escapeHtml(target.behavior)}</strong><p class="meta">Seen in ${target.gamesSeen} recent games</p></li>`).join("")}</ul>`
+        : "<p>As you review more games, your recurring mistakes will shape what your nemesis plays for.</p>"}
+    </section>
     <section><h2>Latest game</h2>
       ${updatedPatterns.length ? `<ul>${updatedPatterns.slice(0, 6).map(({ pattern, delta }) => {
         const example = gameId && delta > 0 ? pattern.recent.find((move) => move.gameId === gameId) : undefined;
@@ -180,12 +196,6 @@ export async function renderNemesis(client: Client<ChessRegistry>, player: strin
         : "<p>The latest profile update recorded no new mistake patterns.</p>"}
       ${updatedOpenings.length ? `<ul>${updatedOpenings.slice(0, 4).map(({ color, name, line }) => `<li>${escapeHtml(name)} as ${color}
         · ${line.wins} won, ${line.draws} drawn, ${line.losses} lost</li>`).join("")}</ul>` : ""}
-    </section>
-    <section><h2>What it will look for in Rematch</h2>
-      ${top ? `<span data-nemesis-focus hidden>${escapeHtml(patternName(top).toLowerCase())}</span>
-      <ul>${targets.slice(0, 6).map((target) => `<li><strong>${escapeHtml(patternName(target))}</strong>
-        · Seen in ${target.gamesSeen} ${target.gamesSeen === 1 ? "game" : "games"}${priorTargets.has(target.patternKey) ? "" : " · New target"}</li>`).join("")}</ul>`
-        : "<p>Repeat mistakes across several games will shape what your nemesis plays for.</p>"}
     </section>
     <details class="proof"><summary>Git proof · <code title="${escapeHtml(tip.oid)}">${escapeHtml(tip.oid.slice(0, 8))}</code></summary>
       <h2>Latest diff</h2>${proof}

@@ -5,6 +5,7 @@ import { Effect, Schema } from "effect";
 import type { Submission } from "../../drill/judge.ts";
 import type { LineStep } from "../../domain/types.ts";
 import type { AttemptReceipt, DailyQueue, Deferral } from "../../puzzles/types.ts";
+import { reportUrl } from "../games/copy.ts";
 import { Board, type BoardEvent } from "../Board.ts";
 import "./puzzles.css";
 
@@ -145,10 +146,14 @@ const App = Def.make({
       .attr("type", "button").class(className).attr("disabled", disabled ? "" : undefined)
       .on("click", () => message).children(label);
     const error = model.error ? h.p.attr("role", "alert").children(model.error) : null;
+    const practice = queue?.practice;
+    const back = practice ? h.a.class("review-link").attr("href", practice.gameId ? reportUrl(practice.gameId) : "/games")
+      .children(practice.gameId ? "Back to game review" : "Back to games") : null;
     const catalogMessage = queue?.catalog === "missing" ? "Load the Lichess catalog to add matched puzzles."
       : queue?.catalog === "error" ? "Could not read the Lichess catalog. Check the catalog file and try again." : "";
     if (!assignment || !queue) {
       const heading = model.busy ? "Loading today’s puzzles…" : model.error ? "Could not load puzzles"
+        : practice ? queue?.nextDueAt ? "Practice is scheduled" : "This position is unavailable"
         : queue?.completed ? "Daily set complete" : "No puzzles available";
       const next = queue?.nextDueAt;
       return h.section.class("puzzle-finish drill-card").attr("aria-busy", model.busy ? "true" : "false").children(
@@ -159,7 +164,7 @@ const App = Def.make({
           h.div.children(h.dt.children("Current streak"), h.dd.children(String(queue.streak))),
         ) : null,
         next ? h.p.class("puzzle-meta").children(`Next mistake review ${new Date(next).toLocaleString()}`) : null,
-        catalogMessage ? h.p.children(catalogMessage) : null, error,
+        !practice && catalogMessage ? h.p.children(catalogMessage) : null, error, back,
         model.busy ? null : button("Check again", Message.Next()),
       );
     }
@@ -180,6 +185,7 @@ const App = Def.make({
       : catalogResult ? catalogResult.solved ? "Puzzle solved" : "Review the solution"
       : naming ? "Name the threatened square"
       : assignment.kind === "thrown-win" ? "Keep the win"
+      : assignment.kind === "missed-tactic" ? "Find the tactic"
       : assignment.kind === "missed-threat" || assignment.kind === "defend" ? "Find a defense"
       : assignment.source === "own" ? "Find a better move" : "Find the best move";
     const shownHints = [
@@ -190,6 +196,10 @@ const App = Def.make({
     const streak = receipt ? clean ? queue.streak + 1 : 0 : queue.streak;
     const progress = queue.completed + (receipt ? 1 : 0);
     const context = assignment.source === "own" ? assignment.context : null;
+    const explanations = ownResult?.explanation ?? catalogResult?.explanation ?? [];
+    const answer = ownResult && (!ownResult.movePassed || !explanations.length)
+      ? ownResult.movePassed ? ownResult.candidateLine[0] : ownResult.bestLine[0]
+      : catalogResult && !catalogResult.solved ? catalogResult.line[assignment.source === "lichess" ? assignment.step : 0] : null;
     return h.section.class("puzzle-layout").children(
       h.div.class("puzzle-instruction").children(
         h.p.class("puzzle-meta").children(context ? "From your game" : "Matched Lichess puzzle",
@@ -197,6 +207,13 @@ const App = Def.make({
         h.h2.attr("role", "status").children(heading),
         context ? h.p.class("puzzle-meta").children(`vs ${context.opponent}, move ${context.moveNumber}. You played ${context.playedSan}.`) : null,
       ),
+      receipt && (explanations.length || answer || ownResult?.squarePassed === false)
+        ? h.div.class("puzzle-explanation").attr("aria-live", "polite").children(
+          ...explanations.map((sentence) => h.p.children(sentence)),
+          answer && !explanations.length
+            ? h.p.children(ownResult?.movePassed ? `${answer.san} works.` : `Try ${answer.san}.`) : null,
+          ownResult?.squarePassed === false ? h.p.children(`The threatened square was ${ownResult.threatenedSquare}.`) : null,
+        ) : null,
       h.div.class("puzzle-board").children(Board(h, {
         fen: step?.fen ?? catalogResult?.rootFen ?? assignment.fen,
         flipped: root.turn() === "b", selected: model.selected, targets, lastMove,
@@ -212,8 +229,8 @@ const App = Def.make({
       })),
       h.div.class("puzzle-panel").attr("aria-busy", model.busy ? "true" : "false").children(
         h.div.class("puzzle-status puzzle-meta").children(
-          h.span.children(`${progress} of ${queue.total} complete`), h.span.children(`Streak ${streak}`)),
-        h.progress.attr("max", String(queue.total)).attr("value", String(progress)).attr("aria-label", "Daily set progress"),
+          h.span.children(`${progress} of ${queue.total} complete`), practice ? null : h.span.children(`Streak ${streak}`)),
+        h.progress.attr("max", String(queue.total)).attr("value", String(progress)).attr("aria-label", practice ? "Review puzzle progress" : "Daily set progress"),
         !receipt && model.feedback ? h.p.attr("role", "status").children(model.feedback) : null,
         !receipt && model.square ? h.div.class("puzzle-actions").children(
           h.span.children(`Marked ${model.square}`), button("Change square", Message.ClearSquare(), "", model.busy),
@@ -235,18 +252,8 @@ const App = Def.make({
             h.div.children(h.dt.children(label), h.dd.children(text))),
         ) : null,
         receipt ? h.div.class("puzzle-review").children(
-          h.div.class("puzzle-explanation").attr("aria-live", "polite").children(
-            ownResult?.movePassed && ownResult.candidateLine[0]
-              ? h.p.children(h.strong.children(`${ownResult.candidateLine[0].san} works.`)) : null,
-            ...(ownResult?.explanation ?? catalogResult?.explanation ?? []).map((sentence) => h.p.children(sentence)),
-            ownResult && !ownResult.movePassed && !ownResult.explanation?.length && ownResult.bestLine[0]
-              ? h.p.children(h.strong.children(`Try ${ownResult.bestLine[0].san}.`)) : null,
-            catalogResult && !catalogResult.solved && !catalogResult.explanation?.length && catalogResult.line[assignment.source === "lichess" ? assignment.step : 0]
-              ? h.p.children(`Try ${catalogResult.line[assignment.source === "lichess" ? assignment.step : 0]!.san}.`) : null,
-          ),
           clean === false && (catalogResult?.solved || (ownResult?.movePassed && ownResult.squarePassed !== false))
             ? h.p.class("puzzle-meta").children("Solved with a hint") : null,
-          ownResult?.squarePassed === false ? h.p.children(`The threatened square was ${ownResult.threatenedSquare}.`) : null,
           ownResult ? h.div.class("puzzle-actions").attr("aria-label", "Choose a line").children(
             [["bestLine", "Best line"], ["candidateLine", "Your line"], ["punishLine", "Game move"]]
               .map(([name, label]) => ownResult[name as ReviewLine]?.length ? h.button
@@ -260,9 +267,9 @@ const App = Def.make({
               .on("click", () => Message.Replay({ index: index + 1 })).children(move.san)),
           ) : null,
           ownResult ? h.p.class("puzzle-meta").children(`Review again ${new Date(ownResult.dueAt).toLocaleDateString()}`) : null,
-          button(progress === queue.total ? "Finish daily set" : "Next puzzle", Message.Next(), "puzzle-primary"),
-        ) : null,
-        error, model.indeterminate ? h.div.class("puzzle-actions").children(
+          practice ? back : button(progress === queue.total ? "Finish daily set" : "Next puzzle", Message.Next(), "puzzle-primary"),
+        ) : back,
+        error, model.indeterminate && !practice ? h.div.class("puzzle-actions").children(
           button("Defer for today", Message.Defer(), "", model.busy),
         ) : model.error ? button("Reload puzzle", Message.Next()) : null,
       ),
@@ -271,10 +278,12 @@ const App = Def.make({
 });
 
 export function puzzlesApp(credentials: Credentials) {
+  const momentId = new URLSearchParams(location.search).get("moment");
+  const nextPath = momentId ? `/next?${new URLSearchParams({ momentId })}` : "/next";
   const request = Request.toLayer(({ submission }) => Effect.promise(async () => {
     try {
       const base = `/api/players/${encodeURIComponent(credentials.player)}/drills`;
-      const response = await fetch(base + (submission ? "/attempts" : "/next"), {
+      const response = await fetch(base + (submission ? "/attempts" : nextPath), {
         method: submission ? "POST" : "GET",
         headers: { authorization: `Bearer ${credentials.token}`, "content-type": "application/json" },
         ...(submission ? { body: JSON.stringify(submission) } : {}),

@@ -30,6 +30,7 @@ async function build() {
 let fixtures: Awaited<ReturnType<typeof makeFixtureClient>> | undefined;
 let http: Awaited<ReturnType<typeof import("../../src/server/http.ts")["startHttpServer"]>> | undefined;
 let browser: Awaited<ReturnType<typeof puppeteer.launch>> | undefined;
+let screenshotCount = 0;
 const stop = new AbortController();
 const interrupt = () => stop.abort();
 process.once("SIGINT", interrupt);
@@ -41,10 +42,11 @@ try {
     makeFixtureClient(storage).then((value) => { fixtures = value; }),
   ]);
   for (const result of setup) if (result.status === "rejected") throw result.reason;
+  console.log(`Built and seeded both profiles in ${((performance.now() - started) / 1000).toFixed(1)} s.`);
   const { startHttpServer } = await import("../../src/server/http.ts");
   http = await startHttpServer(fixtures!.client, { port: 0, ownerToken: token, enableNemesisGit: false });
   if (process.argv.includes("--serve")) {
-    console.log(`Open ${http.url}/drills · Username rapid30 or rapid1000 · Owner token ${token}`);
+    console.log(`Open ${http.url}/games · Username rapid30 or rapid1000 · Owner token ${token}`);
     console.log(`Storage: ${storage}\nPress Ctrl+C to stop.`);
     if (!stop.signal.aborted) await new Promise<void>((done) => stop.signal.addEventListener("abort", () => done(), { once: true }));
   } else {
@@ -52,9 +54,10 @@ try {
     browser = await puppeteer.launch({ executablePath: chrome, headless: true, handleSIGINT: false, handleSIGTERM: false });
     stop.signal.addEventListener("abort", () => { void browser?.close(); }, { once: true });
     const captures = [390, 1280].flatMap((width) => ["light", "dark"].map((theme) => ({ width, theme })));
-    const jobs = captures.map(async ({ width, theme }) => {
+    const jobs = captures.map(async ({ width, theme }, captureIndex) => {
       const context = await browser!.createBrowserContext();
       const page = await context.newPage();
+      page.setDefaultTimeout(10_000);
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(String(error)));
       await page.setViewport({ width, height: width === 390 ? 844 : 900 });
@@ -64,6 +67,15 @@ try {
         for (const player of Object.keys(profiles)) {
           const target = join(directory, "shots", player, `${width}-${theme}`);
           await mkdir(target, { recursive: true });
+          const click = async (selector: string, label: string) => {
+            const clicked = await page.$$eval(selector, (items, text) => {
+              const item = items.find((element) => element.textContent?.trim() === text);
+              if (!(item instanceof HTMLElement) || item.matches(":disabled")) return false;
+              item.click();
+              return true;
+            }, label);
+            assert(clicked, `Could not activate ${label}`);
+          };
           const open = async (path: string) => {
             const response = await page.goto(http!.url + path, { waitUntil: "load" });
             assert.equal(response?.status(), 200, path);
@@ -74,33 +86,73 @@ try {
               `${name} overflows at ${width}px`);
             assert.deepEqual(errors, [], `${name} raised a browser error`);
             await page.screenshot({ path: join(target, `${name}.png`), fullPage: true });
+            screenshotCount++;
           };
 
-          await open("/drills");
-          await page.evaluate(() => sessionStorage.clear());
-          await page.reload({ waitUntil: "load" });
+          if (page.url() !== "about:blank") await page.evaluate(() => sessionStorage.clear());
+          await open("/");
           await capture("sign-in");
-          await page.locator("[name=player]").fill(player);
-          await page.locator("[name=token]").fill(token);
+          await page.$eval("[name=player]", (node, value) => { (node as HTMLInputElement).value = value; }, player);
+          await page.$eval("[name=token]", (node, value) => { (node as HTMLInputElement).value = value; }, token);
           await page.click("#login button");
+          await page.waitForSelector(".import-summary progress");
+          await page.waitForSelector(".latest-review");
+          await capture("import");
+          await page.waitForFunction(() => document.querySelector(".import-summary h2")?.textContent === "Chess.com history", { polling: 100 });
+          await capture("games");
+          const entries = await page.$$(".game-row");
+          assert.equal(entries.length, 12);
+          assert.equal(await page.$eval(".import-counts dd", (node) => node.textContent),
+            new Intl.NumberFormat().format(profiles[player as keyof typeof profiles]));
+          await click(".game-pagination button", "Next");
+          await page.waitForFunction(() => document.querySelector(".game-pagination")?.textContent?.startsWith("13–24"), { polling: 100 });
+
+          await open("/drills");
           await page.waitForSelector(".puzzle-board");
           await capture("puzzles");
+
+          await open("/timeline");
+          await page.waitForSelector(".report-moment");
+          await capture("game-review");
+
+          await open("/timeline?gameId=chesscom%3Alive%2F190000000001");
+          await page.waitForSelector(".review-insights li");
+          assert.equal(await page.$(".report-moment"), null);
+          await capture("game-review-without-moment");
+
+          // Each viewport grades a different copy of the position, preserving
+          // the real spacing writes while the browser contexts run in parallel.
+          const index = [0, 6, 18, 24][captureIndex]!;
+          await open(`/timeline?gameId=chesscom%3Alive%2F${190000000000 + index}`);
+          await page.waitForSelector(".report-moment a");
+          await click(".report-moment a", "Practice this position");
+          await page.waitForSelector(".puzzle-board .board.playable");
+          await page.click('[data-square="g7"]');
+          await page.click('[data-square="g6"]');
+          await page.waitForSelector(".puzzle-primary:enabled");
+          await click(".puzzle-primary", "Play g6");
+          await page.waitForSelector(".puzzle-explanation");
+          assert(await page.evaluate(() => {
+            const explanation = document.querySelector(".puzzle-explanation");
+            const board = document.querySelector(".puzzle-board");
+            return Boolean(explanation?.textContent?.includes("Qxf7#") && board &&
+              explanation.getBoundingClientRect().bottom <= board.getBoundingClientRect().top);
+          }));
+          await capture("puzzle-review");
 
           await open("/rematch");
           await page.waitForSelector(".rematch .board");
           await capture("rematch");
-          await page.locator("::-p-text(White)").click();
+          await click(".rematch-score button", "White");
           await page.waitForSelector(".rematch .board.playable");
           await capture("rematch-playing");
 
           await open("/progress");
           await page.waitForSelector(".progress-grid");
           await capture("progress");
-          for (const path of ["/nemesis", "/timeline"]) {
-            await open(path);
-            await waitForView(page);
-            await capture(path.slice(1));
-          }
+          await open("/nemesis");
+          await waitForView(page);
+          await capture("nemesis");
         }
       } finally {
         await context.close();
@@ -108,19 +160,24 @@ try {
     });
     const results = await Promise.allSettled(jobs);
     for (const result of results) if (result.status === "rejected") throw result.reason;
-    console.log(`Captured ${captures.length * Object.keys(profiles).length * 7} screenshots in ${((performance.now() - started) / 1000).toFixed(1)} s.`);
-    console.log(join(directory, "shots"));
   }
 } finally {
-  await browser?.close();
-  await http?.close();
+  const closing = await Promise.allSettled([browser?.close(), http?.close()]);
   await fixtures?.close();
+  for (const result of closing) if (result.status === "rejected") throw result.reason;
   process.removeListener("SIGINT", interrupt);
   process.removeListener("SIGTERM", interrupt);
+}
+
+if (screenshotCount) {
+  console.log(`Captured ${screenshotCount} screenshots in ${((performance.now() - started) / 1000).toFixed(1)} s.`);
+  console.log(join(directory, "shots"));
 }
 
 async function waitForView(page: Page) {
   const element = await page.waitForSelector(".owner-frame");
   const frame = await element?.contentFrame();
   await frame?.waitForSelector("main h1");
+  await page.waitForFunction(() => Number.parseFloat(document.querySelector<HTMLIFrameElement>(".owner-frame")?.style.height ?? "") > 0,
+    { polling: 50 });
 }

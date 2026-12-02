@@ -30,7 +30,7 @@ const legacyThemes: Partial<Record<MomentKind, readonly string[]>> = {
 export function momentFocus(kind: MomentKind, tags: Partial<MomentRuleTags>, opening: string): Focus {
   const themes = tags.motif?.length ? tags.motif : legacyThemes[kind] ?? ["advantage"];
   const side = tags.side ?? (["missed-threat", "allowed-mate", "hung-material"].includes(kind)
-    ? "defend" : ["thrown-win", "missed-mate"].includes(kind) ? "attack" : null);
+    ? "defend" : ["missed-tactic", "thrown-win", "missed-mate"].includes(kind) ? "attack" : null);
   const phase = tags.phase ?? (kind === "thrown-win" ? "endgame" : undefined);
   return { themes, side, ...(phase ? { phase } : {}), opening };
 }

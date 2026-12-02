@@ -10,7 +10,7 @@
 .trend-plot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; height: 126px; }
 .trend-axis { display: flex; flex-direction: column; justify-content: space-between; font: .78rem/1 "Avenir Next", sans-serif; color: var(--muted); text-align: right; }
 .trend-bars { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); align-items: end; gap: clamp(4px, 1.4vw, 14px); border-bottom: 1px solid var(--control); }
-.trend-bars span { background: #d7ad64; height: var(--bar); border-radius: 2px 2px 0 0; }
+.trend-bars span { background: var(--chart); height: var(--bar); border-radius: 2px 2px 0 0; }
 .trend-bars .trend-zero { height: 3px; }
 .trend-bars .trend-no-games { height: 3px; border-top: 2px dashed var(--faint); background: transparent; }
 .trend-dates { display: flex; justify-content: space-between; padding-left: 26px; margin: 4px 0 10px; color: var(--muted); font-size: .8rem; }

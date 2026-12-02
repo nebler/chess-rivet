@@ -275,8 +275,22 @@ export function createBankHttpHandler(
       }
       const rest = playerMatch[2] ?? "";
 
+      if (method === "POST" && rest === "import") {
+        await readBoundedJsonBody(req, maxBodyBytes);
+        sendJson(res, 202, await client.mistakeBank.getOrCreate([playerId]).startImport(), { "cache-control": "no-store" });
+        return;
+      }
+
+      if (method === "GET" && rest === "import-progress") {
+        sendJson(res, 200, await client.mistakeBank.getOrCreate([playerId]).getImportProgress(), { "cache-control": "no-store" });
+        return;
+      }
+
       if (method === "GET" && rest === "drills/next") {
-        sendJson(res, 200, await client.mistakeBank.getOrCreate([playerId]).nextDrill());
+        const momentId = parseBoundedString("momentId", url.searchParams.get("momentId"), MAX_GAME_ID_LENGTH + 24);
+        const bank = client.mistakeBank.getOrCreate([playerId]);
+        const queue = momentId === undefined ? await bank.nextDrill() : await bank.nextDrill({ momentId });
+        sendJson(res, 200, queue, { "cache-control": "no-store" });
         return;
       }
 

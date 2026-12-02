@@ -273,7 +273,7 @@ export function rematchApp(credentials: Credentials) {
       );
       return h.div.class("rematch").children(
         h.p.class("rematch-intro").children(model.weakness
-          ? `Your nemesis’s current focus is ${model.weakness}.`
+          ? `Current focus · ${model.weakness}`
           : "Play a practice game against the nemesis that learns from your reviews."),
         h.div.class("drill-layout").children(
           h.section.class("drill-card rematch-score").children(

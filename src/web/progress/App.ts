@@ -1,3 +1,4 @@
+import { motifLabel } from "../../domain/motifs.ts";
 import type { PlayerProgress } from "../../progress/query.ts";
 import "./progress.css";
 
@@ -8,7 +9,7 @@ type Motif = keyof Counts["byMotif"];
 const number = new Intl.NumberFormat();
 const rateNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
-const kindLabels = { "missed-threat": "Missed threats", "thrown-win": "Lost winning positions", blunder: "Blunders" };
+const kindLabels = { "missed-threat": "Missed threats", "missed-tactic": "Missed tactics", "thrown-win": "Lost winning positions", blunder: "Blunders" };
 
 function rate(count: number, games: number) {
   if (!games) return "—";
@@ -17,8 +18,7 @@ function rate(count: number, games: number) {
 }
 
 function label(value: string) {
-  return value === "untagged" ? "Uncategorized" :
-    value.replace(/([a-z])([A-Z0-9])/g, "$1 $2").replace(/[-_]/g, " ").replace(/^./, (c) => c.toUpperCase());
+  return value === "untagged" ? "Uncategorized" : motifLabel(value);
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, ...children: Array<Node | string>) {
