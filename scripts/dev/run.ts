@@ -15,6 +15,7 @@ const storage = join(directory, "storage");
 await mkdir(storage);
 process.env.CHESS_WEB_BUILD_DIR = join(directory, "web");
 process.env.CHESS_PUZZLES_DIR = join(storage, "catalog");
+const serving = process.argv.includes("--serve");
 const token = randomBytes(18).toString("base64url");
 const chrome = process.env.CHROME_PATH ??
   (process.platform === "darwin" ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" : "/usr/bin/chromium");
@@ -40,19 +41,22 @@ try {
   const setup = await Promise.allSettled([
     build(),
     makeFixtureClient(storage).then((value) => { fixtures = value; }),
+    ...(serving ? [] : [puppeteer.launch({
+      executablePath: chrome, headless: true, handleSIGINT: false, handleSIGTERM: false,
+    }).then((value) => { browser = value; })]),
   ]);
   for (const result of setup) if (result.status === "rejected") throw result.reason;
   console.log(`Built and seeded both profiles in ${((performance.now() - started) / 1000).toFixed(1)} s.`);
+  stop.signal.throwIfAborted();
   const { startHttpServer } = await import("../../src/server/http.ts");
   http = await startHttpServer(fixtures!.client, { port: 0, ownerToken: token, enableNemesisGit: false });
-  if (process.argv.includes("--serve")) {
+  if (serving) {
     console.log(`Open ${http.url}/games · Username rapid30 or rapid1000 · Owner token ${token}`);
     console.log(`Storage: ${storage}\nPress Ctrl+C to stop.`);
     if (!stop.signal.aborted) await new Promise<void>((done) => stop.signal.addEventListener("abort", () => done(), { once: true }));
   } else {
     stop.signal.throwIfAborted();
-    browser = await puppeteer.launch({ executablePath: chrome, headless: true, handleSIGINT: false, handleSIGTERM: false });
-    stop.signal.addEventListener("abort", () => { void browser?.close(); }, { once: true });
+    stop.signal.addEventListener("abort", () => { void browser?.close().catch(() => undefined); }, { once: true });
     const captures = [390, 1280].flatMap((width) => ["light", "dark"].map((theme) => ({ width, theme })));
     const jobs = captures.map(async ({ width, theme }, captureIndex) => {
       const context = await browser!.createBrowserContext();
@@ -81,11 +85,12 @@ try {
             assert.equal(response?.status(), 200, path);
           };
           const capture = async (name: string) => {
-            await page.evaluate(() => document.fonts.ready.then(() => undefined));
-            assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
-              `${name} overflows at ${width}px`);
+            assert(await page.evaluate(async () => {
+              await document.fonts.ready;
+              return document.documentElement.scrollWidth <= innerWidth;
+            }), `${name} overflows at ${width}px`);
             assert.deepEqual(errors, [], `${name} raised a browser error`);
-            await page.screenshot({ path: join(target, `${name}.png`), fullPage: true });
+            await page.screenshot({ path: join(target, `${name}.png`), fullPage: true, optimizeForSpeed: true });
             screenshotCount++;
           };
 
@@ -97,6 +102,7 @@ try {
           await page.click("#login button");
           await page.waitForSelector(".import-summary progress");
           await page.waitForSelector(".latest-review");
+          assert.match(await page.$eval(".latest-review", (node) => node.textContent ?? ""), /Turning point/);
           await capture("import");
           await page.waitForFunction(() => document.querySelector(".import-summary h2")?.textContent === "Chess.com history", { polling: 100 });
           await capture("games");
