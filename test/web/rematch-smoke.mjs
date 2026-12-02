@@ -391,9 +391,9 @@ try {
     await screenshot("nemesis");
 
     await page.goto(origin + "/timeline");
-    const timelineFrame = await (await page.waitForSelector("iframe[srcdoc]")).contentFrame();
-    await timelineFrame.waitForSelector("h1");
-    assert(await timelineFrame.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    // /timeline renders the native game report (no owner iframe since Build 3).
+    await page.waitForSelector(".report-header h2");
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await screenshot("timeline");
 
     await page.goto(origin + "/progress");
