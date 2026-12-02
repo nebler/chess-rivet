@@ -9,6 +9,7 @@ import type { BotInput, BotMove, Color, MatchState, MomentSummary } from "../../
 import { createEngineService } from "../../src/engines/service.ts";
 import { createChessRegistry, type ChessRegistry } from "../../src/registry.ts";
 import { createLocalRivetHarness } from "../bank/rivet-harness.ts";
+import { runEmbeddedTestRegistry } from "../nemesis/runner-lifecycle.ts";
 
 const token = "local-match-demo";
 interface Turn {
@@ -24,6 +25,7 @@ if (process.env.PLAY_REAL_CHILD === "1") {
   const registry = createChessRegistry({
     startEngine: true, startServices: false, engineHost: "127.0.0.1",
     enginePort: Number(process.env.TEST_ENGINE_PORT), noWelcome: true,
+    shutdown: { disableSignalHandlers: true, gracePeriodMs: 2_000 },
     bank: { nemesisAuthToken: token },
     match: { choose: async (input) => {
       const matchId = input.seed.split(":")[0];
@@ -38,14 +40,21 @@ if (process.env.PLAY_REAL_CHILD === "1") {
       return reply;
     } },
   });
-  await registry.startAndWait();
-  process.send?.({ ready: true });
+  await runEmbeddedTestRegistry(registry, () => session.close());
 } else {
   assert(process.env.MAIA_WEIGHTS_DIR, "Set MAIA_WEIGHTS_DIR to play against Maia");
   const harness = await createLocalRivetHarness(fileURLToPath(import.meta.url));
-  await harness.start({ PLAY_REAL_CHILD: "1" });
-  const client = createClient<ChessRegistry>({ endpoint: harness.endpoint });
-  const audit = createEngineService();
+  let client: ReturnType<typeof createClient<ChessRegistry>>;
+  let audit: ReturnType<typeof createEngineService>;
+  let cleanup: Promise<void> | undefined;
+  function close() {
+    return cleanup ??= Promise.all([audit?.close(), client?.dispose(), harness.close()]).then(() => {});
+  }
+  function interrupted(code: number) {
+    void close().then(() => process.exit(code), (error) => { console.error(error); process.exit(1); });
+  }
+  process.once("SIGINT", () => interrupted(130));
+  process.once("SIGTERM", () => interrupted(143));
 
   async function play(ownerColor: Color, gameNumber: number) {
     const playerId = `practice-${gameNumber}`;
@@ -129,14 +138,15 @@ if (process.env.PLAY_REAL_CHILD === "1") {
   }
 
   try {
+    await harness.start({ PLAY_REAL_CHILD: "1" });
+    client = createClient<ChessRegistry>({ endpoint: harness.endpoint });
+    audit = createEngineService();
     const games = [await play("white", 1), await play("black", 2)];
     const ms = games.flatMap((game) => game.ms).sort((a, b) => a - b);
     console.log(JSON.stringify({ measured: ms.length, changed: games.map((game) => game.changed),
       worstLossCp: games.map((game) => game.worstLossCp), medianMs: (ms[Math.floor((ms.length - 1) / 2)]! + ms[Math.floor(ms.length / 2)]!) / 2,
       p95Ms: ms[Math.ceil(0.95 * ms.length) - 1], rangeMs: [ms[0], ms.at(-1)] }));
   } finally {
-    await audit.close();
-    await client.dispose();
-    await harness.close();
+    await close();
   }
 }

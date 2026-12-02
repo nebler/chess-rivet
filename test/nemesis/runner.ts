@@ -1,5 +1,6 @@
 import { setup } from "rivetkit";
 import { createNemesisActor } from "../../src/actors/nemesis/index.ts";
+import { runEmbeddedTestRegistry } from "./runner-lifecycle.ts";
 
 const port = Number(process.env.NEMESIS_TEST_PORT);
 if (!Number.isInteger(port) || port <= 0) {
@@ -34,12 +35,7 @@ const registry = setup({
   engineHost: "127.0.0.1",
   enginePort: port,
   noWelcome: true,
+  shutdown: { disableSignalHandlers: true, gracePeriodMs: 2_000 },
 });
 
-try {
-  await registry.startAndWait();
-  process.send?.({ ready: true });
-} catch (error) {
-  console.error(error);
-  process.exit(1);
-}
+await runEmbeddedTestRegistry(registry);

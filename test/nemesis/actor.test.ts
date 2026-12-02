@@ -20,6 +20,7 @@ import {
 } from "../../src/actors/nemesis/index.ts";
 import type { MomentSummary } from "../../src/domain/types.ts";
 import type { setup } from "rivetkit";
+import { findEmbeddedRivetEnginePids, stopEmbeddedRivetEngines } from "../../src/server/main.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -73,16 +74,6 @@ function killPid(pid: number, signal: NodeJS.Signals): void {
   }
 }
 
-async function enginePidsFor(storage: string): Promise<number[]> {
-  const { stdout } = await execFileAsync("ps", ["-axww", "-o", "pid=,command="], {
-    maxBuffer: 4 * 1024 * 1024,
-  });
-  return stdout.split("\n").flatMap((line) => {
-    const match = /^\s*(\d+)\s+\S*\brivet-engine(?:\s|$)(.*)$/.exec(line);
-    return match && match[2]?.includes(`${storage}/`) ? [Number(match[1])] : [];
-  });
-}
-
 async function startLocalNemesisEngine(
   ownerToken: string,
   extraEnv: Record<string, string> = {},
@@ -94,28 +85,26 @@ async function startLocalNemesisEngine(
 
   async function stop() {
     const current = child;
-    if (current?.pid) {
-      killPid(-current.pid, "SIGTERM");
-      if (current.exitCode === null && current.signalCode === null) {
-        try {
-          await once(current, "exit", { signal: AbortSignal.timeout(5_000) });
-        } catch {
-          killPid(-current.pid, "SIGKILL");
-          await once(current, "exit", { signal: AbortSignal.timeout(2_000) }).catch(() => {});
+    const pid = current?.pid ?? -1;
+    const before = await findEmbeddedRivetEnginePids(pid, storage);
+    if (current && pid > 0 && current.exitCode === null && current.signalCode === null) {
+      killPid(pid, "SIGTERM");
+      try {
+        await once(current, "exit", { signal: AbortSignal.timeout(5_000) });
+      } catch {
+        killPid(-pid, "SIGKILL");
+        if (current.exitCode === null && current.signalCode === null) {
+          await once(current, "exit", { signal: AbortSignal.timeout(2_000) });
         }
       }
     }
-    for (const pid of await enginePidsFor(storage)) killPid(pid, "SIGTERM");
-    const deadline = Date.now() + 5_000;
-    while (Date.now() < deadline) {
-      if ((await enginePidsFor(storage)).length === 0) break;
-      await delay(50);
-    }
-    for (const pid of await enginePidsFor(storage)) killPid(pid, "SIGKILL");
+    const after = await findEmbeddedRivetEnginePids(pid, storage);
+    await stopEmbeddedRivetEngines([...before, ...after]);
     child = undefined;
   }
 
   const runnerPath = fileURLToPath(new URL("./runner.ts", import.meta.url));
+  const startup = AbortSignal.timeout(38_000);
   for (let attempt = 0; attempt < 4; attempt++) {
     if (attempt > 0) {
       port = await freePort();
@@ -148,6 +137,7 @@ async function startLocalNemesisEngine(
           () => finish(new Error(`Nemesis Rivet runner timed out:\n${output}`)),
           20_000,
         );
+        const onAbort = () => finish(new Error(`Nemesis Rivet startup deadline expired:\n${output}`));
         const onExit = (code: number | null, signal: string | null) =>
           finish(new Error(`Nemesis Rivet runner exited (${code ?? signal}):\n${output}`));
         const onMessage = (msg: { ready?: boolean }) => {
@@ -157,16 +147,19 @@ async function startLocalNemesisEngine(
           clearTimeout(timer);
           current.off("message", onMessage);
           current.off("exit", onExit);
+          startup.removeEventListener("abort", onAbort);
           if (err) reject(err);
           else resolve();
         };
         current.on("message", onMessage);
         current.once("exit", onExit);
+        startup.addEventListener("abort", onAbort, { once: true });
+        if (startup.aborted) onAbort();
       });
       break;
     } catch (err) {
       await stop();
-      if (attempt === 3) {
+      if (startup.aborted || attempt === 3) {
         await rm(storage, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         throw err;
       }
@@ -245,14 +238,13 @@ describe("nemesis actor (grove in Rivet SQLite)", () => {
     gitServer = await startNemesisGitServer((playerId) =>
       client.nemesis.get([playerId]),
     );
-  }, 30_000);
+  }, 60_000);
 
   afterAll(async () => {
-    await gitServer?.close().catch(() => {});
-    await client?.dispose().catch(() => {});
-    await engine?.close().catch(() => {});
-    if (workDir) {
-      await rm(workDir, { recursive: true, force: true });
+    try {
+      await Promise.all([gitServer?.close(), client?.dispose(), engine?.close()]);
+    } finally {
+      if (workDir) await rm(workDir, { recursive: true, force: true });
     }
   }, 20_000);
 
