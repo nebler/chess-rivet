@@ -51,14 +51,15 @@ if (mode === "serve") {
   await writeFile(input, JSON.stringify(months));
   console.log(JSON.stringify({ archives: archives.length, rawGames: Object.values(months).flat().length }));
 } else {
-  if (!["live", "replay", "inspect"].includes(mode)) {
-    throw Error("Use snapshot FILE, live EXPECTED [BUDGET_MS], replay FILE [GAMES] [BUDGET_MS], or inspect STORAGE");
+  if (!["live", "replay", "inspect", "resume"].includes(mode)) {
+    throw Error("Use snapshot FILE, live EXPECTED [BUDGET_MS], replay FILE [GAMES] [BUDGET_MS], inspect STORAGE, or resume STORAGE EXPECTED [BUDGET_MS]");
   }
   const dir = await mkdtemp(join(tmpdir(), "chess-scale-"));
-  const storage = mode === "inspect" ? resolve(input) : join(dir, "storage");
+  const storage = ["inspect", "resume"].includes(mode) ? resolve(input) : join(dir, "storage");
   const started = Date.now();
   const limit = Number(mode === "live" ? input : limitArg);
-  const budgetMs = Number((mode === "live" ? limitArg : budgetArg) ?? 14_400_000);
+  const budgetMs = Number((mode === "live" ? limitArg : budgetArg) ??
+    (mode === "resume" ? 120_000 : 14_400_000));
   let replay;
   let child;
   let exited;
@@ -150,8 +151,10 @@ if (mode === "serve") {
       const headers = { Authorization: `Bearer ${token}` };
       const api = `${http}/api/players/${player}`;
       const pollAt = Date.now();
-      const poll = fetch(`${api}/poll`, { method: "POST", headers, signal: AbortSignal.timeout(45_000) })
-        .then(async (res) => { if (!res.ok) throw Error(`Poll HTTP ${res.status}`); return res.json(); });
+      const poll = mode === "resume"
+        ? Promise.resolve({})
+        : fetch(`${api}/poll`, { method: "POST", headers, signal: AbortSignal.timeout(45_000) })
+          .then(async (res) => { if (!res.ok) throw Error(`Poll HTTP ${res.status}`); return res.json(); });
       poll.catch(() => {});
       let last = 0;
       let lastFound = 0;
@@ -159,16 +162,19 @@ if (mode === "serve") {
       let firstInsightMs;
       let status;
       let completed = 0;
-      const milestones = mode === "live" ? [0, 50, 100, 500] : [];
+      let initial;
+      const stopAfter = Number(process.env.SCALE_STOP_AFTER ?? expected);
+      const milestones = mode === "live" ? [0, 50, 100, 200, 500] : [];
       while (!interrupted && Date.now() - pollAt < budgetMs) {
         const response = await fetch(`${api}/status`, { headers, signal: AbortSignal.timeout(10_000) });
         if (!response.ok) throw Error(`Status HTTP ${response.status}`);
         status = await response.json();
+        initial ??= status.counts;
         sampleProcesses();
         const elapsedMs = Date.now() - pollAt;
         completed = status.counts.reviewsCompleted;
         if (firstInsightMs === undefined) {
-          const commit = status.timeline.findLast((entry) => entry.step === "reviewCommitted");
+          const commit = status.timeline.findLast((entry) => entry.step === "reviewCommitted" && entry.at >= pollAt);
           if (commit) firstInsightMs = commit.at - pollAt;
         }
         if (archiveFinishedMs === undefined && status.counts.games >= expected) archiveFinishedMs = elapsedMs;
@@ -184,7 +190,7 @@ if (mode === "serve") {
           console.log(JSON.stringify({ phase: "milestone", completed, elapsedMs, searchCounts, peakRssKiB,
             sqlite: await readSqlite(rivetEndpoint, completed > 0) }));
         }
-        if (completed + status.counts.reviewsFailed >= expected) break;
+        if (status.counts.games >= expected && completed + status.counts.reviewsFailed >= stopAfter) break;
         await wait(1_000);
       }
       const { imported, indexError, rateLimited } = await poll;
@@ -199,6 +205,7 @@ if (mode === "serve") {
             `${http}/nemesis/${player}.git`, cloneDir], { timeout: 45_000 });
           clone = {
             commits: Number(execFileSync("git", ["-C", cloneDir, "rev-list", "--count", "HEAD"], { encoding: "utf8" })),
+            tip: execFileSync("git", ["-C", cloneDir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
             objectStorage: await storageBytes(join(cloneDir, ".git", "objects")),
           };
         } catch (error) {
@@ -206,8 +213,13 @@ if (mode === "serve") {
         }
       }
       console.log(JSON.stringify({ phase: "result", elapsedMs, firstInsightMs, archiveFinishedMs, firstPollImported: imported, indexError, rateLimited,
-        expected, searchCounts, peakRssKiB, sqlite, clone, counts: status?.counts }));
-      if (completed !== expected) process.exitCode = 1;
+        expected, searchCounts, peakRssKiB, sqlite, clone, initial, counts: status?.counts }));
+      if (mode === "resume") {
+        if (completed <= (initial?.reviewsCompleted ?? 0) || status?.counts.games !== expected ||
+            status.counts.reviewsFailed !== initial.reviewsFailed) process.exitCode = 1;
+      } else if (completed < stopAfter || status?.counts.games !== expected || status.counts.reviewsFailed > 0) {
+        process.exitCode = 1;
+      }
     }
   } finally {
     if (child) {
