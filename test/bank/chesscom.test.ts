@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   archiveMonthFromUrl,
@@ -338,4 +341,36 @@ describe("chesscom importer", () => {
     // Index + month 1 started, month 2 was NEVER requested after the shared budget expired.
     expect(requestedUrls).toEqual([indexUrl, novUrl]);
   });
+});
+
+it("honors the shared 429 deadline for a different account after recreating the importer", async () => {
+  const temp = await mkdtemp(join(tmpdir(), "chesscom-cooldown-"));
+  try {
+    const calls: string[] = [];
+    let now = 1_700_000_000_000;
+    const options = {
+      cooldownPath: join(temp, "shared", "cooldown"),
+      now: () => now,
+      fetch: async (url: string | URL | Request) => {
+        calls.push(String(url));
+        return String(url).includes("/alice/")
+          ? new Response(null, { status: 429, headers: { "retry-after": "120" } })
+          : Response.json({ archives: [] });
+      },
+    };
+    const first = createChessComImporter(options);
+    expect(await first.poll("alice", new Map())).toMatchObject({ indexStatus: "rate_limited" });
+    expect(await first.poll("bob", new Map())).toMatchObject({ indexStatus: "backed_off" });
+    const restarted = createChessComImporter(options);
+    now += 60_000;
+    expect(await restarted.poll("bob", new Map())).toMatchObject({
+      indexStatus: "backed_off", retryAfterMs: 60_000,
+    });
+    expect(calls).toHaveLength(1);
+    now += 60_000;
+    expect(await restarted.poll("bob", new Map())).toMatchObject({ indexStatus: "ok", archiveMonths: 0 });
+    expect(calls).toHaveLength(2);
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
 });

@@ -166,35 +166,6 @@ describe("P1-3 coalescing, P1-4 lost-alarm recovery & natural sleep, P1-7 persis
     expect(status.scheduledRecoveryCount).toBe(0);
   }, 30_000);
 
-  it("P1-7: actor persists index 429 Retry-After in SQLite and makes 0 upstream requests while backed off", async () => {
-    const player = "backoff-actor";
-    index429Players.add(player);
-
-    const bank = client.mistakeBank.getOrCreate([player]);
-    await bank.configure({ account: player, pollIntervalMs: 600_000 });
-
-    // 1. First poll hits 429 with Retry-After: 60s
-    const first = await bank.pollArchives({ force: true });
-    expect(first.rateLimited).toBe(true);
-    expect(first.indexStatus).toBe("rate_limited");
-    expect(indexRequestsByPlayer.get(player)).toBe(1);
-
-    const status = await bank.getStatus();
-    expect(status.config.indexFailures).toBe(1);
-    expect(status.config.indexNextPollAt).toBeGreaterThan(Date.now());
-
-    // Restart to clear the in-memory origin cooldown and verify the deadline
-    // still comes from the actor's SQLite state.
-    await client.dispose();
-    await harness.restart();
-    client = createClient<ChessRegistry>({ endpoint: harness.endpoint });
-    const restarted = client.mistakeBank.getOrCreate([player]);
-    const second = await restarted.pollArchives({ force: true });
-    expect(second.backedOff).toBe(true);
-    expect(second.indexStatus).toBe("backed_off");
-    expect(indexRequestsByPlayer.get(player)).toBe(1);
-  }, 50_000);
-
   it("P1-4 (natural sleep): actor sleeps naturally (onSleep barrier) and wakes on its scheduled alarm with zero RPCs", async () => {
     const player = "sleep-natural";
     gamesByPlayer.set(player, [makeGame(4001, player)]);
@@ -308,4 +279,35 @@ describe("P1-3 coalescing, P1-4 lost-alarm recovery & natural sleep, P1-7 persis
 
     await recoveredBank.configure({ pollIntervalMs: 60_000 });
   }, 60_000);
+  it("P1-7: actor persists index 429 Retry-After in SQLite and makes 0 upstream requests while backed off", async () => {
+    const player = "backoff-actor";
+    index429Players.add(player);
+
+    const bank = client.mistakeBank.getOrCreate([player]);
+    await bank.configure({ account: player, pollIntervalMs: 600_000 });
+
+    // 1. First poll hits 429 with Retry-After: 60s
+    const first = await bank.pollArchives({ force: true });
+    expect(first.rateLimited).toBe(true);
+    expect(first.indexStatus).toBe("rate_limited");
+    expect(indexRequestsByPlayer.get(player)).toBe(1);
+
+    const status = await bank.getStatus();
+    expect(status.config.indexFailures).toBe(1);
+    expect(status.config.indexNextPollAt).toBeGreaterThan(Date.now());
+
+    // Restart and verify both the actor deadline and the shared origin cooldown survive.
+    await client.dispose();
+    await harness.restart();
+    client = createClient<ChessRegistry>({ endpoint: harness.endpoint });
+    const restarted = client.mistakeBank.getOrCreate([player]);
+    const second = await restarted.pollArchives({ force: true });
+    expect(second.backedOff).toBe(true);
+    expect(second.indexStatus).toBe("backed_off");
+    expect(indexRequestsByPlayer.get(player)).toBe(1);
+
+    const other = client.mistakeBank.getOrCreate(["other-after-restart"]);
+    expect(await other.pollArchives({ force: true })).toMatchObject({ indexStatus: "backed_off" });
+    expect(indexRequestsByPlayer.get("other-after-restart")).toBeUndefined();
+  }, 50_000);
 });

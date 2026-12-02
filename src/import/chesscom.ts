@@ -1,3 +1,6 @@
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { canonicalExternalId, hashPgn, makeGameId } from "../domain/game-identity.ts";
 import type { Color, GameOutcome, ImportedGame, TimeClass } from "../domain/types.ts";
@@ -75,6 +78,8 @@ export interface ChessComImporterOptions {
   readonly baseUrl?: string;
   readonly defaultTimeoutMs?: number;
   readonly requestIntervalMs?: number;
+  /** Share the cooldown file across restarts. Injected fetches default to memory only. */
+  readonly cooldownPath?: string;
 }
 
 export const CHESSCOM_USER_AGENT = "chess-rivet/0.1";
@@ -211,6 +216,28 @@ export interface ChessComImporter {
   ): Promise<ChessComPollResult>;
 }
 
+async function readCooldown(path: string): Promise<number> {
+  try {
+    const until = Number(await readFile(path, "utf8"));
+    if (!Number.isSafeInteger(until) || until < 0) throw new Error("Invalid Chess.com cooldown deadline");
+    return until;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
+    throw error;
+  }
+}
+
+async function saveCooldown(path: string, until: number): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  const temp = `${path}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temp, String(until), { mode: 0o600, flag: "wx" });
+    await rename(temp, path);
+  } finally {
+    await rm(temp, { force: true });
+  }
+}
+
 export function createChessComImporter(opts: ChessComImporterOptions = {}): ChessComImporter {
   const fetchFn = opts.fetch ?? globalThis.fetch;
   const now = opts.now ?? Date.now;
@@ -218,10 +245,15 @@ export function createChessComImporter(opts: ChessComImporterOptions = {}): Ches
   const monthsToFetch = opts.monthsToFetch ?? 2;
   const baseUrl = (opts.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
   const defaultTimeoutMs = opts.defaultTimeoutMs ?? 25_000;
+  const cooldownPath = opts.cooldownPath === undefined
+    ? opts.fetch ? undefined : resolve(process.env.RIVETKIT_STORAGE_PATH || ".data",
+      join("chesscom", `${createHash("sha256").update(baseUrl).digest("hex")}.cooldown`))
+    : resolve(opts.cooldownPath);
 
   const requestIntervalMs = opts.requestIntervalMs ?? (opts.fetch ? 0 : DEFAULT_REQUEST_INTERVAL_MS);
   let nextRequestAt = 0;
   let cooldownUntil = 0;
+  let cooldownLoaded = !cooldownPath;
   let polling = false;
   async function request(url: string, headers: Record<string, string>, signal: AbortSignal) {
     await delay(Math.max(0, nextRequestAt - now()), undefined, { signal });
@@ -525,22 +557,27 @@ export function createChessComImporter(opts: ChessComImporterOptions = {}): Ches
     async poll(account, validators, options) {
       // Share a single PubAPI request stream across player actors. Busy players
       // retain their durable schedule and retry shortly without burning a failure.
-      if (polling || now() < cooldownUntil) {
-        return {
-          account: account.trim().toLowerCase(),
-          rateLimited: false,
-          retryAfterMs: Math.max(1_000, cooldownUntil - now()),
-          indexError: null,
-          indexStatus: "backed_off",
-          indexBackedOff: true,
-          months: [],
-        };
-      }
+      const backedOff = (): ChessComPollResult => ({
+        account: account.trim().toLowerCase(),
+        rateLimited: false,
+        retryAfterMs: Math.max(1_000, cooldownUntil - now()),
+        indexError: null,
+        indexStatus: "backed_off",
+        indexBackedOff: true,
+        months: [],
+      });
+      if (polling || now() < cooldownUntil) return backedOff();
       polling = true;
       try {
+        if (!cooldownLoaded && cooldownPath) {
+          cooldownUntil = await readCooldown(cooldownPath);
+          cooldownLoaded = true;
+        }
+        if (now() < cooldownUntil) return backedOff();
         const result = await pollArchives(account, validators, options);
         if (result.rateLimited) {
-          cooldownUntil = now() + computeBackoffMs(1, result.retryAfterMs, { random });
+          cooldownUntil = Math.ceil(now() + computeBackoffMs(1, result.retryAfterMs, { random }));
+          if (cooldownPath) await saveCooldown(cooldownPath, cooldownUntil);
         }
         return result;
       } finally {
