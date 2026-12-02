@@ -22,10 +22,11 @@ const promotionFen = "7k/P7/6K1/8/8/8/8/8 w - - 0 1";
 const longName = "LongOpeningName".repeat(12);
 const stats = { games: 500, wins: 210, draws: 90, losses: 200, moments: 55, lastPlayedAt: 1 };
 const weakness = { patternKey: "missed-threat:fork", kind: "missed-threat", count: 40,
-  recent: [{ moveNumber: 14, playedSan: "Rd1" }] };
+  recent: [{ gameId: "played-later", moveNumber: 4, playedSan: "Nc3" },
+    { gameId: "demo", moveNumber: 14, playedSan: "Rd1" }] };
 const ownerFixture = {
   nemesis: { get: () => ({
-    log: async () => [{ oid: "1234567890", parents: ["parent"], message: "Reviewed the game" }],
+    log: async () => [{ oid: "1234567890", parents: ["parent"], message: "Reviewed the game\n\nNemesis-Game: demo\n" }],
     diff: async () => Array.from({ length: 500 }, (_, i) =>
       ({ path: i === 0 ? "weaknesses.json" : i === 1 ? "openings.json" : `receipts/${i}.json`, status: "modified" })),
     readFile: async (path, commit) => ({
@@ -52,21 +53,24 @@ const ownerFixture = {
 /** @returns {import("../../src/progress/query.ts").PlayerProgress} */
 function progressFixture(games) {
   const count = (gamesReviewed, moments, fork) => ({
-    gamesReviewed, moments, byKind: { "missed-threat": moments, "thrown-win": 0, blunder: 0 }, byMotif: { fork },
+    gamesReviewed, moments,
+    byKind: { "missed-threat": Math.max(0, moments - 1), "thrown-win": 0, blunder: 0, ...(moments ? { mistake: 1 } : {}) },
+    byMotif: { fork },
   });
   const monday = new Date();
   monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7 - 77);
   const weekly = Array.from({ length: 12 }, (_, i) => {
     const weekStart = monday.toISOString().slice(0, 10);
     monday.setUTCDate(monday.getUTCDate() + 7);
-    return { weekStart, ...count(6, (i * 3) % 8 + 1, i % 4) };
-  });
+    return { weekStart, ...count(6, i === 1 ? 0 : (i * 3) % 8 + 1, i === 1 ? 0 : i % 4) };
+  }).slice(1);
   return { playerId: player, profileId: "smoke", totals: count(500, 300, 150), weekly,
     lastGames: { limit: games, ...count(games, Math.round(games / 2), Math.round(games / 4)) },
     practiceByTheme: [{ theme: "fork", attempts: 80, clean: 60 }, { theme: "endgame", attempts: 30, clean: 12 }] };
 }
 
 const api = `/api/players/${encodeURIComponent(player)}`;
+const matchUrl = origin => origin + api + "/matches";
 const matches = new Map();
 const send = (res, code, body) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
 const mock = liveOrigin ? null : createServer(async (req, res) => {
@@ -98,7 +102,7 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
     const chess = new Chess(input.initialFen);
     const state = {
       matchId, playerId: player, ownerColor: input.ownerColor === "random" ? "black" : input.ownerColor, fen: chess.fen(),
-      history: [], status: "ongoing", botThinking: false,
+      nemesisCommit: "1234567890", history: [], status: "ongoing", botThinking: false,
     };
     endIfTerminal(chess, state);
     if (!input.initialFen && state.ownerColor === "black") {
@@ -175,6 +179,7 @@ try {
     await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
     await page.setViewport({ width, height: width === 390 ? 844 : 900, isMobile: width === 390, hasTouch: width === 390 });
     let initialFen;
+    let matchesStarted = 0;
     let failProgress = Boolean(mock);
     await page.setRequestInterception(true);
     page.on("request", (req) => {
@@ -182,11 +187,14 @@ try {
         failProgress = false;
         return req.respond({ status: 503, contentType: "application/json", body: "{}" });
       }
-      if (initialFen && req.method() === "POST" && req.url() === origin + api + "/matches") {
-        const input = JSON.parse(req.postData());
-        const fen = initialFen;
-        initialFen = undefined;
-        return req.continue({ postData: JSON.stringify({ ...input, initialFen: fen }) });
+      if (req.method() === "POST" && req.url() === matchUrl(origin)) {
+        matchesStarted++;
+        if (initialFen) {
+          const input = JSON.parse(req.postData());
+          const fen = initialFen;
+          initialFen = undefined;
+          return req.continue({ postData: JSON.stringify({ ...input, initialFen: fen }) });
+        }
       }
       return req.continue();
     });
@@ -210,10 +218,11 @@ try {
       assert.match(await empty.$eval("main", (node) => node.textContent), /No profile commits yet/);
       await screenshot("nemesis-empty");
       await page.goto(origin + "/progress");
-      await signIn(freshPlayer);
       await page.waitForSelector(".progress-intro");
       assert.match(await page.$eval(".progress-intro", (node) => node.textContent), /Once Chess Rivet reviews a finished game/);
       await screenshot("progress-empty");
+      await Promise.all([page.waitForNavigation(), page.click("#switch-account")]);
+      await page.waitForSelector("#login", { visible: true });
     }
     await page.goto(origin + "/drills");
     await page.click('.app-nav a[href="/rematch"]');
@@ -222,6 +231,15 @@ try {
     assert.equal(await page.$eval('.app-nav [aria-current="page"]', (node) => node.getAttribute("href")), "/rematch");
     await signIn();
     await page.waitForSelector(".rematch-score h2");
+    const assertPhoneLayout = async (control, detail) => {
+      if (width !== 390) return;
+      assert(await page.evaluate((control, detail) => {
+        const bounds = selector => document.querySelector(selector).getBoundingClientRect();
+        const board = bounds(".board");
+        return bounds(control).bottom < board.top && board.bottom < bounds(detail).top;
+      }, control, detail));
+    };
+    await assertPhoneLayout(".rematch-score .drill-controls", ".rematch-details");
     await screenshot("rematch-start");
     const button = (label) => page.locator(`::-p-xpath(//button[normalize-space(.)=${JSON.stringify(label)}])`);
     const status = (label) => page.waitForFunction((text) => document.querySelector(".rematch-score h2")?.textContent === text, {}, label);
@@ -240,8 +258,10 @@ try {
         await page.mouse.up();
       }
     };
-    const openingId = String(matches.size + 1);
+    const started = page.waitForResponse((response) =>
+      response.url() === matchUrl(origin) && response.request().method() === "POST" && response.ok());
     await button(width === 390 ? "Black" : "White").click();
+    const { matchId: openingId } = await (await started).json();
     await page.waitForSelector(".board.playable");
     assert.equal(await page.$eval(".board", (board) => board.dataset.flipped), String(width === 390));
     if (mock && width === 1280) {
@@ -267,9 +287,39 @@ try {
       assert.equal(match.polls > 0, width === 1280);
     }
     await screenshot("rematch-playing");
+    await assertPhoneLayout(".match-status", ".rematch-moves");
+    if (mock) await assertPhoneLayout(".match-status", ".rematch-details code");
+
+    const boardAndMoves = () => page.evaluate(() => ({
+      flipped: document.querySelector(".board").dataset.flipped,
+      pieces: [...document.querySelectorAll(".board [data-square]")].map((cell) =>
+        [cell.dataset.square, cell.querySelector(".board-piece")?.getAttribute("src")]),
+      moves: document.querySelector(".rematch-moves").textContent,
+    }));
+    const position = await boardAndMoves();
+    async function assertRestored(navigate) {
+      const restored = page.waitForResponse((response) =>
+        response.url() === `${matchUrl(origin)}/${openingId}` && response.request().method() === "GET" && response.ok());
+      await navigate();
+      await restored;
+      await status("Your move");
+      await page.waitForSelector(".board.playable");
+      assert.deepEqual(await boardAndMoves(), position);
+      assert.equal(matchesStarted, 1, "Restoring should use the existing match ID");
+      assert(await page.$eval("#login", (node) => node.hidden));
+      assert(await page.$eval("#switch-account", (node) => !node.hidden));
+    }
+    await Promise.all([page.waitForNavigation(), page.click('.app-nav a[href="/nemesis"]')]);
+    await page.waitForSelector('.owner-frame[srcdoc]');
+    assert(await page.$eval("#login", (node) => node.hidden));
+    await assertRestored(() => Promise.all([page.waitForNavigation(), page.click('.app-nav a[href="/rematch"]')]));
+    await assertRestored(() => page.reload());
+    await screenshot("rematch-restored");
+
     await button("Resign").click();
     await button("Confirm resignation").click();
     await status("Nemesis won");
+    await assertPhoneLayout(".rematch-replay", ".rematch-moves");
     assert.match(await page.$eval(".match-result", (node) => node.textContent), /You resigned/);
     const review = '.rematch a[href*="/views/timeline"]';
     await page.waitForSelector(review, { timeout: 90_000 });
@@ -327,11 +377,11 @@ try {
     assert.equal(await page.$eval(".board", (board) => board.dataset.flipped), String(side.endsWith("black")));
 
     await page.goto(origin + "/nemesis");
-    await signIn();
     const profileFrame = await (await page.waitForSelector("iframe[srcdoc]")).contentFrame();
     await profileFrame.waitForSelector("h1");
     if (mock) {
       assert.match(await profileFrame.$eval("main", (node) => node.textContent), /500 games reviewed/);
+      assert.match(await profileFrame.$eval("main section", (node) => node.textContent), /Move 14, Rd1/);
       await profileFrame.click(".proof > summary");
       await profileFrame.click('.proof details > summary');
       assert.match(await profileFrame.$eval(".proof", (node) => node.textContent), /Showing 12,000 of/);
@@ -341,14 +391,12 @@ try {
     await screenshot("nemesis");
 
     await page.goto(origin + "/timeline");
-    await signIn();
     const timelineFrame = await (await page.waitForSelector("iframe[srcdoc]")).contentFrame();
     await timelineFrame.waitForSelector("h1");
     assert(await timelineFrame.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await screenshot("timeline");
 
     await page.goto(origin + "/progress");
-    await signIn();
     if (mock) {
       await page.waitForSelector("#app [role=alert]");
       await button("Try again").click();
@@ -357,16 +405,28 @@ try {
     if (mock) {
       await page.select(".progress-filter select", "fork");
       assert.equal(await page.$eval(".trend-bars", (node) => node.children.length), 12);
+      assert.equal(await page.$eval(".trend-no-games", (node) => node.title.split(" · ").at(-1)), "No reviewed games");
+      assert.match(await page.$eval(".trend-zero", (node) => node.title), /0 mistakes · 6 reviewed · 0 per game/);
+      await page.click(".trend-plot ~ details summary");
+      assert.match(await page.$eval(".trend-plot ~ details tbody", (node) => node.textContent), /No games——/);
+      assert.match(await page.$eval(".progress-grid tbody", (node) => node.textContent), /Mistakes \(legacy\)1/);
       await page.select(".progress-grid select", "500");
       await page.waitForFunction(() => document.querySelector(".progress-summary")?.textContent.startsWith("500 reviewed"));
+      assert.match(await page.$eval(".progress-summary", (node) => node.textContent), /500 reviewed · 250 mistakes · 0\.5 per game/);
     }
     await screenshot("progress");
 
-    await page.goto(origin + "/drills");
-    await signIn();
+    if (mock) {
+      assert.equal(await page.$eval(".progress-intro a", (node) => node.textContent), "Fork");
+      await Promise.all([page.waitForNavigation(), page.click('.progress-intro a[href="/drills"]')]);
+    } else await page.goto(origin + "/drills");
     await page.waitForSelector('#app .puzzle-panel[aria-busy="false"], #app .puzzle-finish[aria-busy="false"]');
     assert.equal(await page.$('[role="alert"]'), null);
     await screenshot("puzzles");
+    await Promise.all([page.waitForNavigation(), page.click("#switch-account")]);
+    await page.waitForSelector("#login", { visible: true });
+    await page.goto(origin + "/rematch");
+    await page.waitForSelector("#login", { visible: true });
     assert.deepEqual(errors, []);
     await page.close();
     console.log(`Rematch smoke passed at ${width}px (${mock ? "mock" : "live"}).`);

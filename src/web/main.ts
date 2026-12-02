@@ -4,7 +4,8 @@ import { puzzlesApp } from "./puzzles/App.ts";
 import { BrowserHost } from "@effect/ui/html";
 import { Effect, Layer } from "effect";
 
-let credentials: { player: string; token: string };
+type Credentials = { player: string; token: string };
+const sessionKey = "chess-rivet:owner";
 
 const login = document.querySelector<HTMLFormElement>("#login")!;
 const mount = document.querySelector<HTMLElement>("#app")!;
@@ -22,9 +23,15 @@ document.title = `${route.title} · Chess Rivet`;
 document.querySelector("h1")!.textContent = route.title;
 login.querySelector("button")!.textContent = route.action;
 const switchAccount = document.querySelector<HTMLButtonElement>("#switch-account")!;
-switchAccount.addEventListener("click", () => location.reload());
+switchAccount.addEventListener("click", () => {
+  sessionStorage.removeItem(sessionKey);
+  location.reload();
+});
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) location.reload();
+});
 
-async function openOwnerView(path: "/nemesis" | "/timeline") {
+async function openOwnerView(path: "/nemesis" | "/timeline", credentials: Credentials) {
   mount.replaceChildren();
   const status = document.createElement("p");
   status.setAttribute("role", "status");
@@ -48,15 +55,24 @@ async function openOwnerView(path: "/nemesis" | "/timeline") {
     const retry = document.createElement("button");
     retry.className = "control";
     retry.textContent = "Try again";
-    retry.addEventListener("click", () => { void openOwnerView(path); });
+    retry.addEventListener("click", () => { void openOwnerView(path, credentials); });
     mount.append(retry);
   }
+}
+
+function openApp(credentials: Credentials) {
+  login.hidden = true;
+  switchAccount.hidden = false;
+  if (path === "/rematch") Layer.launch(BrowserHost.mount(rematchApp(credentials), {}, mount)).pipe(Effect.runFork);
+  else if (path === "/progress") void openProgress(mount, credentials);
+  else if (path === "/nemesis" || path === "/timeline") void openOwnerView(path, credentials);
+  else Layer.launch(BrowserHost.mount(puzzlesApp(credentials), {}, mount)).pipe(Effect.runFork);
 }
 
 login.addEventListener("submit", (event) => {
   event.preventDefault();
   const values = new FormData(login);
-  credentials = { player: String(values.get("player")).trim().toLowerCase(), token: String(values.get("token")).trim() };
+  const credentials = { player: String(values.get("player")).trim().toLowerCase(), token: String(values.get("token")).trim() };
   if (!credentials.token) {
     const token = login.querySelector<HTMLInputElement>("[name=token]")!;
     token.value = "";
@@ -64,11 +80,18 @@ login.addEventListener("submit", (event) => {
     return;
   }
   login.querySelector<HTMLInputElement>("[name=token]")!.value = "";
-  login.hidden = true;
-  switchAccount.hidden = false;
+  sessionStorage.setItem(sessionKey, JSON.stringify(credentials));
+  openApp(credentials);
   mount.focus({ preventScroll: true });
-  if (path === "/rematch") Layer.launch(BrowserHost.mount(rematchApp(credentials), {}, mount)).pipe(Effect.runFork);
-  else if (path === "/progress") void openProgress(mount, credentials);
-  else if (path === "/nemesis" || path === "/timeline") void openOwnerView(path);
-  else Layer.launch(BrowserHost.mount(puzzlesApp(credentials), {}, mount)).pipe(Effect.runFork);
 });
+
+const saved = sessionStorage.getItem(sessionKey);
+if (saved) {
+  let credentials: Credentials | undefined;
+  try { credentials = JSON.parse(saved) ?? undefined; }
+  catch { sessionStorage.removeItem(sessionKey); }
+  if (typeof credentials?.player === "string" && credentials.player &&
+      typeof credentials?.token === "string" && credentials.token) {
+    openApp(credentials);
+  }
+}

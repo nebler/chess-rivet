@@ -1,6 +1,13 @@
 .rematch-intro { color: var(--muted); margin: 0 0 16px; max-width: 62ch; }
-.rematch-score { display: grid; align-content: start; }
-.rematch-score h3 { font-weight: 650; margin-bottom: 6px; }
+.rematch .drill-layout {
+  grid-template-areas: "board score" "board details";
+  grid-template-rows: auto 1fr;
+  row-gap: 0;
+}
+.rematch .drill-layout > .board { grid-area: board; }
+.rematch-score { grid-area: score; }
+.rematch-details { grid-area: details; display: grid; }
+.rematch-details h3, .rematch-replay h3 { font-weight: 650; margin-bottom: 6px; }
 .match-status { display: grid; gap: 3px; }
 .match-result { display: flex; gap: 12px; align-items: baseline; color: var(--muted); }
 .match-result strong { color: var(--text); font-variant-numeric: tabular-nums; }
@@ -8,16 +15,25 @@
 .rematch-moves ol { max-height: 14rem; overflow: auto; font-variant-numeric: tabular-nums; }
 .rematch-moves li { display: grid; grid-template-columns: 2.5rem repeat(2, minmax(0, 1fr)); padding: 5px 8px; border-bottom: 1px solid var(--border); }
 .rematch-moves li:last-child { background: var(--raised); border-bottom: 0; }
-.rematch-score a { justify-self: start; }
+.rematch-details a { justify-self: start; }
 .rematch-document { margin: auto; width: min(840px, calc(100% - 24px)); }
 .rematch-document .owner-frame { min-height: min(66vh, 570px); margin-top: 10px; }
 .rematch-document::backdrop { background: #000a; }
-.rematch-score > button { justify-self: start; }
+.rematch-details > button { justify-self: start; }
 .promotion-dialog { color: var(--text); margin: auto; width: min(390px, calc(100% - 32px)); }
 .promotion-dialog::backdrop { background: #000a; }
 .promotion-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .promotion-options button { display: grid; justify-items: center; gap: 4px; padding-inline: 3px; font-size: .83rem; }
 .promotion-options img { width: min(100%, 48px); aspect-ratio: 1; background: var(--sq-light); border-radius: 4px; }
+@media (min-width: 651px) {
+  .rematch-score { border-bottom: 0; border-radius: var(--radius-card) var(--radius-card) 0 0; }
+  .rematch-details { border-top: 0; border-radius: 0 0 var(--radius-card) var(--radius-card); padding-top: 0; }
+}
 @media (max-width: 650px) {
+  .rematch .drill-layout {
+    grid-template-areas: "score" "board" "details";
+    grid-template-rows: auto;
+    row-gap: 12px;
+  }
   .rematch-moves ol { max-height: 8rem; }
 }

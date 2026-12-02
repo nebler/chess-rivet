@@ -8,7 +8,7 @@ import { watchMatch } from "./events.ts";
 import "./rematch.css";
 
 type Credentials = { player: string; token: string };
-type Operation = "start" | "move" | "resign" | "get" | "review" | "profile" | "open";
+type Operation = "start" | "restore" | "move" | "resign" | "get" | "review" | "profile" | "open";
 type Drag = { from: string; dx: number; dy: number };
 type Optimistic = { fen: string; uci: string; san: string };
 const Message = UiSchema.TaggedEnum({
@@ -16,7 +16,7 @@ const Message = UiSchema.TaggedEnum({
   Board: { event: Schema.Unknown }, Promote: { piece: Schema.String },
   Reply: { operation: Schema.String, value: Schema.Unknown, error: Schema.String, revision: Schema.Number },
   Live: { value: Schema.Unknown, revision: Schema.Number },
-  Disconnected: { revision: Schema.Number }, RetryReview: {},
+  Disconnected: { revision: Schema.Number }, RetryReview: {}, RetryRestore: {},
   Open: { path: Schema.String }, Close: {},
 });
 
@@ -30,13 +30,13 @@ const Model = Schema.Struct({
   busy: Schema.Boolean, error: Schema.String, syncError: Schema.String,
   selected: Schema.NullOr(Schema.String), promotion: Schema.NullOr(Schema.String),
   confirming: Schema.Boolean, reviewed: Schema.Boolean, reviewChecks: Schema.Number, weakness: Schema.String,
-  polling: Schema.Boolean,
+  polling: Schema.Boolean, restoreId: Schema.NullOr(Schema.String),
   document: Schema.String, opening: Schema.Boolean, reconcile: Schema.Boolean, revision: Schema.Number,
 });
 const clearInput = { selected: null, promotion: null, drag: null, confirming: false };
 const initial = {
   ...clearInput, match: null, optimistic: null, busy: false, error: "", syncError: "",
-  reviewed: false, reviewChecks: 0, polling: false, weakness: "", document: "", opening: false, reconcile: false, revision: 0,
+  reviewed: false, reviewChecks: 0, polling: false, restoreId: null, weakness: "", document: "", opening: false, reconcile: false, revision: 0,
 };
 const request = (operation: Operation, path: string, body: unknown = null, delay = false, revision = 0) =>
   Request.make({ operation, path, body, delay, revision });
@@ -87,6 +87,9 @@ const promotions = { q: "Queen", r: "Rook", b: "Bishop", n: "Knight" } as const;
 
 export function rematchApp(credentials: Credentials) {
   const base = `/api/players/${encodeURIComponent(credentials.player)}`;
+  const savedMatchKey = `chess-rivet:rematch:${credentials.player}`;
+  const restoreId = sessionStorage.getItem(savedMatchKey);
+  const restore = (id: string) => request("restore", `/matches/${encodeURIComponent(id)}`);
   const layer = Request.toLayer(({ operation, path, body, delay, revision }) => Effect.promise(async (signal) => {
     try {
       const isView = operation === "profile" || operation === "open";
@@ -99,12 +102,17 @@ export function rematchApp(credentials: Credentials) {
       if (operation === "review" && response.status === 404) {
         return Message.Reply({ operation, revision, value: null, error: "" });
       }
+      if (operation === "restore" && response.status === 404) {
+        sessionStorage.removeItem(savedMatchKey);
+        return Message.Reply({ operation, revision, value: null, error: "" });
+      }
       if (!response.ok) {
         const reply = isView ? null : await response.json().catch(() => null);
         throw new Error(response.status === 401 ? "Check your owner token."
           : reply?.error ?? "Request failed. Try again.");
       }
       const value = isView ? await response.text() : await response.json();
+      if (operation === "start") sessionStorage.setItem(savedMatchKey, (value as MatchState).matchId);
       return Message.Reply({ operation, revision, value: operation === "profile" ? weaknessFromProfile(value) : value, error: "" });
     } catch (error) {
       return Message.Reply({ operation, revision, value: null, error: error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError")
@@ -125,13 +133,16 @@ export function rematchApp(credentials: Credentials) {
     })));
 
   return Html.component({ name: "Rematch", model: Model, message: Message }).make({
-    init: ($) => $.set(initial).run(request("profile", "/views/nemesis")),
+    init: ($) => {
+      const state = $.set({ ...initial, restoreId, busy: Boolean(restoreId) }).run(request("profile", "/views/nemesis"));
+      return restoreId ? state.run(restore(restoreId)) : state;
+    },
     subscriptions: ({ model }) => {
       const match = model.match as MatchState | null;
       return match?.status === "ongoing" && !model.busy && !model.polling ? [subscribe(match, model.revision)] : [];
     },
     update: {
-      Start: ($, { color }) => $.model.busy || ($.model.match as MatchState | null)?.status === "ongoing"
+      Start: ($, { color }) => $.model.busy || $.model.restoreId || ($.model.match as MatchState | null)?.status === "ongoing"
         ? $.model
         : $.evolve({ ...initial, busy: true, revision: $.model.revision + 1, weakness: $.model.weakness })
           .run(request("start", "/matches", { ownerColor: color })),
@@ -192,6 +203,8 @@ export function rematchApp(credentials: Credentials) {
         return match && match.status !== "ongoing" && $.model.reviewChecks >= reviewLimit
           ? $.evolve({ reviewChecks: 0 }).run(refresh(match, $.model.revision)) : $.model;
       },
+      RetryRestore: ($) => $.model.restoreId && !$.model.busy
+        ? $.evolve({ busy: true, error: "" }).run(restore($.model.restoreId)) : $.model,
       Open: ($, { path }) => $.model.opening ? $.model
         : $.evolve({ opening: true, error: "", document: "" }).run(request("open", path)),
       Close: ($) => $.evolve({ document: "" }),
@@ -199,6 +212,9 @@ export function rematchApp(credentials: Credentials) {
         const current = $.model.match as MatchState | null;
         if (operation === "profile") return error ? $.model : $.evolve({ weakness: value as string });
         if (operation === "open") return $.evolve({ opening: false, document: value as string ?? "", error });
+        if (operation === "restore") {
+          if (error || !value) return $.evolve({ busy: false, restoreId: error ? $.model.restoreId : null, error });
+        }
         // A poll belongs to the match that scheduled it. Mutations start a new poll chain when they settle.
         if (operation === "get" || operation === "review") {
           const reply = value as { matchId?: string; review?: { phase?: string } } | null;
@@ -223,7 +239,7 @@ export function rematchApp(credentials: Credentials) {
           return current ? next.run(request("get", matchPath(current), null, false, $.model.revision)) : next;
         }
         const match = value as MatchState;
-        const next = $.evolve({ match, optimistic: null, busy: false, error: "", syncError: "", reconcile: false });
+        const next = $.evolve({ match, optimistic: null, busy: false, error: "", syncError: "", reconcile: false, restoreId: null });
         return match.status !== "ongoing" && match.history.length ? next.run(refresh(match, $.model.revision)) : next;
       },
     },
@@ -260,6 +276,23 @@ export function rematchApp(credentials: Credentials) {
           ? `Your nemesis’s current focus is ${model.weakness}.`
           : "Play a practice game against the nemesis that learns from your reviews."),
         h.div.class("drill-layout").children(
+          h.section.class("drill-card rematch-score").children(
+            h.div.class("match-status").children(
+              match ? h.p.class("drill-meta").children(`You play ${match.ownerColor}`) : null,
+              h.h2.attr("role", "status").children(!match
+                ? model.restoreId ? model.busy ? "Restoring match…" : "Could not restore match"
+                  : model.busy ? "Starting match…" : "Choose your side"
+                : finished ? result : optimistic ? "Sending move…" : model.reconcile || model.syncError ? "Syncing game…"
+                : model.busy ? "Resigning…" : match.botThinking || chess.turn() !== match.ownerColor[0] ? "Nemesis is thinking…"
+                : chess.inCheck() ? "Your move · Check" : "Your move"),
+              finished ? h.p.class("match-result").children(reason, h.strong.children(match.result === "1/2-1/2" ? "½–½" : (match.result ?? "").replace("-", "–"))) : null,
+            ),
+            !match && !model.restoreId ? choices : null,
+            finished ? h.div.class("rematch-replay").children(h.h3.children("Play again"), choices) : null,
+            error,
+            model.restoreId && !model.busy ? button("Retry restore", Message.RetryRestore()) : null,
+            model.syncError ? h.p.attr("role", "status").children(model.syncError) : null,
+          ),
           Board(h, {
             fen: chess.fen(), flipped: match?.ownerColor === "black", selected: model.selected,
             targets: model.selected ? chess.moves({ square: model.selected as Square, verbose: true }).map((move) => move.to) : [],
@@ -272,18 +305,7 @@ export function rematchApp(credentials: Credentials) {
               key: (square) => Message.Board({ event: { _tag: "Tap", square } }),
             } : null,
           }),
-          h.section.class("drill-card rematch-score").children(
-            h.div.class("match-status").children(
-              match ? h.p.class("drill-meta").children(`You play ${match.ownerColor}`) : null,
-              h.h2.attr("role", "status").children(!match ? model.busy ? "Starting match…" : "Choose your side"
-                : finished ? result : optimistic ? "Sending move…" : model.reconcile || model.syncError ? "Syncing game…"
-                : model.busy ? "Resigning…" : match.botThinking || chess.turn() !== match.ownerColor[0] ? "Nemesis is thinking…"
-                : chess.inCheck() ? "Your move · Check" : "Your move"),
-              finished ? h.p.class("match-result").children(reason, h.strong.children(match.result === "1/2-1/2" ? "½–½" : (match.result ?? "").replace("-", "–"))) : null,
-            ),
-            !match ? choices : null,
-            error,
-            model.syncError ? h.p.attr("role", "status").children(model.syncError) : null,
+          h.div.class("drill-card rematch-details").children(
             match ? h.div.class("rematch-moves").children(
               h.h3.attr("id", "move-list-heading").children("Moves"),
               plies.length ? h.ol.attr("aria-labelledby", "move-list-heading").attr("tabindex", "0")
@@ -319,7 +341,6 @@ export function rematchApp(credentials: Credentials) {
                 h.p.class("drill-meta").children("This review is taking longer than usual."),
                 button("Check for review", Message.RetryReview()),
               ) : h.p.class("drill-meta").children("Waiting for game review…") : null,
-            finished ? h.div.children(h.h3.children("Play again"), choices) : null,
             h.p.children(viewLink("/views/nemesis", "Nemesis profile")),
             match?.nemesisCommit ? h.p.class("drill-meta").children("Opponent profile ", h.code
               .attr("title", match.nemesisCommit).children(match.nemesisCommit.slice(0, 8))) : null,
