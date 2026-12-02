@@ -190,6 +190,41 @@ describe("P1-9 HTTP hardening & production server lifecycle", () => {
     }
   });
 
+  it("validates puzzle submissions before lookup and forwards the hint and step fields", async () => {
+    const submissions: unknown[] = [];
+    let lookups = 0;
+    const fakeClient = {
+      mistakeBank: {
+        getOrCreate() {
+          lookups++;
+          return {
+            submitAttempt: async (input: unknown) => {
+              submissions.push(input);
+              return { status: "expired" };
+            },
+          };
+        },
+      },
+    } as unknown as Client<ChessRegistry>;
+    const server = await startHttpServer(fakeClient, { port: 0, ownerToken: "test-owner", enableNemesisGit: false });
+    try {
+      const body = { assignmentId: "assignment", attemptId: "attempt", move: "e2e4", square: null };
+      const post = (fields: object) => fetch(`${server.url}/api/players/owner/drills/attempts`, {
+        method: "POST",
+        headers: { authorization: "Bearer test-owner", "content-type": "application/json" },
+        body: JSON.stringify({ ...body, ...fields }),
+      });
+      for (const fields of [{ step: -1 }, { step: 0.5 }, { hinted: "false" }, { assignmentId: "?" }]) {
+        expect((await post(fields)).status).toBe(400);
+      }
+      expect(lookups).toBe(0);
+      expect((await post({ step: 0, hinted: false })).status).toBe(200);
+      expect(submissions).toEqual([{ ...body, step: 0, hinted: false }]);
+    } finally {
+      await server.close();
+    }
+  });
+
   it("production main.ts mounts nemesis git endpoint and stops embedded Rivet engine + Stockfish cleanly on SIGTERM", async () => {
     const storage = await mkdtemp(join(tmpdir(), "chess-main-lifecycle-"));
     const workDir = await mkdtemp(join(tmpdir(), "chess-main-git-"));

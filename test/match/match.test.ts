@@ -20,8 +20,14 @@ afterAll(async () => {
 
 it("deduplicates owner moves and recovers exactly one bot reply after a runner kill", async () => {
   const matchId = "recovery";
+  const playerId = "pinned-owner";
+  const nemesis = client.nemesis.getOrCreate([playerId]);
+  const { commitHash } = await nemesis.applyGame("first-profile", "v1", [], { authToken: "test-internal" });
   const match = client.match.getOrCreate([matchId]);
-  await match.start({ playerId: "owner", ownerColor: "white" });
+  expect(await match.start({ playerId, ownerColor: "white" })).toMatchObject({ nemesisCommit: commitHash });
+  const latest = await nemesis.applyGame("new-profile", "v1", [], { authToken: "test-internal" });
+  expect(latest.commitHash).not.toBe(commitHash);
+  expect(await match.start({ playerId, ownerColor: "white" })).toMatchObject({ nemesisCommit: commitHash });
   const input = { matchId, ply: 0, uci: "e2e4", clientMoveId: "first" };
   await expect(match.move({ ...input, uci: "e2e4q" })).rejects.toThrow("Illegal promotion");
   expect(await match.move(input)).toMatchObject({ botThinking: true, history: [{ uci: "e2e4" }] });
@@ -34,13 +40,20 @@ it("deduplicates owner moves and recovers exactly one bot reply after a runner k
   await harness.restart({ TEST_PAUSE_REPLY: "0" });
   client = createClient<ChessRegistry>({ endpoint: harness.endpoint });
   const resumed = client.match.get([matchId]);
-  await resumed.get({ matchId });
+  expect(await resumed.get({ matchId })).toMatchObject({ nemesisCommit: commitHash });
   await harness.waitForEvent((event) => event.seed === "recovery:1" &&
     harness.events.indexOf(event) >= restartEventCursor, 15_000, "bot computation after restart");
   await expect.poll(async () => (await resumed.get({ matchId })).history.length, { timeout: 15_000 }).toBe(2);
   await resumed.recover();
   expect((await resumed.move(input)).history.map(({ by }) => by)).toEqual(["owner", "bot"]);
   expect(harness.events.filter((event) => event.seed === "recovery:1")).toHaveLength(2);
+  await resumed.resign({ matchId });
+  await resumed.recover();
+  await resumed.recover();
+  const bank = client.mistakeBank.get([playerId]);
+  const games = (await bank.listGames()).games.filter((game) => game.gameId === `rematch:${matchId}`);
+  expect(games).toHaveLength(1);
+  expect(games[0]).toMatchObject({ nemesisCommit: commitHash });
 }, 60_000);
 
 it("publishes checkmate to the mistake bank and completes its review", async () => {
@@ -115,3 +128,40 @@ it("detects threefold repetition from persisted move history", async () => {
   }
   expect(await match.get({ matchId })).toMatchObject({ status: "draw", result: "1/2-1/2" });
 }, 20_000);
+
+it("returns JSON client errors for invalid match inputs and preserves the move receipt", async () => {
+  const url = harness.events.findLast((event) => event.event === "http")!.url;
+  const base = `${url}/api/players/validation/matches`;
+  const headers = { authorization: "Bearer test-owner-token", "content-type": "application/json" };
+  const post = (url: string, body: unknown) =>
+    fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+
+  for (const body of [{ initialFen: "bad fen" }, { initialFen: null }, { ownerColor: 1 }, []]) {
+    const response = await post(base, body);
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toHaveProperty("error");
+  }
+
+  expect((await post(base, { initialFen: "x".repeat(65_536) })).status).toBe(413);
+  const started = await post(base, { ownerColor: "white" });
+  expect(started.status).toBe(201);
+  const { matchId, nemesisCommit } = await started.json();
+  expect(nemesisCommit).toBeNull();
+
+  const moves = `${base}/${matchId}/moves`;
+  const move = { ply: 0, uci: "e2e4", clientMoveId: "one" };
+  expect((await post(moves, { ...move, ply: -1 })).status).toBe(400);
+  expect((await post(moves, { ...move, uci: "e2e5" })).status).toBe(400);
+  expect((await post(moves, { ...move, ply: 1 })).status).toBe(409);
+  expect((await post(`${base}/00000000-0000-0000-0000-000000000000/moves`, move)).status).toBe(404);
+
+  for (let retry = 0; retry < 2; retry++) {
+    const accepted = await post(moves, move);
+    expect(accepted.status).toBe(200);
+    const { history } = await accepted.json();
+    expect(history.filter(({ by }: { by: string }) => by === "owner")).toEqual([
+      expect.objectContaining({ uci: "e2e4", by: "owner" }),
+    ]);
+  }
+  expect((await post(moves, { ...move, uci: "d2d4" })).status).toBe(409);
+}, 15_000);

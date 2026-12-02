@@ -11,6 +11,7 @@ const registry = createChessRegistry({
   enginePort: Number(process.env.TEST_ENGINE_PORT),
   noWelcome: true,
   bank: {
+    nemesisAuthToken: "test-internal",
     engine: { evaluate: async () => ({ cp: 0, mate: false, pv: [] }) },
   },
   match: {
