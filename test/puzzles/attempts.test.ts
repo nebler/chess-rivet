@@ -114,7 +114,9 @@ it("defers an indeterminate own position without writing a miss or advancing spa
   try {
     await migrateBankSchema(sql);
     await sql.execute("INSERT INTO drills VALUES ('moment', 'rev', ?, 1, 0)", now());
-    await sql.execute("INSERT INTO drill_assignments VALUES ('a', 'moment', 'rev', 0, '{}', ?, NULL)", now() + 100);
+    // Exercise the legacy snapshot path with a stored PGN so the fixture can reach the judge.
+    await sql.execute("INSERT INTO drill_assignments VALUES ('a', 'moment', 'rev', 0, ?, ?, NULL)",
+      JSON.stringify({ fen, pgn: new Chess(fen).pgn() }), now() + 100);
     await sql.execute(`INSERT INTO puzzle_daily_items
       (id, profile_id, day, ordinal, source, position_key, position, assignment_id)
       VALUES ('item', 'profile', '2026-12-02', 0, 'own', ?, '{}', 'a')`, fen);

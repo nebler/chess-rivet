@@ -3,6 +3,7 @@ import { Chess, type Move } from "chess.js";
 import { Effect, Semaphore } from "effect";
 import type { BotInput, BotMove } from "../domain/types.ts";
 import { createEngineService, type EvaluateRequest } from "../engines/service.ts";
+import { prioritizeInteractiveEngineTurn } from "../engines/lane.ts";
 import { DEFAULT_PINNED_PROFILE } from "../engines/profile.ts";
 import type { EngineVariation } from "../engines/worker.ts";
 import { maiaPolicy } from "../engines/maia.ts";
@@ -17,6 +18,7 @@ export class BotError extends Error {
 
 const MATE_SCORE = 9_000;
 const SAFETY_RECHECK_NODES = 300_000;
+const TACTICAL_RECHECK_NODES = 100_000;
 const MATCH_CONCURRENCY = 2;
 const MATCH_QUEUE_LIMIT = 8;
 
@@ -157,12 +159,18 @@ export function makeMoveChooser(engine?: BotEvaluator) {
           candidates.sort((a, b) => rank(b) - rank(a) || a.uci.localeCompare(b.uci));
           const anchor = scored.find(({ uci }) => uci === bestUci)!;
           let chosen = candidates[0]!;
-          if (chosen.uci !== bestUci) {
+          const move = legal.get(chosen.uci)!;
+          const losing = Math.min(chosen.safetyCp, anchor.safetyCp) <= -300;
+          const mate = Math.max(Math.abs(chosen.safetyCp), Math.abs(anchor.safetyCp)) >= MATE_SCORE;
+          const nearCutoff = bestCp - chosen.safetyCp >= maxLoss - 15 || bestCp >= 0 && chosen.safetyCp <= -45;
+          const tactical = board.isCheck() || move.captured || move.promotion || move.san.endsWith("+");
+          if (chosen !== anchor && (losing || mate || tactical || nearCutoff)) {
             // MultiPV is a shortlist probe. Compare the selected move with the anchor
             // using two single-PV root searches with the same node budget.
-            const safetyDeadline = Math.min(deadline - 150, Date.now() + 2_500);
+            const safetyDeadline = Math.min(deadline - 150, Date.now() + 1_500);
+            const nodes = losing || mate ? SAFETY_RECHECK_NODES : TACTICAL_RECHECK_NODES;
             const recheck = async (searchMove: string) => {
-              const result = await evaluate(SAFETY_RECHECK_NODES, { searchMove, deadline: safetyDeadline })
+              const result = await evaluate(nodes, { searchMove, deadline: safetyDeadline })
                 .catch(() => undefined);
               return result?.pv[0] === searchMove && Number.isFinite(result.cp) ? result.cp : undefined;
             };
@@ -212,10 +220,12 @@ export function createBotSession() {
       if (shutdown.signal.aborted) throw new BotError("Bot session closed");
       if (pending >= MATCH_CONCURRENCY + MATCH_QUEUE_LIMIT) throw new BotError("Bot move queue is full");
       pending++;
+      const releasePriority = prioritizeInteractiveEngineTurn(input.deadlineMs);
       try {
         const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(remaining)]);
         return await Effect.runPromise(slots.withPermits(1)(pick(input)), { signal });
       } finally {
+        releasePriority();
         pending--;
       }
     },

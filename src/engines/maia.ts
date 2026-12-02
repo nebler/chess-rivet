@@ -26,6 +26,7 @@ export async function maiaPolicy(
     const proc = spawn(process.env.LC0_PATH || "lc0", [
       `--weights=${weights}`,
       `--backend=${process.env.MAIA_BACKEND || "blas"}`,
+      "--threads=1",
     ], { stdio: ["pipe", "pipe", "ignore"] });
     trackEngineProcess(proc);
     const output = createInterface({ input: proc.stdout });

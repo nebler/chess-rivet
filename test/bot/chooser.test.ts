@@ -90,7 +90,7 @@ it("uses the safe fork for a fork profile and rejects an alternative that allows
 it("uses actual moves to follow a weak opening as the correct color", async () => {
   vi.stubEnv("MAIA_WEIGHTS_PATH", "");
   vi.stubEnv("MAIA_WEIGHTS_DIR", "");
-  const evaluate = fixedEvaluation(["d2d4", "e2e4"]);
+  const evaluate = vi.fn(fixedEvaluation(["d2d4", "e2e4"]));
   const chooser = makeMoveChooser({ evaluate });
   const opening = {
     name: "Open Game", color: "black" as const, moves: ["e2e4", "e7e5", "g1f3", "b8c6"],
@@ -99,6 +99,7 @@ it("uses actual moves to follow a weak opening as the correct color", async () =
   const position = input();
   const reply = await Effect.runPromise(chooser({ ...position, style: { ...style, openingTargets: [opening] } }));
   expect(reply).toMatchObject({ san: "e4", reason: opening.behavior });
+  expect(evaluate.mock.calls.every(([request]) => request.searchMove === undefined)).toBe(true);
   const otherSide = await Effect.runPromise(chooser({
     ...position, style: { ...style, openingTargets: [{ ...opening, color: "white" }] },
   }));

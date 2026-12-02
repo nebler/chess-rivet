@@ -41,12 +41,47 @@ interface WorkerSlot {
   busy: boolean;
 }
 
+let interactiveTurns = 0;
+const pausedBackgroundLanes = new Set<() => void>();
+
+/** Hold queued background searches across services while a match turn is active. */
+export function prioritizeInteractiveEngineTurn(deadlineAt: number): () => void {
+  const remaining = deadlineAt - Date.now();
+  if (!Number.isFinite(remaining) || remaining <= 0) return () => {};
+  interactiveTurns++;
+  let active = true;
+  const release = () => {
+    if (!active) return;
+    active = false;
+    clearTimeout(timer);
+    if (--interactiveTurns === 0) {
+      for (const resume of pausedBackgroundLanes) {
+        pausedBackgroundLanes.delete(resume);
+        resume();
+      }
+    }
+  };
+  const timer = setTimeout(release, remaining);
+  timer.unref();
+  return release;
+}
+
 export class EngineLanePool {
   readonly lane: EngineLane;
   readonly maxQueue: number;
   readonly #slots: WorkerSlot[];
   readonly #queue: QueuedRequest[] = [];
   #closed = false;
+
+  #isPaused(): boolean {
+    return this.lane === "background" && interactiveTurns > 0;
+  }
+
+  #resume = () => {
+    for (const slot of this.#slots) {
+      if (!slot.busy) this.#release(slot);
+    }
+  };
 
   constructor(
     lane: EngineLane,
@@ -81,7 +116,7 @@ export class EngineLanePool {
     if (remainingMs <= 0) return Promise.reject(new EngineTimeoutError());
 
     const freeSlot = this.#slots.find((slot) => !slot.busy);
-    if (freeSlot) {
+    if (freeSlot && !this.#isPaused()) {
       return this.#dispatch(freeSlot, req);
     }
 
@@ -115,6 +150,7 @@ export class EngineLanePool {
       };
       req.signal?.addEventListener("abort", onAbort, { once: true });
       this.#queue.push(entry);
+      if (this.#isPaused()) pausedBackgroundLanes.add(this.#resume);
     });
   }
 
@@ -148,6 +184,11 @@ export class EngineLanePool {
   }
 
   #release(slot: WorkerSlot): void {
+    if (this.#isPaused()) {
+      slot.busy = false;
+      if (this.#queue.length > 0) pausedBackgroundLanes.add(this.#resume);
+      return;
+    }
     while (this.#queue.length > 0) {
       const next = this.#queue.shift()!;
       clearTimeout(next.timer);
@@ -200,6 +241,7 @@ export class EngineLanePool {
 
   async close(): Promise<void> {
     this.#closed = true;
+    pausedBackgroundLanes.delete(this.#resume);
     while (this.#queue.length > 0) {
       const next = this.#queue.shift()!;
       clearTimeout(next.timer);

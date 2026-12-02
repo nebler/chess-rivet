@@ -1,4 +1,5 @@
 // MAIA_WEIGHTS_DIR="$HOME/.local/share/chess-rivet/maia" pnpm exec tsx test/match/play-real.ts
+// Set PLAY_REAL_IMPORT_ARCHIVE to a JSON snapshot with account and games to run both matches during import.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -122,7 +123,10 @@ if (process.env.PLAY_REAL_CHILD === "1") {
       matchId, ownerColor, result: state.result, status: state.status, targetElo: decisions[0]?.input.targetElo,
       moves: state.history.map(({ san }) => san).join(" "),
     }));
+    return decisions;
+  }
 
+  async function auditTurns(decisions: Turn[]) {
     let changed = 0;
     let worstLossCp = 0;
     for (const { input, reply } of decisions) {
@@ -154,7 +158,7 @@ if (process.env.PLAY_REAL_CHILD === "1") {
     await harness.start({ PLAY_REAL_CHILD: "1" });
     client = createClient<ChessRegistry>({ endpoint: harness.endpoint });
     audit = createEngineService();
-    let games;
+    let turns;
     let importProgress;
     if (archive) {
       const bank = client.mistakeBank.getOrCreate(["benchmark-import"]);
@@ -162,13 +166,15 @@ if (process.env.PLAY_REAL_CHILD === "1") {
       await bank.pollArchives({ force: true });
       const before = await bank.getImportProgress();
       assert(before.gamesFound > 0 && before.gamesReviewed + before.gamesFailed < before.gamesFound);
-      games = await Promise.all([play("white", 1), play("black", 2)]);
-      importProgress = await bank.getImportProgress();
+      turns = await Promise.all([play("white", 1), play("black", 2)]);
+      importProgress = { ...await bank.getImportProgress(), evaluations: (await bank.getStorageStats()).evaluations };
       assert(importProgress.gamesReviewed + importProgress.gamesFailed < importProgress.gamesFound,
-        "Import finished before both matches were audited");
+        "Import finished before both matches ended");
+      assert(importProgress.evaluations > 0, "Import did not evaluate any positions during the run");
     } else {
-      games = [await play("white", 1), await play("black", 2)];
+      turns = [await play("white", 1), await play("black", 2)];
     }
+    const games = [await auditTurns(turns[0]!), await auditTurns(turns[1]!)];
     const ms = games.flatMap((game) => game.ms).sort((a, b) => a - b);
     console.log(JSON.stringify({ measured: ms.length, changed: games.map((game) => game.changed),
       worstLossCp: games.map((game) => game.worstLossCp), medianMs: (ms[Math.floor((ms.length - 1) / 2)]! + ms[Math.floor(ms.length / 2)]!) / 2,
