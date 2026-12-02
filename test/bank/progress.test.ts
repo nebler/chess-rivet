@@ -1,3 +1,6 @@
+import { setImmediate } from "node:timers/promises";
+import { createMistakeBankActor } from "../../src/actors/bank/actor.ts";
+import { reconcileWorkSchedule } from "../../src/actors/bank/schedule.ts";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { RawAccess } from "rivetkit/db";
 import { expect, it } from "vitest";
@@ -325,6 +328,67 @@ it("filters rated and rematch games before applying pagination", async () => {
     expect(await ids({ selection: "rated-rapid" })).toEqual([rapid.gameId]);
     expect(await ids({ selection: "rematch" })).toEqual([rematch.gameId]);
     expect(await ids({ selection: "rematch", offset: 1 })).toEqual([]);
+  } finally {
+    await sql.close();
+  }
+});
+
+it("preserves the import's work alarm when processWork waits for the schedule queue", async () => {
+  const sql = openDatabase();
+  const importCommitted = Promise.withResolvers<void>();
+  const processPaused = Promise.withResolvers<void>();
+  const alarms = new Map<string, { id: string; runAt: number; action: string; args: unknown[] }>();
+  let nextAlarmId = 0;
+  const schedule = {
+    async list() { return [...alarms.values()]; },
+    async at(runAt: number, action: string, ...args: unknown[]) {
+      const id = String(++nextAlarmId);
+      alarms.set(id, { id, runAt, action, args });
+      return id;
+    },
+    async cancel(id: string) { alarms.delete(id); },
+  };
+  const definition = createMistakeBankActor({
+    now: () => now,
+    profile: { profileId, profileVersion: "1" },
+    engine: { evaluate: async () => { throw new Error("Unexpected engine request"); } },
+    reviewRunner: { runSlice: async () => ({ status: "idle", hasMoreWork: false }) },
+    onAfterSqliteCommitBeforeSchedule: ({ operation }) => {
+      if (operation === "processWork") {
+        vars.scheduleQueue = importCommitted.promise;
+        processPaused.resolve();
+      }
+    },
+  });
+  const processWork = definition.config.actions!.processWork;
+  const vars: Parameters<typeof processWork>[0]["vars"] = {
+    store: null, scanSlots: 1, scheduleQueue: Promise.resolve(), inFlightPoll: null,
+  };
+  const ctx = { db: sql, key: ["owner"], schedule, vars } as unknown as Parameters<typeof processWork>[0];
+  try {
+    await migrateBankSchema(sql);
+    const store = new BankStore(sql);
+    const work = processWork(ctx);
+    try {
+      await processPaused.promise;
+      // Let processWork reach the held schedule queue before the import commits.
+      await setImmediate();
+      const source = { ...game("concurrent-import", "2026-11-18T12:00:00Z"),
+        gameId: "chesscom:live/concurrent-import", provider: "chesscom" as const };
+      await store.commitPollResult({
+        account: "owner", provider: "chesscom", profileId, now, nextPollAt: now + 60_000,
+        indexError: null, monthNextPollAt: new Map(),
+        months: [{ month: "2026-11", archiveUrl: "", status: "ok", games: [source],
+          etag: null, lastModified: null, retryAfterMs: null, error: null }],
+      });
+      const dueAt = await store.getNextPendingReviewDueAt({ profileId });
+      expect(dueAt).toBe(0);
+      await reconcileWorkSchedule(ctx.schedule, { dueAt, now });
+    } finally {
+      importCommitted.resolve();
+    }
+    await expect(work).resolves.toMatchObject({ hasMoreWork: true });
+    expect([...alarms.values()]).toMatchObject([{ action: "processWork", runAt: now + 50 }]);
   } finally {
     await sql.close();
   }

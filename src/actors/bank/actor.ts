@@ -1011,20 +1011,20 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
           operation: "processWork",
         });
 
-        const dueAt = await store.getNextPendingReviewDueAt({
-          profileId: profile.profileId,
-        });
-        if (input?.rearmNext !== false && cfg.autoReview) {
-          await serializeSchedule(c, async () => {
-            await reconcileWorkSchedule(c.schedule as ActorSchedule, {
-              dueAt,
-              now: now(),
-              minDelayMs: 50,
-              ...scheduledBatch,
-            });
-            await clearRecoveryWakes(c.schedule as ActorSchedule);
-          });
-        }
+        const readDueAt = () => store.getNextPendingReviewDueAt({ profileId: profile.profileId });
+        const dueAt = input?.rearmNext !== false && cfg.autoReview
+          ? await serializeSchedule(c, async () => {
+              const dueAt = await readDueAt();
+              await reconcileWorkSchedule(c.schedule as ActorSchedule, {
+                dueAt,
+                now: now(),
+                minDelayMs: 50,
+                ...scheduledBatch,
+              });
+              await clearRecoveryWakes(c.schedule as ActorSchedule);
+              return dueAt;
+            })
+          : await readDueAt();
 
         return {
           slicesRun: outcomes.length,
