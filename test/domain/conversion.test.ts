@@ -137,6 +137,21 @@ describe("conversion and scoring fixtures", () => {
     expect(selected[0]).toMatchObject({ kind: "thrown-win", ply: 0, conversion: { entryPly: 0 } });
   });
 
+  it("bounds conversion probes in chronological order", async () => {
+    const { moves } = playLine(new Chess(SIX_PIECES), ["e2e4", "e7e5", "f2f4"]);
+    const roots: string[] = [];
+    await classifyReviewedGame({
+      moves, evaluations: [evaluation(96), evaluation(12), evaluation(96), evaluation(12)],
+      playerColor: "white", result: "draw", termination: "agreed", maxConversionCandidates: 1,
+      search: async (board, _nodes, forced) => {
+        if (forced) return evaluation(95, forced);
+        roots.push(board.fen());
+        return evaluation(97, "d2d4");
+      },
+    });
+    expect(roots).toEqual([moves[0]!.before]);
+  });
+
   it("requires a draw or loss for the game-level conversion moment", async () => {
     expect(await classify(SIX_PIECES, "e2e4", "d2d4", 95, 89, { result: "win" })).toEqual([]);
   });

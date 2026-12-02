@@ -125,6 +125,25 @@ it("limits rechecks when multiple candidates are near the same threshold", async
   expect(moments.map(({ ply }) => ply)).toEqual([0]);
 });
 
+it.each([100, 200])("keeps verified siblings when a %d-node probe is unavailable", async (unavailableAt) => {
+  const { moves } = playLine(new Chess(), ["e2e4", "e7e5", "g1f3"]);
+  const unavailable = new Error("Unrecoverable search timeout");
+  const input: Parameters<typeof classifyReviewedGame>[0] = {
+    moves, evaluations: Array.from({ length: 4 }, () => evalLine(72)),
+    playerColor: "white", result: "win", termination: "fixture",
+    confirmationProfile: { nodes: 100, recheckNodes: 200 },
+    confirmationConcurrency: 2,
+    search: async (board, nodes, forced) => {
+      if (nodes === unavailableAt && board.fen() === moves[0]!.before) throw unavailable;
+      return forced ? evalLine(-72, forced) : evalLine(72, "d2d4");
+    },
+  };
+  await expect(classifyReviewedGame(input)).rejects.toBe(unavailable);
+  await expect(classifyReviewedGame({ ...input, isUnavailableProbe: () => false })).rejects.toBe(unavailable);
+  const moments = await classifyReviewedGame({ ...input, isUnavailableProbe: (error) => error === unavailable });
+  expect(moments.map(({ ply }) => ply)).toEqual([2]);
+});
+
 it("explains a defender drawn onto the capture square", () => {
   const board = new Chess("rnb2rk1/p4N1p/1pp1pqp1/6N1/2pb1B2/3P4/P1P2PPP/1RQ2RK1 b - - 2 15");
   const { steps } = playLine(board, ["f8f7", "g5f7", "f6f7", "d3c4", "c6c5"], 5);

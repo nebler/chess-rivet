@@ -328,6 +328,8 @@ export async function classifyReviewedGame(input: {
   readonly search: ReviewSearch;
   readonly confirmationProfile?: ConfirmationProfile;
   readonly confirmationConcurrency?: number;
+  readonly isUnavailableProbe?: (error: unknown) => boolean;
+  readonly maxConversionCandidates?: number;
   readonly scanMargin?: number;
   readonly exactConversion?: ExactConversionProbe;
   readonly onConversionEntry?: (entry: ConversionEntry | null) => void;
@@ -419,12 +421,12 @@ export async function classifyReviewedGame(input: {
   }
 
   async function confirmBatch(batch: ReadonlyArray<ScanCandidate>) {
-    const primaries = await finishBatch(batch.map(probe));
+    const primaries = await finishBatch(batch.map(probe), input.isUnavailableProbe);
     const verified = await finishBatch(primaries.map((probe) => {
       const recheck = Boolean(probe.confirmed?.recheck && rechecksLeft > 0);
       if (recheck) rechecksLeft--;
       return settle(probe, recheck);
-    }));
+    }), input.isUnavailableProbe);
     for (const { ply, move, before, after, exact, confirmed } of verified) {
       if (!confirmed || confirmed.inverted) continue;
       const conversionLost: boolean = confirmed.conversion && !threwWin;
@@ -449,7 +451,8 @@ export async function classifyReviewedGame(input: {
     }
   }
 
-  const conversions = scan.filter(({ conversionCandidate }) => conversionCandidate);
+  const conversions = scan.filter(({ conversionCandidate }) => conversionCandidate)
+    .slice(0, Math.max(0, input.maxConversionCandidates ?? scan.length));
   let checkedConversions = 0;
   while (!threwWin && checkedConversions < conversions.length) {
     const batch = conversions.slice(checkedConversions, checkedConversions + Math.min(concurrency, capacity));
@@ -477,12 +480,16 @@ function replyColor(player: ChessColor): ChessColor {
 
 
 // Let all in-flight probes checkpoint before a slice handles the first error.
-async function finishBatch<T>(pending: ReadonlyArray<Promise<T>>): Promise<T[]> {
+async function finishBatch<T>(
+  pending: ReadonlyArray<Promise<T>>, isUnavailable?: (error: unknown) => boolean,
+): Promise<T[]> {
   const values = await Promise.allSettled(pending);
-  return values.map((value) => {
-    if (value.status === "rejected") throw value.reason;
-    return value.value;
-  });
+  const results: T[] = [];
+  for (const value of values) {
+    if (value.status === "fulfilled") results.push(value.value);
+    else if (!isUnavailable?.(value.reason)) throw value.reason;
+  }
+  return results;
 }
 
 /**
