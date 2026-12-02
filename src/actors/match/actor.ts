@@ -265,10 +265,7 @@ export function createMatchActor(deps: MatchDeps = {}) {
             nemesisCommit);
           return { state: (await requireMatch(c, tx, { matchId })).state, created: true };
         });
-        if (created) {
-          publish(c, state, false);
-          if (state.botThinking || state.result) raw.waitUntil(runPending(c));
-        }
+        if (created) publish(c, state, false);
         return state;
       },
       get: async (raw, input: Lookup) => {
