@@ -36,16 +36,17 @@ export async function getPlayerProgress(
   input: { playerId: string; profileId: string; games: number; weeks: number; now: number },
 ): Promise<PlayerProgress> {
   const { playerId, profileId, games, weeks, now } = input;
+  const nowSeconds = Math.floor(now / 1000);
   return sql.transaction(async (tx) => {
     const rows = await tx.execute(
       `WITH reviewed AS (
         SELECT g.game_id, g.pgn_hash, g.played_at,
           date(g.played_at, 'unixepoch', 'weekday 0', '-6 days') AS week_start
         FROM games g JOIN reviews r USING (game_id, pgn_hash)
-        WHERE r.profile_id = ?1 AND r.phase IN ('nemesis_pending', 'completed')
+        WHERE r.profile_id = ? AND r.phase IN ('nemesis_pending', 'completed')
       ),
       recent AS (
-        SELECT game_id, pgn_hash FROM reviewed ORDER BY played_at DESC, game_id DESC LIMIT ?2
+        SELECT game_id, pgn_hash FROM reviewed ORDER BY played_at DESC, game_id DESC LIMIT ?
       ),
       buckets AS (
         SELECT game_id, pgn_hash, 'total' AS bucket FROM reviewed
@@ -54,13 +55,13 @@ export async function getPlayerProgress(
         UNION ALL
         SELECT game_id, pgn_hash, week_start FROM reviewed
         WHERE week_start BETWEEN
-          date(?3, 'unixepoch', 'weekday 0', '-6 days', printf('-%d days', (?4 - 1) * 7))
-          AND date(?3, 'unixepoch', 'weekday 0', '-6 days')
+          date(?, 'unixepoch', 'weekday 0', '-6 days', printf('-%d days', (? - 1) * 7))
+          AND date(?, 'unixepoch', 'weekday 0', '-6 days')
       ),
       bucket_moments AS (
         SELECT b.bucket, m.moment_id, m.revision_id, m.kind, m.motif
         FROM buckets b JOIN moments m USING (game_id, pgn_hash)
-        WHERE m.profile_id = ?1
+        WHERE m.profile_id = ?
       )
       SELECT bucket, 'games' AS metric, '' AS label, count(*) AS amount
       FROM buckets GROUP BY bucket
@@ -72,7 +73,7 @@ export async function getPlayerProgress(
         FROM bucket_moments, json_each(bucket_moments.motif) tag
       ) GROUP BY bucket, motif
       ORDER BY bucket, metric, label`,
-      profileId, games, Math.floor(now / 1000), weeks,
+      profileId, games, nowSeconds, weeks, nowSeconds, profileId,
     );
 
     const totals = emptyCounts();
