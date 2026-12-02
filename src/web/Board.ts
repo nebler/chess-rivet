@@ -43,10 +43,11 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
         }
         let press: { id: number; x: number; y: number; square: string; own: boolean; lifted: boolean } | null = null
         const down = (e: PointerEvent) => {
-          if (e.button !== 0 || node.dataset.playable !== "true") return
+          if (press || e.button !== 0 || node.dataset.playable !== "true") return
           const square = squareAt(e.clientX, e.clientY)
           if (!square) return
           const own = node.querySelector(`[data-square="${square}"]`)?.getAttribute("data-own") === "true"
+          node.querySelector<HTMLButtonElement>(`[data-square="${square}"]`)?.focus({ preventScroll: true })
           press = { id: e.pointerId, x: e.clientX, y: e.clientY, square, own, lifted: false }
           node.setPointerCapture(e.pointerId)
           e.preventDefault()
@@ -74,11 +75,41 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
           if (press.lifted) Queue.offerUnsafe(queue, { _tag: "Drop", from: press.square, to: null })
           press = null
         }
+        const activeSquare = (e: FocusEvent) => {
+          const square = e.target as HTMLElement
+          if (!square.matches("button[data-square]")) return
+          node.querySelector("button[tabindex='0']")?.setAttribute("tabindex", "-1")
+          square.tabIndex = 0
+        }
+        const navigate = (e: KeyboardEvent) => {
+          const square = (e.target as HTMLElement).dataset.square
+          if (!square || e.altKey || e.ctrlKey || e.metaKey) return
+          const flipped = node.dataset.flipped === "true"
+          const { x, y } = pos(square, flipped)
+          const next = {
+            ArrowLeft: [x - 1, y], ArrowRight: [x + 1, y],
+            ArrowUp: [x, y - 1], ArrowDown: [x, y + 1],
+            Home: [0, y], End: [7, y],
+          }[e.key]
+          if (!next) return
+          e.preventDefault()
+          const [column, row] = next
+          if (column! < 0 || column! > 7 || row! < 0 || row! > 7) return
+          const file = FILES[flipped ? 7 - column! : column!]
+          const rank = flipped ? row! + 1 : 8 - row!
+          node.querySelector<HTMLButtonElement>(`[data-square="${file}${rank}"]`)?.focus()
+        }
+        node.addEventListener("keydown", navigate)
+        node.addEventListener("focusin", activeSquare)
+        node.addEventListener("lostpointercapture", cancel)
         node.addEventListener("pointerdown", down)
         node.addEventListener("pointermove", move)
         node.addEventListener("pointerup", up)
         node.addEventListener("pointercancel", cancel)
         return () => {
+          node.removeEventListener("keydown", navigate)
+          node.removeEventListener("focusin", activeSquare)
+          node.removeEventListener("lostpointercapture", cancel)
           node.removeEventListener("pointerdown", down)
           node.removeEventListener("pointermove", move)
           node.removeEventListener("pointerup", up)
@@ -300,6 +331,8 @@ export const Board = <M>(h: Html.H<M>, o: {
   readonly badge: { readonly square: string; readonly kind: Badge } | null
   /** A square to point out with a subtle ring, such as the piece a hint says to move */
   readonly hint?: string | null
+  /** Keep square focus while waiting for the server or showing a result. */
+  readonly readOnly?: boolean
   readonly input: BoardInput<M> | null
 }) => {
   const board = cells(o.fen)
@@ -313,6 +346,7 @@ export const Board = <M>(h: Html.H<M>, o: {
   const slideFrom = o.lastMove ? pos(o.lastMove.from, o.flipped) : null
   const slideTo = o.lastMove ? pos(o.lastMove.to, o.flipped) : null
   const input = o.input
+  const playable = input !== null && !o.readOnly
   const dragging = o.drag !== null
   const toMove = o.fen.split(" ")[1]
   const status = inspectPosition(o.fen)
@@ -360,10 +394,12 @@ export const Board = <M>(h: Html.H<M>, o: {
   const root = h.div
     .class(
       `board relative aspect-square w-full select-none overflow-hidden rounded-[8px] ` +
-        `${input ? "playable" : ""} ${dragging ? "is-dragging cursor-grabbing" : ""}`
+        `${playable ? "playable" : ""} ${dragging ? "is-dragging cursor-grabbing" : ""}`
     )
     .attr("data-flipped", o.flipped ? "true" : "false")
-    .attr("data-playable", input ? "true" : "false")
+    .attr("role", input ? "group" : "img")
+    .attr("aria-label", `Chessboard, ${o.flipped ? "Black" : "White"} at the bottom${input ? ". Use arrow keys to navigate, Enter or Space to select." : ""}`)
+    .attr("data-playable", playable ? "true" : "false")
   const mounted = input ? root.onMount(TrackPointer().pipe(Mount.map(input.pointer))) : root
 
   return mounted.children(
@@ -441,9 +477,12 @@ export const Board = <M>(h: Html.H<M>, o: {
         const cell = input
           ? h.button
             .attr("type", "button")
-            .attr("aria-label", label)
+            .attr("tabindex", x === 0 && y === 0 ? "0" : "-1")
+            .attr("aria-label", `${label}${isTarget ? ", legal destination" : ""}${isLast ? ", last move" : ""}${isChecked ? ", in check" : ""}`)
+            .attr("aria-pressed", isSelected ? "true" : undefined)
+            .attr("aria-disabled", playable ? undefined : "true")
             // Pointer input goes through TrackPointer; this is for Enter and Space only.
-            .on("click", (p) => (p.pointerType === "" ? input.key(name) : undefined))
+            .on("click", (p) => (playable && !p.pointerType ? input.key(name) : undefined))
           : h.div.attr("aria-label", label)
 
         return cell
@@ -451,7 +490,7 @@ export const Board = <M>(h: Html.H<M>, o: {
           .attr("data-square", name)
           .attr("data-own", own ? "true" : "false")
           .class(
-            `square relative ${bg} ${input ? (own ? "cursor-grab" : isTarget ? "cursor-pointer" : "cursor-default") : ""} ` +
+            `square relative ${bg} ${playable ? (own ? "cursor-grab" : isTarget ? "cursor-pointer" : "cursor-default") : ""} ` +
               (isTarget ? "is-target " : "") +
               (isTarget && dragging ? "target-hover" : "")
           )

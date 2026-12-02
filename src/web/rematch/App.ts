@@ -1,4 +1,4 @@
-import { Command, Component, Subscription, UiSchema } from "@effect/ui";
+import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Chess, type Square } from "chess.js";
 import { Effect, Queue, Schema, Stream } from "effect";
@@ -16,7 +16,7 @@ const Message = UiSchema.TaggedEnum({
   Board: { event: Schema.Unknown }, Promote: { piece: Schema.String },
   Reply: { operation: Schema.String, value: Schema.Unknown, error: Schema.String, revision: Schema.Number },
   Live: { value: Schema.Unknown, revision: Schema.Number },
-  Disconnected: { revision: Schema.Number },
+  Disconnected: { revision: Schema.Number }, RetryReview: {},
   Open: { path: Schema.String }, Close: {},
 });
 
@@ -29,13 +29,14 @@ const Model = Schema.Struct({
   match: Schema.Unknown, optimistic: Schema.Unknown, drag: Schema.Unknown,
   busy: Schema.Boolean, error: Schema.String, syncError: Schema.String,
   selected: Schema.NullOr(Schema.String), promotion: Schema.NullOr(Schema.String),
-  confirming: Schema.Boolean, reviewed: Schema.Boolean, weakness: Schema.String,
+  confirming: Schema.Boolean, reviewed: Schema.Boolean, reviewChecks: Schema.Number, weakness: Schema.String,
+  polling: Schema.Boolean,
   document: Schema.String, opening: Schema.Boolean, reconcile: Schema.Boolean, revision: Schema.Number,
 });
 const clearInput = { selected: null, promotion: null, drag: null, confirming: false };
 const initial = {
   ...clearInput, match: null, optimistic: null, busy: false, error: "", syncError: "",
-  reviewed: false, weakness: "", document: "", opening: false, reconcile: false, revision: 0,
+  reviewed: false, reviewChecks: 0, polling: false, weakness: "", document: "", opening: false, reconcile: false, revision: 0,
 };
 const request = (operation: Operation, path: string, body: unknown = null, delay = false, revision = 0) =>
   Request.make({ operation, path, body, delay, revision });
@@ -45,7 +46,7 @@ const refresh = (match: MatchState, revision: number) => match.status === "ongoi
   ? request("get", matchPath(match), null, true, revision)
   : request("review", "/review" + query(match), null, true, revision);
 const canPlay = (match: MatchState, model: typeof Model.Type) =>
-  match.status === "ongoing" && !match.botThinking && !model.busy && !model.confirming && !model.reconcile
+  match.status === "ongoing" && !match.botThinking && !model.busy && !model.confirming && !model.reconcile && !model.syncError
   && match.fen.split(" ")[1] === match.ownerColor[0];
 
 function optimisticMove(match: MatchState, uci: string): Optimistic {
@@ -61,6 +62,8 @@ const weaknessLabels: Readonly<Record<string, string>> = {
 
 function weaknessFromProfile(html: string): string {
   const doc = new DOMParser().parseFromString(html, "text/html");
+  const focus = doc.querySelector("[data-nemesis-focus]")?.textContent?.trim();
+  if (focus) return focus;
   const section = Array.from(doc.querySelectorAll("section"))
     .find((item) => item.querySelector("h2")?.textContent === "style.json");
   const json = section?.querySelector("pre")?.textContent;
@@ -69,6 +72,18 @@ function weaknessFromProfile(html: string): string {
   const target = style?.targetPatterns?.[0];
   return target ? weaknessLabels[target.kind] ?? "" : "";
 }
+
+const OpenDialog = Mount.make("RematchDialog", {}, (node: HTMLDialogElement) =>
+  Effect.sync(() => {
+    node.showModal();
+    return Component.noop;
+  }));
+
+const FollowMoves = Mount.make("FollowMoves", { args: { count: Schema.Number } }, (node: HTMLElement, _, changes) =>
+  changes.pipe(Stream.runForEach(() => Effect.sync(() => { node.scrollTop = node.scrollHeight; })), Effect.as(Component.noop)));
+
+const reviewLimit = 45;
+const promotions = { q: "Queen", r: "Rook", b: "Bishop", n: "Knight" } as const;
 
 export function rematchApp(credentials: Credentials) {
   const base = `/api/players/${encodeURIComponent(credentials.player)}`;
@@ -92,7 +107,8 @@ export function rematchApp(credentials: Credentials) {
       const value = isView ? await response.text() : await response.json();
       return Message.Reply({ operation, revision, value: operation === "profile" ? weaknessFromProfile(value) : value, error: "" });
     } catch (error) {
-      return Message.Reply({ operation, revision, value: null, error: error instanceof Error ? error.message : "Request failed." });
+      return Message.Reply({ operation, revision, value: null, error: error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError")
+        ? "Could not reach the server. Try again." : error instanceof Error ? error.message : "Request failed." });
     }
   }).pipe(Effect.delay(delay ? "1 second" : "0 millis")));
 
@@ -112,7 +128,7 @@ export function rematchApp(credentials: Credentials) {
     init: ($) => $.set(initial).run(request("profile", "/views/nemesis")),
     subscriptions: ({ model }) => {
       const match = model.match as MatchState | null;
-      return match?.status === "ongoing" && !model.busy ? [subscribe(match, model.revision)] : [];
+      return match?.status === "ongoing" && !model.busy && !model.polling ? [subscribe(match, model.revision)] : [];
     },
     update: {
       Start: ($, { color }) => $.model.busy || ($.model.match as MatchState | null)?.status === "ongoing"
@@ -124,13 +140,13 @@ export function rematchApp(credentials: Credentials) {
       ConfirmResign: ($) => {
         const match = $.model.match as MatchState | null;
         return !match || match.status !== "ongoing" || $.model.busy || !$.model.confirming ? $.model
-          : $.evolve({ ...clearInput, busy: true, revision: $.model.revision + 1, error: "" }).run(request("resign", matchPath(match) + "/resign", {}));
+          : $.evolve({ ...clearInput, busy: true, polling: false, revision: $.model.revision + 1, error: "" }).run(request("resign", matchPath(match) + "/resign", {}));
       },
       Board: ($, { event }) => {
         const match = $.model.match as MatchState | null;
         if (!match || !canPlay(match, $.model) || $.model.promotion) return $.model;
         const input = event as BoardEvent;
-        if (input._tag === "Lift") return $.evolve({ drag: { from: input.from, dx: 0, dy: 0 } });
+        if (input._tag === "Lift") return $.evolve({ selected: input.from, drag: { from: input.from, dx: 0, dy: 0 } });
         if (input._tag === "Drag") {
           const drag = $.model.drag as Drag | null;
           return drag ? $.evolve({ drag: { ...drag, dx: input.dx, dy: input.dy } }) : $.model;
@@ -141,7 +157,7 @@ export function rematchApp(credentials: Credentials) {
         const legal = from && to ? chess.moves({ square: from as Square, verbose: true }).filter((move) => move.to === to) : [];
         if (legal.length > 1) return $.evolve({ ...clearInput, promotion: from! + to! });
         const move = legal[0];
-        if (move) return $.evolve({ ...clearInput, busy: true, revision: $.model.revision + 1, error: "", optimistic: optimisticMove(match, move.lan) })
+        if (move) return $.evolve({ ...clearInput, busy: true, polling: false, revision: $.model.revision + 1, error: "", optimistic: optimisticMove(match, move.lan) })
           .run(request("move", matchPath(match) + "/moves", {
             ply: match.history.length, uci: move.lan, clientMoveId: crypto.randomUUID(),
           }));
@@ -150,9 +166,9 @@ export function rematchApp(credentials: Credentials) {
       },
       Promote: ($, { piece }) => {
         const match = $.model.match as MatchState | null;
-        if (!match || !$.model.promotion || !canPlay(match, $.model)) return $.model;
+        if (!match || !$.model.promotion || !Object.hasOwn(promotions, piece) || !canPlay(match, $.model)) return $.model;
         const uci = $.model.promotion + piece;
-        return $.evolve({ ...clearInput, busy: true, revision: $.model.revision + 1, error: "", optimistic: optimisticMove(match, uci) })
+        return $.evolve({ ...clearInput, busy: true, polling: false, revision: $.model.revision + 1, error: "", optimistic: optimisticMove(match, uci) })
           .run(request("move", matchPath(match) + "/moves", {
             ply: match.history.length, uci, clientMoveId: crypto.randomUUID(),
           }));
@@ -164,14 +180,20 @@ export function rematchApp(credentials: Credentials) {
           match.matchId !== current.matchId || match.history.length < current.history.length) return $.model;
         const next = $.evolve({ ...(match.fen !== current.fen || match.status !== current.status ? clearInput : {}),
           match, syncError: "", reconcile: false });
-        return match.status === "ongoing" ? next : next.run(refresh(match, revision));
+        return match.status !== "ongoing" && match.history.length ? next.run(refresh(match, revision)) : next;
       },
       Disconnected: ($, { revision }) => {
         const match = $.model.match as MatchState | null;
         return match?.status === "ongoing" && !$.model.busy && revision === $.model.revision
-          ? $.evolve({}).run(refresh(match, revision)) : $.model;
+          ? $.evolve({ polling: true }).run(refresh(match, revision)) : $.model;
       },
-      Open: ($, { path }) => $.evolve({ opening: true, error: "" }).run(request("open", path)),
+      RetryReview: ($) => {
+        const match = $.model.match as MatchState | null;
+        return match && match.status !== "ongoing" && $.model.reviewChecks >= reviewLimit
+          ? $.evolve({ reviewChecks: 0 }).run(refresh(match, $.model.revision)) : $.model;
+      },
+      Open: ($, { path }) => $.model.opening ? $.model
+        : $.evolve({ opening: true, error: "", document: "" }).run(request("open", path)),
       Close: ($) => $.evolve({ document: "" }),
       Reply: ($, { operation, value, error, revision }) => {
         const current = $.model.match as MatchState | null;
@@ -183,22 +205,26 @@ export function rematchApp(credentials: Credentials) {
           if (!current || $.model.busy || revision !== $.model.revision) return $.model;
           if (operation === "review") {
             if (current.status === "ongoing" || $.model.reviewed) return $.model;
-            return reply?.review?.phase === "completed" ? $.evolve({ reviewed: true })
-              : $.evolve({}).run(refresh(current, $.model.revision));
+            if (reply?.review?.phase === "completed") return $.evolve({ reviewed: true });
+            const reviewChecks = $.model.reviewChecks + 1;
+            return reviewChecks >= reviewLimit ? $.evolve({ reviewChecks })
+              : $.evolve({ reviewChecks }).run(refresh(current, revision));
           }
           if (current.status !== "ongoing" || (reply && reply.matchId !== current.matchId)) return $.model;
           if (error) return $.evolve({ syncError: "Connection interrupted. Retrying…" }).run(refresh(current, $.model.revision));
           const match = value as MatchState;
-          if (match.history.length < current.history.length) return $.model;
-          return $.evolve({ ...(match.fen !== current.fen || match.status !== current.status ? clearInput : {}),
-            match, syncError: "", reconcile: false }).run(refresh(match, $.model.revision));
+          if (match.history.length < current.history.length) return $.evolve({}).run(refresh(current, revision));
+          const next = $.evolve({ ...(match.fen !== current.fen || match.status !== current.status ? clearInput : {}),
+            match, syncError: "", reconcile: false });
+          return match.status === "ongoing" || match.history.length ? next.run(refresh(match, revision)) : next;
         }
         if (error) {
-          return $.evolve({ busy: false, optimistic: null, error, reconcile: Boolean(current) });
+          const next = $.evolve({ busy: false, optimistic: null, error, reconcile: Boolean(current), polling: Boolean(current) });
+          return current ? next.run(request("get", matchPath(current), null, false, $.model.revision)) : next;
         }
         const match = value as MatchState;
         const next = $.evolve({ match, optimistic: null, busy: false, error: "", syncError: "", reconcile: false });
-        return match.status === "ongoing" ? next : next.run(refresh(match, $.model.revision));
+        return match.status !== "ongoing" && match.history.length ? next.run(refresh(match, $.model.revision)) : next;
       },
     },
     view: (h, model) => {
@@ -214,10 +240,16 @@ export function rematchApp(credentials: Credentials) {
       const chess = new Chess(optimistic?.fen ?? match?.fen);
       const playable = match !== null && canPlay(match, model) && !model.promotion;
       const finished = match !== null && match.status !== "ongoing";
-      const reason = match?.status === "resigned" ? "Resigned" : match?.status === "checkmate" ? "Checkmate"
-        : match?.status === "stalemate" ? "Stalemate" : "Draw";
+      const reason = match?.status === "resigned" ? "You resigned" : match?.status === "checkmate" ? "Checkmate"
+        : match?.status === "stalemate" ? "Stalemate"
+        : chess.isInsufficientMaterial() ? "Insufficient material"
+        : chess.isDrawByFiftyMoves() ? "Fifty-move rule" : "Drawn position";
       const won = match?.result === (match?.ownerColor === "white" ? "1-0" : "0-1");
       const result = match?.result === "1/2-1/2" ? "Draw" : won ? "You won" : "Nemesis won";
+      const plies = [...history.map((move) => move.san), ...(optimistic ? [optimistic.san] : [])];
+      const firstPly = (chess.moveNumber() - 1) * 2 + Number(chess.turn() === "b") - plies.length;
+      const firstMove = Math.floor(firstPly / 2);
+      const lead = firstPly % 2;
       const choices = h.div.class("drill-controls").children(
         button("White", Message.Start({ color: "white" }), model.busy),
         button("Black", Message.Start({ color: "black" }), model.busy),
@@ -225,8 +257,8 @@ export function rematchApp(credentials: Credentials) {
       );
       return h.div.class("rematch").children(
         h.p.class("rematch-intro").children(model.weakness
-          ? `Your nemesis uses your games to target ${model.weakness}.`
-          : "Your nemesis uses your games to target your weaknesses."),
+          ? `Your nemesis’s current focus is ${model.weakness}.`
+          : "Play a practice game against the nemesis that learns from your reviews."),
         h.div.class("drill-layout").children(
           Board(h, {
             fen: chess.fen(), flipped: match?.ownerColor === "black", selected: model.selected,
@@ -234,53 +266,73 @@ export function rematchApp(credentials: Credentials) {
             lastMove: last ? { from: last.uci.slice(0, 2), to: last.uci.slice(2, 4) } : null,
             arrows: [], badge: null, slide: !optimistic && history.at(-1)?.by === "bot",
             drag: model.drag as Drag | null,
-            input: playable ? {
+            readOnly: !playable,
+            input: match ? {
               pointer: (event) => Message.Board({ event }),
               key: (square) => Message.Board({ event: { _tag: "Tap", square } }),
             } : null,
           }),
           h.section.class("drill-card rematch-score").children(
-            match ? h.p.class("drill-meta").children(`You play ${match.ownerColor}`) : null,
-            h.h2.attr("aria-live", "polite").children(!match ? model.busy ? "Starting match…" : "Choose your side"
-              : finished ? result : optimistic ? "Sending move…" : model.reconcile || model.syncError ? "Syncing game…"
-              : match.botThinking || chess.turn() !== match.ownerColor[0] ? "Nemesis is thinking…" : "Your move"),
+            h.div.class("match-status").children(
+              match ? h.p.class("drill-meta").children(`You play ${match.ownerColor}`) : null,
+              h.h2.attr("role", "status").children(!match ? model.busy ? "Starting match…" : "Choose your side"
+                : finished ? result : optimistic ? "Sending move…" : model.reconcile || model.syncError ? "Syncing game…"
+                : model.busy ? "Resigning…" : match.botThinking || chess.turn() !== match.ownerColor[0] ? "Nemesis is thinking…"
+                : chess.inCheck() ? "Your move · Check" : "Your move"),
+              finished ? h.p.class("match-result").children(reason, h.strong.children(match.result === "1/2-1/2" ? "½–½" : (match.result ?? "").replace("-", "–"))) : null,
+            ),
             !match ? choices : null,
-            finished ? h.p.children(`${reason} · ${match.result ?? ""}`) : null,
+            error,
+            model.syncError ? h.p.attr("role", "status").children(model.syncError) : null,
             match ? h.div.class("rematch-moves").children(
-              h.h3.children("Moves"),
-              history.length || optimistic ? h.ol.children(...Array.from(
-                { length: Math.ceil((history.length + Number(!!optimistic)) / 2) },
-                (_, index) => h.li.children(
-                  h.span.class("drill-meta").children(`${index + 1}.`),
-                  h.span.children(history[index * 2]?.san ?? optimistic?.san ?? ""),
-                  h.span.children(history[index * 2 + 1]?.san ?? (index * 2 + 1 === history.length ? optimistic?.san ?? "" : "")),
+              h.h3.attr("id", "move-list-heading").children("Moves"),
+              plies.length ? h.ol.attr("aria-labelledby", "move-list-heading").attr("tabindex", "0")
+                .onMount(FollowMoves({ count: plies.length }))
+                .children(...Array.from(
+                  { length: Math.ceil((plies.length + lead) / 2) },
+                  (_, index) => h.li.key(String(index)).children(
+                    h.span.class("drill-meta").children(`${firstMove + index + 1}.`),
+                    h.span.children(plies[index * 2 - lead] ?? ""),
+                    h.span.children(plies[index * 2 + 1 - lead] ?? ""),
+                  ),
+                )) : h.p.class("drill-meta").children("No moves yet"),
+            ) : null,
+            model.promotion ? h.dialog.class("promotion-dialog drill-card")
+              .attr("aria-labelledby", "promotion-title")
+              .on("cancel", () => Message.Cancel(), { preventDefault: true })
+              .onMount(OpenDialog()).children(
+                h.h3.attr("id", "promotion-title").children("Promote pawn"),
+                h.div.class("promotion-options").children(
+                  ...Object.entries(promotions).map(([piece, label]) => h.button.attr("type", "button")
+                    .on("click", () => Message.Promote({ piece })).children(
+                      h.img.attr("alt", "").attr("src", `/drills/pieces/${match?.ownerColor[0]}${piece.toUpperCase()}.svg`),
+                      label,
+                    )),
                 ),
-              )) : h.p.class("drill-meta").children("No moves yet"),
-            ) : null,
-            model.promotion ? h.div.children(
-              h.h3.children("Promote pawn"),
-              h.div.class("drill-controls").children(
-                ...Object.entries({ q: "Queen", r: "Rook", b: "Bishop", n: "Knight" })
-                  .map(([piece, label]) => button(label, Message.Promote({ piece }))),
                 button("Cancel", Message.Cancel()),
-              ),
-            ) : null,
+              ) : null,
             model.confirming ? h.div.class("drill-controls").children(
               button("Confirm resignation", Message.ConfirmResign()), button("Cancel", Message.Cancel()),
             ) : match?.status === "ongoing" ? button("Resign", Message.Resign(), model.busy || model.reconcile) : null,
-            finished ? model.reviewed ? viewLink("/views/timeline" + query(match), "Review this game")
-              : h.p.class("drill-meta").children("Waiting for game review…") : null,
+            finished && history.length > 0 ? model.reviewed ? viewLink("/views/timeline" + query(match), "Review this game")
+              : model.reviewChecks >= reviewLimit ? h.div.children(
+                h.p.class("drill-meta").children("This review is taking longer than usual."),
+                button("Check for review", Message.RetryReview()),
+              ) : h.p.class("drill-meta").children("Waiting for game review…") : null,
             finished ? h.div.children(h.h3.children("Play again"), choices) : null,
             h.p.children(viewLink("/views/nemesis", "Nemesis profile")),
+            match?.nemesisCommit ? h.p.class("drill-meta").children("Opponent profile ", h.code
+              .attr("title", match.nemesisCommit).children(match.nemesisCommit.slice(0, 8))) : null,
             model.opening ? h.p.attr("role", "status").children("Opening view…") : null,
-            model.syncError ? h.p.attr("role", "status").children(model.syncError) : null,
-            error,
           ),
         ),
-        model.document ? h.section.class("drill-card rematch-document").children(
-          button("Close view", Message.Close()),
-          h.iframe.attr("title", "Match details").attr("sandbox", "").attr("srcdoc", model.document).children(),
-        ) : null,
+        model.document ? h.dialog.class("drill-card rematch-document")
+          .attr("aria-label", "Match details")
+          .on("cancel", () => Message.Close(), { preventDefault: true })
+          .onMount(OpenDialog()).children(
+            button("Close view", Message.Close()),
+            h.iframe.class("owner-frame").attr("title", "Match details").attr("sandbox", "").attr("srcdoc", model.document).children(),
+          ) : null,
       );
     },
   }).pipe(Component.provide(layer));
