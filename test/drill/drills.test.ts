@@ -1,8 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import type { RawAccess } from "rivetkit/db";
+import { open } from "./sqlite.ts";
 import { Chess } from "chess.js";
 import type { EngineEvalRequest } from "../../src/domain/types.ts";
 import { expect, it, vi } from "vitest";
@@ -10,36 +9,6 @@ import { DrillStore, migrateDrills } from "../../src/actors/bank/drills.ts";
 import { judgeMove, type DrillPosition } from "../../src/drill/judge.ts";
 import { DAY_MS, nextDue } from "../../src/drill/schedule.ts";
 import { createEngineService } from "../../src/engines/index.ts";
-
-function open(file: string): RawAccess {
-  const db = new DatabaseSync(file);
-  let queued = Promise.resolve();
-  const sql: RawAccess = {
-    execute: async <Row extends Record<string, unknown>>(query: string, ...parameters: unknown[]) => {
-      const statement = db.prepare(query);
-      if (statement.columns().length) return statement.all(...parameters as SQLInputValue[]) as Row[];
-      statement.run(...parameters as SQLInputValue[]);
-      return [];
-    },
-    transaction: (callback) => {
-      const next = queued.then(async () => {
-        db.exec("BEGIN IMMEDIATE");
-        try {
-          const value = await callback(sql);
-          db.exec("COMMIT");
-          return value;
-        } catch (error) {
-          db.exec("ROLLBACK");
-          throw error;
-        }
-      });
-      queued = next.then(() => undefined, () => undefined);
-      return next;
-    },
-    close: async () => db.close(),
-  };
-  return sql;
-}
 
 it("returns the same receipt under concurrent retries and after reopening SQLite", async () => {
   const directory = await mkdtemp(join(tmpdir(), "drill-test-"));

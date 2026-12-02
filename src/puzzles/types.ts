@@ -1,0 +1,69 @@
+import type { LineStep } from "../domain/types.ts";
+import type { Receipt } from "../drill/judge.ts";
+import type { CatalogStatus } from "./catalog.ts";
+
+export interface Hints {
+  threat: string;
+  square: string | null;
+  answer: string | null;
+}
+
+export interface GameContext {
+  opponent: string;
+  moveNumber: number;
+  playedSan: string;
+  bestSan: string | null;
+}
+
+export interface OwnAssignment {
+  source: "own";
+  id: string;
+  fen: string;
+  kind: string;
+  context: Omit<GameContext, "bestSan">;
+  hints: Hints;
+  needsSquare: boolean;
+}
+
+export interface CatalogAssignment {
+  source: "lichess";
+  id: string;
+  fen: string;
+  kind: "attack" | "defend";
+  step: number;
+  hinted: boolean;
+  lastMove: LineStep;
+  hints: Hints;
+}
+
+export interface DailyQueue {
+  due: number;
+  nextDueAt: number | null;
+  assignment: OwnAssignment | CatalogAssignment | null;
+  catalog: CatalogStatus;
+  day: string;
+  total: number;
+  completed: number;
+  clean: number;
+  streak: number;
+}
+
+export type CatalogTurn = {
+  status: "continue";
+  attemptId: string;
+  move: LineStep;
+  assignment: CatalogAssignment;
+};
+
+export type CatalogReceipt = {
+  status: "puzzle-complete";
+  attemptId: string;
+  clean: boolean;
+  solved: boolean;
+  puzzleId: string;
+  rootFen: string;
+  line: LineStep[];
+  candidate: LineStep;
+};
+
+export type AttemptReceipt = Receipt | CatalogTurn | CatalogReceipt;

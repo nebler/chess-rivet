@@ -1,5 +1,6 @@
 import { Chess } from "chess.js";
 import { winChance } from "../domain/classify.ts";
+import type { GameContext } from "../puzzles/types.ts";
 import type { EngineEvalRequest, EngineService, MomentEvidence, PositionEvaluation } from "../domain/types.ts";
 
 export interface DrillPosition {
@@ -9,12 +10,15 @@ export interface DrillPosition {
   kind: string;
   fingerprint: string | null;
   evidence: MomentEvidence;
+  review?: { context: GameContext; themes: readonly string[]; profileId: string };
 }
 export interface Submission {
   assignmentId: string;
   attemptId: string;
   move: string;
   square: string | null;
+  hinted?: boolean;
+  step?: number;
 }
 export function moveUci(board: Chess, uci: string) {
   return board.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), ...(uci[4] ? { promotion: uci[4] } : {}) });
@@ -117,4 +121,5 @@ export type Judgment = Awaited<ReturnType<typeof judgeMove>>;
 export type Receipt = Extract<Judgment, { status: "graded" }> & {
   attemptId: string;
   dueAt: number;
+  clean?: boolean;
 };

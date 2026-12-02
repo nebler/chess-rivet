@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { Chess } from "chess.js";
 import puppeteer from "puppeteer-core";
 
 const origin = process.env.DRILL_SMOKE_URL ?? "http://127.0.0.1:3001";
@@ -8,9 +9,9 @@ const player = process.env.DRILL_SMOKE_PLAYER ?? "nebleroni";
 const token = process.env.CHESS_OWNER_TOKEN;
 const chrome = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const output = process.env.DRILL_SMOKE_OUTPUT ?? ".data/drill-smoke";
-const count = Number(process.env.DRILL_SMOKE_COUNT ?? 3);
+const count = Number(process.env.DRILL_SMOKE_COUNT ?? 1);
 assert(token, "Set CHESS_OWNER_TOKEN for the test bank.");
-assert(Number.isInteger(count) && count > 0);
+assert([1, 2].includes(count), "A daily set can contain one or two own mistakes.");
 await mkdir(output, { recursive: true });
 
 const api = `${origin}/api/players/${encodeURIComponent(player)}`;
@@ -42,8 +43,28 @@ try {
 
   for (let index = 0; index < count; index++) {
     await page.waitForSelector(".board.playable");
-    const { assignment } = await get("/drills/next");
-    assert(assignment, "The bank needs enough due drills for the smoke test");
+    let { assignment } = await get("/drills/next");
+    while (assignment?.source === "lichess") {
+      const current = assignment;
+      const move = new Chess(current.fen).move(current.hints.answer);
+      await page.click(`[data-square="${move.from}"]`);
+      await page.click(`[data-square="${move.to}"]`);
+      if (move.promotion) await clickButton({ q: "Queen", r: "Rook", b: "Bishop", n: "Knight" }[move.promotion]);
+      const pending = page.waitForResponse((response) => response.url().endsWith("/drills/attempts"));
+      await clickButton(`Play ${move.san}`);
+      const result = await (await pending).json();
+      if (result.status === "continue") {
+        await page.waitForFunction((san) => document.querySelector(".puzzle-panel")?.textContent.includes(`Opponent played ${san}.`),
+          {}, result.assignment.lastMove.san);
+        assignment = result.assignment;
+      } else {
+        assert.equal(result.status, "puzzle-complete");
+        await clickButton("Next puzzle");
+        await page.waitForSelector(".board.playable");
+        ({ assignment } = await get("/drills/next"));
+      }
+    }
+    assert(assignment, "The bank needs enough due mistakes for the smoke test");
     const moment = moments.get(assignment.fen);
     assert(moment?.bestUci, `Missing review evidence for ${assignment.fen}`);
     const flipped = assignment.fen.split(" ")[1] === "b";
@@ -52,7 +73,7 @@ try {
     else await page.setViewport({ width: 1280, height: 900 });
 
     const cell = (square) => `[data-square="${square}"]`;
-    if (assignment.kind === "missed-threat") await page.click(cell(moment.evidence.threat.square));
+    if (assignment.needsSquare) await page.click(cell(moment.evidence.threat.square));
     const from = cell(moment.bestUci.slice(0, 2));
     const to = cell(moment.bestUci.slice(2, 4));
     if (index % 2) {
@@ -69,13 +90,13 @@ try {
     const promotion = { q: "Queen", r: "Rook", b: "Bishop", n: "Knight" }[moment.bestUci[4]];
     if (promotion) await clickButton(promotion);
     const pending = page.waitForResponse((response) => response.url().endsWith("/drills/attempts"), { timeout: 50_000 });
-    await clickButton("Submit move");
+    await clickButton(`Play ${moment.bestSan}`);
     const response = await pending;
     const receipt = await response.json();
     assert.equal(receipt.status, "graded", JSON.stringify(receipt));
     assert.equal(receipt.movePassed, true, JSON.stringify(receipt));
     assert.notEqual(receipt.squarePassed, false);
-    await clickButton("Engine line");
+    await clickButton("Best line");
     assert(await page.$(".replay [aria-pressed]"), "Expected a clickable SAN line");
     await page.screenshot({ path: join(output, `drill-${index + 1}.png`), fullPage: true });
 
@@ -86,7 +107,7 @@ try {
     assert.deepEqual(await retry.json(), receipt);
     console.log(JSON.stringify({ gameId: moment.gameId, ply: moment.ply, move: moment.bestUci,
       flipped, receipt: receipt.attemptId, dueAt: new Date(receipt.dueAt).toISOString() }));
-    if (index + 1 < count) await clickButton((index + 1) % 5 ? "Next drill" : "Keep practicing");
+    if (index + 1 < count) await clickButton("Next puzzle");
   }
   assert.deepEqual(errors, []);
 } finally {
