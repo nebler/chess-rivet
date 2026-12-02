@@ -48,6 +48,8 @@ export async function migrateBankSchema(sql: RawAccess): Promise<void> {
   await ensureColumn(sql, "bank_config", "index_failures", "INTEGER NOT NULL DEFAULT 0");
   await ensureColumn(sql, "bank_config", "index_next_poll_at", "INTEGER NOT NULL DEFAULT 0");
   await ensureColumn(sql, "bank_config", "index_last_error", "TEXT");
+  await ensureColumn(sql, "bank_config", "archive_months", "INTEGER");
+  await ensureColumn(sql, "bank_config", "backfill_pending", "INTEGER NOT NULL DEFAULT 0");
 
   await sql.execute(`
     CREATE TABLE IF NOT EXISTS imports (
@@ -119,6 +121,9 @@ export async function migrateBankSchema(sql: RawAccess): Promise<void> {
   await ensureColumn(sql, "reviews", "engine_retries", "INTEGER NOT NULL DEFAULT 0");
   await ensureColumn(sql, "reviews", "scan_version", "INTEGER NOT NULL DEFAULT 1");
   await ensureColumn(sql, "reviews", "review_committed_at", "INTEGER");
+  await ensureColumn(sql, "reviews", "insights_json", "TEXT");
+  await sql.execute(`CREATE INDEX IF NOT EXISTS idx_review_commit_time
+    ON reviews (profile_id, review_committed_at DESC) WHERE review_committed_at IS NOT NULL`);
 
   await sql.execute(`
     CREATE INDEX IF NOT EXISTS idx_reviews_work

@@ -26,6 +26,7 @@ import {
   MAX_PROGRESS_WEEKS,
   getPlayerProgress,
 } from "../../progress/query.ts";
+import { getImportProgress } from "../../progress/import.ts";
 import { migrateBankSchema } from "./schema.ts";
 import {
   POLL_ACTION,
@@ -161,6 +162,7 @@ export interface MistakeBankDeps {
 
 interface BankVars {
   store: BankStore | null;
+  readonly scanSlots: number;
   scheduleQueue: Promise<void>;
   inFlightPoll: {
     configGeneration: number;
@@ -170,7 +172,7 @@ interface BankVars {
 
 function storeOf(c: { db: any; vars: BankVars }): BankStore {
   if (!c.vars.store) {
-    c.vars.store = new BankStore(c.db);
+    c.vars.store = new BankStore(c.db, c.vars.scanSlots);
   }
   return c.vars.store;
 }
@@ -204,18 +206,27 @@ function validateNemesisReceipt(result: unknown): ApplyGameResult {
 }
 
 async function callNemesisActor(
-  c: { client: <R = any>() => any; key: string[] },
+  c: { client: <R = any>() => any; key: string[]; db: any; vars: BankVars },
   deps: MistakeBankDeps,
+  profileId: string,
   gameId: string,
   profileVersion: string,
   momentSummaries: ReadonlyArray<MomentSummary>,
   meta?: ApplyGameMeta,
 ): Promise<ApplyGameResult> {
   const playerId = playerIdOf(c.key);
-  const enrichedMeta: ApplyGameMeta | undefined =
-    deps.nemesisAuthToken !== undefined
-      ? { ...meta, authToken: deps.nemesisAuthToken }
-      : meta;
+  const store = storeOf(c);
+  const game = meta?.pgn !== undefined && meta.insights !== undefined ? null : await store.getGame(gameId);
+  const enrichedMeta: ApplyGameMeta = {
+    ...meta,
+    ...(game && (meta?.pgnHash === undefined || meta.pgnHash === game.pgnHash)
+      ? {
+          pgn: game.pgn,
+          insights: await store.getReviewInsights(gameId, game.pgnHash, profileId),
+        }
+      : {}),
+    ...(deps.nemesisAuthToken !== undefined ? { authToken: deps.nemesisAuthToken } : {}),
+  };
   if (deps.nemesis) {
     const res = await deps.nemesis.applyGame(
       playerId,
@@ -247,6 +258,8 @@ async function callNemesisActor(
 export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
   const importer = deps.importer ?? createChessComImporter();
   const reviewRunner = deps.reviewRunner ?? (deps.engine ? createResumableReviewRunner() : undefined);
+  const scanSlots = deps.reviewRunner ? 1 : Math.min(2, deps.engine?.backgroundConcurrency ?? 1);
+  const scheduledBatch = scanSlots > 1 ? { maxSlices: 6 } : {};
   const now = deps.now ?? Date.now;
   const random = deps.random ?? Math.random;
   const profile = deps.profile ?? DEFAULT_ANALYSIS_PROFILE;
@@ -282,6 +295,16 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
       profileId: profile.profileId,
       autoReview: Boolean(deps.engine && reviewRunner),
       now: now(),
+    });
+  }
+
+  function importProgress(c: { key: string[]; db: any }, cfg: Awaited<ReturnType<typeof ensurePlayerConfig>>) {
+    return getImportProgress(c.db, {
+      playerId: playerIdOf(c.key),
+      profileId: cfg.profileId,
+      archivesFound: cfg.archiveMonths,
+      backfillPending: cfg.backfillPending,
+      autoReview: cfg.autoReview,
     });
   }
 
@@ -326,6 +349,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
           dueAt,
           now: currentNow,
           minDelayMs: opts.workMinDelayMs ?? 50,
+          ...scheduledBatch,
         });
       } else {
         workSched = await reconcileWorkSchedule(c.schedule, {
@@ -350,6 +374,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
     },
     createVars: (): BankVars => ({
       store: null,
+      scanSlots,
       scheduleQueue: Promise.resolve(),
       inFlightPoll: null,
     }),
@@ -386,7 +411,12 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         await reconcileAllFromSqlite(c, { clearRecovery: true });
       },
 
-      nextDrill: async (c) => new DrillStore(c.db).next(now(), profile.profileId),
+      nextDrill: async (c, input?: { momentId?: string }) => {
+        const drills = new DrillStore(c.db);
+        if (input?.momentId === undefined) return drills.next(now(), profile.profileId);
+        const cfg = await ensurePlayerConfig(c);
+        return drills.forMoment(now(), cfg.profileId, input.momentId);
+      },
 
       submitAttempt: async (c, input: Submission | Deferral) => {
         if (!input || typeof input.assignmentId !== "string" || !/^[\w-]{1,128}$/.test(input.assignmentId)) {
@@ -489,6 +519,25 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         return { config: cfg, schedule: reconciled.pollSchedule };
       },
 
+      getStorageStats: async (c) => {
+        const [row] = await c.db.execute(`
+          SELECT page_count * page_size AS bytes,
+                 (SELECT COUNT(*) FROM evaluations) AS evaluations
+          FROM pragma_page_count(), pragma_page_size()
+        `);
+        return { sqliteBytes: num(row?.bytes), evaluations: num(row?.evaluations) };
+      },
+
+      getImportProgress: async (c) => importProgress(c, await ensurePlayerConfig(c)),
+
+      startImport: async (c) => {
+        await ensurePlayerConfig(c);
+        await serializeSchedule(c, () => armRecoveryWake(c.schedule as ActorSchedule, { now: now() }));
+        await storeOf(c).startImport(now());
+        const { config } = await reconcileAllFromSqlite(c, { clearRecovery: true });
+        return importProgress(c, config);
+      },
+
       pollArchives: async (
         c,
         input?: { generation?: number; force?: boolean; ignoreBackoff?: boolean },
@@ -589,7 +638,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
             let indexNextPollAt = cfg.indexNextPollAt;
 
             if (indexStatus === "backed_off") {
-              nextPollAt = Math.max(finishedAt + 1_000, cfg.indexNextPollAt);
+              nextPollAt = Math.max(finishedAt + (pollRes.retryAfterMs ?? 1_000), cfg.indexNextPollAt);
             } else if (indexStatus === "rate_limited" || indexStatus === "error") {
               const nextIndexFailures = cfg.indexFailures + 1;
               const backoffMs = computeBackoffMs(nextIndexFailures, pollRes.retryAfterMs, {
@@ -621,6 +670,10 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
               }
             }
 
+            if (pollRes.backfillPending && !pollRes.rateLimited && indexStatus === "ok") {
+              nextPollAt = Math.min(nextPollAt, Math.max(finishedAt + 1_000, pollRes.backfillRetryAt ?? 0));
+            }
+
             // P1-4: arm a durable pre-commit recovery wake BEFORE committing to SQLite.
             await serializeSchedule(c, () =>
               armRecoveryWake(c.schedule as ActorSchedule, {
@@ -641,6 +694,8 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
               indexError: pollRes.indexError,
               indexStatus,
               indexNextPollAt,
+              ...(pollRes.archiveMonths === undefined ? {} : { archiveMonths: pollRes.archiveMonths }),
+              ...(pollRes.backfillPending === undefined ? {} : { backfillPending: pollRes.backfillPending }),
               pollFence,
               expectedConfigGeneration: configGeneration,
               chunkSize: importChunkSize,
@@ -796,6 +851,9 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         const moments = review
           ? await store.getMomentsForReview(review.gameId, review.pgnHash, review.profileId)
           : [];
+        const insights = review
+          ? await store.getReviewInsights(review.gameId, review.pgnHash, review.profileId)
+          : [];
         const evaluationCount = review
           ? await store.countScanEvaluations(review.gameId, review.pgnHash, review.profileId)
           : 0;
@@ -805,6 +863,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
           game,
           review,
           moments,
+          insights,
           evaluationCount,
           timeline,
         };
@@ -864,7 +923,8 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         if (input?.gameId !== undefined && !await store.getGame(input.gameId)) {
           throw new UserError("Game not found", { code: "game_not_found" });
         }
-        if (!deps.engine || !reviewRunner) {
+        const engine = deps.engine;
+        if (!engine || !reviewRunner) {
           return {
             slicesRun: 0,
             outcomes: [] as ReviewSliceOutcome[],
@@ -899,46 +959,38 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
           actionAbortSignal?.addEventListener("abort", onActionAbort, { once: true });
         }
 
-        try {
-          for (let i = 0; i < maxSlices; i++) {
-            if (controller.signal.aborted || now() >= actionDeadlineAt) {
-              break;
-            }
-            const outcome = await reviewRunner.runSlice({
-              playerId: playerIdOf(c.key),
-              store,
-              engine: deps.engine,
-              profile,
-              sliceSize,
-              leaseMs: defaultLeaseMs,
-              deadlineAt: actionDeadlineAt,
-              signal: controller.signal,
-              now,
-              ...(input?.gameId !== undefined ? { gameId: input.gameId } : {}),
-              ...(input?.ignoreLease !== undefined ? { ignoreLease: input.ignoreLease } : {}),
-              ...(deps.exactConversion && { exactConversion: deps.exactConversion }),
-              applyToNemesis: (gameId, profileVersion, momentSummaries, meta) =>
-                callNemesisActor(c, deps, gameId, profileVersion, momentSummaries, meta),
-              ...(deps.onAfterNemesisApplyBeforeBankRecord
-                ? {
-                    onAfterNemesisApplyBeforeBankRecord:
-                      deps.onAfterNemesisApplyBeforeBankRecord,
-                  }
-                : {}),
-            });
-            outcomes.push(outcome);
-            await deps.onAfterReviewSlice?.({ playerId: playerIdOf(c.key), outcome });
+        const parallelism = input?.gameId !== undefined || input?.ignoreLease ? 1 : scanSlots;
+        const runSlice = async () => {
+          const outcome = await reviewRunner.runSlice({
+            playerId: playerIdOf(c.key),
+            store,
+            engine,
+            profile,
+            sliceSize,
+            leaseMs: defaultLeaseMs,
+            deadlineAt: actionDeadlineAt,
+            signal: controller.signal,
+            now,
+            ...(input?.gameId !== undefined ? { gameId: input.gameId } : {}),
+            ...(input?.ignoreLease !== undefined ? { ignoreLease: input.ignoreLease } : {}),
+            ...(deps.exactConversion && { exactConversion: deps.exactConversion }),
+            applyToNemesis: (gameId, profileVersion, momentSummaries, meta) =>
+              callNemesisActor(c, deps, profile.profileId, gameId, profileVersion, momentSummaries, meta),
+            ...(deps.onAfterNemesisApplyBeforeBankRecord && {
+              onAfterNemesisApplyBeforeBankRecord: deps.onAfterNemesisApplyBeforeBankRecord,
+            }),
+          });
+          await deps.onAfterReviewSlice?.({ playerId: playerIdOf(c.key), outcome });
+          return outcome;
+        };
 
-            if (
-              outcome.status === "idle" ||
-              !outcome.hasMoreWork ||
-              outcome.yielded ||
-              outcome.status === "stale_fence" ||
-              controller.signal.aborted ||
-              now() >= actionDeadlineAt
-            ) {
-              break;
-            }
+        try {
+          while (outcomes.length < maxSlices && !controller.signal.aborted && now() < actionDeadlineAt) {
+            const batchSize = Math.min(parallelism, maxSlices - outcomes.length);
+            const batch = await Promise.all(Array.from({ length: batchSize }, runSlice));
+            outcomes.push(...batch);
+            if (batch.every((outcome) => outcome.status === "idle" || !outcome.hasMoreWork ||
+              outcome.yielded || outcome.status === "stale_fence")) break;
           }
         } finally {
           actionAbortSignal?.removeEventListener("abort", onActionAbort);
@@ -958,6 +1010,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
               dueAt,
               now: now(),
               minDelayMs: 50,
+              ...scheduledBatch,
             });
             await clearRecoveryWakes(c.schedule as ActorSchedule);
           });

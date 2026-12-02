@@ -4,7 +4,8 @@ import { expect, it } from "vitest";
 import { migrateBankSchema } from "../../src/actors/bank/schema.ts";
 import { BankStore } from "../../src/actors/bank/store.ts";
 import { hashPgn } from "../../src/domain/game-identity.ts";
-import type { ImportedGame, MomentRecord } from "../../src/domain/types.ts";
+import type { GameInsight, ImportedGame, MomentRecord } from "../../src/domain/types.ts";
+import { getImportProgress } from "../../src/progress/import.ts";
 import { getPlayerProgress } from "../../src/progress/query.ts";
 
 function openDatabase(): RawAccess {
@@ -177,6 +178,91 @@ it("counts the completed scan positions and skips rule confirmation keys", async
     }
     const store = new BankStore(sql);
     expect(await store.countScanEvaluations(target.gameId, target.pgnHash, profileId)).toBe(2);
+  } finally {
+    await sql.close();
+  }
+});
+
+it("publishes fenced insights and counts a zero-moment game before its Grove commit", async () => {
+  const sql = openDatabase();
+  try {
+    await migrateBankSchema(sql);
+    const store = new BankStore(sql);
+    const source = { ...game("clean", "2026-11-18T12:00:00Z"), gameId: "chesscom:live/clean",
+      provider: "chesscom" as const };
+    const progress = { playerId: "owner", profileId, archivesFound: 2, backfillPending: false, autoReview: true };
+    const insights: GameInsight[] = [{ kind: "game-summary", explanation: "You finished the attack.", ply: 0 }];
+    await store.importGame(source, profileId, now);
+    const claim = await store.claimReviewSlice({ profileId, now, leaseMs: 1_000 });
+    const write = {
+      gameId: source.gameId, pgnHash: source.pgnHash, profileId, totalSteps: 2,
+      moments: [], insights, now, leaseUntil: 0,
+    };
+    expect(await store.commitReviewMoments({ ...write, fence: claim!.review.fence - 1 })).toBe(false);
+    expect(await store.getReviewInsights(source.gameId, source.pgnHash, profileId)).toEqual([]);
+    expect(await store.commitReviewMoments({ ...write, fence: claim!.review.fence })).toBe(true);
+    expect(await store.commitReviewMoments({ ...write, insights: [], fence: claim!.review.fence })).toBe(false);
+    expect(await new BankStore(sql).getReviewInsights(source.gameId, source.pgnHash, profileId)).toEqual(insights);
+    expect(await getImportProgress(sql, progress)).toMatchObject({
+      gamesFound: 1, gamesReviewed: 1, gamesFailed: 0, etaSeconds: 0,
+    });
+    expect(await getImportProgress(sql, { ...progress, backfillPending: true })).toMatchObject({ etaSeconds: null });
+  } finally {
+    await sql.close();
+  }
+});
+
+it("reserves two scan slots and assigns the backfill tier past the fifty newest Chess.com games", async () => {
+  const sql = openDatabase();
+  try {
+    await migrateBankSchema(sql);
+    const store = new BankStore(sql, 2);
+    for (let i = 0; i < 51; i++) {
+      const source = game(String(i), "2026-11-18T12:00:00Z");
+      await store.importGame({ ...source, gameId: `chesscom:live/${i}`, playedAt: source.playedAt + i,
+        provider: "chesscom" }, profileId, now);
+    }
+    const options = { now, profileId, leaseMs: 1_000 };
+    const latest = await store.claimReviewSlice(options);
+    const oldest = await store.claimReviewSlice({ ...options, gameId: "chesscom:live/0" });
+    expect(latest).toMatchObject({ game: { gameId: "chesscom:live/50" }, backfill: false });
+    expect(oldest).toMatchObject({ game: { gameId: "chesscom:live/0" }, backfill: true });
+    expect(await store.claimReviewSlice(options)).toBeNull();
+    expect(await store.getNextPendingReviewDueAt({ profileId })).toBe(now + 1_000);
+    await store.releaseLease(oldest!.review);
+    expect(await store.getNextPendingReviewDueAt({ profileId })).toBe(0);
+    expect((await store.claimReviewSlice(options))?.review.gameId).toBe("chesscom:live/0");
+  } finally {
+    await sql.close();
+  }
+});
+
+it("advances the first import deadline once and preserves a leased or completed poll", async () => {
+  const sql = openDatabase();
+  try {
+    await migrateBankSchema(sql);
+    const store = new BankStore(sql);
+    await store.ensureConfig({ account: "owner", profileId, pollIntervalMs: 60_000, now, autoReview: true });
+    await store.startImport(now);
+    const queued = await store.getConfig();
+    expect(queued?.nextPollAt).toBe(now);
+    await store.startImport(now + 1);
+    expect(await store.getConfig()).toEqual(queued);
+
+    const claimed = await store.claimPoll({ now, leaseMs: 30_000, force: true });
+    expect(claimed.status).toBe("claimed");
+    const running = await store.getConfig();
+    await store.startImport(now + 1);
+    expect(await store.getConfig()).toEqual(running);
+
+    await store.commitPollResult({
+      account: "owner", provider: "chesscom", profileId, now, nextPollAt: now + 60_000, months: [],
+      monthNextPollAt: new Map(), indexError: null, archiveMonths: 0, backfillPending: false,
+    });
+    const completed = await store.getConfig();
+    expect(completed).toMatchObject({ archiveMonths: 0, backfillPending: false, nextPollAt: now + 60_000 });
+    await store.startImport(now + 1);
+    expect(await store.getConfig()).toEqual(completed);
   } finally {
     await sql.close();
   }

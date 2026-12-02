@@ -6,6 +6,7 @@ import {
   DEFAULT_ANALYSIS_PROFILE,
   type Color,
   type GameOutcome,
+  type GameInsight,
   type GameRecord,
   type ImportCursorRecord,
   type ImportedGame,
@@ -24,6 +25,7 @@ import type { MonthPollResult, MonthValidator } from "../../import/chesscom.ts";
 
 export const DEFAULT_POLL_INTERVAL_MS = 5 * 60_000;
 export const DEFAULT_IMPORT_CHUNK_SIZE = 100;
+const FULL_DEPTH_GAMES = 50;
 
 export interface BankConfig {
   readonly provider: Provider;
@@ -36,6 +38,8 @@ export interface BankConfig {
   readonly indexFailures: number;
   readonly indexNextPollAt: number;
   readonly indexLastError: string | null;
+  readonly archiveMonths: number | null;
+  readonly backfillPending: boolean;
   readonly lastPollAt: number | null;
   readonly nextPollAt: number | null;
   readonly profileId: string;
@@ -64,6 +68,8 @@ export interface UpsertPollInput {
   readonly indexError: string | null;
   readonly indexStatus?: "ok" | "rate_limited" | "error" | "backed_off";
   readonly indexNextPollAt?: number;
+  readonly archiveMonths?: number;
+  readonly backfillPending?: boolean;
   readonly pollFence?: number;
   readonly expectedConfigGeneration?: number;
   readonly chunkSize?: number;
@@ -130,6 +136,8 @@ function mapConfig(row: Record<string, unknown>): BankConfig {
     indexFailures: num(row.index_failures, 0),
     indexNextPollAt: num(row.index_next_poll_at, 0),
     indexLastError: nullableStr(row.index_last_error),
+    archiveMonths: nullableNum(row.archive_months),
+    backfillPending: num(row.backfill_pending) !== 0,
     lastPollAt: nullableNum(row.last_poll_at),
     nextPollAt: nullableNum(row.next_poll_at),
     profileId: str(row.profile_id, DEFAULT_ANALYSIS_PROFILE.profileId),
@@ -202,7 +210,7 @@ function mapReviewRow(row: Record<string, unknown>): ReviewRecord {
  * `getNextPendingReviewDueAt` so the scheduler NEVER wakes for a review row
  * that the worker cannot claim (superseded PGN revisions or unsupported profiles).
  */
-function buildReviewEligibilityFilter(opts: {
+function buildReviewEligibilityFilter(scanSlots: number, opts: {
   readonly profileId?: string;
   readonly gameId?: string;
 }): {
@@ -215,8 +223,9 @@ function buildReviewEligibilityFilter(opts: {
   clauses.push(`(r.phase != 'queued' OR NOT EXISTS (
     SELECT 1 FROM reviews s JOIN games sg USING (game_id, pgn_hash)
     WHERE s.phase = 'scanning' AND s.profile_id = r.profile_id
+    LIMIT 1 OFFSET ?
   ))`);
-  const args: unknown[] = [];
+  const args: unknown[] = [scanSlots - 1];
   if (opts.gameId) {
     clauses.push(`r.game_id = ?`);
     args.push(opts.gameId);
@@ -273,7 +282,7 @@ function mapTimelineRow(row: Record<string, unknown>): TimelineRecord {
 export class BankStore {
   readonly #sql: RawAccess;
 
-  constructor(sql: RawAccess) {
+  constructor(sql: RawAccess, private readonly scanSlots = 1) {
     this.#sql = sql;
   }
 
@@ -381,6 +390,9 @@ export class BankStore {
                index_failures = CASE WHEN ? THEN 0 ELSE index_failures END,
                index_next_poll_at = CASE WHEN ? THEN 0 ELSE index_next_poll_at END,
                index_last_error = CASE WHEN ? THEN NULL ELSE index_last_error END,
+               last_poll_at = CASE WHEN ? THEN NULL ELSE last_poll_at END,
+               archive_months = CASE WHEN ? THEN NULL ELSE archive_months END,
+               backfill_pending = CASE WHEN ? THEN 0 ELSE backfill_pending END,
                next_poll_at = ?, profile_id = ?, auto_review = ?
            WHERE id = 1`,
           provider,
@@ -388,6 +400,9 @@ export class BankStore {
           pollIntervalMs,
           pollGeneration,
           configGeneration,
+          accountChanged ? 1 : 0,
+          accountChanged ? 1 : 0,
+          accountChanged ? 1 : 0,
           accountChanged ? 1 : 0,
           accountChanged ? 1 : 0,
           accountChanged ? 1 : 0,
@@ -400,6 +415,15 @@ export class BankStore {
       const rows = await tx.execute(`SELECT * FROM bank_config WHERE id = 1`);
       return mapConfig(rows[0]!);
     });
+  }
+
+  async startImport(now: number): Promise<void> {
+    await this.#sql.execute(
+      `UPDATE bank_config SET next_poll_at = ?, poll_generation = poll_generation + 1
+       WHERE id = 1 AND archive_months IS NULL AND last_poll_at IS NULL
+         AND poll_lease_until <= ? AND (next_poll_at IS NULL OR next_poll_at > ?)`,
+      now, now, now,
+    );
   }
 
   /**
@@ -657,7 +681,9 @@ export class BankStore {
       await tx.execute(
         `UPDATE bank_config
          SET last_poll_at = ?, next_poll_at = ?, poll_generation = ?, poll_lease_until = 0,
-             index_failures = ?, index_next_poll_at = ?, index_last_error = ?
+             index_failures = ?, index_next_poll_at = ?, index_last_error = ?,
+             archive_months = COALESCE(?, archive_months),
+             backfill_pending = COALESCE(?, backfill_pending)
          WHERE id = 1`,
         input.now,
         input.nextPollAt,
@@ -665,6 +691,8 @@ export class BankStore {
         nextIndexFailures,
         nextIndexPollAt,
         nextIndexLastError,
+        input.archiveMonths ?? null,
+        input.backfillPending === undefined ? null : Number(input.backfillPending),
       );
 
       const summaryDetail = JSON.stringify({
@@ -931,9 +959,9 @@ export class BankStore {
     profileFingerprint?: string;
     scanVersion?: number;
     ignoreLease?: boolean;
-  }): Promise<{ review: ReviewRecord; game: GameRecord } | null> {
+  }): Promise<{ review: ReviewRecord; game: GameRecord; backfill: boolean } | null> {
     return this.#sql.transaction(async (tx) => {
-      const eligibility = buildReviewEligibilityFilter({
+      const eligibility = buildReviewEligibilityFilter(this.scanSlots, {
         ...(opts.gameId !== undefined ? { gameId: opts.gameId } : {}),
         ...(opts.profileId !== undefined ? { profileId: opts.profileId } : {}),
       });
@@ -943,14 +971,14 @@ export class BankStore {
         clauses.push(`r.lease_until <= ?`);
         args.push(opts.now);
       }
-      // Older banks may already have several scanning rows. Let existing
-      // leases expire before starting a different game.
+      // Older banks can have more scanning rows than available slots.
       clauses.push(`(r.phase = 'nemesis_pending' OR NOT EXISTS (
         SELECT 1 FROM reviews s JOIN games sg USING (game_id, pgn_hash)
         WHERE s.phase = 'scanning' AND s.profile_id = r.profile_id
           AND s.game_id != r.game_id AND s.lease_until > ?
+        LIMIT 1 OFFSET ?
       ))`);
-      args.push(opts.now);
+      args.push(opts.now, this.scanSlots - 1);
       clauses.push(`r.retry_at <= ?`);
       args.push(opts.now);
 
@@ -1026,7 +1054,15 @@ export class BankStore {
       );
       if (!gameRows[0]) return null;
 
-      return { review: updated, game: mapGameRow(gameRows[0]) };
+      const game = mapGameRow(gameRows[0]);
+      const newer = game.provider === "chesscom"
+        ? await tx.execute(
+            `SELECT 1 FROM games WHERE provider = 'chesscom' AND (played_at, game_id) > (?, ?)
+             ORDER BY played_at DESC, game_id DESC LIMIT 1 OFFSET ?`,
+            game.playedAt, game.gameId, FULL_DEPTH_GAMES - 1,
+          )
+        : [];
+      return { review: updated, game, backfill: newer.length > 0 };
     });
   }
 
@@ -1149,6 +1185,7 @@ export class BankStore {
     fence: number;
     totalSteps: number;
     moments: ReadonlyArray<MomentRecord>;
+    insights?: ReadonlyArray<GameInsight>;
     conversionEntry?: ConversionEntry | null;
     now: number;
     leaseUntil: number;
@@ -1206,12 +1243,13 @@ export class BankStore {
 
       await tx.execute(
         `UPDATE reviews
-         SET phase = 'nemesis_pending', cursor = ?, total_steps = ?, lease_until = ?, review_committed_at = ?
+         SET phase = 'nemesis_pending', cursor = ?, total_steps = ?, lease_until = ?, review_committed_at = ?, insights_json = ?
          WHERE game_id = ? AND pgn_hash = ? AND profile_id = ? AND fence = ?`,
         input.totalSteps,
         input.totalSteps,
         input.leaseUntil,
         input.now,
+        input.insights === undefined ? null : JSON.stringify(input.insights),
         input.gameId,
         input.pgnHash,
         input.profileId,
@@ -1358,17 +1396,19 @@ export class BankStore {
     readonly profileId?: string;
     readonly gameId?: string;
   }): Promise<number | null> {
-    const eligibility = buildReviewEligibilityFilter(opts ?? {});
+    const eligibility = buildReviewEligibilityFilter(this.scanSlots, opts ?? {});
     const rows = await this.#sql.execute(
       `SELECT MIN(MAX(r.lease_until, r.retry_at,
          CASE WHEN r.phase = 'nemesis_pending' THEN 0 ELSE COALESCE((
-           SELECT MAX(s.lease_until)
+           SELECT s.lease_until
            FROM reviews s JOIN games sg USING (game_id, pgn_hash)
            WHERE s.phase = 'scanning' AND s.profile_id = r.profile_id
+           ORDER BY s.lease_until DESC LIMIT 1 OFFSET ?
          ), 0) END)) AS due_at
        FROM reviews r
        ${eligibility.join}
        WHERE ${eligibility.clauses.join(" AND ")}`,
+      this.scanSlots - 1,
       ...eligibility.args,
     );
     const row = rows[0];
@@ -1403,6 +1443,14 @@ export class BankStore {
           gameId,
         );
     return rows[0] ? mapReviewRow(rows[0]) : null;
+  }
+
+  async getReviewInsights(gameId: string, pgnHash: string, profileId: string): Promise<GameInsight[]> {
+    const [row] = await this.#sql.execute<{ insights_json: string | null }>(
+      `SELECT insights_json FROM reviews WHERE game_id = ? AND pgn_hash = ? AND profile_id = ?`,
+      gameId, pgnHash, profileId,
+    );
+    return row?.insights_json ? JSON.parse(row.insights_json) as GameInsight[] : [];
   }
 
   async getMomentsForReview(

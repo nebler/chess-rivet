@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { canonicalExternalId, hashPgn, makeGameId } from "../domain/game-identity.ts";
 import type { Color, GameOutcome, ImportedGame, TimeClass } from "../domain/types.ts";
 
@@ -52,6 +53,10 @@ export interface ChessComPollResult {
   readonly indexStatus?: "ok" | "rate_limited" | "error" | "backed_off";
   readonly indexBackedOff?: boolean;
   readonly cancelled?: boolean;
+  readonly archiveMonths?: number;
+  /** True while an archive month still needs its first successful fetch. */
+  readonly backfillPending?: boolean;
+  readonly backfillRetryAt?: number;
   readonly months: ReadonlyArray<MonthPollResult>;
 }
 
@@ -69,10 +74,13 @@ export interface ChessComImporterOptions {
   readonly monthsToFetch?: number;
   readonly baseUrl?: string;
   readonly defaultTimeoutMs?: number;
+  readonly requestIntervalMs?: number;
 }
 
 export const CHESSCOM_USER_AGENT = "chess-rivet/0.1";
 const DEFAULT_BASE_URL = "https://api.chess.com/pub";
+const BACKFILL_MONTHS_PER_POLL = 5;
+const DEFAULT_REQUEST_INTERVAL_MS = 350;
 const DEFAULT_BACKOFF_BASE_MS = 15_000;
 const DEFAULT_BACKOFF_MAX_MS = 30 * 60_000;
 
@@ -151,7 +159,7 @@ export function computeBackoffMs(
   const jittered = Math.round(exp * (0.8 + 0.4 * rand()));
   const bounded = Math.min(maxMs, Math.max(1_000, jittered));
   if (retryAfterMs !== null) {
-    return Math.min(maxMs, Math.max(retryAfterMs, bounded));
+    return Math.max(retryAfterMs, bounded);
   }
   return bounded;
 }
@@ -205,11 +213,22 @@ export interface ChessComImporter {
 export function createChessComImporter(opts: ChessComImporterOptions = {}): ChessComImporter {
   const fetchFn = opts.fetch ?? globalThis.fetch;
   const now = opts.now ?? Date.now;
+  const random = opts.random ?? Math.random;
   const monthsToFetch = opts.monthsToFetch ?? 2;
   const baseUrl = (opts.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
   const defaultTimeoutMs = opts.defaultTimeoutMs ?? 25_000;
 
-  async function poll(
+  const requestIntervalMs = opts.requestIntervalMs ?? (opts.fetch ? 0 : DEFAULT_REQUEST_INTERVAL_MS);
+  let nextRequestAt = 0;
+  let cooldownUntil = 0;
+  let polling = false;
+  async function request(url: string, headers: Record<string, string>, signal: AbortSignal) {
+    await delay(Math.max(0, nextRequestAt - now()), undefined, { signal });
+    nextRequestAt = now() + requestIntervalMs;
+    return fetchFn(url, { headers, signal });
+  }
+
+  async function pollArchives(
     account: string,
     validators: ReadonlyMap<string, MonthValidator>,
     pollOpts: ChessComPollOptions = {},
@@ -277,10 +296,7 @@ export function createChessComImporter(opts: ChessComImporterOptions = {}): Ches
 
       let archives: string[];
       try {
-        const indexRes = await fetchFn(indexUrl, {
-          headers: baseHeaders,
-          signal: budgetController.signal,
-        });
+        const indexRes = await request(indexUrl, baseHeaders, budgetController.signal);
         if (indexRes.status === 429) {
           const retryAfterMs = parseRetryAfterMs(indexRes.headers.get("retry-after"), now());
           return {
@@ -319,7 +335,22 @@ export function createChessComImporter(opts: ChessComImporterOptions = {}): Ches
         };
       }
 
-      const targets = archives.slice(-monthsToFetch);
+      const newest = [...new Set(archives)].sort((a, b) =>
+        archiveMonthFromUrl(b).localeCompare(archiveMonthFromUrl(a)));
+      const recent = newest.slice(0, monthsToFetch);
+      const history = newest.slice(monthsToFetch);
+      const unfinished = history.filter((url) => validators.get(archiveMonthFromUrl(url))?.failures !== 0);
+      // The first pass commits the newest window before older months start.
+      const firstPass = recent.some((url) => !validators.has(archiveMonthFromUrl(url)));
+      const pollTime = now();
+      const targets = firstPass || unfinished.length === 0
+        ? recent
+        : [
+            ...recent.filter((url) => (validators.get(archiveMonthFromUrl(url))?.nextPollAt ?? 0) <= pollTime),
+            ...unfinished.filter((url) => pollOpts.ignoreBackoff ||
+              (validators.get(archiveMonthFromUrl(url))?.nextPollAt ?? 0) <= pollTime
+            ).slice(0, BACKFILL_MONTHS_PER_POLL),
+          ];
       const months: MonthPollResult[] = [];
       let rateLimited = false;
       let maxRetryAfterMs: number | null = null;
@@ -361,10 +392,7 @@ export function createChessComImporter(opts: ChessComImporterOptions = {}): Ches
         if (prev?.lastModified) reqHeaders["If-Modified-Since"] = prev.lastModified;
 
         try {
-          const res = await fetchFn(archiveUrl, {
-            headers: reqHeaders,
-            signal: budgetController.signal,
-          });
+          const res = await request(archiveUrl, reqHeaders, budgetController.signal);
           const etag = res.headers.get("etag") ?? prev?.etag ?? null;
           const lastModified = res.headers.get("last-modified") ?? prev?.lastModified ?? null;
 
@@ -455,8 +483,29 @@ export function createChessComImporter(opts: ChessComImporterOptions = {}): Ches
         }
       }
 
+      const byMonth = new Map(months.map((month) => [month.month, month]));
+      const remaining = newest
+        .map(archiveMonthFromUrl)
+        .filter((month) => {
+          const result = byMonth.get(month);
+          if (result?.status === "ok" || result?.status === "not_modified") return false;
+          return validators.get(month)?.failures !== 0;
+        });
+      const backfillRetryAt = remaining.reduce((earliest, month) => {
+        const result = byMonth.get(month);
+        const previous = validators.get(month);
+        const failed = result?.status === "error" || result?.status === "rate_limited";
+        const due = failed
+          ? now() + computeBackoffMs((previous?.failures ?? 0) + 1, result.retryAfterMs, { random })
+          : (previous?.nextPollAt ?? 0);
+        return Math.min(earliest, due);
+      }, Infinity);
+
       return {
         account: key,
+        archiveMonths: newest.length,
+        backfillPending: remaining.length > 0,
+        ...(remaining.length > 0 ? { backfillRetryAt } : {}),
         rateLimited,
         retryAfterMs: maxRetryAfterMs,
         indexError: null,
@@ -470,5 +519,31 @@ export function createChessComImporter(opts: ChessComImporterOptions = {}): Ches
     }
   }
 
-  return { poll };
+  return {
+    async poll(account, validators, options) {
+      // Share a single PubAPI request stream across player actors. Busy players
+      // retain their durable schedule and retry shortly without burning a failure.
+      if (polling || now() < cooldownUntil) {
+        return {
+          account: account.trim().toLowerCase(),
+          rateLimited: false,
+          retryAfterMs: Math.max(1_000, cooldownUntil - now()),
+          indexError: null,
+          indexStatus: "backed_off",
+          indexBackedOff: true,
+          months: [],
+        };
+      }
+      polling = true;
+      try {
+        const result = await pollArchives(account, validators, options);
+        if (result.rateLimited) {
+          cooldownUntil = now() + computeBackoffMs(1, result.retryAfterMs, { random });
+        }
+        return result;
+      } finally {
+        polling = false;
+      }
+    },
+  };
 }

@@ -356,9 +356,10 @@ type GameReceipt = {
   readonly pgnHash: string;
 };
 
-function gameReceiptPath(gameId: string): string {
+export function gameReceiptPathFor(gameId: string, legacy = false): string {
   const digest = createHash("sha256").update(gameId).digest("hex");
-  return `receipts/by-game/${digest}.json`;
+  const directory = legacy ? "receipts/by-game" : `receipts/by-game-v2/${digest[0]}/${digest[1]}`;
+  return `${directory}/${digest}.json`;
 }
 
 async function* gameHistory(repo: Repository, ref: string) {
@@ -520,9 +521,10 @@ export function createNemesisActor(options: NemesisActorOptions = {}) {
           );
           if (existing) return { commitHash: existing.commitHash, alreadyApplied: true };
 
-          const path = gameReceiptPath(gameId);
+          const path = gameReceiptPathFor(gameId);
           if (tip !== null) {
-            const receipt = await readJsonFromRepo<GameReceipt>(repo, tip, path);
+            const receipt = await readJsonFromRepo<GameReceipt>(repo, tip, path) ??
+              await readJsonFromRepo<GameReceipt>(repo, tip, gameReceiptPathFor(gameId, true));
             if (receipt) {
               const commitHash = await findGameReceiptCommit(repo, tip, receipt);
               await recordGameReceipt(c.db, receipt, commitHash);
@@ -558,6 +560,7 @@ export function createNemesisActor(options: NemesisActorOptions = {}) {
             momentSummaries,
             gameMeta,
             current,
+            durableGameReceipts: true,
           });
 
           const receipt = { gameId, profileVersion, pgnHash };
@@ -589,6 +592,17 @@ export function createNemesisActor(options: NemesisActorOptions = {}) {
           await recordGameReceipt(c.db, receipt, committed.commit);
           return { commitHash: committed.commit, alreadyApplied: false };
         }),
+
+      getStorageStats: async (c, token: string) => {
+        await authorizePrivilegedAction(c, options, [token], "getStorageStats");
+        const [row] = await c.db.execute(`
+          SELECT page_count * page_size AS bytes,
+                 (SELECT COUNT(*) FROM objects) AS objects,
+                 (SELECT COALESCE(SUM(length(z)), 0) FROM objects) AS objectBytes
+          FROM pragma_page_count(), pragma_page_size()
+        `);
+        return { sqliteBytes: Number(row?.bytes), objects: Number(row?.objects), objectBytes: Number(row?.objectBytes) };
+      },
 
       log: async (
         c,

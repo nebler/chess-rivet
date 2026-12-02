@@ -107,10 +107,10 @@ describe("chesscom importer", () => {
 
     expect(res.rateLimited).toBe(false);
     expect(res.months).toHaveLength(2);
-    expect(res.months[0]!.status).toBe("not_modified");
-    expect(res.months[1]!.status).toBe("ok");
-    expect(res.months[1]!.etag).toBe('"etag-nov-2"');
-    expect(res.months[1]!.games).toHaveLength(1);
+    expect(res.months[0]!.status).toBe("ok");
+    expect(res.months[0]!.etag).toBe('"etag-nov-2"');
+    expect(res.months[0]!.games).toHaveLength(1);
+    expect(res.months[1]!.status).toBe("not_modified");
     for (const c of calls) {
       expect(c.headers.get("user-agent")).toBe(CHESSCOM_USER_AGENT);
     }
@@ -218,38 +218,77 @@ describe("chesscom importer", () => {
     expect(requestCounts.get(octUrl) ?? 0).toBe(0);
     expect(requestCounts.get(novUrl) ?? 0).toBe(0);
 
-    // 3. Advance past index backoff -> index succeeds, Oct succeeds, Nov returns 429 (Retry-After: 45s)
+    // 3. The index succeeds and the newest month returns 429 before October is requested.
     clock = indexRetryState.nextPollAt + 1_000;
     indexReturns429 = false;
     const r3 = await importer.poll("nebleroni", new Map(), { indexState: indexRetryState });
     expect(r3.indexStatus).toBe("ok");
     expect(r3.rateLimited).toBe(true);
     expect(requestCounts.get(indexUrl)).toBe(2);
-    expect(requestCounts.get(octUrl)).toBe(1);
+    expect(requestCounts.get(octUrl)).toBeUndefined();
     expect(requestCounts.get(novUrl)).toBe(1);
 
     const novBackoffUntil =
-      clock + computeBackoffMs(1, r3.months[1]!.retryAfterMs, { random: () => 0.5 });
+      clock + computeBackoffMs(1, r3.months[0]!.retryAfterMs, { random: () => 0.5 });
     const validators = new Map<string, MonthValidator>([
       ["2026-10", { etag: '"oct-1"', lastModified: null, failures: 0, nextPollAt: clock }],
       ["2026-11", { etag: null, lastModified: null, failures: 1, nextPollAt: novBackoffUntil }],
     ]);
 
-    // 4. Poll 10s later -> Oct is fetched, Nov is skipped (backed_off) with ZERO extra Nov requests!
+    // The active importer pauses all accounts. A fresh importer also honors
+    // November's persisted per-month retry deadline.
     clock += 10_000;
-    const r4 = await importer.poll("nebleroni", validators);
+    expect((await importer.poll("another-player", new Map())).indexStatus).toBe("backed_off");
+    expect(requestCounts.get(indexUrl)).toBe(2);
+
+    const restarted = createChessComImporter({ fetch: mockFetch, now: () => clock });
+    const r4 = await restarted.poll("nebleroni", validators);
     expect(r4.months.find((m) => m.month === "2026-11")?.status).toBe("backed_off");
     expect(requestCounts.get(indexUrl)).toBe(3);
-    expect(requestCounts.get(octUrl)).toBe(2);
-    expect(requestCounts.get(novUrl)).toBe(1); // Still 1!
+    expect(requestCounts.get(octUrl)).toBe(1);
+    expect(requestCounts.get(novUrl)).toBe(1);
 
-    // 5. Advance past Nov backoff -> Nov is retried and succeeds!
+    // Advance past the deadline and retry November.
     clock = novBackoffUntil + 1_000;
     novReturns429 = false;
     const r5 = await importer.poll("nebleroni", validators);
     expect(r5.months.find((m) => m.month === "2026-11")?.status).toBe("ok");
     expect(r5.months.find((m) => m.month === "2026-11")?.games).toHaveLength(1);
     expect(requestCounts.get(novUrl)).toBe(2);
+  });
+
+  it("imports the newest window before bounded batches of missing historical months", async () => {
+    const clock = 1_000_000;
+    const urls = Array.from({ length: 10 }, (_, i) =>
+      `https://api.chess.com/pub/player/nebleroni/games/2026/${String(i + 1).padStart(2, "0")}`);
+    const importer = createChessComImporter({
+      now: () => clock,
+      fetch: async (url) => new Response(JSON.stringify(String(url).endsWith("/archives")
+        ? { archives: urls.toReversed() }
+        : { games: [] })),
+    });
+    const validators = new Map<string, MonthValidator>();
+    async function poll() {
+      const result = await importer.poll("nebleroni", validators);
+      for (const month of result.months) {
+        validators.set(month.month, { etag: null, lastModified: null, failures: 0, nextPollAt: clock + 60_000 });
+      }
+      return result;
+    }
+
+    const first = await poll();
+    expect(first.archiveMonths).toBe(10);
+    expect(first.backfillPending).toBe(true);
+    expect(first.months.map(({ month }) => month)).toEqual(["2026-10", "2026-09"]);
+
+    const batch = await poll();
+    expect(batch.backfillPending).toBe(true);
+    expect(batch.months.map(({ month }) => month)).toEqual(["2026-08", "2026-07", "2026-06", "2026-05", "2026-04"]);
+
+    const end = await poll();
+    expect(end.backfillPending).toBe(false);
+    expect(end.months.map(({ month }) => month)).toEqual(["2026-03", "2026-02", "2026-01"]);
+    expect((await poll()).months.map(({ month }) => month)).toEqual(["2026-10", "2026-09"]);
   });
 
   it("P1-7: enforces one shared cancellation budget across index and month requests", async () => {
@@ -297,6 +336,6 @@ describe("chesscom importer", () => {
     expect(elapsed).toBeLessThan(600);
     expect(res.cancelled).toBe(true);
     // Index + month 1 started, month 2 was NEVER requested after the shared budget expired.
-    expect(requestedUrls).toEqual([indexUrl, octUrl]);
+    expect(requestedUrls).toEqual([indexUrl, novUrl]);
   });
 });

@@ -97,6 +97,7 @@ export async function reconcileWorkSchedule(
     readonly dueAt: number | null;
     readonly now: number;
     readonly minDelayMs?: number;
+    readonly maxSlices?: number;
   },
 ): Promise<{ armedId: string | null; runAt: number | null; cancelled: number }> {
   const existing = await schedule.list();
@@ -112,7 +113,10 @@ export async function reconcileWorkSchedule(
   const minDelay = opts.minDelayMs ?? 50;
   const targetRunAt = Math.ceil(Math.max(opts.dueAt, opts.now + minDelay));
 
-  const keep = workAlarms.find((ev) => Math.abs(ev.runAt - targetRunAt) <= 500);
+  const keep = workAlarms.find((ev) => {
+    const input = ev.args[0] as { maxSlices?: number } | undefined;
+    return input?.maxSlices === opts.maxSlices && Math.abs(ev.runAt - targetRunAt) <= 500;
+  });
   if (keep) {
     let cancelled = 0;
     for (const ev of workAlarms) {
@@ -124,7 +128,9 @@ export async function reconcileWorkSchedule(
     return { armedId: keep.id, runAt: keep.runAt, cancelled };
   }
 
-  const armedId = await schedule.at(targetRunAt, WORK_ACTION, {});
+  const armedId = await schedule.at(targetRunAt, WORK_ACTION,
+    opts.maxSlices === undefined ? {} : { maxSlices: opts.maxSlices },
+  );
   let cancelled = 0;
   for (const ev of workAlarms) {
     await schedule.cancel(ev.id);
