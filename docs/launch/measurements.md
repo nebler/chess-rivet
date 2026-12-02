@@ -35,6 +35,26 @@ Regenerate the samples with `node scripts/measure-launch.mjs 5`. Raw timestamps 
 {"run":5,"shutdown":[143,null],"survivingProcesses":[]}
 ```
 
+## Live Chess.com archive review after the durability fixes
+
+One live run on December 2, 2026 at 12:47 UTC imported all 31 archived games for `nebleroni` into fresh Rivet storage. The server used Node 24.22.0, Stockfish 19 with profile `sf19-1t-64m-100k-v1`, and the local Maia weights directory. Other project tests ran on the same host during the measurement.
+
+The explicit `POST /api/players/nebleroni/poll` started the clock. The observer read `GET /status?player=nebleroni` about once a second. Completion times include the wait for each review and its Nemesis publication, plus the time until the next status sample.
+
+| Event | Elapsed |
+| --- | ---: |
+| Server start to ready | 3.514 s |
+| Poll request to import response | 0.438 s |
+| Poll request to first completed review | 21.137 s |
+| Poll request to 10 completed reviews | 176.686 s |
+| Poll request to 20 completed reviews | 504.290 s |
+| Poll request to all 31 completed reviews | 829.151 s |
+| SIGTERM to server exit | 1.200 s |
+
+The final status reported 31 completed reviews, zero failed reviews, and 37 moments. The highest sampled scanning count was one. The server exited with status 143. The embedded `rivet-engine` and every observed Stockfish process had exited before the post-shutdown process check.
+
+In a separate Rematch run, the process check observed real lc0 and Stockfish workers. Two SIGTERM signals, 50 ms apart, produced exit status 143 after 2.770 s. The process check found zero surviving workers or embedded Rivet processes.
+
 ## Rematch move latency
 
 Timed 12 sequential calls to `chooseMove` per path on an Apple M4 Pro with Stockfish 19 and lc0 0.32.1. Both paths used the same positions, starting at the initial board and advancing through `e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5`. Each call used an eight-second deadline, an empty style profile, and a fresh Stockfish service. The Maia path loaded the v1.0 1500 model with the BLAS backend.
