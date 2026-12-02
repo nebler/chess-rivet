@@ -15,14 +15,19 @@ const input = (fen = initial): BotInput => ({
 
 afterEach(() => vi.unstubAllEnvs());
 
+function fixedEvaluation(choices: readonly string[], cp: (uci: string) => number = () => 25) {
+  return async ({ searchMoves, multiPv = 1 }: EvaluateRequest) => {
+    const variations = (searchMoves ?? choices.slice(0, multiPv))
+      .map((uci) => ({ pv: [uci], cp: cp(uci) }));
+    return { ...variations[0]!, variations };
+  };
+}
+
+
 it("returns the same move and candidates for the same seed", async () => {
   vi.stubEnv("MAIA_WEIGHTS_PATH", "");
   vi.stubEnv("MAIA_WEIGHTS_DIR", "");
-  const pick = makeMoveChooser({
-    evaluate: async ({ profile, searchMove }) => ({
-      pv: [searchMove ?? ((profile?.multiPv ?? 1) === 2 ? "e2e4" : "d2d4")], cp: 25,
-    }),
-  });
+  const pick = makeMoveChooser({ evaluate: fixedEvaluation(["d2d4", "e2e4"]) });
   const first = await Effect.runPromise(pick(input()));
   const second = await Effect.runPromise(pick(input()));
   expect(first).toEqual(second);
@@ -32,10 +37,7 @@ it("filters a queen sacrifice and prefers a safe missed-threat motif", async () 
   vi.stubEnv("MAIA_WEIGHTS_PATH", "");
   vi.stubEnv("MAIA_WEIGHTS_DIR", "");
   const fen = "4k3/8/2p5/3r4/8/8/4Q3/4K3 w - - 0 1";
-  const evaluate = async ({ profile, searchMove }: EvaluateRequest) => {
-    const uci = searchMove ?? ["e2f1", "e2d3", "e2e4"][(profile?.multiPv ?? 1) - 1] ?? "e2f1";
-    return { pv: [uci], cp: uci === "e2d3" ? -900 : 20 };
-  };
+  const evaluate = fixedEvaluation(["e2f1", "e2d3", "e2e4"], (uci) => uci === "e2d3" ? -900 : 20);
   const chooser = makeMoveChooser({ evaluate });
   const position = input(fen);
   position.style = {
@@ -71,10 +73,7 @@ it("uses the safe fork for a fork profile and rejects an alternative that allows
   vi.stubEnv("MAIA_WEIGHTS_PATH", "");
   vi.stubEnv("MAIA_WEIGHTS_DIR", "");
   const fen = "4k3/3q4/8/8/4N3/8/8/4K3 w - - 0 1";
-  const evaluate = async ({ profile, searchMove }: EvaluateRequest) => {
-    const uci = searchMove ?? ["e4g3", "e4f6", "e4d6"][(profile?.multiPv ?? 1) - 1] ?? "e4g3";
-    return { pv: [uci], cp: uci === "e4d6" ? -9998 : 20 };
-  };
+  const evaluate = fixedEvaluation(["e4g3", "e4f6", "e4d6"], (uci) => uci === "e4d6" ? -9998 : 20);
   const chooser = makeMoveChooser({ evaluate });
   const position = input(fen);
   expect((await Effect.runPromise(chooser(position))).uci).toBe("e4g3");
@@ -90,9 +89,7 @@ it("uses the safe fork for a fork profile and rejects an alternative that allows
 it("uses actual moves to follow a weak opening as the correct color", async () => {
   vi.stubEnv("MAIA_WEIGHTS_PATH", "");
   vi.stubEnv("MAIA_WEIGHTS_DIR", "");
-  const evaluate = async ({ profile, searchMove }: EvaluateRequest) => ({
-    pv: [searchMove ?? ((profile?.multiPv ?? 1) === 2 ? "e2e4" : "d2d4")], cp: 25,
-  });
+  const evaluate = fixedEvaluation(["d2d4", "e2e4"]);
   const chooser = makeMoveChooser({ evaluate });
   const opening = {
     name: "Open Game", color: "black" as const, moves: ["e2e4", "e7e5", "g1f3", "b8c6"],
@@ -113,9 +110,7 @@ it("ranks a new loose-piece threat above a quiet move for a generic blunder prof
   const board = new Chess();
   const history = ["e4", "c5", "Nf3", "Nc6", "Bc4"].map((san) => board.move(san).lan);
   const position = { ...input(board.fen()), history };
-  const evaluate = async ({ profile, searchMove }: EvaluateRequest) => ({
-    pv: [searchMove ?? ((profile?.multiPv ?? 1) === 2 ? "g8f6" : "e7e5")], cp: 10,
-  });
+  const evaluate = fixedEvaluation(["e7e5", "g8f6"]);
   const chooser = makeMoveChooser({ evaluate });
   expect((await Effect.runPromise(chooser(position))).san).toBe("e5");
   const reply = await Effect.runPromise(chooser({ ...position, style: {
@@ -123,4 +118,22 @@ it("ranks a new loose-piece threat above a quiet move for a generic blunder prof
     targetPatterns: [{ kind: "blunder", patternKey: "win-drop:blunder", weight: 1, gamesSeen: 2, occurrences: 2 }],
   } }));
   expect(reply).toMatchObject({ san: "Nf6", reason: "Give checks and create loose-piece threats" });
+});
+
+it("keeps the verified Stockfish move when a preferred candidate has no exact score", async () => {
+  vi.stubEnv("MAIA_WEIGHTS_PATH", "");
+  vi.stubEnv("MAIA_WEIGHTS_DIR", "");
+  const proposals = fixedEvaluation(["d2d4", "e2e4"]);
+  const chooser = makeMoveChooser({
+    evaluate: (request) => request.searchMoves
+      ? Promise.resolve({ pv: [], cp: 25, variations: [] })
+      : proposals(request),
+  });
+  const reply = await Effect.runPromise(chooser({
+    ...input(),
+    style: { ...style, openingTargets: [{
+      name: "Open Game", color: "black", moves: ["e2e4"], weight: 1, gamesSeen: 2, behavior: "Play e4",
+    }] },
+  }));
+  expect(reply).toMatchObject({ san: "d4", candidates: [{ uci: "d2d4" }] });
 });

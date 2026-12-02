@@ -4,6 +4,7 @@ import { Effect } from "effect";
 import type { BotInput, BotMove } from "../domain/types.ts";
 import { createEngineService, type EvaluateRequest } from "../engines/service.ts";
 import { DEFAULT_PINNED_PROFILE } from "../engines/profile.ts";
+import type { EngineVariation } from "../engines/worker.ts";
 import { maiaPolicy } from "../engines/maia.ts";
 import { createExploitScorer } from "./exploit.ts";
 import { openingPreferences } from "./strategy.ts";
@@ -41,7 +42,7 @@ export function policyRank(seed: string, { uci, prior }: { uci: string; prior: n
 }
 
 interface BotEvaluator {
-  evaluate(request: EvaluateRequest): Promise<{ pv: readonly string[]; cp: number }>;
+  evaluate(request: EvaluateRequest): Promise<Pick<EngineVariation, "cp" | "pv"> & { variations?: readonly EngineVariation[] }>;
 }
 
 export function makeMoveChooser(engine?: BotEvaluator) {
@@ -64,15 +65,17 @@ export function makeMoveChooser(engine?: BotEvaluator) {
         const signal = AbortSignal.any([effectSignal, controller.signal]);
         try {
           const evaluator = engine ?? ownedEngine!;
-          const evaluate = (nodes: number, multiPv = 1, searchMove?: string, searchDeadline = deadline) =>
-            evaluator.evaluate({
-              ...position,
-              lane: "judge",
-              deadline: searchDeadline,
-              signal,
-              profile: { ...DEFAULT_PINNED_PROFILE, hashMb: 16, nodes, multiPv },
-              searchMove,
-            });
+          const evaluate = (
+            searchNodes: number, options?: Pick<EvaluateRequest, "multiPv" | "searchMoves" | "deadline">,
+          ) => evaluator.evaluate({
+            ...position,
+            lane: "judge",
+            deadline,
+            signal,
+            profile: { ...DEFAULT_PINNED_PROFILE, hashMb: 16 },
+            searchNodes,
+            ...options,
+          });
 
           const [policy, best] = await Promise.all([
             maiaPolicy(uciPosition + history, input.targetElo, Math.min(750, (deadline - Date.now()) / 3), signal),
@@ -92,13 +95,10 @@ export function makeMoveChooser(engine?: BotEvaluator) {
           // Preserve time to return the verified best move if optional probes time out.
           const probeDeadline = Math.min(deadline - 150, Date.now() + 1_500);
           if (source === "stockfish-limited") {
-            // The service exposes the last scored PV. Request each MultiPV width
-            // separately to sample the other root moves without changing its API.
-            const proposals = await Promise.allSettled(
-              Array.from({ length: Math.min(5, legal.size) }, (_, rank) => evaluate(6_000, rank + 1, undefined, probeDeadline)),
-            );
-            proposals.forEach((result, rank) => {
-              const uci = result.status === "fulfilled" ? result.value.pv[0] : undefined;
+            const proposals = await evaluate(18_000, {
+              multiPv: Math.min(5, legal.size), deadline: probeDeadline,
+            }).catch(() => undefined);
+            (proposals?.variations ?? [proposals ?? best]).forEach(({ pv: [uci] }, rank) => {
               if (uci && legal.has(uci) && !likely.some((entry) => entry.uci === uci)) {
                 likely.push({ uci, prior: 1 / (rank + 1) });
               }
@@ -111,24 +111,41 @@ export function makeMoveChooser(engine?: BotEvaluator) {
           if (proposed) likely.push({ uci: proposed, prior: policyPrior(policy, legal.get(proposed)!) });
           if (!likely.some(({ uci }) => uci === bestUci)) likely.push({ uci: bestUci, prior: 0 });
 
-          const probes = await Promise.allSettled(likely.map(async ({ uci, prior }) => {
-            const result = uci === bestUci ? best : await evaluate(18_000, 1, uci, probeDeadline);
-            if (result.pv[0] !== uci || !Number.isFinite(result.cp)) return [];
-            return [{ uci, prior, safetyCp: result.cp, bestReply: result.pv[1] }];
-          }));
-          const scored = probes.flatMap((result) => result.status === "fulfilled" ? result.value : []);
-          const bestCp = Math.max(...scored.map(({ safetyCp }) => safetyCp));
           const scoreExploit = createExploitScorer(board, input.style, openingTargets);
+          const ranked = likely.map((candidate) => ({
+            ...candidate,
+            policy: policyRank(input.seed, candidate),
+            ...scoreExploit(legal.get(candidate.uci)!, candidate.uci === bestUci ? best.pv[1] : undefined),
+          })).sort((a, b) => b.exploit + b.policy - a.exploit - a.policy || a.uci.localeCompare(b.uci));
+          // Probe the front-runners first. Keep the strongest Stockfish move as an
+          // anchor and the top policy move as a safe alternative when it qualifies.
+          const neutral = ranked.reduce((above, next) => next.policy > above.policy ? next : above);
+          const frontRunners = new Set([bestUci, neutral.uci, ...ranked.slice(0, 2).map(({ uci }) => uci)]);
+          const needsReply = input.style.targetPatterns.some(({ exploit }) => exploit === "missed-fork");
+          const shortlist = needsReply ? ranked : ranked.filter(({ uci }) => frontRunners.has(uci));
+
+          const searchMoves = shortlist.filter(({ uci }) => uci !== bestUci).map(({ uci }) => uci);
+          const probe = searchMoves.length
+            ? await evaluate(15_000 * searchMoves.length, {
+              searchMoves, multiPv: searchMoves.length, deadline: probeDeadline,
+            }).catch(() => undefined)
+            : undefined;
+          const byMove = new Map((probe?.variations ?? (probe ? [probe] : []))
+            .map((variation) => [variation.pv[0], variation]));
+          const scored = shortlist.flatMap(({ uci, prior, exploit, reason }) => {
+            const result = uci === bestUci ? best : byMove.get(uci);
+            if (!result || !Number.isFinite(result.cp)) return [];
+            const strategy = needsReply ? scoreExploit(legal.get(uci)!, result.pv[1]) : { exploit, reason };
+            return [{ uci, prior, safetyCp: result.cp, ...strategy }];
+          });
+          const bestCp = Math.max(...scored.map(({ safetyCp }) => safetyCp));
           const maxLoss = Math.max(35, Math.min(70, 70 - (input.targetElo - 1050) / 12));
-          const safe = scored.filter(({ safetyCp }) => {
+          const candidates = scored.filter(({ safetyCp }) => {
             if (bestCp >= 9_000 || bestCp <= -9_000) return bestCp - safetyCp <= 2;
             if (safetyCp <= -9_000) return false;
             // Keep a tighter margin around equal positions, where a pawn matters most.
             return bestCp - safetyCp <= maxLoss && !(bestCp >= 0 && safetyCp <= -60);
           });
-          const candidates = safe.map(({ bestReply, ...candidate }) => ({
-            ...candidate, ...scoreExploit(legal.get(candidate.uci)!, bestReply),
-          }));
           // One point of exploit outweighs the full prior and seeded variation.
           const rank = (candidate: (typeof candidates)[number]) =>
             candidate.exploit + policyRank(input.seed, candidate);
