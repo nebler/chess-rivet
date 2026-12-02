@@ -9,6 +9,7 @@
     "check": "tsc --noEmit -p .",
     "test": "vitest run",
     "build:web": "vite build --config src/web/vite.config.ts",
+    "test:browser": "pnpm build:web && env -u REMATCH_SMOKE_URL node --import tsx test/web/rematch-smoke.mjs && node --import tsx test/puzzles/smoke.mjs && node --import tsx test/drill/feedback-smoke.mjs",
     "test:drill:browser": "node test/drill/smoke.mjs"
   },
   "dependencies": {

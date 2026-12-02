@@ -68,7 +68,32 @@ The Rivet Engine actor endpoint itself binds strictly to loopback (`127.0.0.1`) 
 ```bash
 pnpm check   # TypeScript typecheck (tsc --noEmit -p .)
 pnpm test    # Full Vitest suite (unit, engine, grove/nemesis, HTTP/lifecycle, crash/restart tests)
+pnpm test:browser
 ```
+
+`pnpm test:browser` builds the web app and runs the Rematch, Games onboarding, catalog puzzle, and drill feedback browser checks with local fixtures. Drill feedback uses Stockfish. Set `CHROME_PATH` to your Chrome executable if Chrome is outside the standard macOS location.
+
+### Run the live browser checks
+
+Install the Maia weights to exercise Maia during Rematch. [Enable Maia for Rematch](#enable-maia-for-rematch)
+
+Export `CHESS_OWNER_TOKEN` with the same test secret in both terminals. Build and start the server with temporary actor storage and two free ports.
+
+```bash
+pnpm build:web
+RIVETKIT_STORAGE_PATH="$(mktemp -d)" PORT=3001 RIVET_ENGINE_PORT=26420 \
+	MAIA_WEIGHTS_DIR="$HOME/.local/share/chess-rivet/maia" node --import tsx src/server/main.ts
+```
+
+In the second terminal, import games for the default player and run the live Rematch smoke. If you changed `PORT`, update the URLs to match.
+
+```bash
+curl -fsS -X POST -H "Authorization: Bearer $CHESS_OWNER_TOKEN" \
+	http://127.0.0.1:3001/api/players/nebleroni/poll
+REMATCH_SMOKE_URL=http://127.0.0.1:3001 node test/web/rematch-smoke.mjs
+```
+
+Once the bank has a reviewed game with a due mistake, run `DRILL_SMOKE_URL=http://127.0.0.1:3001 pnpm test:drill:browser` against the same server. Press Ctrl+C in the server terminal when the checks finish.
 
 ## Hand-Written Core Modules
 
