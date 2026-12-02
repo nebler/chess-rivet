@@ -1,21 +1,40 @@
 import { Chess, type Color as ChessColor, type Move } from "chess.js";
 import { CONVERSION_VERSION, CONVERSION_WIN, keepsWin, type ConversionEntry, type ExactConversionProbe } from "./classify-conversion.ts";
 import {
-  endingTheme, explainMove, gamePhase, lineMotifs, materialSignature, nonPawnPieces,
+  endingTheme, explainMove, gamePhase, lineTactics, materialSignature, nonPawnPieces,
 } from "./motifs.ts";
 import {
   CONFIRM_NODES, DROP_THRESHOLD, RECHECK_MARGIN, RECHECK_NODES, confirmThreat, copyPosition,
   meetsThreshold, playLine, scoreFor, terminalScore, type ConfirmedThreat, type ReviewSearch,
 } from "./threats.ts";
 import type {
-  Color, ConversionEvidence, GameOutcome, LineStep, MomentKind, MomentRuleKind, MomentRuleTags,
+  Color, ConversionEvidence, GameOutcome, LineStep, MomentKind, MomentMotif, MomentRuleKind, MomentRuleTags,
   PositionEvaluation,
 } from "./types.ts";
 
-export const CLASSIFIER_VERSION = "threat-and-conversion-v3";
+export const CLASSIFIER_VERSION = "game-lessons-v4";
 export const MISTAKE_DROP_THRESHOLD = DROP_THRESHOLD;
 export const BLUNDER_DROP_THRESHOLD = 25;
 export const DEFAULT_MAX_MOMENTS_PER_GAME = 2;
+const TACTICAL_DROP = 8;
+const MAX_CONFIRMATION_CANDIDATES = 6;
+const SATURATED_TACTICAL_CP_DROP = 180;
+/** An inexpensive scan can disagree with confirmation by several win-chance points. */
+export const SCAN_MARGIN = 4;
+const TACTIC_PRIORITY: ReadonlyArray<MomentMotif> = [
+  "mateIn1", "mateIn2", "mateIn3", "backRankMate", "fork", "skewer", "pin", "discoveredAttack",
+  "trappedPiece", "promotion", "capturingDefender", "deflection", "hangingPiece", "doubleCheck",
+];
+
+export interface ConfirmationProfile {
+  readonly nodes: number;
+  readonly recheckNodes: number;
+  readonly maxCandidates?: number;
+}
+
+export const DEFAULT_CONFIRMATION_PROFILE: ConfirmationProfile = {
+  nodes: CONFIRM_NODES, recheckNodes: RECHECK_NODES,
+};
 
 export { winChance } from "./threats.ts";
 
@@ -70,6 +89,7 @@ export interface ClassifiedCandidate extends DropClassification, MomentRuleTags 
   readonly threat?: ConfirmedThreat;
   readonly conversion?: ConversionEvidence;
   readonly explanation: ReadonlyArray<string>;
+  readonly tacticalLesson: boolean;
 }
 
 export function computeWinChanceCurve(
@@ -90,6 +110,41 @@ function conversionCrossing(best: number, played: number, pieces: number, margin
   return pieces <= 6 && best >= CONVERSION_WIN - margin && played < CONVERSION_WIN + margin;
 }
 
+function scoreAfterMove(reply: PositionEvaluation): PositionEvaluation {
+  const mate = mateDistance(reply);
+  return { ...reply, cp: -reply.cp, mateIn: mate === null ? null : mate <= 0 ? 1 - mate : -mate };
+}
+
+function shortMate(evalResult: PositionEvaluation): boolean {
+  const mate = mateDistance(evalResult);
+  return mate !== null && mate >= 1 && mate <= 3;
+}
+
+function tacticalDrop(best: PositionEvaluation, played: PositionEvaluation,
+  before: number, after: number, margin = 0): boolean {
+  return shortMate(best) && !shortMate(played) ||
+    before > 10 - margin && (meetsThreshold(before - after, TACTICAL_DROP - margin) ||
+      before >= CONVERSION_WIN - margin && best.cp - played.cp >= SATURATED_TACTICAL_CP_DROP - 25 * margin);
+}
+
+function attackTactics(board: Chess, best: PositionEvaluation, played: PositionEvaluation, move: Move): Map<MomentMotif, string> {
+  const bestLine = playLine(board, best.pv, 5).steps;
+  if (!bestLine.length || bestLine[0]?.uci === move.lan) return new Map();
+  const tactics = lineTactics(board, bestLine, mateDistance(best));
+  if (shortMate(played)) {
+    for (const motif of ["mateIn1", "mateIn2", "mateIn3", "backRankMate"] as const) tactics.delete(motif);
+  }
+  // Double check describes geometry. A separate payoff earns a drill.
+  tactics.delete("doubleCheck");
+  // A move order that reaches the same tactical position preserves the opportunity.
+  if (tactics.size) {
+    const positionKey = ({ fen }: LineStep) => fen.split(" ").slice(0, 4).join(" ");
+    const playedPositions = new Set(playLine(board, played.pv, 5).steps.map(positionKey));
+    if (bestLine.some((step) => playedPositions.has(positionKey(step)))) return new Map();
+  }
+  return tactics;
+}
+
 interface ConfirmedMove {
   readonly best: PositionEvaluation;
   readonly played: PositionEvaluation;
@@ -98,6 +153,7 @@ interface ConfirmedMove {
   readonly ordinary: boolean;
   readonly conversion: boolean;
   readonly newMate: boolean;
+  readonly attack: Map<MomentMotif, string>;
   readonly recheck: boolean;
   readonly inverted: boolean;
   readonly threat: ConfirmedThreat | null;
@@ -112,9 +168,10 @@ async function confirmMove(
   const best = await search(before, nodes);
   if (playLine(before, best.pv, 1).steps.length === 0) return null;
   const terminal = terminalScore(after);
+  if (best.pv[0] === move.lan) return null;
   const penalty = terminal
     ? { ...terminal, cp: -terminal.cp, mateIn: terminal.mate ? 1 : null, pv: [move.lan] }
-    : best.pv[0] === move.lan ? best : await search(before, nodes, move.lan);
+    : await search(before, nodes, move.lan);
   if (penalty.pv[0] !== move.lan) return null;
 
   const beforeWin = scoreFor(best, before.turn(), before.turn());
@@ -123,29 +180,31 @@ async function confirmMove(
   const ordinary = ordinaryDrop(beforeWin, afterWin);
   const conversion = canConvert && keepsWin(beforeWin, afterWin, exact) === false;
   const inverted = afterWin > beforeWin + RECHECK_MARGIN;
+  const attack = !inverted && tacticalDrop(best, penalty, beforeWin, afterWin)
+    ? attackTactics(before, best, penalty, move) : new Map<MomentMotif, string>();
   const near = (value: number, gate: number) => Math.abs(value - gate) <= RECHECK_MARGIN;
   let recheck = inverted || near(drop, MISTAKE_DROP_THRESHOLD) && beforeWin > afterWin ||
-    (best.mate !== penalty.mate) ||
+    (attack.size > 0 && !shortMate(best) && near(drop, TACTICAL_DROP)) ||
     (canConvert && (near(beforeWin, CONVERSION_WIN) || near(afterWin, CONVERSION_WIN)));
   let threat: ConfirmedThreat | null = null;
   let incompleteThreat = false;
   let punishLine = playLine(after, penalty.pv.slice(1)).steps;
-  if (ordinary || conversion) {
-    const strongest = terminal ?? await search(after, nodes);
-    const playedLine = playLine(after, strongest.pv).steps;
-    if (playedLine.length) punishLine = playedLine;
-    if (ordinary && !terminal && playedLine.length && !inverted) {
-      const confirmed = await confirmThreat({
-        before, after, played: move, best, strongestReply: strongest, search, nodes,
-      });
-      recheck ||= confirmed.recheck;
-      incompleteThreat = confirmed.incomplete;
-      threat = confirmed.threat;
-      if (threat) punishLine = [...threat.punishLine];
-    }
+  if (ordinary && !terminal && !inverted) {
+    // The forced root already scores the opponent's strongest reply to the played move.
+    const strongestReply = {
+      ...penalty, cp: -penalty.cp,
+      mateIn: penalty.mateIn == null ? null : -penalty.mateIn, pv: penalty.pv.slice(1),
+    };
+    const confirmed = await confirmThreat({
+      before, after, played: move, best, strongestReply, search, nodes,
+    });
+    recheck ||= confirmed.recheck;
+    incompleteThreat = confirmed.incomplete;
+    threat = confirmed.threat;
+    if (threat) punishLine = [...threat.punishLine];
   }
   return {
-    best, played: penalty, beforeWin, afterWin, ordinary, conversion, inverted, recheck, threat, incompleteThreat, punishLine,
+    best, played: penalty, attack, beforeWin, afterWin, ordinary, conversion, inverted, recheck, threat, incompleteThreat, punishLine,
     newMate: afterWin === 0 && beforeWin !== 0,
   };
 }
@@ -154,19 +213,18 @@ function annotate(
   m: CandidateMoveInput, before: Chess, after: Chess, best: PositionEvaluation, played: PositionEvaluation,
   values: { beforeWin: number; afterWin: number },
   punishLine: ReadonlyArray<LineStep>, threat?: ConfirmedThreat, conversion?: ConversionEvidence,
-  verified = true,
+  verified = true, attack = new Map<MomentMotif, string>(),
 ): ClassifiedCandidate | null {
   const { beforeWin, afterWin } = values;
   const drop = Math.max(0, beforeWin - afterWin);
   const fallback = classifyWinChanceDrop(drop);
-  const kind = conversion ? "thrown-win" : threat ? "missed-threat" : fallback?.kind;
+  const kind = conversion ? "thrown-win" : threat ? "missed-threat" : attack.size ? "missed-tactic" : fallback?.kind;
   if (!kind) return null;
   const tags = new Set<MomentKind>([kind]);
   for (const tag of fallback?.tags ?? []) tags.add(tag);
-  if (threat) tags.add("missed-threat");
   const baselineLine = playLine(before, best.pv).steps;
   const bestLine = conversion ? baselineLine : threat?.defenseLine ?? baselineLine;
-  const immediateMate = before.moves({ verbose: true }).some((move) => move.san.endsWith("#"));
+  const immediateMate = bestLine[0]?.san.endsWith("#");
   const actual = before.moves({ verbose: true }).find((move) => move.after === m.fenAfter);
   if (immediateMate && actual && !actual.san.endsWith("#")) tags.add("missed-mate");
   if (afterWin === 0 && beforeWin > 0) tags.add("allowed-mate");
@@ -174,28 +232,43 @@ function annotate(
   const moveNumber = Number(m.fenBefore.split(" ")[5]);
   const phase = gamePhase(m.fenBefore, moveNumber);
   const ending = phase === "endgame" ? endingTheme(m.fenBefore) : null;
-  const attacking = !threat && (Boolean(conversion) || bestLine[0]?.san.endsWith("#") === true);
-  const tactics = new Set(attacking ? lineMotifs(before, bestLine) : lineMotifs(after, punishLine));
-  if (threat) tactics.add("defensiveMove");
-  if (ending || conversion) tactics.add(ending ?? "endgame");
-
-  const primary = conversion ? ending ?? "endgame"
-    : [...tactics].findLast((motif) => motif !== "defensiveMove" && motif !== "hangingPiece" && motif !== ending) ??
-      (tactics.has("hangingPiece") ? "hangingPiece" : null);
-  const patternKey = primary ? `${kind}:${primary}` : kind === "blunder" ? fallback!.patternKey : kind;
-  // Plan a generic drill only for an immediate mate or an immediate capture that wins material.
-  const teaches = Boolean(threat || conversion || verified && (attacking ? tactics.has("mateIn1")
-    : tactics.has("mateIn1") || tactics.has("hangingPiece")));
-  const explanation = teaches && actual && bestLine[0]?.uci !== actual.lan && bestLine.length
-    ? explainMove(actual, after, bestLine, punishLine, Boolean(conversion)) : [];
+  const attacking = kind === "missed-tactic" || kind === "thrown-win";
+  const tactics = kind === "missed-tactic" ? attack : lineTactics(attacking ? before : after,
+    attacking ? bestLine : punishLine, attacking ? mateDistance(best) : -(mateDistance(played) ?? 0));
+  const primary = TACTIC_PRIORITY.find((motif) => tactics.has(motif));
+  const motifs: MomentMotif[] = [...tactics.keys()];
+  if (threat) motifs.push("defensiveMove");
+  if (ending || conversion) motifs.push(ending ?? "endgame");
+  const patternMotif = conversion ? ending ?? "endgame" : primary;
+  const patternKey = patternMotif ? `${kind}:${patternMotif}` : kind === "blunder" ? fallback!.patternKey : kind;
+  const lesson = primary && tactics.get(primary);
+  const answer = bestLine[0]?.san;
+  const tacticalLesson = Boolean(verified && actual && answer && bestLine[0]?.uci !== actual.lan &&
+    (lesson && primary !== "doubleCheck" || threat || conversion));
+  let explanation: readonly string[] = [];
+  if (actual && answer && bestLine[0]?.uci !== actual.lan) {
+    if (kind === "missed-tactic" && lesson) {
+      explanation = [`You played ${actual.san}.`, lesson.startsWith(answer) ? lesson : `${answer} starts the tactic. ${lesson}`];
+    } else if (conversion || threat) {
+      explanation = explainMove(actual, after, bestLine, punishLine, Boolean(conversion));
+    } else if (lesson) {
+      const prefix = punishLine[0]?.san && !lesson.startsWith(punishLine[0].san)
+        ? `Your opponent can start with ${punishLine[0].san}. ` : "";
+      explanation = [`You played ${actual.san}. ${prefix}${lesson}`, `Try ${answer}.`];
+    } else {
+      explanation = [`You played ${actual.san}. Stockfish prefers ${answer} by about ${Math.round(drop)} win-chance points.`];
+    }
+  } else {
+    explanation = [`The position lost about ${Math.round(drop)} win-chance points.`];
+  }
   return {
     ply: m.ply, moveNumber, beforeWin, afterWin, drop,
     cpBefore: best.cp, cpAfter: played.cp, mateBefore: mateDistance(best), mateAfter: mateDistance(played),
-    kind, tags: [...tags], patternKey, motif: [...tactics], side: attacking ? "attack" : "defend",
+    kind, tags: [...tags], patternKey, motif: [...new Set(motifs)], side: attacking ? "attack" : "defend",
     phase, bestLine, punishLine,
     ...(threat && { threat }),
     ...(conversion && { conversion }),
-    explanation,
+    explanation, tacticalLesson,
   };
 }
 
@@ -203,6 +276,7 @@ function rankMoments(candidates: ClassifiedCandidate[], maxMoments = DEFAULT_MAX
   const capacity = Math.max(0, Math.min(maxMoments, DEFAULT_MAX_MOMENTS_PER_GAME));
   return candidates.sort((a, b) =>
     Number(b.kind === "thrown-win") - Number(a.kind === "thrown-win") ||
+    Number(b.tacticalLesson) - Number(a.tacticalLesson) ||
     b.drop - a.drop || a.ply - b.ply).slice(0, capacity).sort((a, b) => a.ply - b.ply);
 }
 
@@ -231,6 +305,13 @@ export function selectMomentsByWinDrop(
   return rankMoments(candidates, options?.maxMoments);
 }
 
+interface ScanCandidate {
+  readonly ply: number;
+  readonly canConvert: boolean;
+  readonly conversionCandidate: boolean;
+  readonly priority: number;
+}
+
 export async function classifyReviewedGame(input: {
   readonly moves: ReadonlyArray<Move>;
   readonly evaluations: ReadonlyArray<PositionEvaluation>;
@@ -239,6 +320,9 @@ export async function classifyReviewedGame(input: {
   readonly termination: string;
   readonly maxMoments?: number;
   readonly search: ReviewSearch;
+  readonly confirmationProfile?: ConfirmationProfile;
+  readonly confirmationConcurrency?: number;
+  readonly scanMargin?: number;
   readonly exactConversion?: ExactConversionProbe;
   readonly onConversionEntry?: (entry: ConversionEntry | null) => void;
 }): Promise<ClassifiedCandidate[]> {
@@ -247,40 +331,63 @@ export async function classifyReviewedGame(input: {
     input.onConversionEntry?.(null);
     return [];
   }
-  const board = new Chess(moves[0]!.before);
+  const profile = input.confirmationProfile ?? DEFAULT_CONFIRMATION_PROFILE;
+  const scanMargin = input.scanMargin ?? RECHECK_MARGIN;
+  const firstFen = moves[0]!.before;
+  const board = new Chess(firstFen);
   const player = chessColor(playerColor);
   const candidates: ClassifiedCandidate[] = [];
+  const scan: ScanCandidate[] = [];
   let entry: Pick<ConversionEvidence, "entry" | "entryPly"> | undefined;
-  let threwWin = false;
 
   for (const [ply, move] of moves.entries()) {
     if (board.isGameOver()) break;
-    const moving = board.turn();
-    const beforeEval = evaluations[ply]!;
-    const afterEval = evaluations[ply + 1]!;
-    const beforeWin = scoreFor(beforeEval, moving, player);
-    const afterWin = scoreFor(afterEval, moving === "w" ? "b" : "w", player);
-    const pieces = nonPawnPieces(move.before);
-    if (moving === player && !entry && pieces <= 6 && beforeWin >= CONVERSION_WIN) {
-      entry = { entryPly: ply, entry: materialSignature(board, player) };
+    if (board.turn() === player) {
+      const best = evaluations[ply]!;
+      const reply = evaluations[ply + 1]!;
+      const beforeWin = scoreFor(best, player, player);
+      const afterWin = scoreFor(reply, replyColor(player), player);
+      const pieces = nonPawnPieces(move.before);
+      if (!entry && pieces <= 6 && beforeWin >= CONVERSION_WIN) {
+        entry = { entryPly: ply, entry: materialSignature(board, player) };
+      }
+      const played = scoreAfterMove(reply);
+      const canConvert = result !== "win" && pieces <= 6;
+      const conversionCandidate = canConvert && (conversionCrossing(beforeWin, afterWin, pieces, scanMargin) ||
+          Boolean(input.exactConversion && beforeWin >= CONVERSION_WIN));
+      const ordinary = ordinaryDrop(beforeWin, afterWin, scanMargin);
+      const attack = best.pv[0] !== move.lan && tacticalDrop(best, played, beforeWin, afterWin, scanMargin)
+        ? attackTactics(board, best, { ...played, pv: [move.lan, ...reply.pv] }, move)
+        : new Map<MomentMotif, string>();
+      if (input.maxMoments !== 0 && (ordinary || attack.size || conversionCandidate) && board.moves().length > 1) {
+        const mateBonus = shortMate(best) && !shortMate(played) ? 20 : 0;
+        scan.push({ ply, canConvert, conversionCandidate, priority: beforeWin - afterWin + (attack.size ? 8 : 0) + mateBonus });
+      }
     }
-    const canConvert: boolean = result !== "win" && !threwWin && pieces <= 6;
-    if (input.maxMoments === 0 || moving !== player || (!ordinaryDrop(beforeWin, afterWin, RECHECK_MARGIN) &&
-      !(canConvert && (conversionCrossing(beforeWin, afterWin, pieces, RECHECK_MARGIN) ||
-        input.exactConversion && beforeWin >= CONVERSION_WIN))) ||
-      board.moves().length <= 1) {
-      board.move(move);
-      continue;
-    }
+    board.move(move);
+  }
 
-    const after = copyPosition(board);
+  const ordinary = scan.filter((candidate) => !candidate.conversionCandidate)
+    .sort((a, b) => b.priority - a.priority || a.ply - b.ply)
+    .slice(0, profile.maxCandidates ?? MAX_CONFIRMATION_CANDIDATES);
+  const shortlist = [...ordinary, ...scan.filter(({ conversionCandidate }) => conversionCandidate)].sort((a, b) => a.ply - b.ply);
+  const concurrency = Math.max(1, Math.floor(input.confirmationConcurrency ?? 1));
+  let threwWin = false;
+
+  async function probe(candidate: ScanCandidate) {
+    const { ply, canConvert } = candidate;
+    const move = moves[ply]!;
+    const before = new Chess(firstFen);
+    for (let i = 0; i < ply; i++) before.move(moves[i]!);
+    const after = copyPosition(before);
     after.move(move);
-    const exact: Awaited<ReturnType<ExactConversionProbe>> = canConvert ? await input.exactConversion?.(board, after, move) : undefined;
-    let confirmed = await confirmMove(board, after, move, CONFIRM_NODES, search, canConvert, exact);
+    const exact = canConvert ? await input.exactConversion?.(before, after, move) : undefined;
+    let confirmed = await confirmMove(before, after, move, profile.nodes, search, canConvert, exact);
     if (confirmed?.recheck) {
-      const second = await confirmMove(board, after, move, RECHECK_NODES, search, canConvert, exact);
+      const second = await confirmMove(before, after, move, profile.recheckNodes, search, canConvert, exact);
       if (!second || second.ordinary !== confirmed.ordinary || second.conversion !== confirmed.conversion ||
         second.newMate !== confirmed.newMate ||
+        (second.attack.size === 0) !== (confirmed.attack.size === 0) ||
         (!confirmed.incompleteThreat && second.threat?.uci !== confirmed.threat?.uci)) {
         confirmed = null;
       } else {
@@ -288,32 +395,52 @@ export async function classifyReviewedGame(input: {
       }
     }
     if (confirmed?.conversion && exact && input.exactConversion) {
-      const best = playLine(board, confirmed.best.pv, 1);
-      const correction = best.moves[0];
-      const verified = correction && await input.exactConversion(board, best.end, correction);
+      const alternative = playLine(before, confirmed.best.pv, 1).moves[0]!;
+      const alternativeBoard = copyPosition(before);
+      alternativeBoard.move(alternative);
+      const verified = await input.exactConversion(before, alternativeBoard, alternative);
       if (!verified || keepsWin(confirmed.beforeWin, 0, verified) !== true) {
         confirmed = { ...confirmed, conversion: false };
       }
     }
-    if (confirmed && !confirmed.inverted && (confirmed.ordinary || confirmed.conversion)) {
-      if (confirmed.conversion && !entry) entry = { entryPly: ply, entry: materialSignature(board, player) };
-      const conversion: ConversionEvidence | undefined = confirmed.conversion ? {
+    return { ply, move, before, after, exact, confirmed };
+  }
+
+  for (let start = 0; start < shortlist.length; start += concurrency) {
+    const batch = shortlist.slice(start, start + concurrency);
+    const results = await Promise.allSettled(batch.map((candidate) =>
+      probe(threwWin ? { ...candidate, canConvert: false } : candidate)));
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure?.status === "rejected") throw failure.reason;
+    for (const result of results) {
+      if (result.status !== "fulfilled") continue;
+      const { ply, move, before, after, exact, confirmed } = result.value;
+      if (!confirmed || confirmed.inverted) continue;
+      const conversionLost: boolean = confirmed.conversion && !threwWin;
+      if (!confirmed.ordinary && !conversionLost && !confirmed.attack.size) continue;
+      if (conversionLost && (entry === undefined || entry.entryPly > ply)) {
+        entry = { entryPly: ply, entry: materialSignature(before, player) };
+      }
+      const conversion: ConversionEvidence | undefined = conversionLost ? {
         ...entry!,
-        position: materialSignature(board, player),
-        source: exact ? "tablebase" as const : "engine" as const,
-        result,
+        position: materialSignature(before, player),
+        source: exact ? "tablebase" : "engine",
+        result: input.result,
         termination,
       } : undefined;
-      threwWin ||= Boolean(conversion);
+      if (conversion) threwWin = true;
       const candidate = annotate({
         ply, moverColor: playerColor, fenBefore: move.before, fenAfter: move.after,
-        evalBefore: beforeEval, evalAfter: afterEval,
-      }, board, after, confirmed.best, confirmed.played, confirmed, confirmed.punishLine,
-      confirmed.threat ?? undefined, conversion);
+        evalBefore: evaluations[ply]!, evalAfter: evaluations[ply + 1]!,
+      }, before, after, confirmed.best, confirmed.played, confirmed, confirmed.punishLine,
+      confirmed.threat ?? undefined, conversion, true, confirmed.attack);
       if (candidate) candidates.push(candidate);
     }
-    board.move(move);
   }
   input.onConversionEntry?.(entry ? { ...entry, version: CONVERSION_VERSION, result, termination } : null);
   return rankMoments(candidates, input.maxMoments);
+}
+
+function replyColor(player: ChessColor): ChessColor {
+  return player === "w" ? "b" : "w";
 }

@@ -8,6 +8,9 @@ import type { BankStore } from "../actors/bank/store.ts";
 import {
   CLASSIFIER_VERSION,
   DEFAULT_MAX_MOMENTS_PER_GAME,
+  DEFAULT_CONFIRMATION_PROFILE,
+  SCAN_MARGIN,
+  type ConfirmationProfile,
   classifyReviewedGame,
   type ClassifiedCandidate,
   selectMomentsByWinDrop,
@@ -19,7 +22,9 @@ import {
   isRetryableEngineError,
 } from "../engines/errors.ts";
 import type { ConversionEntry } from "../domain/classify-conversion.ts";
-import { SCAN_NODES, terminalScore } from "../domain/threats.ts";
+import { terminalScore } from "../domain/threats.ts";
+import { REVIEW_CONFIRM_NODES, REVIEW_SCAN_NODES } from "../engines/index.ts";
+import { buildGameInsights, clockSeconds } from "./insights.ts";
 import type {
   AnalysisProfile,
   ApplyGameMeta,
@@ -28,19 +33,31 @@ import type {
   EngineEvalRequest,
   EngineService,
   GameRecord,
+  GameInsight,
   LineStep,
   MomentRecord,
   MomentSummary,
   PositionEvaluation,
 } from "../domain/types.ts";
 
-// Build 1 evaluated isolated FENs. Version 2 uses the initial FEN and full move history.
-const SCAN_VERSION = 2;
+// Version 3 checks terminal positions with history and scans other positions by FEN.
+const SCAN_VERSION = 3;
+
+export interface ScanProfile {
+  readonly nodes: number;
+}
+
+export const DEFAULT_SCAN_PROFILE: ScanProfile = { nodes: REVIEW_SCAN_NODES };
+export const REVIEW_CONFIRMATION_PROFILE: ConfirmationProfile = {
+  ...DEFAULT_CONFIRMATION_PROFILE, nodes: REVIEW_CONFIRM_NODES,
+};
+export const BACKFILL_CONFIRMATION_PROFILE: ConfirmationProfile = { nodes: 50_000, recheckNodes: 100_000 };
 
 export interface ExtractedGamePositions {
   readonly moves: ReadonlyArray<Move>;
   /** `fens[i]` is the position before ply `i`; length = `moves.length + 1`. */
   readonly fens: ReadonlyArray<string>;
+  readonly clocks: ReadonlyArray<number | undefined>;
 }
 
 /**
@@ -56,7 +73,9 @@ export function extractGamePositions(pgn: string): ExtractedGamePositions {
   const moves = chess.history({ verbose: true });
   const initialFen = moves[0]?.before ?? chess.fen();
   const fens = [initialFen, ...moves.map((m) => m.after)];
-  return { moves, fens };
+  const byFen = new Map(chess.getComments().map(({ fen, comment }) => [fen, clockSeconds(comment)]));
+  const clocks = moves.map((move) => byFen.get(move.after));
+  return { moves, fens, clocks };
 }
 
 /** Play up to `maxPlies` UCI moves from a FEN and return structured LineSteps. */
@@ -167,6 +186,7 @@ function toMomentRecords(
         bestLine: c.bestLine,
         punishLine: c.punishLine,
         explanation: c.explanation,
+        tacticalLesson: c.tacticalLesson,
         ...(c.threat && { threat: c.threat }),
         ...(c.conversion && { conversion: c.conversion }),
         cpBefore: c.cpBefore,
@@ -210,7 +230,7 @@ export function toMomentSummaries(
   }));
 }
 
-export function toApplyGameMeta(game: GameRecord): ApplyGameMeta {
+export function toApplyGameMeta(game: GameRecord, insights?: ReadonlyArray<GameInsight>): ApplyGameMeta {
   return {
     opening: game.opening,
     color: game.color,
@@ -218,7 +238,38 @@ export function toApplyGameMeta(game: GameRecord): ApplyGameMeta {
     playedAt: game.playedAt,
     opponent: game.opponent,
     pgnHash: game.pgnHash,
+    pgn: game.pgn,
+    ...(insights && { insights }),
   };
+}
+
+/** Derive the same report for a live review or a local PGN batch. */
+export async function buildReviewedGame(input: {
+  readonly game: GameRecord;
+  readonly positions: ExtractedGamePositions;
+  readonly evaluations: ReadonlyArray<PositionEvaluation>;
+  readonly profileId: string;
+  readonly maxMoments?: number;
+  readonly search: Parameters<typeof classifyReviewedGame>[0]["search"];
+  readonly confirmationProfile?: ConfirmationProfile;
+  readonly confirmationConcurrency?: number;
+  readonly exactConversion?: Parameters<typeof classifyReviewedGame>[0]["exactConversion"];
+}): Promise<{ moments: MomentRecord[]; insights: GameInsight[]; conversionEntry: ConversionEntry | null }> {
+  const { game, positions, evaluations, profileId, search, exactConversion, maxMoments } = input;
+  let conversionEntry: ConversionEntry | null = null;
+  const selected = await classifyReviewedGame({
+    moves: positions.moves, evaluations, playerColor: game.color, result: game.result,
+    termination: game.termination, search,
+    confirmationProfile: input.confirmationProfile ?? REVIEW_CONFIRMATION_PROFILE,
+    scanMargin: SCAN_MARGIN,
+    confirmationConcurrency: input.confirmationConcurrency ?? 1,
+    ...(maxMoments !== undefined && { maxMoments }),
+    ...(exactConversion && { exactConversion }),
+    onConversionEntry: (entry) => { conversionEntry = entry; },
+  });
+  const moments = toMomentRecords(game, profileId, positions.moves, selected);
+  const insights = buildGameInsights({ game, ...positions, evaluations, moments });
+  return { moments, insights, conversionEntry };
 }
 
 class SliceYieldError extends Error {
@@ -284,6 +335,9 @@ async function evaluateWithBudget(
 export interface ResumableReviewRunnerOptions {
   readonly maxMoments?: number;
   readonly maxAttempts?: number;
+  readonly scanProfile?: ScanProfile;
+  readonly backfillConfirmationProfile?: ConfirmationProfile;
+  readonly confirmationProfile?: ConfirmationProfile;
   readonly retryDelayMs?: number;
   readonly exactConversion?: Parameters<typeof classifyReviewedGame>[0]["exactConversion"];
 }
@@ -292,6 +346,9 @@ export function createResumableReviewRunner(
   options: ResumableReviewRunnerOptions = {},
 ): ReviewRunner {
   const maxMoments = options.maxMoments ?? DEFAULT_MAX_MOMENTS_PER_GAME;
+  const scanProfile = options.scanProfile ?? DEFAULT_SCAN_PROFILE;
+  const scanVersion = createHash("sha256").update(JSON.stringify([SCAN_VERSION, scanProfile.nodes]))
+    .digest().readUIntBE(0, 6);
   const maxAttempts = options.maxAttempts ?? 5;
   const retryDelayMs = options.retryDelayMs ?? 5_000;
 
@@ -303,6 +360,7 @@ export function createResumableReviewRunner(
     profile: AnalysisProfile;
     fence: number;
     moments: ReadonlyArray<MomentRecord>;
+    insights: ReadonlyArray<GameInsight>;
     totalSteps: number;
     now: () => number;
     applyToNemesis: (
@@ -318,7 +376,7 @@ export function createResumableReviewRunner(
     }) => void | Promise<void>;
   }): Promise<ReviewSliceOutcome> {
     const summaries = toMomentSummaries(input.game, input.moments);
-    const meta = toApplyGameMeta(input.game);
+    const meta = toApplyGameMeta(input.game, input.insights);
     const applied = await input.applyToNemesis(
       input.game.gameId,
       input.profile.profileVersion,
@@ -420,7 +478,7 @@ export function createResumableReviewRunner(
         leaseMs,
         ...(gameId !== undefined ? { gameId } : {}),
         profileId: profile.profileId,
-        scanVersion: SCAN_VERSION,
+        scanVersion,
         ...(profile.profileFingerprint !== undefined
           ? { profileFingerprint: profile.profileFingerprint }
           : {}),
@@ -432,6 +490,9 @@ export function createResumableReviewRunner(
       }
 
       const { review, game } = claimed;
+      const confirmationProfile = options.confirmationProfile ?? (claimed.backfill
+        ? options.backfillConfirmationProfile ?? BACKFILL_CONFIRMATION_PROFILE
+        : REVIEW_CONFIRMATION_PROFILE);
       const leaseReserveMs = Math.min(4_000, Math.max(50, Math.floor(leaseMs * 0.25)));
       const leaseDeadlineAt = claimedAt + Math.max(100, leaseMs - leaseReserveMs);
       const effectiveDeadlineAt =
@@ -481,6 +542,7 @@ export function createResumableReviewRunner(
             review.pgnHash,
             review.profileId,
           );
+          const insights = await store.getReviewInsights(review.gameId, review.pgnHash, review.profileId);
           return await finalizeNemesis({
             playerId,
             store,
@@ -489,6 +551,7 @@ export function createResumableReviewRunner(
             profile,
             fence: review.fence,
             moments,
+            insights,
             totalSteps: review.totalSteps,
             now,
             applyToNemesis,
@@ -499,7 +562,8 @@ export function createResumableReviewRunner(
         }
 
         // Case 2: scanning positions in bounded slices within the lease and action deadline.
-        const { moves, fens } = extractGamePositions(game.pgn);
+        const positions = extractGamePositions(game.pgn);
+        const { moves, fens } = positions;
         const totalSteps = fens.length;
         totalStepsForCatch = totalSteps;
         const existingEvals = await store.getEvaluations(
@@ -521,70 +585,50 @@ export function createResumableReviewRunner(
           ...(fingerprint && { expectedProfileFingerprint: fingerprint }),
         };
         const scanBoard = new Chess(fens[0]!);
-        const history = moves.map(moveToUci);
         for (const move of moves.slice(0, start)) scanBoard.move(move);
 
-        // Perform all engine evaluations OUTSIDE any SQLite transaction.
-        for (let i = start; i < end; i++) {
-          if (signal?.aborted) {
+        // A batch starts in ply order. If a probe fails, save later successes but keep
+        // the cursor at the first missing ply so the next slice can fill the gap.
+        const concurrency = Math.max(1, Math.floor(engine.backgroundConcurrency ?? 1));
+        for (let first = start; first < end; first += concurrency) {
+          if (signal?.aborted || now() >= effectiveDeadlineAt) {
             yieldedEarly = true;
-            yieldReason = "cancelled";
-            break;
-          }
-          if (now() >= effectiveDeadlineAt) {
-            yieldedEarly = true;
-            yieldReason = "deadline";
+            yieldReason = signal?.aborted ? "cancelled" : "deadline";
             break;
           }
 
-          const stepKey = stepKeyForPly(i);
-          if (existingEvals.has(stepKey)) {
-            if (moves[i]) scanBoard.move(moves[i]!);
-            completedEnd = i + 1;
-            continue;
-          }
-
-          const fen = fens[i]!;
-          const terminal = terminalScore(scanBoard);
-          let evaluation: PositionEvaluation;
-          if (terminal) {
-            evaluation = terminal;
-          } else {
-            try {
-              evaluation = await evaluateWithBudget(
-                engine,
-                {
-                  requestKey: `${review.gameId}:${review.pgnHash}:${review.profileId}:${stepKey}`,
-                  fen: fens[0]!,
-                  history: history.slice(0, i),
-                  ...profileOptions,
-                  searchNodes: SCAN_NODES,
-                },
-                effectiveDeadlineAt,
-                now,
-                signal,
-              );
-            } catch (err) {
-              if (err instanceof SliceYieldError) {
-                yieldedEarly = true;
-                yieldReason = err.reason;
-                break;
-              }
-              throw err;
+          const pending: Array<Promise<void>> = [];
+          for (let i = first; i < Math.min(end, first + concurrency); i++) {
+            const stepKey = stepKeyForPly(i);
+            const fen = fens[i]!;
+            if (!existingEvals.has(stepKey)) {
+              const terminal = terminalScore(scanBoard);
+              const evaluation = terminal ? Promise.resolve(terminal) : evaluateWithBudget(engine, {
+                requestKey: `${review.gameId}:${review.pgnHash}:${review.profileId}:${stepKey}`,
+                fen,
+                ...profileOptions,
+                lane: "background",
+                searchNodes: scanProfile.nodes,
+              }, effectiveDeadlineAt, now, signal);
+              pending.push(evaluation.then((result) => {
+                const item = { stepKey, fen, eval: result, evaluatedAt: now() };
+                newEvals.push(item);
+                existingEvals.set(stepKey, item);
+              }));
             }
+            if (moves[i]) scanBoard.move(moves[i]!);
           }
-
-          const evaluatedAt = now();
-          newEvals.push({ stepKey, fen, eval: evaluation, evaluatedAt });
-          existingEvals.set(stepKey, {
-            stepKey,
-            fen,
-            eval: evaluation,
-            evaluatedAt,
-          });
-          if (moves[i]) scanBoard.move(moves[i]!);
-          completedEnd = i + 1;
+          const results = await Promise.allSettled(pending);
+          while (completedEnd < end && existingEvals.has(stepKeyForPly(completedEnd))) completedEnd++;
+          const failed = results.find((result) => result.status === "rejected");
+          if (failed?.status === "rejected") {
+            if (!(failed.reason instanceof SliceYieldError)) throw failed.reason;
+            yieldedEarly = true;
+            yieldReason = failed.reason.reason;
+            break;
+          }
         }
+        newEvals.sort((a, b) => Number(a.stepKey.slice(4)) - Number(b.stepKey.slice(4)));
 
         // If a fresh slice could not finish even a single position within its lease deadline
         // (not due to cancellation or a short leftover action budget), record retry/backoff
@@ -667,6 +711,7 @@ export function createResumableReviewRunner(
 
         const scannedInSlice = newEvals.length;
         newEvals.length = 0;
+        const pendingProbes = new Map<string, Promise<PositionEvaluation>>();
         const search: Parameters<typeof classifyReviewedGame>[0]["search"] = async (position, nodes, searchMove) => {
           const played = position.history({ verbose: true });
           const fen = played[0]?.before ?? position.fen();
@@ -675,28 +720,32 @@ export function createResumableReviewRunner(
           const stepKey = `rules:${CLASSIFIER_VERSION}:${hash}`;
           const cached = existingEvals.get(stepKey);
           if (cached) return cached.eval;
-          const evaluation = await evaluateWithBudget(engine, {
+          const inFlight = pendingProbes.get(stepKey);
+          if (inFlight) return inFlight;
+          const probe = evaluateWithBudget(engine, {
             requestKey: `${review.gameId}:${review.pgnHash}:${review.profileId}:${stepKey}`,
             fen,
             history,
             ...profileOptions,
             ...(searchMove !== undefined && { searchMove }),
             searchNodes: nodes,
-          }, effectiveDeadlineAt, now, signal);
-          const item = { stepKey, fen: position.fen(), eval: evaluation, evaluatedAt: now() };
-          newEvals.push(item);
-          existingEvals.set(stepKey, item);
-          return evaluation;
+            lane: "background",
+          }, effectiveDeadlineAt, now, signal).then((evaluation) => {
+            const item = { stepKey, fen: position.fen(), eval: evaluation, evaluatedAt: now() };
+            newEvals.push(item);
+            existingEvals.set(stepKey, item);
+            return evaluation;
+          }).finally(() => pendingProbes.delete(stepKey));
+          pendingProbes.set(stepKey, probe);
+          return probe;
         };
 
-        let selected: ClassifiedCandidate[];
-        let conversionEntry: ConversionEntry | null = null;
+        let report: Awaited<ReturnType<typeof buildReviewedGame>>;
         try {
-          selected = await classifyReviewedGame({
-            moves, evaluations: orderedEvals, playerColor: game.color, result: game.result,
-            termination: game.termination, maxMoments, search,
+          report = await buildReviewedGame({
+            game, positions, evaluations: orderedEvals, profileId: review.profileId,
+            maxMoments, search, confirmationProfile, confirmationConcurrency: concurrency,
             ...(exactConversion && { exactConversion }),
-            onConversionEntry: (entry) => { conversionEntry = entry; },
           });
         } catch (err) {
           if (!(err instanceof SliceYieldError)) throw err;
@@ -720,7 +769,7 @@ export function createResumableReviewRunner(
           if (!saved) return { status: "stale_fence", gameId: review.gameId, hasMoreWork: true };
           newEvals.length = 0;
         }
-        const moments = toMomentRecords(game, review.profileId, moves, selected);
+        const { moments, insights, conversionEntry } = report;
 
         const publishNow = !signal?.aborted && now() < effectiveDeadlineAt;
 
@@ -733,6 +782,7 @@ export function createResumableReviewRunner(
           totalSteps,
           moments,
           conversionEntry,
+          insights,
           now: now(),
           leaseUntil: publishNow ? now() + leaseMs : 0,
         });
@@ -768,6 +818,7 @@ export function createResumableReviewRunner(
           profile,
           fence: review.fence,
           moments,
+          insights,
           totalSteps,
           now,
           applyToNemesis,

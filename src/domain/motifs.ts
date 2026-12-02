@@ -67,22 +67,36 @@ function pinnedRecapture(capture: Move): boolean {
 }
 
 export function lineMotifs(root: Chess, line: ReadonlyArray<LineStep>): MomentMotif[] {
+  return [...lineTactics(root, line).keys()];
+}
+
+export function lineTactics(root: Chess, line: ReadonlyArray<LineStep>, mateIn?: number | null): Map<MomentMotif, string> {
   const { moves, end } = playLine(root, line.map((step) => step.uci));
-  const motifs = new Set<MomentMotif>();
+  const tactics = new Map<MomentMotif, string>();
   const first = moves[0];
   const last = moves.at(-1);
-  if (!first || !last) return [];
+  if (!first || !last) return tactics;
+  const show = (motif: MomentMotif, explanation: string) => {
+    if (!tactics.has(motif)) tactics.set(motif, explanation);
+  };
+  const captureText = (move: Move) => `the ${PIECE_NAMES[move.captured!]} on ${victimSquare(move)}`;
 
-  const payoff = playLine(root, moves.slice(0, 4).map((move) => move.lan)).end;
-  if (first.captured && captureExchange(root, first) >= 100 &&
-    material(payoff, first.color) > material(root, first.color) &&
-    (!payoff.isGameOver() || payoff.isCheckmate() && payoff.turn() !== first.color)) {
-    motifs.add("hangingPiece");
+  const payoffBoard = new Chess(moves[Math.min(3, moves.length - 1)]!.after);
+  const winningCapture = first.captured && captureExchange(root, first) >= 100 &&
+    material(payoffBoard, first.color) > material(root, first.color) &&
+    (!payoffBoard.isGameOver() || payoffBoard.isCheckmate() && payoffBoard.turn() !== first.color);
+  if (winningCapture) {
+    show("hangingPiece", `${first.san} wins ${captureText(first)}.`);
+    if (pinnedRecapture(first)) {
+      show("pin", `${first.san} takes ${captureText(first)} because a pinned defender cannot recapture.`);
+    }
   }
-  if (first.captured && pinnedRecapture(first)) motifs.add("pin");
   if (end.isCheckmate() && last.color === first.color) {
-    if (moves.length === 1) motifs.add("mateIn1");
-    if (moves.length === 3 && forcesMateInTwo(root, first)) motifs.add("mateIn2");
+    if (moves.length === 1) show("mateIn1", `${first.san} gives checkmate.`);
+    if (moves.length === 3 && (mateIn === 2 || forcesMateInTwo(root, first))) {
+      show("mateIn2", `${first.san} starts a forced mate in two.`);
+    }
+    if (moves.length === 5 && mateIn === 3) show("mateIn3", `${first.san} starts a forced mate in three.`);
     const king = end.findPiece({ color: end.turn(), type: "k" })[0];
     const rank = end.turn() === "w" ? "1" : "8";
     if (king?.[1] === rank && last.to[1] === rank && slider(last.piece)) {
@@ -90,7 +104,7 @@ export function lineMotifs(root: Chess, line: ReadonlyArray<LineStep>): MomentMo
       const exits = [file - 1, file, file + 1].filter((x) => x >= 97 && x <= 104)
         .map((x) => `${String.fromCharCode(x)}${rank === "1" ? "2" : "7"}` as Square);
       if (exits.every((square) => end.get(square)?.color === end.turn() && !end.isAttacked(square, last.color))) {
-        motifs.add("backRankMate");
+        show("backRankMate", `${last.san} delivers back-rank mate because the king's pieces block its escape.`);
       }
     }
   }
@@ -102,22 +116,28 @@ export function lineMotifs(root: Chess, line: ReadonlyArray<LineStep>): MomentMo
       (child.isCheckmate() || !child.isGameOver() &&
         !child.moves({ verbose: true }).some((reply) => reply.captured &&
           victimSquare(reply) === move.to && captureExchange(child, reply) >= 100))) {
-      motifs.add("promotion");
+      show("promotion", `${move.san} promotes a pawn to a ${PIECE_NAMES[move.promotion]} on ${move.to}.`);
     }
     const king = child.findPiece({ color: child.turn(), type: "k" })[0];
     const checkers = king ? child.attackers(king, move.color) : [];
-    if (checkers.length > 1) motifs.add("doubleCheck");
-    if (king && checkers.some((square) => square !== move.to && slider(child.get(square)?.type) &&
-      onRay(square, move.from, king))) motifs.add("discoveredAttack");
+    if (checkers.length > 1) show("doubleCheck", `${move.san} checks the king with two pieces at once.`);
+    const discoveredCheck = king && checkers.find((square) => square !== move.to &&
+      slider(child.get(square)?.type) && onRay(square, move.from, king));
+    if (discoveredCheck) {
+      show("discoveredAttack", `${move.san} uncovers a check from the ${PIECE_NAMES[child.get(discoveredCheck)!.type]} on ${discoveredCheck}.`);
+    }
 
     const reply = moves[index + 1];
     const payoff = moves[index + 2];
     if (!reply || !payoff?.captured || captureExchange(new Chess(payoff.before), payoff) < 100) continue;
     if (slider(payoff.piece) && payoff.from !== move.to && onRay(payoff.from, move.from, payoff.to) &&
-      child.attackers(payoff.to, move.color).includes(payoff.from)) motifs.add("discoveredAttack");
-    if (pinnedRecapture(payoff)) motifs.add("pin");
+      child.attackers(payoff.to, move.color).includes(payoff.from)) {
+      show("discoveredAttack", `${move.san} uncovers an attack on ${captureText(payoff)}, which can fall to ${payoff.san}.`);
+    }
+    if (pinnedRecapture(payoff)) {
+      show("pin", `${payoff.san} takes ${captureText(payoff)} because a pinned defender cannot recapture.`);
+    }
 
-    // Compare the same legal capture on the original and changed boards.
     const original = new Chess(move.before);
     const earlierCapture = original.moves({ verbose: true }).find((candidate) =>
       candidate.lan === payoff.lan && candidate.captured === payoff.captured);
@@ -126,27 +146,45 @@ export function lineMotifs(root: Chess, line: ReadonlyArray<LineStep>): MomentMo
       const recapturers = earlierChild.moves({ verbose: true })
         .filter((candidate) => candidate.to === payoff.to && candidate.captured);
       if (move.captured && recapturers.some((candidate) => candidate.from === victimSquare(move))) {
-        motifs.add("capturingDefender");
+        show("capturingDefender", `${move.san} removes the defender of ${captureText(payoff)}.`);
       }
       if ((move.captured || move.san.endsWith("+")) &&
-        recapturers.some((candidate) => candidate.from === reply.from)) motifs.add("deflection");
+        recapturers.some((candidate) => candidate.from === reply.from)) {
+        show("deflection", `${move.san} can draw the ${PIECE_NAMES[reply.piece]} away from ${captureText(payoff)}.`);
+      }
     }
     if (slider(move.piece) && payoff.from === move.to && onRay(move.to, reply.from, payoff.to) &&
       child.attackers(reply.from, move.color).includes(move.to) &&
-      value[reply.piece] > value[payoff.captured]) motifs.add("skewer");
+      value[reply.piece] > value[payoff.captured]) {
+      show("skewer", `${move.san} skewers the ${PIECE_NAMES[reply.piece]} and ${PIECE_NAMES[payoff.captured]}, opening ${payoff.san} when the ${PIECE_NAMES[reply.piece]} moves.`);
+    }
 
     if (payoff.from === move.to && child.attackers(payoff.to, move.color).includes(move.to) &&
       child.get(payoff.to)?.color === child.turn() &&
       !child.moves({ verbose: true }).some((answer) => answer.to === move.to && answer.captured)) {
-      const otherTargets = child.board().flat().filter((piece) => piece?.color === child.turn() &&
+      const target = child.board().flat().find((piece) => piece?.color === child.turn() &&
         piece.square !== payoff.to && piece.type !== "p" &&
         child.attackers(piece.square, move.color).includes(move.to) &&
         (piece.type === "k" || (value[piece.type] > value[move.piece] &&
           !child.attackers(move.to, child.turn()).includes(piece.square))));
-      if (otherTargets.length > 0) motifs.add("fork");
+      if (target) {
+        show("fork", `${move.san} forks the ${PIECE_NAMES[target.type]} and ${PIECE_NAMES[payoff.captured]}.`);
+      }
+      if (!child.isCheck() && !move.captured && payoff.captured !== "p" && !target &&
+        child.get(payoff.to)?.type === payoff.captured && noSafeEscape(child, payoff.to)) {
+        show("trappedPiece", `${move.san} traps ${captureText(payoff)}, which has no safe square.`);
+      }
     }
   }
-  return [...motifs];
+  return tactics;
+}
+
+function noSafeEscape(board: Chess, square: Square): boolean {
+  return board.moves({ verbose: true, square }).every((move) => {
+    const child = new Chess(move.after);
+    return child.moves({ verbose: true }).some((reply) => reply.captured &&
+      victimSquare(reply) === move.to && captureExchange(child, reply) > (move.captured ? value[move.captured] * 100 : 0));
+  });
 }
 
 function forcesMateInTwo(root: Chess, move: Move): boolean {
@@ -220,5 +258,6 @@ export function explainPuzzleMove(candidate: Move, answer: Move): readonly strin
 
 export function motifLabel(motif: string): string {
   const words = motif.replace(/([a-z])([A-Z\d])/g, "$1 $2").toLowerCase();
-  return words === "mate in 1" ? "mate in one" : words === "mate in 2" ? "mate in two" : words;
+  return words === "mate in 1" ? "mate in one" : words === "mate in 2" ? "mate in two" :
+    words === "mate in 3" ? "mate in three" : words;
 }

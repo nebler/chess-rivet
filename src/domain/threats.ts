@@ -185,9 +185,15 @@ export async function confirmThreat(input: ThreatInput): Promise<{
     recheck ||= Math.abs(value - gate) <= RECHECK_MARGIN;
   };
 
+  const available = pass.moves({ verbose: true }).filter((capture) =>
+    capture.captured && captureExchange(pass, capture) >= MATERIAL_FLOOR);
+  const replies = after.moves({ verbose: true });
+  const replyTo = (capture: Move) => replies.find((move) => move.lan === capture.lan &&
+    move.captured === capture.captured && victimSquare(move) === victimSquare(capture));
+  if (!available.some((capture) => played.from !== victimSquare(capture) && replyTo(capture))) return none;
+
   const byVictim = new Map<Square, { capture: Move; proof: CaptureProof }[]>();
-  for (const capture of pass.moves({ verbose: true })) {
-    if (!capture.captured || captureExchange(pass, capture) < MATERIAL_FLOOR) continue;
+  for (const capture of available) {
     const scan = await search(pass, SCAN_NODES, capture.lan);
     if (!meetsThreshold(baseline - scoreFor(scan, pass.turn(), player), DROP_THRESHOLD - RECHECK_MARGIN)) continue;
     const proof = await verifyCapture(pass, capture, player, search, nodes);
@@ -213,10 +219,8 @@ export async function confirmThreat(input: ThreatInput): Promise<{
     (played.isQueensideCastle() && square === `a${played.from[1]}`)) {
     return { threat: null, recheck, incomplete };
   }
-  const replies = after.moves({ verbose: true });
   for (const { capture, proof } of captures) {
-    const reply = replies.find((move) => move.lan === capture.lan &&
-      move.captured === capture.captured && victimSquare(move) === square);
+    const reply = replyTo(capture);
     if (!reply) continue;
     const punishment = await verifyCapture(after, reply, player, search, nodes);
     if (punishment === "short") {

@@ -194,14 +194,14 @@ describe("P0-2: slice deadline, cancellation signal, checkpoint-before-yield, co
     }
   });
 
-  it("clears legacy scan rows and begins at ply zero with full history", async () => {
+  it("clears legacy scan rows and starts the new scan with standalone FENs", async () => {
     const db = createInMemoryRawAccess();
     try {
       await migrateBankSchema(db);
       const store = new BankStore(db);
       const now = Date.now();
       const game = await seedSingleGame(store, now);
-      const legacy = await store.claimReviewSlice({ now, leaseMs: 5_000 });
+      const legacy = await store.claimReviewSlice({ now, leaseMs: 5_000, scanVersion: 2 });
       await store.checkpointReviewSlice({
         ...legacy!.review, nextCursor: 2, totalSteps: 7, leaseUntil: 0,
         evaluations: ["ply:0", "ply:1"].map((stepKey) => ({
@@ -209,24 +209,27 @@ describe("P0-2: slice deadline, cancellation signal, checkpoint-before-yield, co
         })),
       });
 
-      const histories: Array<ReadonlyArray<string> | undefined> = [];
+      const board = new Chess();
+      const fens = [board.fen(), ...["e4", "e5", "Nf3"].map((san) => board.move(san).after)];
+      const scanned: string[] = [];
       const runner = createResumableReviewRunner();
       const slice = () => runner.runSlice({
         playerId: "nebleroni", store, profile: DEFAULT_ANALYSIS_PROFILE, sliceSize: 2,
         leaseMs: 5_000, now: () => now, applyToNemesis: async () => ({ commitHash: "commit" }),
         engine: { async evaluate(req) {
-          expect(req.fen).toBe(new Chess().fen());
-          histories.push(req.history);
+          expect(req.history).toBeUndefined();
+          expect(req.lane).toBe("background");
+          scanned.push(req.fen);
           return { cp: 0, mate: false, pv: [] };
         } },
       });
       expect(await slice()).toMatchObject({ status: "progressed", cursor: 2 });
-      expect(histories).toEqual([[], ["e2e4"]]);
+      expect(scanned).toEqual(fens.slice(0, 2));
       expect([...(await store.getEvaluations(game.gameId, game.pgnHash, legacy!.review.profileId)).values()]
         .map(({ eval: evaluation }) => evaluation.cp)).toEqual([0, 0]);
 
       expect(await slice()).toMatchObject({ status: "progressed", cursor: 4 });
-      expect(histories.slice(2)).toEqual([["e2e4", "e7e5"], ["e2e4", "e7e5", "g1f3"]]);
+      expect(scanned).toEqual(fens);
     } finally {
       await db.close();
     }
@@ -251,7 +254,7 @@ describe("P0-2: slice deadline, cancellation signal, checkpoint-before-yield, co
           if (req.searchMove === "e2e4" && !abort.signal.aborted) abort.abort();
           const move = req.searchMove ?? board.moves({ verbose: true })[0]!.lan;
           return {
-            cp: req.searchMove ? -250 : req.history?.length === 1 || !req.history?.length ? 250 : 0,
+            cp: req.searchMove ? -250 : Number(board.fen().split(" ")[5]) === 1 ? 250 : 0,
             mate: false, pv: [move],
           };
         },
