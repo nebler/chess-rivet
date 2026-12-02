@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { open } from "./sqlite.ts";
 import { Chess } from "chess.js";
+import { RECHECK_NODES } from "../../src/domain/threats.ts";
 import type { EngineEvalRequest } from "../../src/domain/types.ts";
 import { expect, it, vi } from "vitest";
 import { DrillStore, migrateDrills } from "../../src/actors/bank/drills.ts";
@@ -117,8 +118,8 @@ it("accepts a stable conversion above 90 even when more than five points below m
   expect(await judgeMove(position, input, { evaluate })).toMatchObject({
     status: "graded", movePassed: true, drop: expect.any(Number), candidateLine: [{ san: "Qa5+" }],
   });
-  expect(evaluate).toHaveBeenCalledWith(expect.objectContaining({ searchNodes: 1_200_000 }));
-  const unstable = async (request: EngineEvalRequest) => request.searchNodes === 1_200_000 && request.searchMove
+  expect(evaluate).toHaveBeenCalledWith(expect.objectContaining({ searchNodes: RECHECK_NODES }));
+  const unstable = async (request: EngineEvalRequest) => request.searchNodes === RECHECK_NODES && request.searchMove
     ? { cp: 580, mate: false, pv: [request.searchMove] } : evaluate(request);
   expect(await judgeMove(position, input, { evaluate: unstable })).toEqual({ status: "indeterminate" });
 });
