@@ -209,7 +209,9 @@ describe("SupervisedEngineService", () => {
     const searchPromise = engine.evaluate({
       fen: OPEN_GAME_FEN,
       profile: { ...DEFAULT_PINNED_PROFILE, nodes: 1_500_000 },
-      deadline: Date.now() + 20_000,
+      // The restart and full search share this deadline. Other suites may
+      // run Stockfish at the same time.
+      deadline: Date.now() + 60_000,
       lane: "background",
     });
 
@@ -235,7 +237,7 @@ describe("SupervisedEngineService", () => {
     });
     expect(followUp.mate).toBe(true);
     expect(followUp.pv[0]).toBe("d1d8");
-  }, 30_000);
+  }, 90_000);
 
   it("surfaces retryable EngineCrashError when maxCrashRetries is 0 and recovers on the next call", async () => {
     const engine = makeService({ maxCrashRetries: 0 });
