@@ -1,3 +1,4 @@
+import { openProgress } from "./progress/App.ts";
 import { rematchApp } from "./rematch/App.ts";
 import { Command, Component, UiSchema } from "@effect/ui";
 import { BrowserHost, Html } from "@effect/ui/html";
@@ -168,20 +169,67 @@ const App = Def.make({
 
 const login = document.querySelector<HTMLFormElement>("#login")!;
 const mount = document.querySelector<HTMLElement>("#app")!;
-const rematch = location.pathname === "/rematch";
-const currentLink = document.querySelector(`.app-nav a[href="${rematch ? "/rematch" : "/drills"}"]`);
-currentLink?.setAttribute("aria-current", "page");
-if (rematch) {
-  document.title = "Play your nemesis · Chess Rivet";
-  document.querySelector("h1")!.textContent = "Play your nemesis";
-  login.querySelector("button")!.textContent = "Open rematch";
+const routes = {
+  "/drills": { title: "Puzzles from your mistakes", action: "Open puzzles" },
+  "/rematch": { title: "Play your nemesis", action: "Open rematch" },
+  "/progress": { title: "Training progress", action: "Open progress" },
+  "/nemesis": { title: "How your nemesis changed", action: "Open nemesis" },
+  "/timeline": { title: "Game review", action: "Open game review" },
+};
+const path = location.pathname as keyof typeof routes;
+const route = routes[path] ?? routes["/drills"];
+document.querySelector(`.app-nav a[href="${routes[path] ? path : "/drills"}"]`)?.setAttribute("aria-current", "page");
+document.title = `${route.title} · Chess Rivet`;
+document.querySelector("h1")!.textContent = route.title;
+login.querySelector("button")!.textContent = route.action;
+const switchAccount = document.querySelector<HTMLButtonElement>("#switch-account")!;
+switchAccount.addEventListener("click", () => location.reload());
+
+async function openOwnerView(path: "/nemesis" | "/timeline") {
+  mount.replaceChildren();
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  status.textContent = "Loading view…";
+  mount.append(status);
+  try {
+    const response = await fetch(`/api/players/${encodeURIComponent(credentials.player)}/views${path}${path === "/timeline" ? location.search : ""}`, {
+      headers: { authorization: `Bearer ${credentials.token}` },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw new Error(response.status === 401 ? "Check your owner token." : "Could not load the view.");
+    const frame = document.createElement("iframe");
+    frame.title = route.title;
+    frame.className = "owner-frame";
+    frame.setAttribute("sandbox", "");
+    frame.srcdoc = await response.text();
+    mount.replaceChildren(frame);
+  } catch (error) {
+    status.setAttribute("role", "alert");
+    status.textContent = error instanceof Error ? error.message : "Could not load the view.";
+    const retry = document.createElement("button");
+    retry.className = "control";
+    retry.textContent = "Try again";
+    retry.addEventListener("click", () => { void openOwnerView(path); });
+    mount.append(retry);
+  }
 }
+
 login.addEventListener("submit", (event) => {
   event.preventDefault();
   const values = new FormData(login);
   credentials = { player: String(values.get("player")).trim().toLowerCase(), token: String(values.get("token")).trim() };
+  if (!credentials.token) {
+    const token = login.querySelector<HTMLInputElement>("[name=token]")!;
+    token.value = "";
+    token.reportValidity();
+    return;
+  }
   login.querySelector<HTMLInputElement>("[name=token]")!.value = "";
   login.hidden = true;
-  if (rematch) Layer.launch(BrowserHost.mount(rematchApp(credentials), {}, mount)).pipe(Effect.runFork);
+  switchAccount.hidden = false;
+  mount.focus({ preventScroll: true });
+  if (path === "/rematch") Layer.launch(BrowserHost.mount(rematchApp(credentials), {}, mount)).pipe(Effect.runFork);
+  else if (path === "/progress") void openProgress(mount, credentials);
+  else if (path === "/nemesis" || path === "/timeline") void openOwnerView(path);
   else Layer.launch(BrowserHost.mount(App, {}, mount)).pipe(Effect.runFork);
 });

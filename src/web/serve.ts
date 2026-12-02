@@ -10,7 +10,7 @@ const types: Record<string, string> = {
 
 export async function serveDrillWeb(path: string, response: ServerResponse) {
   const match = /^\/drills\/(assets\/[\w-]+\.(?:js|css)|pieces\/[wb][KQRBNP]\.svg)$/.exec(path);
-  const target = path === "/drills" || path === "/rematch" ? "index.html" : match?.[1];
+  const target = ["/drills", "/rematch", "/progress", "/nemesis", "/timeline"].includes(path) ? "index.html" : match?.[1];
   if (!target) return false;
   const body = await readFile(fileURLToPath(new URL(target, buildRoot))).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
@@ -22,6 +22,6 @@ export async function serveDrillWeb(path: string, response: ServerResponse) {
     "x-content-type-options": "nosniff",
     "content-security-policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'",
   });
-  response.end(body ?? "Drill web build missing. Run pnpm build:web.");
+  response.end(body ?? "Chess Rivet web build missing. Run pnpm build:web.");
   return true;
 }

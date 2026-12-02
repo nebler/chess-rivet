@@ -289,3 +289,51 @@ h2 { font-size: 1.35rem; font-weight: 650; }
   main { margin: 16px auto; }
   .drill-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 }
+
+/* The board's warm squares carry the color. Chrome and score sheets stay neutral. */
+:root {
+  --ground: #141412;
+  --surface: #1c1c19;
+  --raised: #262623;
+  --nested: #30302b;
+  --border: #34342e;
+  --control: #54544c;
+  --text: #f5f2e9;
+  --muted: #bbb8ae;
+  --focus: #f5d875;
+  --radius-card: 8px;
+}
+body { font: 15px/1.5 "Avenir Next", "Segoe UI", sans-serif; letter-spacing: normal; }
+main { width: min(1120px, calc(100% - 32px)); margin: 0 auto 32px; }
+.app-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 24px; min-height: 54px; border-bottom: 1px solid var(--border); }
+.wordmark { font-weight: 650; white-space: nowrap; }
+.wordmark span { font: 1.5rem/1 Georgia, serif; color: var(--focus); vertical-align: -.1em; }
+.app-nav { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.app-nav a { position: relative; display: inline-flex; align-items: center; min-height: 44px; color: var(--muted); text-decoration: none; }
+.app-nav a:hover, .app-nav a[aria-current="page"] { color: var(--text); }
+.app-nav a[aria-current="page"] { font-weight: 650; box-shadow: inset 0 -2px var(--text); }
+.page-heading { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; justify-content: space-between; margin-block: 22px 18px; }
+h1 { font: 700 clamp(1.65rem, 3vw, 2rem)/1.15 Georgia, serif; }
+h2 { line-height: 1.22; }
+.drill-card { min-width: 0; overflow-wrap: anywhere; border-radius: var(--radius-card); }
+.drill-card button, .control, .drill-card select { min-height: 42px; }
+.control, .drill-card select { padding: 7px 12px; background: var(--raised); border: 1px solid var(--control); border-radius: 8px; }
+button.control { cursor: pointer; }
+.access-form button { background: var(--text); color: var(--ground); font-weight: 650; }
+.access-form button:hover { background: #dfdacf; }
+.access-form input { min-height: 44px; font-size: 16px; }
+#app:focus { outline: none; }
+#app [role="alert"] { color: #ffaba5; }
+#app a { text-decoration: underline; text-underline-offset: .22em; }
+.owner-frame { display: block; width: 100%; min-height: 70vh; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
+:where(a, button, input, select, summary, ol):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.square:focus-visible { outline: 3px solid #fff; outline-offset: -4px; z-index: 1; box-shadow: inset 0 0 0 5px #26231b; }
+.board { box-shadow: 0 0 0 1px #ffffff18; }
+.board-result-pill { background: #25231e; backdrop-filter: none; -webkit-backdrop-filter: none; }
+@media (max-width: 650px) {
+  .app-header { padding-top: 9px; gap: 0 16px; }
+  .app-nav { gap: 4px 14px; }
+  .page-heading { margin-block: 17px 14px; }
+  .drill-card { padding: 14px; }
+  .drill-card button { min-height: 44px; }
+}

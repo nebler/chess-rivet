@@ -1,0 +1,18 @@
+.progress-intro { margin-bottom: 16px; color: var(--muted); }
+.progress-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; align-items: start; }
+.progress-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.progress-summary { margin-bottom: 6px; color: var(--muted); }
+.progress-grid table, .trend-plot ~ details table { width: 100%; font-variant-numeric: tabular-nums; }
+.progress-grid th, .progress-grid td, .trend-plot ~ details :is(th, td) { padding: .5rem .3rem; text-align: right; border-bottom: 1px solid var(--border); }
+.progress-grid th:first-child, .trend-plot ~ details th:first-child { text-align: left; }
+.progress-grid th, .trend-plot ~ details th { font-weight: 500; }
+.progress-grid thead, .trend-plot ~ details thead { color: var(--muted); font-size: .85rem; }
+.trend-plot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; height: 126px; }
+.trend-axis { display: flex; flex-direction: column; justify-content: space-between; font: .78rem/1 "Avenir Next", sans-serif; color: var(--muted); text-align: right; }
+.trend-bars { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); align-items: end; gap: clamp(4px, 1.4vw, 14px); border-bottom: 1px solid var(--control); }
+.trend-bars span { background: #d7ad64; height: var(--bar); border-radius: 2px 2px 0 0; }
+.trend-dates { display: flex; justify-content: space-between; padding-left: 26px; margin: 4px 0 10px; color: var(--muted); font-size: .8rem; }
+.trend-plot ~ details summary { cursor: pointer; color: var(--muted); }
+@media (max-width: 650px) {
+  .progress-grid { grid-template-columns: minmax(0, 1fr); }
+}

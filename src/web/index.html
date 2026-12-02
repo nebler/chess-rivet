@@ -3,18 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Daily drills · Chess Rivet</title>
+  <title>Puzzles from your mistakes · Chess Rivet</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <main>
-    <header class="drill-header"><span>Chess Rivet</span><h1>Daily drills</h1><nav class="app-nav" aria-label="Chess Rivet"><a href="/drills">Drills</a><a href="/rematch">Rematch</a></nav></header>
+    <header class="app-header">
+      <div class="wordmark"><span aria-hidden="true">♞</span> Chess Rivet</div>
+      <nav class="app-nav" aria-label="Main">
+        <a href="/drills">Puzzles</a><a href="/rematch">Rematch</a><a href="/progress">Progress</a><a href="/nemesis">Nemesis</a>
+      </nav>
+    </header>
+    <div class="page-heading"><h1>Puzzles from your mistakes</h1><button type="button" class="control" id="switch-account" hidden>Change account</button></div>
     <form id="login" class="drill-card access-form">
       <label>Chess.com account <input name="player" value="nebleroni" required pattern="[a-zA-Z0-9._\-]{1,64}"></label>
       <label>Owner token <input name="token" type="password" required autocomplete="off"></label>
-      <button>Open drills</button>
+      <button>Open puzzles</button>
     </form>
-    <div id="app"></div>
+    <div id="app" tabindex="-1"></div>
   </main>
   <script type="module" src="./main.ts"></script>
 </body>
