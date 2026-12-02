@@ -2,6 +2,7 @@ import type { Client } from "rivetkit";
 import { describe, expect, it, vi } from "vitest";
 import type { ChessRegistry } from "../../src/registry.ts";
 import { startHttpServer } from "../../src/server/http.ts";
+import { renderNemesis } from "../../src/server/views/launch.ts";
 
 describe("owner launch views", () => {
   it("authenticates before actor lookup and pins the profile to the listed commit", async () => {
@@ -46,6 +47,30 @@ describe("owner launch views", () => {
     } finally {
       await server.close();
     }
+  });
+
+  it.each([
+    ["uses the commit trailer", "Review\n\nNemesis-Game: imported-late\n", "played-later", "Move 18, Re2"],
+    ["uses the pinned profile for a legacy commit", "Review", "imported-late", "Move 18, Re2"],
+    ["omits examples from other games", "Review\n\nNemesis-Game: missing-example\n", "played-later", null],
+  ])("%s in Latest game", async (_, message, lastGameId, expected) => {
+    const client = { nemesis: { get: () => ({
+      log: async () => [{ oid: "tip", parents: ["parent"], message }],
+      diff: async () => [{ path: "weaknesses.json", status: "modified" }],
+      readFile: async (path: string, commit: string) => path === "weaknesses.json" ? JSON.stringify({
+        gamesAnalyzed: commit === "tip" ? 2 : 1,
+        lastGameId,
+        patterns: { fork: { patternKey: "missed-threat:fork", count: commit === "tip" ? 2 : 1, recent: [
+          { gameId: "played-later", moveNumber: 7, playedSan: "Nd3" },
+          { gameId: "imported-late", moveNumber: 18, playedSan: "Re2" },
+        ] } },
+      }) : null,
+    }) } } as unknown as Client<ChessRegistry>;
+    const latest = (await renderNemesis(client, "player")).split("<section><h2>Latest game</h2>")[1]!.split("</section>")[0];
+    expect(latest).toContain("2 recorded (+1)");
+    expect(latest).not.toContain("Move 7, Nd3");
+    if (expected) expect(latest).toContain(expected);
+    else expect(latest).not.toContain(" · Move ");
   });
 
   it("shows the latest game's stored events and move, pairing the account poll by import time", async () => {

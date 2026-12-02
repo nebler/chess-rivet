@@ -146,6 +146,7 @@ export async function renderNemesis(client: Client<ChessRegistry>, player: strin
   const current = new Map(files.map(({ path, content }) => [path, content]));
   const before = (path: string) => parent ? (prior.has(path) ? prior.get(path) : current.get(path)) : null;
   const weaknesses = parseFile<NemesisWeaknesses>(current.get("weaknesses.json"));
+  const gameId = /^Nemesis-Game: (.+)$/m.exec(tip.message)?.[1]?.trim() || weaknesses?.lastGameId;
   const oldWeaknesses = parseFile<NemesisWeaknesses>(before("weaknesses.json"));
   const style = parseFile<NemesisStyle>(current.get("style.json"));
   const oldStyle = parseFile<NemesisStyle>(before("style.json"));
@@ -171,9 +172,11 @@ export async function renderNemesis(client: Client<ChessRegistry>, player: strin
     <p class="meta">${weaknesses ? `${weaknesses.gamesAnalyzed.toLocaleString("en")} games reviewed` : "Nemesis profile"}
       ${style ? ` · Generation ${style.generation}` : ""}</p>
     <section><h2>Latest game</h2>
-      ${updatedPatterns.length ? `<ul>${updatedPatterns.slice(0, 6).map(({ pattern, delta }) => `<li><strong>${escapeHtml(patternName(pattern))}</strong>
-        · ${pattern.count} recorded (${delta > 0 ? "+" : ""}${delta})
-        ${pattern.recent[0] && delta > 0 ? ` · Move ${pattern.recent[0].moveNumber}, ${escapeHtml(pattern.recent[0].playedSan)}` : ""}</li>`).join("")}</ul>`
+      ${updatedPatterns.length ? `<ul>${updatedPatterns.slice(0, 6).map(({ pattern, delta }) => {
+        const example = gameId && delta > 0 ? pattern.recent.find((move) => move.gameId === gameId) : undefined;
+        return `<li><strong>${escapeHtml(patternName(pattern))}</strong> · ${pattern.count} recorded (${delta > 0 ? "+" : ""}${delta})
+        ${example ? ` · Move ${example.moveNumber}, ${escapeHtml(example.playedSan)}` : ""}</li>`;
+      }).join("")}</ul>`
         : "<p>The latest profile update recorded no new mistake patterns.</p>"}
       ${updatedOpenings.length ? `<ul>${updatedOpenings.slice(0, 4).map(({ color, name, line }) => `<li>${escapeHtml(name)} as ${color}
         · ${line.wins} won, ${line.draws} drawn, ${line.losses} lost</li>`).join("")}</ul>` : ""}
