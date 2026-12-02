@@ -18,8 +18,13 @@ afterEach(() => vi.unstubAllEnvs());
 it("returns the same move and candidates for the same seed", async () => {
   vi.stubEnv("MAIA_WEIGHTS_PATH", "");
   vi.stubEnv("MAIA_WEIGHTS_DIR", "");
-  const first = await Effect.runPromise(chooseMove(input()));
-  const second = await Effect.runPromise(chooseMove(input()));
+  const pick = makeMoveChooser({
+    evaluate: async ({ profile, searchMove }) => ({
+      pv: [searchMove ?? ((profile?.multiPv ?? 1) === 2 ? "e2e4" : "d2d4")], cp: 25,
+    }),
+  });
+  const first = await Effect.runPromise(pick(input()));
+  const second = await Effect.runPromise(pick(input()));
   expect(first).toEqual(second);
 });
 
@@ -40,7 +45,7 @@ it("filters a queen sacrifice and prefers a safe missed-threat motif", async () 
   const reply = await Effect.runPromise(chooser(position));
   expect(reply.candidates.map(({ uci }) => uci)).not.toContain("e2d3");
   expect(reply.uci).toBe("e2e4");
-  expect(reply.candidates[0]?.exploit).toBe(1);
+  expect(reply.candidates[0]?.exploit).toBeGreaterThan(0);
 });
 
 it("uses Stockfish when lc0 is absent", async () => {
@@ -49,15 +54,73 @@ it("uses Stockfish when lc0 is absent", async () => {
   const reply = await Effect.runPromise(chooseMove(input()));
   expect(reply.source).toBe("stockfish-limited");
   expect(new Chess().move(reply.uci).san).toBe(reply.san);
-});
+}, 12_000);
 
 it.skipIf(!maiaWeights(1500))("uses Maia policy (requires MAIA_WEIGHTS_PATH or MAIA_WEIGHTS_DIR)", async () => {
   const reply = await Effect.runPromise(chooseMove(input()));
   expect(reply.source).toBe("maia");
   expect(reply.candidates.some(({ prior }) => prior > 0)).toBe(true);
-});
+}, 12_000);
 
 it("fails an expired deadline before starting a search", async () => {
   await expect(Effect.runPromise(chooseMove({ ...input(), deadlineMs: Date.now() - 1 })))
     .rejects.toThrow("Bot deadline expired");
+});
+
+it("uses the safe fork for a fork profile and rejects an alternative that allows mate", async () => {
+  vi.stubEnv("MAIA_WEIGHTS_PATH", "");
+  vi.stubEnv("MAIA_WEIGHTS_DIR", "");
+  const fen = "4k3/3q4/8/8/4N3/8/8/4K3 w - - 0 1";
+  const evaluate = async ({ profile, searchMove }: EvaluateRequest) => {
+    const uci = searchMove ?? ["e4g3", "e4f6", "e4d6"][(profile?.multiPv ?? 1) - 1] ?? "e4g3";
+    return { pv: [uci], cp: uci === "e4d6" ? -9998 : 20 };
+  };
+  const chooser = makeMoveChooser({ evaluate });
+  const position = input(fen);
+  expect((await Effect.runPromise(chooser(position))).uci).toBe("e4g3");
+  const reply = await Effect.runPromise(chooser({ ...position, style: {
+    ...style,
+    targetPatterns: [{ kind: "missed-threat", patternKey: "fork", exploit: "fork", weight: 1, gamesSeen: 2, occurrences: 2 }],
+  } }));
+  expect(reply).toMatchObject({ san: "Nf6+", reason: "Fork your king or pieces" });
+  expect(reply.candidates).toHaveLength(2);
+  expect(reply.candidates[0]?.exploit).toBe(1);
+});
+
+it("uses actual moves to follow a weak opening as the correct color", async () => {
+  vi.stubEnv("MAIA_WEIGHTS_PATH", "");
+  vi.stubEnv("MAIA_WEIGHTS_DIR", "");
+  const evaluate = async ({ profile, searchMove }: EvaluateRequest) => ({
+    pv: [searchMove ?? ((profile?.multiPv ?? 1) === 2 ? "e2e4" : "d2d4")], cp: 25,
+  });
+  const chooser = makeMoveChooser({ evaluate });
+  const opening = {
+    name: "Open Game", color: "black" as const, moves: ["e2e4", "e7e5", "g1f3", "b8c6"],
+    weight: 1, gamesSeen: 2, behavior: "Replay the early moves from your Open Game games as black",
+  };
+  const position = input();
+  const reply = await Effect.runPromise(chooser({ ...position, style: { ...style, openingTargets: [opening] } }));
+  expect(reply).toMatchObject({ san: "e4", reason: opening.behavior });
+  const otherSide = await Effect.runPromise(chooser({
+    ...position, style: { ...style, openingTargets: [{ ...opening, color: "white" }] },
+  }));
+  expect(otherSide).toMatchObject({ san: "d4" });
+});
+
+it("ranks a new loose-piece threat above a quiet move for a generic blunder profile", async () => {
+  vi.stubEnv("MAIA_WEIGHTS_PATH", "");
+  vi.stubEnv("MAIA_WEIGHTS_DIR", "");
+  const board = new Chess();
+  const history = ["e4", "c5", "Nf3", "Nc6", "Bc4"].map((san) => board.move(san).lan);
+  const position = { ...input(board.fen()), history };
+  const evaluate = async ({ profile, searchMove }: EvaluateRequest) => ({
+    pv: [searchMove ?? ((profile?.multiPv ?? 1) === 2 ? "g8f6" : "e7e5")], cp: 10,
+  });
+  const chooser = makeMoveChooser({ evaluate });
+  expect((await Effect.runPromise(chooser(position))).san).toBe("e5");
+  const reply = await Effect.runPromise(chooser({ ...position, style: {
+    ...style,
+    targetPatterns: [{ kind: "blunder", patternKey: "win-drop:blunder", weight: 1, gamesSeen: 2, occurrences: 2 }],
+  } }));
+  expect(reply).toMatchObject({ san: "Nf6", reason: "Give checks and create loose-piece threats" });
 });

@@ -1,6 +1,9 @@
 import { randomInt } from "node:crypto";
-import { Effect } from "effect";
-import { chooseMove } from "../../bot/index.ts";
+import { createBotSession } from "../../bot/index.ts";
+import { openingSample } from "../../bot/openings.ts";
+import { deriveOpeningTargets } from "../../bot/strategy.ts";
+import { matchStrength } from "./strength.ts";
+import { legacyStyleTargets, type NemesisWeaknesses } from "../nemesis/update.ts";
 import { Chess } from "chess.js";
 import { actor, UserError, type ActorSchedule } from "rivetkit";
 import { db, type RawAccess } from "rivetkit/db";
@@ -12,13 +15,15 @@ export interface MatchDeps {
   internalToken?: string;
 }
 
+type PinnedBotInput = Pick<BotInput, "style" | "targetElo"> & { ownerRating?: number };
+
 type Lookup = { matchId: string; playerId?: string };
 type MoveInput = Lookup & { ply: number; uci: string; clientMoveId: string };
 type StartInput = { playerId: string; ownerColor: Color | "random"; initialFen?: string };
 type Context = {
   key: string[];
   db: RawAccess;
-  vars: { work: Promise<void> | null };
+  vars: { work: Promise<void> | null; bot: ReturnType<typeof createBotSession> | null };
   schedule: ActorSchedule;
   broadcast: (event: string, state: MatchState) => void;
   client: () => {
@@ -80,7 +85,7 @@ async function load(sql: RawAccess, matchId: string) {
     botThinking: status === "ongoing" && chess.turn() !== ownerColor[0],
   };
   return { state, chess, moves, imported: Boolean(row.imported), finishedAt: Number(row.finished_at),
-    fence: Number(row.fence), botInput: JSON.parse(String(row.bot_input)) as Pick<BotInput, "style" | "targetElo"> };
+    fence: Number(row.fence), botInput: JSON.parse(String(row.bot_input)) as PinnedBotInput };
 }
 
 async function requireMatch(c: Context, sql: RawAccess, input: Lookup) {
@@ -105,6 +110,12 @@ function publish(c: Context, state: MatchState, move: boolean) {
   if (state.result) c.broadcast("finished", state);
 }
 
+async function closeBot(vars: Context["vars"]) {
+  const bot = vars.bot;
+  vars.bot = null;
+  await bot?.close();
+}
+
 export function createMatchActor(deps: MatchDeps = {}) {
   async function advance(c: Context) {
     const matchId = c.key[0]!;
@@ -114,7 +125,8 @@ export function createMatchActor(deps: MatchDeps = {}) {
       const { state, fence, botInput } = match;
       const ply = state.history.length;
       const seed = `${matchId}:${ply}`;
-      const reply = await (deps.choose ?? ((input) => Effect.runPromise(chooseMove(input))))({
+      const choose = deps.choose ?? (c.vars.bot ??= createBotSession()).choose;
+      const reply = await choose({
         ...botInput, fen: state.fen, history: state.history.map(({ uci }) => uci), seed,
         deadlineMs: Date.now() + 8_000,
       });
@@ -130,7 +142,9 @@ export function createMatchActor(deps: MatchDeps = {}) {
       if (committed) publish(c, committed.state, true);
       match = await load(c.db, matchId);
     }
-    if (!match?.state.result || match.imported) return;
+    if (!match?.state.result) return;
+    await closeBot(c.vars);
+    if (match.imported) return;
     const { state, chess, finishedAt, botInput } = match;
     const externalId = state.matchId;
     chess.setHeader("White", state.ownerColor === "white" ? state.playerId : "Nemesis");
@@ -142,7 +156,7 @@ export function createMatchActor(deps: MatchDeps = {}) {
       playedAt: Math.floor(finishedAt / 1000), color: state.ownerColor,
       result: state.result === "1/2-1/2" ? "draw" : state.result === (state.ownerColor === "white" ? "1-0" : "0-1") ? "win" : "loss",
       termination: state.status, rated: false, timeControl: "-", timeClass: null,
-      myRating: botInput.targetElo - 125, opponentRating: botInput.targetElo,
+      myRating: botInput.ownerRating ?? botInput.targetElo - 125, opponentRating: botInput.targetElo,
       opponent: "Nemesis", opening: "", url: "",
       ...(state.nemesisCommit ? { nemesisCommit: state.nemesisCommit } : {}),
     }, deps.internalToken ?? "");
@@ -162,7 +176,9 @@ export function createMatchActor(deps: MatchDeps = {}) {
   }
 
   return actor({
-    createVars: (): Context["vars"] => ({ work: null }),
+    createVars: (): Context["vars"] => ({ work: null, bot: null }),
+    onSleep: async (c) => closeBot(c.vars),
+    onDestroy: async (c) => closeBot(c.vars),
     db: db({ onMigrate: async (sql) => {
       await sql.execute(`CREATE TABLE IF NOT EXISTS matches (
         id TEXT PRIMARY KEY, player_id TEXT NOT NULL, owner_color TEXT NOT NULL,
@@ -203,7 +219,7 @@ export function createMatchActor(deps: MatchDeps = {}) {
         const nemesis = client.nemesis.getOrCreate([input.playerId]);
         const [[tip], recent] = await Promise.all([
           nemesis.log(1),
-          client.mistakeBank.getOrCreate([input.playerId]).listGames({ limit: 20 }),
+          client.mistakeBank.getOrCreate([input.playerId]).listGames({ limit: 60 }),
         ]);
         const nemesisCommit = tip?.oid ?? null;
         const [styleFile, weaknessesFile] = nemesisCommit
@@ -215,9 +231,23 @@ export function createMatchActor(deps: MatchDeps = {}) {
         const parsedStyle: BotInput["style"] = styleFile ? JSON.parse(styleFile) : {
           version: 1, generation: 0, minGamesForStyleChange: 2, aggression: 0, targetPatterns: [],
         };
-        const rating = recent.games.find((game) => game.rated && game.myRating > 0)?.myRating ?? 1200;
-        const botInput = { style: { ...parsedStyle, weaknesses: weaknessesFile ? JSON.parse(weaknessesFile) : {} },
-          targetElo: rating + 125 };
+        // Old profiles have only coarse targets. The stored pattern keys still carry
+        // some motif detail and can personalize the next match before a new review lands.
+        const weaknesses: NemesisWeaknesses | null = weaknessesFile ? JSON.parse(weaknessesFile) : null;
+        const legacyTargets = weaknesses?.patterns && !weaknesses.recentGames?.some(({ exploits }) => exploits)
+          ? legacyStyleTargets(weaknesses) : [];
+        const openingTargets = parsedStyle.openingTargets ?? (weaknesses?.recentGames?.some(({ opening }) => opening)
+          ? []
+          : deriveOpeningTargets(recent.games.filter(({ provider }) => provider === "chesscom").slice(0, 12)
+            .flatMap(({ pgn, opening, color, result }) => {
+              const sample = openingSample(pgn, opening, color, result);
+              return sample ? [sample] : [];
+            })));
+        const style = {
+          ...parsedStyle, openingTargets,
+          targetPatterns: legacyTargets.length ? legacyTargets : parsedStyle.targetPatterns,
+        };
+        const botInput: PinnedBotInput = { ...matchStrength(recent.games), style };
         await wake(c);
         const outcome = terminal(chess);
         const { state, created } = await c.db.transaction(async (tx) => {
@@ -235,7 +265,10 @@ export function createMatchActor(deps: MatchDeps = {}) {
             nemesisCommit);
           return { state: (await requireMatch(c, tx, { matchId })).state, created: true };
         });
-        if (created) publish(c, state, false);
+        if (created) {
+          publish(c, state, false);
+          if (state.botThinking || state.result) raw.waitUntil(runPending(c));
+        }
         return state;
       },
       get: async (raw, input: Lookup) => {
@@ -272,7 +305,10 @@ export function createMatchActor(deps: MatchDeps = {}) {
           await saveStatus(tx, match.state, terminal(match.chess));
           return { state: (await requireMatch(c, tx, input)).state, changed: true };
         });
-        if (changed) publish(c, state, true);
+        if (changed) {
+          publish(c, state, true);
+          if (state.botThinking || state.result) raw.waitUntil(runPending(c));
+        }
         return state;
       },
       resign: async (raw, input: Lookup) => {

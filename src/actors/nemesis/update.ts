@@ -1,3 +1,8 @@
+import { openingSample } from "../../bot/openings.ts";
+import {
+  behaviors, deriveOpeningTargets, exploitFor, momentExploit,
+  type Exploit, type OpeningSample, type OpeningTarget,
+} from "../../bot/strategy.ts";
 import { motifLabel } from "../../domain/motifs.ts";
 import type { ApplyGameMeta, Color, GameOutcome, MomentKind, MomentSummary } from "../../domain/types.ts";
 
@@ -30,12 +35,19 @@ export interface PatternStats {
   readonly recent: ReadonlyArray<RecentMomentExample>;
 }
 
+interface RecentGame {
+  readonly gameId: string;
+  readonly playedAt: number;
+  readonly exploits?: ReadonlyArray<readonly [Exploit, MomentKind, number]>;
+  readonly opening?: OpeningSample;
+}
+
 export interface NemesisWeaknesses {
   readonly version: 1;
   readonly gamesAnalyzed: number;
   readonly appliedGameIds?: ReadonlyArray<string>;
   readonly lastGameId: string | null;
-  readonly recentGames?: ReadonlyArray<{ gameId: string; playedAt: number }>;
+  readonly recentGames?: ReadonlyArray<RecentGame>;
   readonly countsByKind: Readonly<Record<string, number>>;
   readonly patterns: Readonly<Record<string, PatternStats>>;
 }
@@ -59,6 +71,8 @@ export interface StyleTargetPattern {
   readonly patternKey: string;
   readonly kind: MomentKind;
   readonly gamesSeen: number;
+  readonly exploit?: Exploit;
+  readonly behavior?: string;
   readonly occurrences: number;
   readonly weight: number;
 }
@@ -69,6 +83,7 @@ export interface NemesisStyle {
   readonly minGamesForStyleChange: number;
   readonly aggression: number;
   readonly targetPatterns: ReadonlyArray<StyleTargetPattern>;
+  readonly openingTargets?: ReadonlyArray<OpeningTarget>;
 }
 
 export interface CurrentNemesisFiles {
@@ -93,6 +108,8 @@ export interface NemesisUpdateInput {
   readonly momentSummaries: ReadonlyArray<MomentSummary>;
   readonly gameMeta?: ApplyGameMeta | undefined;
   readonly current: CurrentNemesisFiles;
+  /** Set only after the actor has checked its durable per-game receipt before applying the update. */
+  readonly durableGameReceipts?: boolean;
 }
 
 export interface NemesisUpdateResult {
@@ -171,56 +188,61 @@ function roundWeight(n: number): number {
   return Math.round(n * 1000) / 1000;
 }
 
-const styleBehaviors: Partial<Record<MomentKind, string>> = {
-  blunder: "checks or two threats",
-  "missed-threat": "checks and capture threats",
-  "hung-material": "threats to pieces",
-  "allowed-mate": "checks with few replies",
-  "thrown-win": "captures in endgames",
-};
+function recentProfileGames(weaknesses: NemesisWeaknesses): readonly RecentGame[] {
+  return weaknesses.recentGames ?? [...new Map(Object.values(weaknesses.patterns)
+    .flatMap(({ recent }) => recent)
+    .map(({ gameId, playedAt }) => [gameId, { gameId, playedAt }])).values()]
+    .sort((a, b) => b.playedAt - a.playedAt || a.gameId.localeCompare(b.gameId))
+    .slice(0, STYLE_WINDOW);
+}
+
+export function legacyStyleTargets(weaknesses: NemesisWeaknesses): StyleTargetPattern[] {
+  return deriveStyleTargets(weaknesses.patterns, recentProfileGames(weaknesses));
+}
 
 function deriveStyleTargets(
-  patterns: Readonly<Record<string, PatternStats>>, recentGames: NonNullable<NemesisWeaknesses["recentGames"]>,
+  patterns: Readonly<Record<string, PatternStats>>, recentGames: readonly RecentGame[],
 ): StyleTargetPattern[] {
-  const groups = new Map<MomentKind, { games: Set<string>; occurrences: number }>();
-  for (const pattern of Object.values(patterns)) {
-    const kind = pattern.kind === "mistake" ? "blunder" : pattern.kind;
-    if (!styleBehaviors[kind]) continue;
-    const group = groups.get(kind) ?? { games: new Set<string>(), occurrences: 0 };
-    for (const id of pattern.gameIds) group.games.add(id);
-    group.occurrences += pattern.count;
-    groups.set(kind, group);
+  const historical = new Map<string, Array<readonly [Exploit, MomentKind, number]>>();
+  const legacyIds = new Set(recentGames.filter((game) => !game.exploits).map(({ gameId }) => gameId));
+  if (legacyIds.size) {
+    for (const pattern of Object.values(patterns)) {
+      const key = pattern.patternKey.split(":").at(-1);
+      const exploit = exploitFor(pattern.kind, key);
+      if (!exploit) continue;
+      for (const gameId of pattern.gameIds) {
+        if (!legacyIds.has(gameId)) continue;
+        const entries = historical.get(gameId) ?? [];
+        entries.push([exploit, pattern.kind, 1]);
+        historical.set(gameId, entries);
+      }
+    }
   }
 
-  const targets = [...groups].flatMap(([kind, { games, occurrences }]) => {
-    if (games.size < MIN_GAMES_FOR_STYLE_CHANGE) return [];
-    const score = recentGames.reduce((sum, { gameId }, index) =>
-      sum + (games.has(gameId) ? STYLE_WINDOW - index : 0), 0);
-    if (!score) return [];
-    return [{ patternKey: styleBehaviors[kind]!, kind, gamesSeen: games.size, occurrences, score }];
-  }).sort((a, b) => b.score - a.score || a.patternKey.localeCompare(b.patternKey));
+  const groups = new Map<Exploit, { kind: MomentKind; games: Set<string>; occurrences: number; score: number }>();
+  recentGames.forEach(({ gameId, exploits }, index) => {
+    for (const [exploit, kind, count] of exploits ?? historical.get(gameId) ?? []) {
+      const group = groups.get(exploit) ?? { kind, games: new Set<string>(), occurrences: 0, score: 0 };
+      if (!group.games.has(gameId)) group.score += STYLE_WINDOW - index;
+      group.games.add(gameId);
+      group.occurrences += count;
+      groups.set(exploit, group);
+    }
+  });
+  const targets = [...groups].flatMap(([exploit, { kind, games, occurrences, score }]) => games.size < MIN_GAMES_FOR_STYLE_CHANGE
+    ? [] : [{
+      patternKey: exploit, exploit, behavior: behaviors[exploit], kind,
+      gamesSeen: games.size, occurrences, score,
+    }]).sort((a, b) => b.score - a.score || a.patternKey.localeCompare(b.patternKey));
   const total = targets.reduce((sum, target) => sum + target.score, 0);
   return targets.map(({ score, ...target }) => ({ ...target, weight: roundWeight(score / total) }));
 }
 
 function styleContentEqual(a: NemesisStyle, b: Omit<NemesisStyle, "generation">): boolean {
-  if (a.aggression !== b.aggression) return false;
-  if (a.minGamesForStyleChange !== b.minGamesForStyleChange) return false;
-  if (a.targetPatterns.length !== b.targetPatterns.length) return false;
-  for (let i = 0; i < a.targetPatterns.length; i++) {
-    const left = a.targetPatterns[i]!;
-    const right = b.targetPatterns[i]!;
-    if (
-      left.patternKey !== right.patternKey ||
-      left.kind !== right.kind ||
-      left.gamesSeen !== right.gamesSeen ||
-      left.occurrences !== right.occurrences ||
-      left.weight !== right.weight
-    ) {
-      return false;
-    }
-  }
-  return true;
+  return a.aggression === b.aggression &&
+    a.minGamesForStyleChange === b.minGamesForStyleChange &&
+    JSON.stringify(a.targetPatterns) === JSON.stringify(b.targetPatterns) &&
+    JSON.stringify(a.openingTargets ?? []) === JSON.stringify(b.openingTargets ?? []);
 }
 
 function extractGameContext(
@@ -281,15 +303,18 @@ function renderReadme(
     }
   }
 
-  lines.push("", "## Active style targets (seen in >=2 games)", "");
-  if (style.targetPatterns.length === 0) {
+  lines.push("", "## How your nemesis will try to beat you", "");
+  if (style.targetPatterns.length === 0 && !style.openingTargets?.length) {
     lines.push("- No pattern confirmed in 2+ games yet (observing).");
   } else {
-    lines.push(`- Aggression: ${style.aggression}`, "- Weights use the 12 most recent games. Counts cover all reviewed games.");
+    lines.push("Your nemesis looks for these opportunities among moves that pass its safety check.");
     for (const target of style.targetPatterns) {
       lines.push(
-        `- ${target.patternKey}. ${target.gamesSeen} games, ${target.occurrences} occurrences, weight ${target.weight}.`,
+        `- ${target.behavior ?? target.patternKey}. Seen in ${target.gamesSeen} recent games.`,
       );
+    }
+    for (const target of style.openingTargets ?? []) {
+      lines.push(`- ${target.behavior}. Seen in ${target.gamesSeen} recent games.`);
     }
   }
 
@@ -337,11 +362,11 @@ export function computeNemesisUpdate(input: NemesisUpdateInput): NemesisUpdateRe
     `Nemesis-Profile: ${input.profileVersion}`,
     ...(input.pgnHash ? [`Nemesis-Pgn-Hash: ${input.pgnHash}`] : []),
   ].join("\n");
-  const appliedGameIds = new Set(prevWeaknesses.appliedGameIds ?? [
+  const appliedGameIds = input.durableGameReceipts ? undefined : new Set(prevWeaknesses.appliedGameIds ?? [
     ...Object.values(prevWeaknesses.patterns).flatMap((pattern) => pattern.gameIds),
     ...(prevWeaknesses.lastGameId ? [prevWeaknesses.lastGameId] : []),
   ]);
-  if (appliedGameIds.has(input.gameId)) {
+  if (appliedGameIds?.has(input.gameId)) {
     return {
       files: {
         "weaknesses.json": input.current["weaknesses.json"] ?? formatJson(prevWeaknesses),
@@ -359,22 +384,30 @@ export function computeNemesisUpdate(input: NemesisUpdateInput): NemesisUpdateRe
       style: prevStyle,
     };
   }
-  appliedGameIds.add(input.gameId);
+  appliedGameIds?.add(input.gameId);
 
   const moments = [...new Map(input.momentSummaries.map((moment) => [moment.ply, moment])).values()];
   const countsByKind = new Map(Object.entries(prevWeaknesses.countsByKind));
   const patterns = new Map(Object.entries(prevWeaknesses.patterns));
 
   const observedPatternsInGame = new Set<string>();
+  const exploits = new Map<Exploit, { kind: MomentKind; count: number }>();
 
   for (const moment of moments) {
     countsByKind.set(moment.kind, (countsByKind.get(moment.kind) ?? 0) + 1);
 
     const key = patternKeyOf(moment);
+    const firstOccurrence = !observedPatternsInGame.has(key);
     observedPatternsInGame.add(key);
+    const exploit = momentExploit(moment);
+    if (exploit) {
+      exploits.set(exploit, { kind: moment.kind === "mistake" ? "blunder" : moment.kind,
+        count: (exploits.get(exploit)?.count ?? 0) + 1 });
+    }
 
     const existing = patterns.get(key);
-    const nextGameIds = [...new Set([...(existing?.gameIds ?? []), input.gameId])];
+    const previousGameIds = existing?.gameIds ?? [];
+    const nextGameIds = firstOccurrence ? [...previousGameIds, input.gameId] : previousGameIds;
 
     const example: RecentMomentExample = {
       gameId: input.gameId,
@@ -393,22 +426,40 @@ export function computeNemesisUpdate(input: NemesisUpdateInput): NemesisUpdateRe
       patternKey: key,
       kind: moment.kind,
       count: (existing?.count ?? 0) + 1,
-      gameCount: nextGameIds.length,
+      gameCount: (existing?.gameCount ?? 0) + Number(firstOccurrence),
       gameIds: nextGameIds,
       recent: nextRecent,
     });
   }
 
   const ctx = extractGameContext(moments, input.gameMeta);
-  const knownGames = prevWeaknesses.recentGames ?? Object.values(prevWeaknesses.patterns)
-    .flatMap((pattern) => pattern.recent);
-  const gamesByTime = [...new Map([...knownGames, { gameId: input.gameId, playedAt: ctx?.playedAt ?? 0 }]
-    .map(({ gameId, playedAt }) => [gameId, { gameId, playedAt }])).values()];
+  const knownGames = recentProfileGames(prevWeaknesses);
+  const insights = input.gameMeta?.insights ?? [];
+  if (insights.some(({ kind }) => kind === "time-pressure" || kind === "too-fast")) {
+    exploits.set("time-pressure", { kind: "blunder", count: 1 });
+  }
+  const opening = ctx && !input.gameId.startsWith("rematch:") && input.gameMeta?.pgn
+    ? openingSample(input.gameMeta.pgn, ctx.opening, ctx.color, ctx.result,
+      moments.some(({ phase }) => phase === "opening") || insights.some(({ kind }) => kind === "opening-loss"))
+    : undefined;
+  const game: RecentGame = {
+    gameId: input.gameId, playedAt: ctx?.playedAt ?? 0,
+    exploits: [...exploits].map(([exploit, { kind, count }]) => [exploit, kind, count]),
+    ...(opening && { opening }),
+  };
+  const gamesByTime = [...new Map([...knownGames, game].map((entry) => [entry.gameId, entry])).values()];
   const recentGames = gamesByTime.sort((a, b) => b.playedAt - a.playedAt || a.gameId.localeCompare(b.gameId)).slice(0, STYLE_WINDOW);
+  if (input.durableGameReceipts) {
+    const recentIds = new Set(recentGames.map(({ gameId }) => gameId));
+    for (const [key, pattern] of patterns) {
+      const gameIds = pattern.gameIds.filter((gameId) => recentIds.has(gameId));
+      if (gameIds.length !== pattern.gameIds.length) patterns.set(key, { ...pattern, gameIds });
+    }
+  }
   const nextWeaknesses: NemesisWeaknesses = {
     version: 1,
     gamesAnalyzed: prevWeaknesses.gamesAnalyzed + 1,
-    appliedGameIds: [...appliedGameIds],
+    ...(appliedGameIds && { appliedGameIds: [...appliedGameIds] }),
     lastGameId: input.gameId,
     recentGames,
     countsByKind: sortedRecord(countsByKind),
@@ -437,16 +488,18 @@ export function computeNemesisUpdate(input: NemesisUpdateInput): NemesisUpdateRe
     black: sortedRecord(black),
   };
 
-  // Style update: ONLY changes when a pattern has been seen in >= 2 distinct games.
+  // Each preference needs evidence from at least two distinct games in the recent window.
   const nextTargets = deriveStyleTargets(nextWeaknesses.patterns, recentGames);
   const nextAggression = roundWeight(
     Math.min(MAX_AGGRESSION, BASE_AGGRESSION + nextTargets.length * 0.05),
   );
+  const openingTargets = deriveOpeningTargets(recentGames.flatMap(({ opening }) => opening ? [opening] : []));
   const candidateStyle = {
     version: 1 as const,
     minGamesForStyleChange: MIN_GAMES_FOR_STYLE_CHANGE,
     aggression: nextAggression,
     targetPatterns: nextTargets,
+    ...(openingTargets.length && { openingTargets }),
   };
 
   const prevTargetKeys = new Set(prevStyle.targetPatterns.map((t) => t.patternKey));

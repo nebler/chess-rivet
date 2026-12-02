@@ -39,6 +39,7 @@ function makeMoment(overrides: Partial<MomentSummary> = {}): MomentSummary {
     result: overrides.result ?? "loss",
     playedAt: overrides.playedAt ?? 1_700_000_000,
     opponent: overrides.opponent ?? "rival",
+    ...overrides,
   };
 }
 
@@ -128,13 +129,13 @@ describe("computeNemesisUpdate", () => {
     });
 
     expect(third.styleChanged).toBe(true);
-    expect(third.promotedPatterns).toEqual(["checks and capture threats"]);
+    expect(third.promotedPatterns).toEqual(["fork"]);
     expect(third.files["style.json"]).not.toBe(second.files["style.json"]);
     expect(third.style.generation).toBe(1);
     expect(third.style.targetPatterns).toHaveLength(1);
-    expect(third.style.targetPatterns[0]?.patternKey).toBe("checks and capture threats");
+    expect(third.style.targetPatterns[0]?.patternKey).toBe("fork");
     expect(third.style.targetPatterns[0]?.gamesSeen).toBe(2);
-    expect(third.message).toContain("style updated for checks and capture threats");
+    expect(third.message).toContain("style updated for fork");
     expect(third.files["README.md"]).toContain("knight fork");
   });
 
@@ -203,8 +204,8 @@ it("weights newer distinct games while keeping all motif counts", () => {
   apply(10, "missed-threat", "knight-fork");
   const latest = apply(11, "missed-threat", "knight-fork");
   expect(latest.style.targetPatterns).toMatchObject([
-    { kind: "missed-threat", patternKey: "checks and capture threats", weight: 0.548, gamesSeen: 2 },
-    { kind: "thrown-win", patternKey: "captures in endgames", weight: 0.452, gamesSeen: 2, occurrences: 6 },
+    { kind: "missed-threat", patternKey: "fork", weight: 0.548, gamesSeen: 2 },
+    { kind: "thrown-win", patternKey: "rookEndgame", weight: 0.452, gamesSeen: 2, occurrences: 6 },
   ]);
   expect(latest.weaknesses.patterns["rook-endgame"]).toMatchObject({ gameCount: 2, count: 6 });
   for (let index = 12; index < 23; index++) apply(index, "missed-threat", "knight-fork");
@@ -214,3 +215,60 @@ it("weights newer distinct games while keeping all motif counts", () => {
   ]);
   expect(aged.weaknesses.patterns["rook-endgame"]?.count).toBe(6);
 });
+
+it("publishes only scored behaviors from motifs, early losses and clock insights", () => {
+  let current = EMPTY_FILES;
+  for (const i of [1, 2]) {
+    const gameId = `lesson-${i}`;
+    const update = computeNemesisUpdate({
+      playerId: "alice", gameId, profileVersion: "v1", current,
+      momentSummaries: [
+        makeMoment({ gameId, kind: "blunder", patternKey: "blunder:unrecognized" }),
+        makeMoment({ gameId, ply: 17, patternKey: "missed-threat:fork", motif: ["fork"], side: "defend" }),
+        makeMoment({ gameId, ply: 19, patternKey: "blunder:hangingPiece", motif: ["hangingPiece"], side: "attack" }),
+      ],
+      gameMeta: {
+        pgn: "1. e4 e5 2. Nf3 Nc6 0-1",
+        insights: [{ kind: "time-pressure", explanation: "Lost a piece with ten seconds left." }],
+      },
+    });
+    current = update.files;
+    if (i === 1) expect(update.styleChanged).toBe(false);
+    else {
+      expect(update.style.targetPatterns.map(({ exploit }) => exploit).sort())
+        .toEqual(["blunder", "fork", "missed-capture", "time-pressure"]);
+      expect(update.style.openingTargets).toMatchObject([{
+        color: "white", name: "Italian Game", moves: ["e2e4", "e7e5", "g1f3", "b8c6"], gamesSeen: 2,
+      }]);
+      expect(update.files["README.md"]).toContain("How your nemesis will try to beat you");
+      expect(update.files["README.md"]).toContain("Give forcing checks and create multiple capture threats");
+      expect(update.files["README.md"]).toContain("Fork your king or pieces");
+    }
+  }
+});
+
+it("keeps a bounded profile with external receipts and counts each pattern's distinct games", () => {
+  let current = EMPTY_FILES;
+  let latest: ReturnType<typeof computeNemesisUpdate> | undefined;
+  for (let i = 0; i < 1_000; i++) {
+    const gameId = `chesscom:live/${(188_530_019_818 + i).toString()}`;
+    latest = computeNemesisUpdate({
+      playerId: "alice", gameId, profileVersion: "v1", current, durableGameReceipts: true,
+      momentSummaries: [
+        makeMoment({ gameId, playedAt: i }),
+        makeMoment({ gameId, playedAt: i, ply: 19 }),
+      ],
+    });
+    current = latest.files;
+  }
+  expect(latest?.weaknesses.appliedGameIds).toBeUndefined();
+  expect(latest?.weaknesses.gamesAnalyzed).toBe(1_000);
+  expect(latest?.weaknesses.recentGames).toHaveLength(12);
+  expect(latest?.weaknesses.patterns["knight-fork"]).toMatchObject({
+    count: 2_000, gameCount: 1_000,
+    gameIds: expect.arrayContaining(["chesscom:live/188530020817"]),
+  });
+  expect(latest?.weaknesses.patterns["knight-fork"]?.gameIds).toHaveLength(12);
+  expect(Buffer.byteLength(current["weaknesses.json"]!)).toBeLessThan(8_000);
+  expect(latest?.style.targetPatterns).toMatchObject([{ exploit: "fork", gamesSeen: 12, occurrences: 24 }]);
+}, 15_000);
