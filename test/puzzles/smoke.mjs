@@ -39,6 +39,7 @@ try {
   await page.setViewport({ width: 390, height: 844 });
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
   await page.goto(http.url + "/drills");
+  await page.type("[name=player]", "nebleroni");
   await page.type("[name=token]", token);
   await page.click("#login button");
   await page.waitForSelector(".puzzle-board .board.playable");

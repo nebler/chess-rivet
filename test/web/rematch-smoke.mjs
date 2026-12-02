@@ -24,6 +24,10 @@ const stats = { games: 500, wins: 210, draws: 90, losses: 200, moments: 55, last
 const weakness = { patternKey: "missed-threat:fork", kind: "missed-threat", count: 40,
   recent: [{ gameId: "played-later", moveNumber: 4, playedSan: "Nc3" },
     { gameId: "demo", moveNumber: 14, playedSan: "Rd1" }] };
+const demoGame = {
+  gameId: "demo", opponent: longName, playedAt: 1, importedAt: 2000, color: "black",
+  result: "win", myRating: 1500, opening: longName, reviewPhase: "completed", momentCount: 1,
+};
 const ownerFixture = {
   nemesis: { get: () => ({
     log: async () => [{ oid: "1234567890", parents: ["parent"], message: "Reviewed the game\n\nNemesis-Game: demo\n" }],
@@ -39,12 +43,12 @@ const ownerFixture = {
     })[path],
   }) },
   mistakeBank: { get: () => ({
-    listGames: async () => ({ games: [{ gameId: "demo" }] }),
+    listGames: async () => ({ games: [demoGame] }),
     getReview: async (input) => ({
-      game: { gameId: input.gameId, opponent: longName, playedAt: 1, importedAt: 2000, color: "black" },
+      game: { ...demoGame, gameId: input.gameId },
       review: { phase: "completed" },
       moments: [{ fen: checkmateFen, playedUci: "f7g7", playedSan: "Qg7#", bestSan: "Qg7#",
-        beforeWin: 90, afterWin: 37, drop: 53 }],
+        moveNumber: 14, kind: "missed-threat", evidence: {}, beforeWin: 90, afterWin: 37, drop: 53 }],
       timeline: [{ step: "reviewCommitted", at: 3000 }, { step: "nemesisCommit", at: 4000, ref: "a1b2c3d4e5" }],
     }),
     getTimeline: async () => [{ step: "poll", at: 2000 }],
@@ -76,13 +80,20 @@ const send = (res, code, body) => res.writeHead(code, { "content-type": "applica
 const mock = liveOrigin ? null : createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   if (req.method === "GET" && await serveDrillWeb(url.pathname, res)) return;
-  if (req.headers.authorization !== `Bearer ${token}`) return send(res, 401, { error: "Unauthorized" });
+  if (!url.pathname.startsWith(api + "/") || req.headers.authorization !== `Bearer ${token}`) {
+    return send(res, 401, { error: "Unauthorized" });
+  }
   const path = url.pathname.slice(api.length);
   if (path === "/views/nemesis" || path === "/views/timeline") {
     const html = path.endsWith("nemesis") ? await renderNemesis(ownerFixture, player)
       : await renderTimeline(ownerFixture, player, url.searchParams.get("gameId") ?? undefined);
     return res.writeHead(200, { "content-type": "text/html" }).end(html);
   }
+  if ((path === "/import" && req.method === "POST") || path === "/import-progress") return send(res, 200, {
+    playerId: player, gamesFound: 1, gamesReviewed: 1, gamesFailed: 0, archivesFound: 1,
+    backfillPending: false, discoveryStatus: "complete", indexFailure: null, etaSeconds: 0,
+  });
+  if (path === "/games") return send(res, 200, await ownerFixture.mistakeBank.get().listGames());
   if (path === "/progress") return send(res, 200, progressFixture(Number(url.searchParams.get("games"))));
   if (path === "/drills/next") return send(res, 200, {
     due: 1, nextDueAt: null, catalog: "ready", total: 6, completed: 0, clean: 0, streak: 0,
@@ -91,8 +102,11 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
       hints: { threat: "Look at the black king.", square: "f7", answer: "Qg7#" } },
   });
   if (path === "/review") {
-    assert(matches.has(url.searchParams.get("gameId")?.replace(/^rematch:/, "")));
-    return send(res, 200, { review: { phase: "completed" } });
+    const gameId = url.searchParams.get("gameId");
+    if (gameId === demoGame.gameId || (gameId?.startsWith("rematch:") && matches.has(gameId.slice("rematch:".length)))) {
+      return send(res, 200, await ownerFixture.mistakeBank.get().getReview({ gameId }));
+    }
+    return send(res, 404, { error: "Game not found" });
   }
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
@@ -142,8 +156,8 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
     assert.ok(input.clientMoveId);
     if (match.reject) {
       match.reject = false;
-      match.failGet = true;
       await new Promise((resolve) => setTimeout(resolve, 600));
+      match.failGet = true;
       return send(res, 409, { error: "Move rejected by smoke fixture" });
     }
     play(input.uci, "owner");
@@ -198,9 +212,9 @@ try {
       }
       return req.continue();
     });
-    const signIn = async (asPlayer = player) => {
+    const signIn = async (asPlayer = player, asToken = token) => {
       await page.$eval("[name=player]", (node, value) => { node.value = value; }, asPlayer);
-      await page.type("[name=token]", token);
+      await page.$eval("[name=token]", (node, value) => { node.value = value; }, asToken);
       await page.click("#login button");
     };
     const screenshot = async (name) => {
@@ -268,7 +282,7 @@ try {
       await play();
       await status("Sending move…");
       await page.waitForSelector(`${cell("e4")} .board-piece`);
-      await page.waitForFunction(() => document.querySelector('[role="alert"]')?.textContent.includes("Move rejected"));
+      await page.waitForFunction(() => document.querySelector('.rematch [role="alert"]')?.textContent.includes("Move rejected"));
       await page.waitForSelector(`${cell("e2")} .board-piece`);
       await status("Syncing game…");
       await page.waitForFunction(() => document.querySelector(".rematch [role=status]:not(h2)")?.textContent.includes("Connection interrupted"));
@@ -381,7 +395,10 @@ try {
     await profileFrame.waitForSelector("h1");
     if (mock) {
       assert.match(await profileFrame.$eval("main", (node) => node.textContent), /500 games reviewed/);
-      assert.match(await profileFrame.$eval("main section", (node) => node.textContent), /Move 14, Rd1/);
+      const latestGame = await profileFrame.$$eval("main section", (sections) =>
+        sections.find((section) => section.querySelector("h2")?.textContent === "Latest game")?.textContent);
+      assert.match(latestGame, /Move 14, Rd1/);
+      assert.doesNotMatch(latestGame, /Move 4, Nc3/);
       await profileFrame.click(".proof > summary");
       await profileFrame.click('.proof details > summary');
       assert.match(await profileFrame.$eval(".proof", (node) => node.textContent), /Showing 12,000 of/);
@@ -393,6 +410,10 @@ try {
     await page.goto(origin + "/timeline");
     // /timeline renders the native game report (no owner iframe since Build 3).
     await page.waitForSelector(".report-header h2");
+    if (mock) {
+      assert.equal(await page.$eval(".report-header h2", (node) => node.textContent), `vs ${longName}`);
+      assert.match(await page.$eval(".report-moment", (node) => node.textContent), /You played Qg7#/);
+    }
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await screenshot("timeline");
 
@@ -417,16 +438,35 @@ try {
     await screenshot("progress");
 
     if (mock) {
-      assert.equal(await page.$eval(".progress-intro a", (node) => node.textContent), "Fork");
+      assert.equal(await page.$eval(".progress-intro a", (node) => node.textContent), "fork");
       await Promise.all([page.waitForNavigation(), page.click('.progress-intro a[href="/drills"]')]);
     } else await page.goto(origin + "/drills");
     await page.waitForSelector('#app .puzzle-panel[aria-busy="false"], #app .puzzle-finish[aria-busy="false"]');
-    assert.equal(await page.$('[role="alert"]'), null);
+    assert.deepEqual(await page.$$eval('#app [role="alert"]', (alerts) => alerts.map((alert) => alert.textContent)),
+      [], "Puzzles should load without an alert");
     await screenshot("puzzles");
     await Promise.all([page.waitForNavigation(), page.click("#switch-account")]);
     await page.waitForSelector("#login", { visible: true });
     await page.goto(origin + "/rematch");
     await page.waitForSelector("#login", { visible: true });
+    if (mock) {
+      await page.goto(origin + "/games");
+      await signIn(player, "wrong-token");
+      await page.waitForSelector("#login-error", { visible: true });
+      assert.equal(await page.$eval("#login-error", (node) => node.textContent), "Check your owner token.");
+      const importing = page.waitForResponse((response) =>
+        response.url() === origin + api + "/import" && response.request().method() === "POST" && response.ok());
+      await signIn();
+      await importing;
+      await page.waitForSelector(".import-summary");
+      assert.equal(await page.$eval(".import-summary h2", (node) => node.textContent), "Chess.com history");
+      await page.waitForSelector(".game-row");
+      await Promise.all([page.waitForNavigation(), page.click(".game-row")]);
+      await page.waitForSelector(".report-moment");
+      assert.equal(new URL(page.url()).searchParams.get("gameId"), demoGame.gameId);
+      await screenshot("onboarding-review");
+      console.log(`Games onboarding smoke passed at ${width}px (mock).`);
+    }
     assert.deepEqual(errors, []);
     await page.close();
     console.log(`Rematch smoke passed at ${width}px (${mock ? "mock" : "live"}).`);
