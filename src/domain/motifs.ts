@@ -150,7 +150,10 @@ export function lineTactics(root: Chess, line: ReadonlyArray<LineStep>, mateIn?:
       }
       if ((move.captured || move.san.endsWith("+")) &&
         recapturers.some((candidate) => candidate.from === reply.from)) {
-        show("deflection", `${move.san} can draw the ${PIECE_NAMES[reply.piece]} away from ${captureText(payoff)}.`);
+        const target = reply.to === payoff.to
+          ? `onto ${reply.to}, where ${payoff.san} can take it`
+          : `away from ${captureText(payoff)}`;
+        show("deflection", `${move.san} can draw the ${PIECE_NAMES[reply.piece]} ${target}.`);
       }
     }
     if (slider(move.piece) && payoff.from === move.to && onRay(move.to, reply.from, payoff.to) &&

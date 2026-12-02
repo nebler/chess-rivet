@@ -124,3 +124,10 @@ it("limits rechecks when multiple candidates are near the same threshold", async
   expect(rechecked).toEqual([moves[0]!.before]);
   expect(moments.map(({ ply }) => ply)).toEqual([0]);
 });
+
+it("explains a defender drawn onto the capture square", () => {
+  const board = new Chess("rnb2rk1/p4N1p/1pp1pqp1/6N1/2pb1B2/3P4/P1P2PPP/1RQ2RK1 b - - 2 15");
+  const { steps } = playLine(board, ["f8f7", "g5f7", "f6f7", "d3c4", "c6c5"], 5);
+  expect(lineTactics(board, steps).get("deflection"))
+    .toBe("Rxf7 can draw the knight onto f7, where Qxf7 can take it.");
+});
