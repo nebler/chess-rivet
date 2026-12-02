@@ -1,6 +1,6 @@
 import { Chess } from "chess.js";
 import { describe, expect, it } from "vitest";
-import { classifyReviewedGame } from "../../src/domain/classify.ts";
+import { attributeMove, classifyReviewedGame } from "../../src/domain/classify.ts";
 import type { PositionEvaluation } from "../../src/domain/types.ts";
 import { playLine } from "../../src/domain/threats.ts";
 import { lineTactics } from "../../src/domain/motifs.ts";
@@ -31,7 +31,7 @@ describe("missed tactics", () => {
     expect(moment).toMatchObject({
       kind: "missed-tactic", side: "attack", tacticalLesson: true,
       patternKey: "missed-tactic:fork",
-      explanation: ["You played Nc6.", "Nxf2+ forks the king and rook."],
+      explanation: ["You played Nc6.", "You had Nxf2+, which forks the king and rook."],
     });
     expect(moment?.bestLine.map(({ san }) => san).slice(0, 3)).toEqual(["Nxf2+", "Ke1", "Nxh1"]);
   });
@@ -130,4 +130,12 @@ it("explains a defender drawn onto the capture square", () => {
   const { steps } = playLine(board, ["f8f7", "g5f7", "f6f7", "d3c4", "c6c5"], 5);
   expect(lineTactics(board, steps).get("deflection"))
     .toBe("Rxf7 can draw the knight onto f7, where Qxf7 can take it.");
+});
+
+describe("attributeMove", () => {
+  it("says whose move a tactic is", () => {
+    expect(attributeMove("You had", "Rxf7#", "Rxf7# gives checkmate.")).toBe("You had Rxf7#, which gives checkmate.");
+    expect(attributeMove("Your opponent has", "Qxf7#", "Qxf7# gives checkmate.")).toBe("Your opponent has Qxf7#, which gives checkmate.");
+    expect(attributeMove("Your opponent has", "Nb4", "Nxa2 wins the pawn on a2.")).toBe("Your opponent can start with Nb4. Nxa2 wins the pawn on a2.");
+  });
 });

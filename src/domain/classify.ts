@@ -254,13 +254,13 @@ function annotate(
   let explanation: readonly string[] = [];
   if (actual && answer && bestLine[0]?.uci !== actual.lan) {
     if (kind === "missed-tactic" && lesson) {
-      explanation = [`You played ${actual.san}.`, lesson.startsWith(answer) ? lesson : `${answer} starts the tactic. ${lesson}`];
+      explanation = [`You played ${actual.san}.`, attributeMove("You had", answer, lesson)];
     } else if (conversion || threat) {
       explanation = explainMove(actual, after, bestLine, punishLine, Boolean(conversion));
     } else if (lesson) {
-      const prefix = punishLine[0]?.san && !lesson.startsWith(punishLine[0].san)
-        ? `Your opponent can start with ${punishLine[0].san}. ` : "";
-      explanation = [`You played ${actual.san}. ${prefix}${lesson}`, `Try ${answer}.`];
+      const reply = punishLine[0]?.san;
+      const consequence = reply ? attributeMove("Your opponent has", reply, lesson) : lesson;
+      explanation = [`You played ${actual.san}. ${consequence}`, `Try ${answer}.`];
     } else {
       explanation = [`You played ${actual.san}. Stockfish prefers ${answer} by about ${Math.round(drop)} win-chance points.`];
     }
@@ -483,4 +483,13 @@ async function finishBatch<T>(pending: ReadonlyArray<Promise<T>>): Promise<T[]> 
     if (value.status === "rejected") throw value.reason;
     return value.value;
   });
+}
+
+/**
+ * Says whose move a tactic line is: "Rxf7# gives checkmate." becomes
+ * "You had Rxf7#, which gives checkmate." (or "Your opponent has …").
+ */
+export function attributeMove(owner: "You had" | "Your opponent has", san: string, lesson: string): string {
+  if (lesson.startsWith(`${san} `)) return `${owner} ${san}, which ${lesson.slice(san.length + 1)}`;
+  return owner === "You had" ? `${san} starts the tactic. ${lesson}` : `Your opponent can start with ${san}. ${lesson}`;
 }
