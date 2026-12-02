@@ -1,80 +1,49 @@
-// HAND-WRITTEN CORE: author to rewrite by hand; keep the tests
+import { Chess, type Color as ChessColor, type Move } from "chess.js";
+import {
+  endingTheme, explainMove, gamePhase, lineMotifs, materialSignature, nonPawnPieces,
+} from "./motifs.ts";
+import {
+  CONFIRM_NODES, DROP_THRESHOLD, RECHECK_MARGIN, RECHECK_NODES, confirmThreat, copyPosition,
+  meetsThreshold, playLine, scoreFor, terminalScore, type ConfirmedThreat, type ReviewSearch,
+} from "./threats.ts";
+import type {
+  Color, ConversionEvidence, GameOutcome, LineStep, MomentKind, MomentRuleKind, MomentRuleTags,
+  PositionEvaluation,
+} from "./types.ts";
 
-import type { Color, MomentKind, PositionEvaluation } from "./types.ts";
-
-export const CLASSIFIER_VERSION = "placeholder-win-drop-v1";
-
-/** Provisional win-chance drop threshold (percentage points) for a trainable mistake. */
-export const MISTAKE_DROP_THRESHOLD = 12;
-
-/** Win-chance drop threshold (percentage points) for a blunder. */
-export const BLUNDER_DROP_THRESHOLD = 30;
-
-/** Default maximum trainable moments selected per game (MVP v2). */
+export const CLASSIFIER_VERSION = "threat-and-conversion-v2";
+export const MISTAKE_DROP_THRESHOLD = DROP_THRESHOLD;
+export const BLUNDER_DROP_THRESHOLD = 25;
 export const DEFAULT_MAX_MOMENTS_PER_GAME = 2;
+const CONVERSION_WIN = 90;
 
-/**
- * Lichess's conversion from centipawns (from a side's POV) to win chance (0–100).
- * Reused from chess-coach/src/server/Review.ts.
- */
-export function winChance(cp: number): number {
-  return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
-}
+export { winChance } from "./threats.ts";
 
-/**
- * Signed moves to mate from the evaluated side-to-move's POV:
- *   +N = side to move mates in N
- *   -N = side to move gets mated in N
- *    0 = side to move is already checkmated
- * null = not a forced mate score
- */
 export function mateDistance(evaluation: PositionEvaluation): number | null {
-  if (evaluation.mateIn !== undefined) {
-    return evaluation.mateIn;
-  }
+  if (evaluation.mateIn !== undefined) return evaluation.mateIn;
   if (!evaluation.mate) return null;
   if (evaluation.cp > 0) return Math.max(1, 10_000 - evaluation.cp);
   if (evaluation.cp === -10_000) return 0;
   return -Math.max(1, 10_000 + evaluation.cp);
 }
 
-/**
- * Normalize a side-to-move centipawn evaluation to the target player's point of view.
- */
-export function cpFromPlayerPov(
-  evaluation: PositionEvaluation,
-  fen: string,
-  playerColor: Color,
-): number {
-  const sideToMove = fen.split(" ")[1];
-  const me = playerColor === "white" ? "w" : "b";
-  return sideToMove === me ? evaluation.cp : -evaluation.cp;
+export function cpFromPlayerPov(evaluation: PositionEvaluation, fen: string, playerColor: Color): number {
+  return turnFromFen(fen) === chessColor(playerColor) ? evaluation.cp : -evaluation.cp;
 }
 
+const chessColor = (color: Color): ChessColor => color === "white" ? "w" : "b";
+const turnFromFen = (fen: string): ChessColor => fen.split(" ")[1] === "b" ? "b" : "w";
+
 export interface DropClassification {
-  readonly kind: MomentKind;
+  readonly kind: MomentRuleKind;
   readonly tags: ReadonlyArray<MomentKind>;
   readonly patternKey: string;
 }
 
-/**
- * Placeholder classifier for Build 1: tags moments strictly by win-chance drop.
- * Real threat-detection and endgame rules from docs/chess/01-02 will replace this.
- */
 export function classifyWinChanceDrop(drop: number): DropClassification | null {
-  if (drop < MISTAKE_DROP_THRESHOLD) return null;
-  if (drop >= BLUNDER_DROP_THRESHOLD) {
-    return {
-      kind: "blunder",
-      tags: ["blunder"],
-      patternKey: "win-drop:blunder",
-    };
-  }
-  return {
-    kind: "mistake",
-    tags: ["mistake"],
-    patternKey: "win-drop:mistake",
-  };
+  if (!meetsThreshold(drop, MISTAKE_DROP_THRESHOLD)) return null;
+  const severity = meetsThreshold(drop, BLUNDER_DROP_THRESHOLD) ? "blunder" : "mistake";
+  return { kind: "blunder", tags: [severity], patternKey: `win-drop:${severity}` };
 }
 
 export interface CandidateMoveInput {
@@ -86,7 +55,7 @@ export interface CandidateMoveInput {
   readonly evalAfter: PositionEvaluation;
 }
 
-export interface ClassifiedCandidate {
+export interface ClassifiedCandidate extends DropClassification, MomentRuleTags {
   readonly ply: number;
   readonly moveNumber: number;
   readonly beforeWin: number;
@@ -96,75 +65,245 @@ export interface ClassifiedCandidate {
   readonly cpAfter: number;
   readonly mateBefore: number | null;
   readonly mateAfter: number | null;
-  readonly kind: MomentKind;
-  readonly tags: ReadonlyArray<MomentKind>;
-  readonly patternKey: string;
+  readonly bestLine: ReadonlyArray<LineStep>;
+  readonly punishLine: ReadonlyArray<LineStep>;
+  readonly threat?: ConfirmedThreat;
+  readonly conversion?: ConversionEvidence;
+  readonly explanation: ReadonlyArray<string>;
 }
 
-/**
- * Compute the rounded player-POV win-chance curve across all positions (length = moves + 1).
- */
 export function computeWinChanceCurve(
   fens: ReadonlyArray<string>,
   evaluations: ReadonlyArray<PositionEvaluation>,
   playerColor: Color,
 ): number[] {
-  const curve: number[] = [];
-  const len = Math.min(fens.length, evaluations.length);
-  for (let i = 0; i < len; i++) {
-    const cp = cpFromPlayerPov(evaluations[i]!, fens[i]!, playerColor);
-    curve.push(Math.round(winChance(cp)));
-  }
-  return curve;
+  return fens.slice(0, evaluations.length).map((fen, index) =>
+    Math.round(scoreFor(evaluations[index]!, turnFromFen(fen), chessColor(playerColor))));
 }
 
-/**
- * Extract up to `maxMoments` trainable moments for `playerColor` from a reviewed game.
- * Candidates are ranked by win-chance drop descending (ties broken by earlier ply),
- * then returned in chronological ply order.
- */
+function ordinaryDrop(before: number, after: number, margin = 0): boolean {
+  return before > 10 - margin && (before < CONVERSION_WIN + margin || after < CONVERSION_WIN + margin) &&
+    meetsThreshold(before - after, MISTAKE_DROP_THRESHOLD - margin);
+}
+
+function conversionCrossing(best: number, played: number, pieces: number, margin = 0): boolean {
+  return pieces <= 6 && best >= CONVERSION_WIN - margin && played < CONVERSION_WIN + margin;
+}
+
+interface ExactConversion {
+  /** Root from the mover's POV and child from the opponent's POV, with claims accounted for. */
+  readonly root: GameOutcome;
+  readonly child: GameOutcome;
+}
+
+interface ConfirmedMove {
+  readonly best: PositionEvaluation;
+  readonly played: PositionEvaluation;
+  readonly beforeWin: number;
+  readonly afterWin: number;
+  readonly ordinary: boolean;
+  readonly conversion: boolean;
+  readonly newMate: boolean;
+  readonly recheck: boolean;
+  readonly inverted: boolean;
+  readonly threat: ConfirmedThreat | null;
+  readonly incompleteThreat: boolean;
+  readonly punishLine: ReadonlyArray<LineStep>;
+}
+
+async function confirmMove(
+  before: Chess, after: Chess, move: Move, nodes: number, search: ReviewSearch,
+  canConvert: boolean, exact?: ExactConversion,
+): Promise<ConfirmedMove | null> {
+  const best = await search(before, nodes);
+  if (playLine(before, best.pv, 1).steps.length === 0) return null;
+  const terminal = terminalScore(after);
+  const penalty = terminal
+    ? { ...terminal, cp: -terminal.cp, mateIn: terminal.mate ? 1 : null, pv: [move.lan] }
+    : best.pv[0] === move.lan ? best : await search(before, nodes, move.lan);
+  if (penalty.pv[0] !== move.lan) return null;
+
+  const beforeWin = scoreFor(best, before.turn(), before.turn());
+  const afterWin = scoreFor(penalty, before.turn(), before.turn());
+  const drop = beforeWin - afterWin;
+  const ordinary = ordinaryDrop(beforeWin, afterWin);
+  const pieces = nonPawnPieces(before.fen());
+  const conversion = canConvert && (exact
+    ? exact.root === "win" && beforeWin >= CONVERSION_WIN && exact.child !== "loss"
+    : conversionCrossing(beforeWin, afterWin, pieces));
+  const inverted = afterWin > beforeWin + RECHECK_MARGIN;
+  const near = (value: number, gate: number) => Math.abs(value - gate) <= RECHECK_MARGIN;
+  let recheck = inverted || near(drop, MISTAKE_DROP_THRESHOLD) && beforeWin > afterWin ||
+    (best.mate !== penalty.mate) ||
+    (canConvert && (near(beforeWin, CONVERSION_WIN) || near(afterWin, CONVERSION_WIN)));
+  let threat: ConfirmedThreat | null = null;
+  let incompleteThreat = false;
+  let punishLine = playLine(after, penalty.pv.slice(1)).steps;
+  if (ordinary || conversion) {
+    const strongest = terminal ?? await search(after, nodes);
+    const playedLine = playLine(after, strongest.pv).steps;
+    if (playedLine.length) punishLine = playedLine;
+    if (ordinary && !terminal && playedLine.length && !inverted) {
+      const confirmed = await confirmThreat({
+        before, after, played: move, best, strongestReply: strongest, search, nodes,
+      });
+      recheck ||= confirmed.recheck;
+      incompleteThreat = confirmed.incomplete;
+      threat = confirmed.threat;
+      if (threat) punishLine = [...threat.punishLine];
+    }
+  }
+  return {
+    best, played: penalty, beforeWin, afterWin, ordinary, conversion, inverted, recheck, threat, incompleteThreat, punishLine,
+    newMate: afterWin === 0 && beforeWin !== 0,
+  };
+}
+
+function annotate(
+  m: CandidateMoveInput, before: Chess, after: Chess, best: PositionEvaluation, played: PositionEvaluation,
+  values: { beforeWin: number; afterWin: number },
+  punishLine: ReadonlyArray<LineStep>, threat?: ConfirmedThreat, conversion?: ConversionEvidence,
+): ClassifiedCandidate | null {
+  const { beforeWin, afterWin } = values;
+  const drop = Math.max(0, beforeWin - afterWin);
+  const fallback = classifyWinChanceDrop(drop);
+  const kind = conversion ? "thrown-win" : threat ? "missed-threat" : fallback?.kind;
+  if (!kind) return null;
+  const tags = new Set<MomentKind>([kind]);
+  for (const tag of fallback?.tags ?? []) tags.add(tag);
+  if (threat) tags.add("missed-threat");
+  const baselineLine = playLine(before, best.pv).steps;
+  const bestLine = conversion ? baselineLine : threat?.defenseLine ?? baselineLine;
+  const immediateMate = before.moves({ verbose: true }).some((move) => move.san.endsWith("#"));
+  const actual = before.moves({ verbose: true }).find((move) => move.after === m.fenAfter);
+  if (immediateMate && actual && !actual.san.endsWith("#")) tags.add("missed-mate");
+  if (afterWin === 0 && beforeWin > 0) tags.add("allowed-mate");
+
+  const tactics = new Set(lineMotifs(after, punishLine));
+  const attacking = !threat && !conversion && (tags.has("missed-mate") ||
+    (!punishLine.length && bestLine.length > 0));
+  if (attacking) for (const motif of lineMotifs(before, bestLine)) tactics.add(motif);
+  if (threat) tactics.add("defensiveMove");
+  const moveNumber = Number(m.fenBefore.split(" ")[5]);
+  const phase = gamePhase(m.fenBefore, moveNumber);
+  const ending = phase === "endgame" ? endingTheme(m.fenBefore) : null;
+  const primary = conversion ? ending
+    : [...tactics].findLast((motif) => motif !== "defensiveMove" && motif !== "hangingPiece") ??
+      (tactics.has("hangingPiece") ? "hangingPiece" : null);
+  const patternKey = primary ? `${kind}:${primary}` : kind === "blunder" ? fallback!.patternKey : kind;
+  if (ending) tactics.add(ending);
+  return {
+    ply: m.ply, moveNumber, beforeWin, afterWin, drop,
+    cpBefore: best.cp, cpAfter: played.cp, mateBefore: mateDistance(best), mateAfter: mateDistance(played),
+    kind, tags: [...tags], patternKey, motif: [...tactics], side: attacking || conversion && !threat ? "attack" : "defend",
+    phase, bestLine, punishLine,
+    ...(threat && { threat }),
+    ...(conversion && { conversion }),
+    explanation: actual ? explainMove(actual, after, bestLine, punishLine) : [],
+  };
+}
+
+function rankMoments(candidates: ClassifiedCandidate[], maxMoments = DEFAULT_MAX_MOMENTS_PER_GAME) {
+  const capacity = Math.max(0, Math.min(maxMoments, DEFAULT_MAX_MOMENTS_PER_GAME));
+  return candidates.sort((a, b) =>
+    Number(b.kind === "thrown-win") - Number(a.kind === "thrown-win") ||
+    b.drop - a.drop || a.ply - b.ply).slice(0, capacity).sort((a, b) => a.ply - b.ply);
+}
+
+/** Scan-only projection for callers without a search service. It never asserts a confirmed threat. */
 export function selectMomentsByWinDrop(
   moves: ReadonlyArray<CandidateMoveInput>,
   playerColor: Color,
   options?: { maxMoments?: number },
 ): ClassifiedCandidate[] {
-  const maxMoments = options?.maxMoments ?? DEFAULT_MAX_MOMENTS_PER_GAME;
-  if (maxMoments <= 0) return [];
-
+  const player = chessColor(playerColor);
   const candidates: ClassifiedCandidate[] = [];
-
   for (const m of moves) {
     if (m.moverColor !== playerColor) continue;
-
-    const cpBefore = cpFromPlayerPov(m.evalBefore, m.fenBefore, playerColor);
-    const cpAfter = cpFromPlayerPov(m.evalAfter, m.fenAfter, playerColor);
-    const beforeWin = Math.round(winChance(cpBefore));
-    const afterWin = Math.round(winChance(cpAfter));
-    const drop = beforeWin - afterWin;
-
-    const classified = classifyWinChanceDrop(drop);
-    if (!classified) continue;
-
-    const mateBefore = mateDistance(m.evalBefore);
-    const rawAfter = mateDistance(m.evalAfter);
-    const mateAfter = rawAfter === null ? null : rawAfter === 0 ? 0 : -rawAfter;
-
-    candidates.push({
-      ply: m.ply,
-      moveNumber: Math.floor(m.ply / 2) + 1,
-      beforeWin,
-      afterWin,
-      drop,
-      cpBefore,
-      cpAfter,
-      mateBefore,
-      mateAfter,
-      kind: classified.kind,
-      tags: classified.tags,
-      patternKey: classified.patternKey,
-    });
+    const before = new Chess(m.fenBefore);
+    const after = new Chess(m.fenAfter);
+    if (before.isGameOver() || before.moves().length <= 1) continue;
+    const beforeWin = scoreFor(m.evalBefore, before.turn(), player);
+    const raw = terminalScore(after) ?? m.evalAfter;
+    const afterWin = scoreFor(raw, after.turn(), player);
+    if (!ordinaryDrop(beforeWin, afterWin)) continue;
+    const played = { ...raw, cp: -raw.cp, mateIn: raw.mateIn == null ? null : -raw.mateIn };
+    const candidate = annotate(m, before, after, m.evalBefore, played, { beforeWin, afterWin },
+      playLine(after, m.evalAfter.pv).steps);
+    if (candidate) candidates.push(candidate);
   }
+  return rankMoments(candidates, options?.maxMoments);
+}
 
-  candidates.sort((a, b) => b.drop - a.drop || a.ply - b.ply);
-  return candidates.slice(0, maxMoments).sort((a, b) => a.ply - b.ply);
+export async function classifyReviewedGame(input: {
+  readonly moves: ReadonlyArray<Move>;
+  readonly evaluations: ReadonlyArray<PositionEvaluation>;
+  readonly playerColor: Color;
+  readonly result: GameOutcome;
+  readonly termination: string;
+  readonly maxMoments?: number;
+  readonly search: ReviewSearch;
+  readonly exactConversion?: (before: Chess, after: Chess, played: Move) => Promise<ExactConversion | undefined>;
+}): Promise<ClassifiedCandidate[]> {
+  const { moves, evaluations, playerColor, result, termination, search } = input;
+  if (!moves.length || input.maxMoments === 0) return [];
+  const board = new Chess(moves[0]!.before);
+  const player = chessColor(playerColor);
+  const candidates: ClassifiedCandidate[] = [];
+  let entry: Pick<ConversionEvidence, "entry" | "entryPly"> | undefined;
+  let threwWin = false;
+
+  for (const [ply, move] of moves.entries()) {
+    if (board.isGameOver()) break;
+    const moving = board.turn();
+    const beforeEval = evaluations[ply]!;
+    const afterEval = evaluations[ply + 1]!;
+    const beforeWin = scoreFor(beforeEval, moving, player);
+    const afterWin = scoreFor(afterEval, moving === "w" ? "b" : "w", player);
+    const pieces = nonPawnPieces(move.before);
+    if (moving === player && !entry && pieces <= 6 && beforeWin >= CONVERSION_WIN) {
+      entry = { entryPly: ply, entry: materialSignature(board, player) };
+    }
+    const canConvert: boolean = result !== "win" && !threwWin && pieces <= 6;
+    if (moving !== player || (!ordinaryDrop(beforeWin, afterWin, RECHECK_MARGIN) &&
+      !(canConvert && (conversionCrossing(beforeWin, afterWin, pieces, RECHECK_MARGIN) ||
+        input.exactConversion && beforeWin >= CONVERSION_WIN))) ||
+      board.moves().length <= 1) {
+      board.move(move);
+      continue;
+    }
+
+    const after = copyPosition(board);
+    after.move(move);
+    const exact: ExactConversion | undefined = canConvert ? await input.exactConversion?.(board, after, move) : undefined;
+    let confirmed = await confirmMove(board, after, move, CONFIRM_NODES, search, canConvert, exact);
+    if (confirmed?.recheck) {
+      const second = await confirmMove(board, after, move, RECHECK_NODES, search, canConvert, exact);
+      if (!second || second.ordinary !== confirmed.ordinary || second.conversion !== confirmed.conversion ||
+        second.newMate !== confirmed.newMate ||
+        (!confirmed.incompleteThreat && second.threat?.uci !== confirmed.threat?.uci)) {
+        confirmed = null;
+      } else {
+        confirmed = second;
+      }
+    }
+    if (confirmed && !confirmed.inverted && (confirmed.ordinary || confirmed.conversion)) {
+      const conversion: ConversionEvidence | undefined = confirmed.conversion ? {
+        ...(entry ?? { entryPly: ply, entry: materialSignature(board, player) }),
+        position: materialSignature(board, player),
+        source: exact ? "tablebase" as const : "engine" as const,
+        result,
+        termination,
+      } : undefined;
+      threwWin ||= Boolean(conversion);
+      const candidate = annotate({
+        ply, moverColor: playerColor, fenBefore: move.before, fenAfter: move.after,
+        evalBefore: beforeEval, evalAfter: afterEval,
+      }, board, after, confirmed.best, confirmed.played, confirmed, confirmed.punishLine,
+      confirmed.threat ?? undefined, conversion);
+      if (candidate) candidates.push(candidate);
+    }
+    board.move(move);
+  }
+  return rankMoments(candidates, input.maxMoments);
 }

@@ -132,7 +132,9 @@ export interface LineStep {
 
 export interface MomentEvidence {
   /** Verified pre-move capture and the victim square (which can differ for en passant). */
-  readonly threat?: { readonly square: string; readonly uci: string };
+  readonly threat?: { readonly square: string; readonly uci: string } | import("./threats.ts").ConfirmedThreat;
+  readonly explanation?: ReadonlyArray<string>;
+  readonly conversion?: ConversionEvidence;
   readonly bestLine: ReadonlyArray<LineStep>;
   readonly punishLine: ReadonlyArray<LineStep>;
   readonly cpBefore: number;
@@ -279,6 +281,7 @@ export type MomentMotif =
   | "mateIn2"
   | "trappedPiece"
   | "deflection"
+  | "capturingDefender"
   | "promotion"
   | "rookEndgame"
   | "pawnEndgame"
@@ -292,6 +295,22 @@ export interface MomentRuleTags {
   readonly motif: ReadonlyArray<MomentMotif>;
   readonly side: MomentSide;
   readonly phase: MomentPhase;
+}
+
+export type MaterialCounts = readonly [queen: number, rook: number, bishop: number, knight: number, pawn: number];
+
+export interface MaterialSignature {
+  readonly player: MaterialCounts;
+  readonly opponent: MaterialCounts;
+}
+
+export interface ConversionEvidence {
+  readonly entryPly: number;
+  readonly entry: MaterialSignature;
+  readonly position: MaterialSignature;
+  readonly source: "engine" | "tablebase";
+  readonly result: GameOutcome;
+  readonly termination: string;
 }
 
 // Build 2 · Progress and backend hardening

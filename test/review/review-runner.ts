@@ -1,4 +1,5 @@
 // Child-process Rivet runner for Step 3 resumable review + nemesis crash tests.
+import { Chess } from "chess.js";
 import { createHash } from "node:crypto";
 import type { EngineEvalRequest, EngineService, PositionEvaluation } from "../../src/domain/types.ts";
 import { createChessComImporter } from "../../src/import/chesscom.ts";
@@ -23,7 +24,10 @@ function createDeterministicTestEngine(): EngineService {
         await new Promise((r) => setTimeout(r, evalDelayMs));
       }
       // Parse halfmove / fullmove from FEN so specific plies yield deterministic drops.
-      const parts = req.fen.split(" ");
+      const board = new Chess(req.fen);
+      for (const uci of req.history ?? []) board.move(uci);
+      const fen = board.fen();
+      const parts = fen.split(" ");
       const side = parts[1];
       const fullmove = Number(parts[5] ?? "1");
 
@@ -39,16 +43,20 @@ function createDeterministicTestEngine(): EngineService {
       else if (fullmove === 6 && side === "b") whiteCp = -220;
       else {
         // Stable small hash perturbation (-20..+20) based purely on FEN
-        const h = createHash("sha256").update(req.fen).digest()[0]!;
+        const h = createHash("sha256").update(fen).digest()[0]!;
         whiteCp = (h % 41) - 20;
       }
 
-      const cp = side === "w" ? whiteCp : -whiteCp;
+      const actual = side === "w" ? (fullmove === 4 ? "d2d3" : fullmove === 6 ? "c2c3" : null) : null;
+      const best = board.moves({ verbose: true }).find((move) => move.lan !== actual);
+      if (req.searchMove) board.move(req.searchMove);
+      const score = req.searchMove === actual ? (fullmove === 4 ? -380 : -220) : whiteCp;
+      const cp = side === "w" ? score : -score;
       return {
         cp,
         mate: false,
         mateIn: null,
-        pv: [],
+        pv: req.searchMove ? [req.searchMove] : best ? [best.lan] : [],
         nodes: 100_000,
       };
     },

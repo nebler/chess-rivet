@@ -1,9 +1,11 @@
+import { Chess } from "chess.js";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import type { RawAccess } from "rivetkit/db";
 import { describe, expect, it } from "vitest";
 import { migrateBankSchema } from "../../src/actors/bank/schema.ts";
 import { BankStore } from "../../src/actors/bank/store.ts";
+import { CONFIRM_NODES } from "../../src/domain/threats.ts";
 import { DEFAULT_ANALYSIS_PROFILE, type EngineService } from "../../src/domain/types.ts";
 import { parseChessComGame } from "../../src/import/chesscom.ts";
 import { createResumableReviewRunner } from "../../src/review/resumable.ts";
@@ -98,6 +100,48 @@ async function seedSingleGame(store: BankStore, now: number) {
 }
 
 describe("P0-2: slice deadline, cancellation signal, checkpoint-before-yield, competing claims", () => {
+  it("checkpoints a completed forced-search baseline when the review yields and reuses it on resume", async () => {
+    const db = createInMemoryRawAccess();
+    try {
+      await migrateBankSchema(db);
+      const store = new BankStore(db);
+      const game = await seedSingleGame(store, Date.now());
+      const abort = new AbortController();
+      let baselineCalls = 0;
+      const engine: EngineService = {
+        async evaluate(req) {
+          const board = new Chess(req.fen);
+          for (const move of req.history ?? []) board.move(move);
+          if (req.searchNodes === CONFIRM_NODES && !req.history?.length && !req.searchMove) {
+            baselineCalls++;
+            return { cp: 250, mate: false, pv: ["d2d4"] };
+          }
+          if (req.searchMove === "e2e4" && !abort.signal.aborted) abort.abort();
+          const move = req.searchMove ?? board.moves({ verbose: true })[0]!.lan;
+          return {
+            cp: req.searchMove ? -250 : req.history?.length === 1 || !req.history?.length ? 250 : 0,
+            mate: false, pv: [move],
+          };
+        },
+      };
+      const runner = createResumableReviewRunner();
+      const request = {
+        playerId: "nebleroni", store, engine, profile: DEFAULT_ANALYSIS_PROFILE, sliceSize: 10,
+        leaseMs: 5_000, now: Date.now, applyToNemesis: async () => ({ commitHash: "commit-1" }),
+      };
+      const first = await runner.runSlice({ ...request, signal: abort.signal });
+      expect(first).toMatchObject({ status: "progressed", cursor: 7, totalSteps: 7, yielded: true });
+      const stored = await store.getEvaluations(game.gameId, game.pgnHash, DEFAULT_ANALYSIS_PROFILE.profileId);
+      expect([...stored.keys()].filter((key) => key.startsWith("rules:"))).toHaveLength(1);
+      expect(baselineCalls).toBe(1);
+
+      expect(await runner.runSlice(request)).toMatchObject({ status: "completed", momentCount: 1 });
+      expect(baselineCalls).toBe(1);
+    } finally {
+      await db.close();
+    }
+  });
+
   it("yields before lease/action deadline with slow evaluations and checkpoints completed work", async () => {
     const raw = createInMemoryRawAccess();
     await migrateBankSchema(raw);

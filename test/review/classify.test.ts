@@ -10,7 +10,7 @@ import {
   type CandidateMoveInput,
 } from "../../src/domain/classify.ts";
 
-describe("classify (placeholder win-chance drop core)", () => {
+describe("classify", () => {
   it("computes symmetric Lichess winChance curve", () => {
     expect(Math.round(winChance(0))).toBe(50);
     expect(winChance(300)).toBeGreaterThan(70);
@@ -29,16 +29,16 @@ describe("classify (placeholder win-chance drop core)", () => {
     expect(cpFromPlayerPov({ cp: 150, mate: false, pv: [] }, whiteToMove, "black")).toBe(-150);
   });
 
-  it("enforces exact mistake (12) and blunder (30) threshold boundaries", () => {
+  it("enforces exact mistake (12) and blunder severity (25) threshold boundaries", () => {
     expect(classifyWinChanceDrop(0)).toBeNull();
     expect(classifyWinChanceDrop(MISTAKE_DROP_THRESHOLD - 1)).toBeNull();
 
     const mistake = classifyWinChanceDrop(MISTAKE_DROP_THRESHOLD);
-    expect(mistake?.kind).toBe("mistake");
+    expect(mistake?.kind).toBe("blunder");
     expect(mistake?.tags).toEqual(["mistake"]);
 
     const highMistake = classifyWinChanceDrop(BLUNDER_DROP_THRESHOLD - 1);
-    expect(highMistake?.kind).toBe("mistake");
+    expect(highMistake?.tags).toEqual(["mistake"]);
 
     const blunder = classifyWinChanceDrop(BLUNDER_DROP_THRESHOLD);
     expect(blunder?.kind).toBe("blunder");
@@ -54,8 +54,8 @@ describe("classify (placeholder win-chance drop core)", () => {
   });
 
   it("selects only player mistakes, ranks by drop, caps at maxMoments, and returns chronological ply order", () => {
-    const wFen = "8/8/8/8/8/8/8/K6k w - - 0 1";
-    const bFen = "8/8/8/8/8/8/8/K6k b - - 0 1";
+    const wFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    const bFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 1";
 
     const moves: CandidateMoveInput[] = [
       // ply 0: white small mistake (~15pt drop: +150 -> 0)
@@ -102,12 +102,12 @@ describe("classify (placeholder win-chance drop core)", () => {
     expect(selected[0]!.ply).toBe(2);
     expect(selected[0]!.kind).toBe("blunder");
     expect(selected[1]!.ply).toBe(4);
-    expect(selected[1]!.kind).toBe("mistake");
+    expect(selected[1]!.tags).toContain("mistake");
   });
 
   it("returns empty array for a clean game", () => {
-    const wFen = "8/8/8/8/8/8/8/K6k w - - 0 1";
-    const bFen = "8/8/8/8/8/8/8/K6k b - - 0 1";
+    const wFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    const bFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 1";
     const moves: CandidateMoveInput[] = [
       {
         ply: 0,

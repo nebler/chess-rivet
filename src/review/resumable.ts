@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Chess, type Move } from "chess.js";
 import type {
   ReviewRunner,
@@ -7,14 +8,18 @@ import type { BankStore } from "../actors/bank/store.ts";
 import {
   CLASSIFIER_VERSION,
   DEFAULT_MAX_MOMENTS_PER_GAME,
+  classifyReviewedGame,
+  type ClassifiedCandidate,
   selectMomentsByWinDrop,
   type CandidateMoveInput,
 } from "../domain/classify.ts";
+import { SCAN_NODES, terminalScore } from "../domain/threats.ts";
 import type {
   AnalysisProfile,
   ApplyGameMeta,
   ApplyGameResult,
   Color,
+  EngineEvalRequest,
   EngineService,
   GameRecord,
   LineStep,
@@ -35,8 +40,12 @@ export interface ExtractedGamePositions {
 export function extractGamePositions(pgn: string): ExtractedGamePositions {
   const chess = new Chess();
   chess.loadPgn(pgn);
+  const variant = chess.getHeaders().Variant?.toLowerCase();
+  if (variant && variant !== "standard" && variant !== "chess") {
+    throw new Error(`Unsupported review variant: ${variant}`);
+  }
   const moves = chess.history({ verbose: true });
-  const initialFen = moves[0]?.before ?? new Chess().fen();
+  const initialFen = moves[0]?.before ?? chess.fen();
   const fens = [initialFen, ...moves.map((m) => m.after)];
   return { moves, fens };
 }
@@ -73,14 +82,7 @@ export function playUciLine(
 
 /** Check if a position is terminal (checkmate/stalemate/draw) without invoking Stockfish. */
 export function terminalEvaluation(fen: string): PositionEvaluation | null {
-  const chess = new Chess(fen);
-  if (chess.isCheckmate()) {
-    return { cp: -10_000, mate: true, mateIn: 0, pv: [] };
-  }
-  if (chess.isDraw() || chess.isStalemate()) {
-    return { cp: 0, mate: false, mateIn: null, pv: [] };
-  }
-  return null;
+  return terminalScore(new Chess(fen));
 }
 
 export function stepKeyForPly(ply: number): string {
@@ -116,14 +118,19 @@ export function buildMomentsFromEvaluations(input: {
     maxMoments: input.maxMoments ?? DEFAULT_MAX_MOMENTS_PER_GAME,
   });
 
+  return toMomentRecords(game, profileId, moves, selected);
+}
+
+function toMomentRecords(
+  game: GameRecord,
+  profileId: string,
+  moves: ReadonlyArray<Move>,
+  selected: ReadonlyArray<ClassifiedCandidate>,
+): MomentRecord[] {
   const revisionId = `${game.pgnHash}:${profileId}`;
   return selected.map((c) => {
     const move = moves[c.ply]!;
-    const evalBefore = evaluations[c.ply]!;
-    const evalAfter = evaluations[c.ply + 1]!;
-    const bestLine = playUciLine(move.before, evalBefore.pv, 6);
-    const punishLine = playUciLine(move.after, evalAfter.pv, 6);
-    const bestStep = bestLine[0] ?? null;
+    const bestStep = c.bestLine[0];
 
     return {
       momentId: `${game.gameId}:ply:${c.ply}`,
@@ -136,17 +143,23 @@ export function buildMomentsFromEvaluations(input: {
       kind: c.kind,
       tags: c.tags,
       patternKey: c.patternKey,
+      motif: c.motif,
+      side: c.side,
+      phase: c.phase,
       beforeWin: c.beforeWin,
       afterWin: c.afterWin,
       drop: c.drop,
       fen: move.before,
       playedUci: moveToUci(move),
       playedSan: move.san,
-      bestUci: bestStep?.uci ?? evalBefore.pv[0] ?? null,
+      bestUci: bestStep?.uci ?? null,
       bestSan: bestStep?.san ?? null,
       evidence: {
-        bestLine,
-        punishLine,
+        bestLine: c.bestLine,
+        punishLine: c.punishLine,
+        explanation: c.explanation,
+        ...(c.threat && { threat: c.threat }),
+        ...(c.conversion && { conversion: c.conversion }),
         cpBefore: c.cpBefore,
         cpAfter: c.cpAfter,
         mateBefore: c.mateBefore,
@@ -169,6 +182,9 @@ export function toMomentSummaries(
     kind: m.kind,
     tags: m.tags,
     patternKey: m.patternKey,
+    ...(m.motif !== undefined && { motif: m.motif }),
+    ...(m.side !== undefined && { side: m.side }),
+    ...(m.phase !== undefined && { phase: m.phase }),
     beforeWin: m.beforeWin,
     afterWin: m.afterWin,
     drop: m.drop,
@@ -207,12 +223,7 @@ class SliceYieldError extends Error {
 
 async function evaluateWithBudget(
   engine: EngineService,
-  request: {
-    readonly requestKey: string;
-    readonly fen: string;
-    readonly depth?: number;
-    readonly nodes?: number;
-  },
+  request: EngineEvalRequest,
   effectiveDeadlineAt: number,
   now: () => number,
   signal?: AbortSignal,
@@ -265,6 +276,7 @@ export interface ResumableReviewRunnerOptions {
   readonly maxMoments?: number;
   readonly maxAttempts?: number;
   readonly retryDelayMs?: number;
+  readonly exactConversion?: Parameters<typeof classifyReviewedGame>[0]["exactConversion"];
 }
 
 export function createResumableReviewRunner(
@@ -491,6 +503,16 @@ export function createResumableReviewRunner(
         let yieldedEarly = false;
         let yieldReason: "deadline" | "cancelled" | null = null;
 
+        const fingerprint = profile.profileFingerprint ?? review.profileFingerprint;
+        const profileOptions = {
+          ...(profile.depth !== undefined ? { depth: profile.depth } : {}),
+          ...(profile.nodes !== undefined ? { nodes: profile.nodes } : {}),
+          ...(fingerprint && { expectedProfileFingerprint: fingerprint }),
+        };
+        const scanBoard = new Chess(fens[0]!);
+        const history = moves.map(moveToUci);
+        for (const move of moves.slice(0, start)) scanBoard.move(move);
+
         // Perform all engine evaluations OUTSIDE any SQLite transaction.
         for (let i = start; i < end; i++) {
           if (signal?.aborted) {
@@ -506,12 +528,13 @@ export function createResumableReviewRunner(
 
           const stepKey = stepKeyForPly(i);
           if (existingEvals.has(stepKey)) {
+            if (moves[i]) scanBoard.move(moves[i]!);
             completedEnd = i + 1;
             continue;
           }
 
           const fen = fens[i]!;
-          const terminal = terminalEvaluation(fen);
+          const terminal = terminalScore(scanBoard);
           let evaluation: PositionEvaluation;
           if (terminal) {
             evaluation = terminal;
@@ -521,9 +544,10 @@ export function createResumableReviewRunner(
                 engine,
                 {
                   requestKey: `${review.gameId}:${review.pgnHash}:${review.profileId}:${stepKey}`,
-                  fen,
-                  ...(profile.depth !== undefined ? { depth: profile.depth } : {}),
-                  ...(profile.nodes !== undefined ? { nodes: profile.nodes } : {}),
+                  fen: fens[0]!,
+                  history: history.slice(0, i),
+                  ...profileOptions,
+                  searchNodes: SCAN_NODES,
                 },
                 effectiveDeadlineAt,
                 now,
@@ -547,6 +571,7 @@ export function createResumableReviewRunner(
             eval: evaluation,
             evaluatedAt,
           });
+          if (moves[i]) scanBoard.move(moves[i]!);
           completedEnd = i + 1;
         }
 
@@ -629,17 +654,61 @@ export function createResumableReviewRunner(
           orderedEvals.push(found.eval);
         }
 
-        const moments = buildMomentsFromEvaluations({
-          game,
-          profileId: review.profileId,
-          moves,
-          fens,
-          evaluations: orderedEvals,
-          maxMoments,
-        });
+        const scannedInSlice = newEvals.length;
+        newEvals.length = 0;
+        const search: Parameters<typeof classifyReviewedGame>[0]["search"] = async (position, nodes, searchMove) => {
+          const played = position.history({ verbose: true });
+          const fen = played[0]?.before ?? position.fen();
+          const history = played.map(moveToUci);
+          const hash = createHash("sha256").update(JSON.stringify([fen, history, searchMove, nodes])).digest("hex");
+          const stepKey = `rules:${CLASSIFIER_VERSION}:${hash}`;
+          const cached = existingEvals.get(stepKey);
+          if (cached) return cached.eval;
+          const evaluation = await evaluateWithBudget(engine, {
+            requestKey: `${review.gameId}:${review.pgnHash}:${review.profileId}:${stepKey}`,
+            fen,
+            history,
+            ...profileOptions,
+            ...(searchMove !== undefined && { searchMove }),
+            searchNodes: nodes,
+          }, effectiveDeadlineAt, now, signal);
+          const item = { stepKey, fen: position.fen(), eval: evaluation, evaluatedAt: now() };
+          newEvals.push(item);
+          existingEvals.set(stepKey, item);
+          return evaluation;
+        };
 
-        // If deadline/cancellation hit right after checkpointing evaluations, still commit
-        // moments locally (fast SQLite tx) and yield before remote nemesis publication if needed.
+        let selected: ClassifiedCandidate[];
+        try {
+          selected = await classifyReviewedGame({
+            moves, evaluations: orderedEvals, playerColor: game.color, result: game.result,
+            termination: game.termination, maxMoments, search,
+            ...(options.exactConversion && { exactConversion: options.exactConversion }),
+          });
+        } catch (err) {
+          if (!(err instanceof SliceYieldError)) throw err;
+          if (err.reason === "deadline" && scannedInSlice === 0 && newEvals.length === 0 &&
+            initialSliceBudgetMs >= Math.floor((leaseMs - leaseReserveMs) * 0.5)) {
+            throw new Error(`Confirmation exceeded slice budget (${initialSliceBudgetMs}ms)`);
+          }
+          const saved = await store.checkpointReviewSlice({
+            gameId: review.gameId, pgnHash: review.pgnHash, profileId: review.profileId,
+            fence: review.fence, nextCursor: totalSteps, totalSteps, leaseUntil: 0, evaluations: newEvals,
+          });
+          return { status: saved ? "progressed" : "stale_fence", gameId: review.gameId,
+            cursor: totalSteps, totalSteps, hasMoreWork: true, yielded: true };
+        }
+        if (newEvals.length > 0) {
+          const saved = await store.checkpointReviewSlice({
+            gameId: review.gameId, pgnHash: review.pgnHash, profileId: review.profileId,
+            fence: review.fence, nextCursor: totalSteps, totalSteps,
+            leaseUntil: now() + leaseMs, evaluations: newEvals,
+          });
+          if (!saved) return { status: "stale_fence", gameId: review.gameId, hasMoreWork: true };
+          newEvals.length = 0;
+        }
+        const moments = toMomentRecords(game, review.profileId, moves, selected);
+
         const publishNow = !signal?.aborted && now() < effectiveDeadlineAt;
 
         // Atomically commit moments + reviewCommitted timeline + transition to nemesis_pending.
