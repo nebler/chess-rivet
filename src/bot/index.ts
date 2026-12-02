@@ -35,8 +35,9 @@ function policyPrior(policy: Map<string, number>, move: Move): number {
     0;
 }
 
-function seededNoise(seed: string, uci: string): number {
-  return createHash("sha256").update(seed).update("\0").update(uci).digest().readUInt32BE() / 2 ** 32;
+export function policyRank(seed: string, { uci, prior }: { uci: string; prior: number }): number {
+  const noise = createHash("sha256").update(seed).update("\0").update(uci).digest().readUInt32BE() / 2 ** 32;
+  return (prior > 0 ? 0.35 + Math.sqrt(prior) * 0.3 : 0) + 0.3 * noise;
 }
 
 interface BotEvaluator {
@@ -129,9 +130,8 @@ export function makeMoveChooser(engine?: BotEvaluator) {
             ...candidate, ...scoreExploit(legal.get(candidate.uci)!, bestReply),
           }));
           // One point of exploit outweighs the full prior and seeded variation.
-          const rank = ({ prior, uci, exploit }: (typeof candidates)[number]) =>
-            exploit + (prior > 0 ? 0.35 + Math.sqrt(prior) * 0.3 : 0) +
-            0.3 * seededNoise(input.seed, uci);
+          const rank = (candidate: (typeof candidates)[number]) =>
+            candidate.exploit + policyRank(input.seed, candidate);
           candidates.sort((a, b) => rank(b) - rank(a) || a.uci.localeCompare(b.uci));
           const chosen = candidates[0]!;
           if (Date.now() >= deadline) throw new BotError("Bot deadline expired");
