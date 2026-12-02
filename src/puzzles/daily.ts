@@ -86,9 +86,13 @@ export async function saveDailySet(
   const prior = await sql.execute(`SELECT puzzle_id, position_key FROM puzzle_daily_items
     WHERE profile_id=? AND (source='lichess' OR day=?)`, profileId, day);
   const history = await sql.execute(`SELECT theme, COUNT(*) AS attempts, SUM(clean) AS clean FROM (
-    SELECT theme, clean, ROW_NUMBER() OVER (PARTITION BY theme ORDER BY committed_at DESC, attempt_id DESC) AS rank
-    FROM puzzle_results WHERE profile_id=?
-  ) WHERE rank <= 30 GROUP BY theme`, profileId);
+    SELECT r.theme, r.clean, ROW_NUMBER() OVER (
+      PARTITION BY r.theme ORDER BY r.committed_at DESC, r.attempt_id DESC
+    ) AS rank
+    FROM puzzle_results r JOIN drill_attempts a ON a.id=r.attempt_id
+    JOIN puzzle_daily_items i ON i.assignment_id=a.assignment_id AND i.profile_id=r.profile_id
+    WHERE r.profile_id=? AND i.source='lichess' AND i.clean IS NOT NULL AND r.committed_at>=?
+  ) WHERE rank <= 30 GROUP BY theme`, profileId, Date.parse(day) - 90 * 86_400_000);
   const results: ThemeResults = new Map(history.map((row) =>
     [String(row.theme), { attempts: Number(row.attempts), clean: Number(row.clean) }]));
   const plan = buildDailySet(catalog.puzzles, own, focus, results, openings, day,

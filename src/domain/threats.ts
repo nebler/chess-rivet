@@ -111,7 +111,7 @@ export function captureExchange(board: Chess, capture: Move): number {
   }
 }
 
-function material(board: Chess, attacker: Color): number {
+export function material(board: Chess, attacker: Color): number {
   return board.board().flat().reduce((total, piece) => {
     if (!piece) return total;
     return total + PIECE_VALUE[piece.type] * (piece.color === attacker ? 1 : -1);

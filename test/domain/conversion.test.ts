@@ -179,3 +179,34 @@ describe("conversion and scoring fixtures", () => {
     expect(terminalScore(new Chess(end.fen()))).toBeNull();
   });
 });
+
+it("emits one versioned entry for a won game with zero moments", async () => {
+  const { moves } = playLine(new Chess(QUEEN_WIN), ["c5a5", "a8b8", "a5b6"]);
+  const entries: unknown[] = [];
+  expect(moves).toHaveLength(3);
+  const moments = await classifyReviewedGame({
+    moves, evaluations: [evaluation(96), evaluation(4), evaluation(96), evaluation(4)],
+    playerColor: "white", result: "win", termination: "resignation",
+    onConversionEntry: (entry) => entries.push(entry),
+    search: async () => { throw new Error("No mistake needs confirmation"); },
+  });
+  expect(moments).toEqual([]);
+  expect(entries).toEqual([{
+    version: 1, entryPly: 0, entry: { player: [1, 0, 0, 0, 0], opponent: [0, 0, 0, 0, 0] },
+    result: "win", termination: "resignation",
+  }]);
+});
+
+it("uses the exact child outcome even when the played engine score stays above 90", async () => {
+  const tried: string[] = [];
+  const moments = await classify(QUEEN_WIN, "c5a5", "c5a3", 96, 93, {
+    exactConversion: async (_root, _after, move) => {
+      tried.push(move.lan);
+      return { root: "win", child: move.lan === "c5a5" ? "draw" : "loss" };
+    },
+  });
+  expect(tried).toEqual(["c5a5", "c5a3"]);
+  expect(moments[0]).toMatchObject({
+    kind: "thrown-win", conversion: { source: "tablebase" }, bestLine: [{ uci: "c5a3" }],
+  });
+});

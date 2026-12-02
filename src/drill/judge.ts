@@ -1,5 +1,7 @@
 import { Chess } from "chess.js";
-import { winChance } from "../domain/classify.ts";
+import { CONVERSION_WIN, keepsWin, type ExactConversionProbe } from "../domain/classify-conversion.ts";
+import { CONFIRM_NODES, RECHECK_MARGIN, RECHECK_NODES, copyPosition, scoreFor, terminalScore } from "../domain/threats.ts";
+import { explainMove } from "../domain/motifs.ts";
 import type { EngineEvalRequest, EngineService, MomentEvidence, PositionEvaluation } from "../domain/types.ts";
 
 export interface DrillPosition {
@@ -20,7 +22,12 @@ export interface Submission {
   step?: number;
 }
 export function moveUci(board: Chess, uci: string) {
-  return board.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), ...(uci[4] ? { promotion: uci[4] } : {}) });
+  const move = board.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), ...(uci[4] ? { promotion: uci[4] } : {}) });
+  if (move.lan !== uci) {
+    board.undo();
+    throw new Error("Noncanonical UCI move");
+  }
+  return move;
 }
 
 function replay(board: Chess, pv: ReadonlyArray<string>) {
@@ -29,10 +36,9 @@ function replay(board: Chess, pv: ReadonlyArray<string>) {
     return { san, uci, from, to, fen: after };
   });
 }
-const score = (evaluation: PositionEvaluation) =>
-  evaluation.mate ? evaluation.cp > 0 ? 100 : 0 : winChance(evaluation.cp);
-
-export async function judgeMove(position: DrillPosition, input: Submission, engine: EngineService) {
+export async function judgeMove(
+  position: DrillPosition, input: Submission, engine: EngineService, exactConversion?: ExactConversionProbe,
+) {
   const source = new Chess();
   source.loadPgn(position.pgn);
   const moves = source.history({ verbose: true });
@@ -42,6 +48,7 @@ export async function judgeMove(position: DrillPosition, input: Submission, engi
   for (const uci of history) moveUci(board, uci);
   if (board.fen() !== position.fen || board.isGameOver()) return { status: "indeterminate" } as const;
 
+  const root = copyPosition(board);
   let played;
   try {
     played = moveUci(board, input.move);
@@ -51,8 +58,9 @@ export async function judgeMove(position: DrillPosition, input: Submission, engi
   const threat = position.kind === "missed-threat" ? position.evidence.threat : undefined;
   if (position.kind === "missed-threat" && !threat) return { status: "indeterminate" } as const;
   if (threat && !input.square) return { status: "square_required" } as const;
-  const terminal: PositionEvaluation | null = board.isGameOver()
-    ? { cp: board.isCheckmate() ? 10_000 : 0, mate: board.isCheckmate(), pv: [played.lan] }
+  const childScore = terminalScore(board);
+  const terminal: PositionEvaluation | null = childScore
+    ? { ...childScore, cp: -childScore.cp, mateIn: childScore.mate ? 1 : null, pv: [played.lan] }
     : null;
   const deadline = Date.now() + 40_000;
   const evaluate = (suffix: string, searchMove?: string, nodes?: number, reply = false) => {
@@ -67,56 +75,82 @@ export async function judgeMove(position: DrillPosition, input: Submission, engi
   };
 
   const thrownWin = position.kind === "thrown-win";
+  const usesTablebase = thrownWin && position.evidence.conversion?.source === "tablebase";
+  const player = root.turn();
   const probe = async (nodes?: number) => {
     const [best, candidate] = await Promise.all([
       evaluate("best", undefined, nodes),
       terminal ?? evaluate("candidate", played.lan, nodes),
     ]);
     if (!best.pv.length || candidate.pv[0] !== played.lan) throw new Error("Missing root line");
-    const baseline = score(best);
-    const playedScore = score(candidate);
+    const baseline = scoreFor(best, player, player);
+    const playedScore = scoreFor(candidate, player, player);
     const drop = Math.max(0, baseline - playedScore);
     const newMate = candidate.mate && candidate.cp < 0 && !(best.mate && best.cp < 0);
     // If the original capture remains legal, score it as a forced opponent reply.
     const threatLegal = threat && !terminal && board.moves({ verbose: true }).some((move) =>
       move.lan === threat.uci && move.captured &&
       (move.isEnPassant() ? move.to.charAt(0) + move.from.charAt(1) : move.to) === threat.square);
-    const threatScore = threatLegal ? 100 - score(await evaluate("threat", threat.uci, nodes, true)) : null;
+    const threatScore = threatLegal ? scoreFor(await evaluate("threat", threat.uci, nodes, true), board.turn(), player) : null;
     const threatDrop = threatScore === null ? 0 : Math.max(0, baseline - threatScore);
+    const near = (value: number, gate: number) => Math.abs(value - gate) <= RECHECK_MARGIN;
     return {
-      best, candidate, drop, newMate, inverted: playedScore > baseline + 2,
-      passed: drop <= 5 && !newMate && threatDrop <= 5 && (!thrownWin || (baseline >= 90 && playedScore >= 90)),
-      borderline: Math.abs(drop - 5) <= 2 || (threatLegal && Math.abs(threatDrop - 5) <= 2) ||
-        (thrownWin && (Math.abs(baseline - 90) <= 2 || Math.abs(playedScore - 90) <= 2)),
+      best, candidate, drop, newMate, inverted: playedScore > baseline + RECHECK_MARGIN,
+      passed: thrownWin ? playedScore >= CONVERSION_WIN : drop <= 5 && !newMate && threatDrop <= 5,
+      borderline: thrownWin ? near(playedScore, CONVERSION_WIN)
+        : near(drop, 5) || (threatLegal && near(threatDrop, 5)),
     };
   };
 
   try {
-    let result = await probe(300_000);
-    if (result.borderline || result.inverted || result.best.mate !== result.candidate.mate || result.newMate) {
-      const confirmed = await probe(1_200_000);
-      if (confirmed.inverted || confirmed.passed !== result.passed || confirmed.newMate !== result.newMate) {
-        return { status: "indeterminate" } as const;
+    let movePassed;
+    let drop = 0;
+    let candidateLine;
+    let bestLine;
+    if (usesTablebase) {
+      const exact = await exactConversion?.(root, board, played);
+      // The confirmed review already established that this root qualifies.
+      const verdict = exact ? keepsWin(CONVERSION_WIN, 0, exact) : null;
+      if (verdict === null) return { status: "indeterminate" } as const;
+      movePassed = verdict;
+      candidateLine = replay(copyPosition(root), [played.lan]);
+      bestLine = position.evidence.bestLine;
+    } else {
+      let result = await probe(CONFIRM_NODES);
+      if (result.borderline || result.inverted || result.best.mate !== result.candidate.mate || result.newMate) {
+        const confirmed = await probe(RECHECK_NODES);
+        if (confirmed.inverted || confirmed.passed !== result.passed || confirmed.newMate !== result.newMate) {
+          return { status: "indeterminate" } as const;
+        }
+        result = confirmed;
       }
-      result = confirmed;
+      movePassed = result.passed;
+      drop = result.drop;
+      candidateLine = replay(copyPosition(root), result.candidate.pv);
+      bestLine = position.evidence.bestLine.length ? position.evidence.bestLine
+        : replay(copyPosition(root), result.best.pv);
     }
-    const root = new Chess(position.fen);
+
+    const original = moves[position.ply];
+    const explanation = position.evidence.explanation?.length ? position.evidence.explanation
+      : original ? explainMove(original, new Chess(original.after),
+        bestLine, position.evidence.punishLine, thrownWin) : [];
     return {
-      status: "graded", movePassed: result.passed,
+      status: "graded", movePassed,
       squarePassed: threat ? input.square === threat.square : null,
       threatenedSquare: threat?.square ?? null,
-      drop: result.drop,
-      candidateLine: replay(root, result.candidate.pv),
-      bestLine: replay(new Chess(position.fen), result.best.pv),
-      punishLine: moves[position.ply] ? replay(new Chess(position.fen),
-        [moves[position.ply]!.lan, ...position.evidence.punishLine.map((step) => step.uci)]) : [],
+      drop, candidateLine, bestLine, explanation,
+      punishLine: original ? replay(copyPosition(root),
+        [original.lan, ...position.evidence.punishLine.map((step) => step.uci)]) : [],
     } as const;
   } catch {
     return { status: "indeterminate" } as const;
   }
 }
 
-export type Judgment = Awaited<ReturnType<typeof judgeMove>>;
+type JudgeResult = Awaited<ReturnType<typeof judgeMove>>;
+export type Judgment = Exclude<JudgeResult, { status: "graded" }> |
+  (Omit<Extract<JudgeResult, { status: "graded" }>, "explanation"> & { explanation?: readonly string[] });
 export type Receipt = Extract<Judgment, { status: "graded" }> & {
   attemptId: string;
   dueAt: number;

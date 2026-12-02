@@ -1,10 +1,15 @@
 .puzzle-layout {
   display: grid;
   grid-template-columns: minmax(0, 620px) minmax(0, 1fr);
+  grid-template-areas: "board instruction" "board panel";
+  grid-template-rows: auto 1fr;
   align-items: start;
-  gap: clamp(20px, 4vw, 48px);
+  column-gap: clamp(20px, 4vw, 48px);
+  row-gap: 16px;
 }
-.puzzle-board, .puzzle-panel { min-width: 0; }
+.puzzle-board { grid-area: board; min-width: 0; }
+.puzzle-instruction { grid-area: instruction; overflow-wrap: anywhere; }
+.puzzle-panel { grid-area: panel; min-width: 0; }
 .puzzle-panel { display: grid; align-content: start; gap: 16px; overflow-wrap: anywhere; }
 .puzzle-status { display: flex; justify-content: space-between; gap: 12px; font-variant-numeric: tabular-nums; }
 .puzzle-meta { color: var(--muted); font-size: 13px; }
@@ -12,7 +17,7 @@
 .puzzle-panel progress::-webkit-progress-bar { background: var(--raised); border-radius: 2px; }
 .puzzle-panel progress::-webkit-progress-value { background: var(--good); border-radius: 2px; }
 .puzzle-instruction, .puzzle-review { display: grid; gap: 8px; }
-.puzzle-panel h2, .puzzle-finish h2 { font-size: 24px; font-weight: 650; line-height: 1.18; letter-spacing: -.025em; }
+.puzzle-instruction h2, .puzzle-finish h2 { font-size: 24px; font-weight: 650; line-height: 1.18; letter-spacing: -.025em; }
 .puzzle-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .puzzle-actions button, .puzzle-review > button {
   min-height: 44px;
@@ -36,11 +41,17 @@
 .puzzle-hints dt, .puzzle-totals dt { color: var(--muted); }
 .puzzle-totals dt { font-size: 13px; }
 .puzzle-review > button { justify-self: start; }
+.puzzle-explanation { display: grid; gap: 6px; }
+.puzzle-explanation:empty { display: none; }
 .puzzle-finish { width: min(100%, 620px); }
 .puzzle-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; border-block: 1px solid var(--border); padding-block: 14px; }
 .puzzle-totals dd { font-size: 26px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 @media (max-width: 760px) {
-  .puzzle-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .puzzle-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "instruction" "board" "panel";
+    grid-template-rows: auto;
+  }
   .puzzle-panel { gap: 12px; }
-  .puzzle-panel h2 { font-size: 21px; }
+  .puzzle-instruction h2 { font-size: 21px; }
 }

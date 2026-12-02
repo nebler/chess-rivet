@@ -51,3 +51,15 @@ it("interleaves two own reviews with six unseen catalog positions", () => {
   expect(set).not.toContainEqual(expect.objectContaining({ puzzleId: "lichess0" }));
   expect(new Set(set.flatMap((item) => item.source === "lichess" ? [item.fen] : [])).size).toBe(6);
 });
+
+it("filters outside the 300-point band and chooses a short matching attack over a familiar opening", () => {
+  const basic = { ...fixture, themes: ["fork"], rating: 950 };
+  const ranked = rankPuzzles([
+    { ...basic, id: "out", rating: 1251 },
+    { ...basic, id: "wrong-intent", themes: ["fork", "defensiveMove"], moves: fixture.moves.slice(0, 2) },
+    { ...basic, id: "long", openings: ["Italian_Game"] },
+    { ...basic, id: "short", moves: fixture.moves.slice(0, 2) },
+    { ...basic, id: "wrong-motif", themes: ["pin"], openings: ["Italian_Game"] },
+  ], { themes: ["fork"], side: "attack", opening: "Italian Game" }, new Map(), [], "today");
+  expect(ranked.map(({ puzzle }) => puzzle.id)).toEqual(["short", "long", "wrong-motif", "wrong-intent"]);
+});

@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
 import { open } from "../drill/sqlite.ts";
 import { DrillStore } from "../../src/actors/bank/drills.ts";
+import { preparePuzzle } from "../../src/puzzles/catalog.ts";
+import { saveDailySet } from "../../src/puzzles/daily.ts";
 import { migrateBankSchema } from "../../src/actors/bank/schema.ts";
 
 it("resumes a catalog line and records one result across concurrent and repeated deliveries", async () => {
@@ -66,6 +68,10 @@ it("records a hinted own mistake once and preserves its scheduled retry and game
       VALUES ('m', 'v', 'g', 'hash', 'profile', 44, 23, 'blunder', '[]', 'm',
         100, 30, 70, ?, 'e1e2', 'Re2', 'e1e8', 'Re8#', ?, '["backRankMate","mateIn1"]', 'endgame', 'attack')`,
       fen, JSON.stringify({ ...empty, bestLine, punishLine: [] }));
+    await sql.execute(`INSERT INTO moments
+      SELECT 'other', revision_id, game_id, pgn_hash, profile_id, ply, move_number, kind, tags, pattern_key,
+        before_win, after_win, drop_points, fen, played_uci, played_san, best_uci, best_san, evidence_json,
+        '[]', side, phase FROM moments WHERE moment_id='m'`);
     const store = new DrillStore(sql);
     const now = () => Date.UTC(2026, 11, 2, 12);
     const queue = await store.next(now(), "profile");
@@ -89,5 +95,105 @@ it("records a hinted own mistake once and preserves its scheduled retry and game
   } finally {
     await sql.close();
     vi.unstubAllEnvs();
+  }
+});
+
+it("defers an indeterminate own position without writing a miss or advancing spacing", async () => {
+  const sql = open(":memory:");
+  const now = () => Date.UTC(2026, 11, 2, 12);
+  const fen = "7k/5Q2/6K1/8/8/8/8/8 w - - 0 1";
+  try {
+    await migrateBankSchema(sql);
+    await sql.execute("INSERT INTO drills VALUES ('moment', 'rev', ?, 1, 0)", now());
+    await sql.execute("INSERT INTO drill_assignments VALUES ('a', 'moment', 'rev', 0, '{}', ?, NULL)", now() + 100);
+    await sql.execute(`INSERT INTO puzzle_daily_items
+      (id, profile_id, day, ordinal, source, position_key, position, assignment_id)
+      VALUES ('item', 'profile', '2026-12-02', 0, 'own', ?, '{}', 'a')`, fen);
+    const store = new DrillStore(sql);
+    const input = { assignmentId: "a", attemptId: "attempt", move: "f7e8", square: null };
+    expect(new Chess(fen).move(input.move).san).toBe("Qe8#");
+    const judge = vi.fn(async () => ({ status: "indeterminate" as const }));
+    expect(await store.submit(input, now, judge)).toEqual({ status: "indeterminate" });
+    expect(await store.submit({ assignmentId: input.assignmentId, day: "2026-12-02", defer: true }, now, judge)).toEqual({ status: "deferred" });
+    expect(await sql.execute("SELECT retired, clean FROM puzzle_daily_items")).toEqual([{ retired: 1, clean: null }]);
+    expect(await sql.execute("SELECT streak, generation, due_at FROM drills")).toEqual([{ streak: 1, generation: 0, due_at: now() }]);
+    expect(await sql.execute("SELECT id FROM drill_attempts")).toEqual([]);
+    expect(await sql.execute("SELECT attempt_id FROM puzzle_results")).toEqual([]);
+  } finally {
+    await sql.close();
+  }
+});
+
+it("rejects a malformed promotion and accepts a canonical underpromotion", async () => {
+  const sql = open(":memory:");
+  const now = () => Date.UTC(2026, 11, 2, 12);
+  const puzzle = { id: "promotion", fen: "4k3/P7/8/8/8/8/8/4K3 b - - 0 1",
+    moves: ["e8f7", "a7a8r"], rating: 950, popularity: 100, themes: ["promotion"], openings: [] };
+  try {
+    await migrateBankSchema(sql);
+    const entry = { ...preparePuzzle(puzzle), theme: "promotion", puzzleId: puzzle.id };
+    await sql.execute(`INSERT INTO puzzle_daily_items
+      (id, profile_id, day, ordinal, source, position_key, position, assignment_id)
+      VALUES ('item', 'profile', '2026-12-02', 0, 'lichess', ?, ?, 'a')`, entry.fen, JSON.stringify(entry));
+    const store = new DrillStore(sql);
+    const input = { assignmentId: "a", attemptId: "attempt", move: "a7a8rq", square: null, step: 0 };
+    const judge = async () => ({ status: "indeterminate" as const });
+    for (const move of ["a7a8rq", "a7a8x", "e1f1q", "a7a8"]) {
+      expect(await store.submit({ ...input, move }, now, judge)).toEqual({ status: "illegal" });
+    }
+    expect(await sql.execute("SELECT id FROM drill_attempts")).toEqual([]);
+    expect(await store.submit({ ...input, move: "a7a8r" }, now, judge)).toMatchObject({
+      status: "puzzle-complete", solved: true, clean: true, candidate: { san: "a8=R" },
+    });
+  } finally {
+    await sql.close();
+  }
+});
+
+it("adjusts the rating band using only recent finalized catalog attempts", async () => {
+  const sql = open(":memory:");
+  const day = "2026-12-02";
+  const puzzle = { id: "target", fen: "4k3/P7/8/8/8/8/8/4K3 b - - 0 1",
+    moves: ["e8f7", "a7a8r"], rating: 1300, popularity: 100, themes: ["promotion"], openings: [] };
+  try {
+    await migrateBankSchema(sql);
+    for (const [profile, source, date] of [
+      ["own", "own", day], ["stale", "lichess", "2026-05-01"], ["fresh", "lichess", day],
+    ] as const) {
+      for (let index = 0; index < 8; index++) {
+        const id = `${profile}-${index}`;
+        await sql.execute(`INSERT INTO puzzle_daily_items
+          (id, profile_id, day, ordinal, source, position_key, position, assignment_id, clean)
+          VALUES (?, ?, ?, ?, ?, ?, '{}', ?, 1)`, id, profile, date, index, source, id, id);
+        await sql.execute("INSERT INTO drill_attempts VALUES (?, ?, '[]', '{}', ?)", id, id, Date.parse(date));
+        await sql.execute("INSERT INTO puzzle_results VALUES (?, 'promotion', 1, ?, ?)", id, Date.parse(date), profile);
+      }
+      await saveDailySet(sql, profile, day, { status: "ready", puzzles: [puzzle] }, [],
+        [{ themes: ["promotion"], side: "attack" }], [], 8);
+    }
+    expect(await sql.execute("SELECT profile_id FROM puzzle_daily_items WHERE puzzle_id='target'"))
+      .toEqual([{ profile_id: "fresh" }]);
+  } finally {
+    await sql.close();
+  }
+});
+
+it("accepts a different mate in one and replays the move the player solved with", async () => {
+  const sql = open(":memory:");
+  const now = () => Date.UTC(2026, 11, 2, 12);
+  const puzzle = { id: "mate", fen: "6k1/5Q2/6K1/8/8/8/8/8 b - - 0 1",
+    moves: ["g8h8", "f7f8"], rating: 950, popularity: 100, themes: ["mateIn1"], openings: [] };
+  try {
+    await migrateBankSchema(sql);
+    const entry = { ...preparePuzzle(puzzle), theme: "mateIn1", puzzleId: puzzle.id };
+    await sql.execute(`INSERT INTO puzzle_daily_items
+      (id, profile_id, day, ordinal, source, position_key, position, assignment_id)
+      VALUES ('item', 'profile', '2026-12-02', 0, 'lichess', ?, ?, 'a')`, entry.fen, JSON.stringify(entry));
+    const input = { assignmentId: "a", attemptId: "attempt", move: "f7e8", square: null, step: 0 };
+    expect(await new DrillStore(sql).submit(input, now, async () => ({ status: "indeterminate" }))).toMatchObject({
+      status: "puzzle-complete", solved: true, clean: true, line: [{ san: "Qe8#" }],
+    });
+  } finally {
+    await sql.close();
   }
 });

@@ -1,5 +1,5 @@
 import { Chess, type Color, type Move, type PieceSymbol, type Square } from "chess.js";
-import { captureExchange, playLine, victimSquare } from "./threats.ts";
+import { captureExchange, material, playLine, victimSquare } from "./threats.ts";
 import type { LineStep, MaterialCounts, MaterialSignature, MomentMotif, MomentPhase } from "./types.ts";
 
 const PIECE_NAMES: Record<PieceSymbol, string> = {
@@ -73,8 +73,12 @@ export function lineMotifs(root: Chess, line: ReadonlyArray<LineStep>): MomentMo
   const last = moves.at(-1);
   if (!first || !last) return [];
 
-  if (moves.some((move) => move.promotion)) motifs.add("promotion");
-  if (first.captured && captureExchange(root, first) >= 100) motifs.add("hangingPiece");
+  const payoff = playLine(root, moves.slice(0, 4).map((move) => move.lan)).end;
+  if (first.captured && captureExchange(root, first) >= 100 &&
+    material(payoff, first.color) > material(root, first.color) &&
+    (!payoff.isGameOver() || payoff.isCheckmate() && payoff.turn() !== first.color)) {
+    motifs.add("hangingPiece");
+  }
   if (first.captured && pinnedRecapture(first)) motifs.add("pin");
   if (end.isCheckmate() && last.color === first.color) {
     if (moves.length === 1) motifs.add("mateIn1");
@@ -94,6 +98,12 @@ export function lineMotifs(root: Chess, line: ReadonlyArray<LineStep>): MomentMo
   for (let index = 0; index < moves.length; index += 2) {
     const move = moves[index]!;
     const child = new Chess(move.after);
+    if (move.promotion &&
+      (child.isCheckmate() || !child.isGameOver() &&
+        !child.moves({ verbose: true }).some((reply) => reply.captured &&
+          victimSquare(reply) === move.to && captureExchange(child, reply) >= 100))) {
+      motifs.add("promotion");
+    }
     const king = child.findPiece({ color: child.turn(), type: "k" })[0];
     const checkers = king ? child.attackers(king, move.color) : [];
     if (checkers.length > 1) motifs.add("doubleCheck");
@@ -152,6 +162,7 @@ export function explainMove(
   after: Chess,
   bestLine: ReadonlyArray<LineStep>,
   punishLine: ReadonlyArray<LineStep>,
+  conversion = false,
 ): readonly string[] {
   const sentences: string[] = [];
   const reply = playLine(after, punishLine.map((step) => step.uci), 1).moves[0];
@@ -162,11 +173,16 @@ export function explainMove(
     sentences.push(`After ${played.san}, ${color} can checkmate with ${reply.san}.`);
   } else if (reply?.captured) {
     sentences.push(`After ${played.san}, ${color} can take your ${PIECE_NAMES[reply.captured]} on ${victimSquare(reply)}.`);
+  } else if (after.isDraw()) {
+    sentences.push(`After ${played.san}, the game is drawn.`);
+  } else if (conversion) {
+    sentences.push(`${played.san} lets the win slip.`);
   }
 
   const defense = playLine(new Chess(played.before), bestLine.map((step) => step.uci), 2);
   const first = defense.moves[0];
   if (first?.san.endsWith("#")) {
+    if (!sentences.length) sentences.push(`${played.san} misses a chance to mate in one.`);
     sentences.push(`${first.san} gives checkmate.`);
   } else if (first && after.isStalemate() && defense.moves[1]) {
     sentences.push(`After ${first.san}, ${color} can still play ${defense.moves[1].san}.`);
@@ -180,7 +196,26 @@ export function explainMove(
       }
     }
   }
+  if (first && sentences.length < 2 && first.lan !== played.lan) {
+    if (conversion) sentences.push(`${first.san} keeps the winning position.`);
+    else if (sentences.length && reply) sentences.push(`Try ${first.san}. Play through both lines to see the difference.`);
+  }
   return sentences;
+}
+
+export function explainPuzzleMove(candidate: Move, answer: Move): readonly string[] {
+  const after = new Chess(candidate.after);
+  const opponent = after.moves({ verbose: true });
+  const reply = opponent.find((move) => move.san.endsWith("#")) ??
+    opponent.find((move) => move.captured && captureExchange(after, move) >= 100);
+  if (after.isStalemate() || reply) {
+    const explanation = explainMove(candidate, after, playLine(new Chess(answer.before), [answer.lan]).steps,
+      reply ? playLine(after, [reply.lan]).steps : []);
+    return explanation.length > 1 ? explanation : [...explanation, `Try ${answer.san}.`];
+  }
+  if (answer.san.endsWith("#")) return [`${candidate.san} misses mate in one. ${answer.san} gives checkmate.`];
+  if (answer.captured) return [`Play ${answer.san} to take the ${PIECE_NAMES[answer.captured]} on ${victimSquare(answer)}.`];
+  return [`Try ${answer.san}${answer.san.endsWith("+") ? " to give check" : ""}. Follow the reply below.`];
 }
 
 export function motifLabel(motif: string): string {

@@ -1,0 +1,108 @@
+// Run after pnpm build:web: node --import tsx test/drill/feedback-smoke.mjs
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Chess } from "chess.js";
+import puppeteer from "puppeteer-core";
+import { DrillStore } from "../../src/actors/bank/drills.ts";
+import { migrateBankSchema } from "../../src/actors/bank/schema.ts";
+import { playLine } from "../../src/domain/threats.ts";
+import { judgeMove } from "../../src/drill/judge.ts";
+import { createEngineService } from "../../src/engines/index.ts";
+import { startHttpServer } from "../../src/server/http.ts";
+import { open } from "./sqlite.ts";
+
+const output = process.env.DRILL_FEEDBACK_OUTPUT ?? ".data/feedback-smoke";
+const chrome = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const fen = "7k/5Q2/6K1/8/8/8/8/8 w - - 0 1";
+const { end } = playLine(new Chess(fen), ["f7e6"]);
+const bestLine = playLine(new Chess(fen), ["f7f8"]).steps;
+const now = () => Date.UTC(2026, 11, 2, 12);
+const token = "feedback-smoke-token";
+const examples = [
+  { profile: "phone", width: 390, height: 844, move: "f7e8", san: "Qe8#", passed: true },
+  { profile: "desktop", width: 1280, height: 900, move: "f7e6", san: "Qe6", passed: false },
+];
+const directory = await mkdtemp(join(tmpdir(), "rivet-feedback-"));
+process.env.CHESS_PUZZLES_DIR = directory;
+await mkdir(output, { recursive: true });
+
+const sql = open(":memory:");
+const engine = createEngineService();
+let http;
+let browser;
+try {
+  await migrateBankSchema(sql);
+  for (const { profile } of examples) {
+    await sql.execute(`INSERT INTO games
+      (game_id, provider, external_id, pgn_hash, pgn, played_at, color, result, termination,
+       rated, time_control, my_rating, opponent_rating, opponent, opening, url, imported_at)
+      VALUES (?, 'chesscom', ?, 'hash', ?, 1, 'white', 'draw', 'stalemate', 1, '600',
+        700, 700, 'RookRiver', 'Unknown', '', 1)`, profile, profile, end.pgn());
+    await sql.execute(`INSERT INTO moments
+      (moment_id, revision_id, game_id, pgn_hash, profile_id, ply, move_number, kind, tags, pattern_key,
+       before_win, after_win, drop_points, fen, played_uci, played_san, best_uci, best_san, evidence_json,
+       motif, phase, side)
+      VALUES (?, 'v', ?, 'hash', ?, 0, 1, 'thrown-win', '[]', 'thrown-win:queenEndgame',
+        100, 50, 50, ?, 'f7e6', 'Qe6', 'f7f8', 'Qf8#', ?, '["queenEndgame"]', 'endgame', 'attack')`,
+      profile, profile, profile, fen, JSON.stringify({
+        bestLine, punishLine: [], cpBefore: 9999, cpAfter: 0, mateBefore: 1, mateAfter: null, classifierVersion: "fixture",
+        conversion: { source: "engine" },
+      }));
+  }
+  const store = new DrillStore(sql);
+  http = await startHttpServer({ mistakeBank: { getOrCreate: ([profile]) => ({
+    nextDrill: () => store.next(now(), profile),
+    submitAttempt: (input) => store.submit(input, now, (position) => judgeMove(position, input, engine)),
+  }) } }, { ownerToken: token, port: 0, enableNemesisGit: false });
+  browser = await puppeteer.launch({ executablePath: chrome, headless: true });
+  for (const { profile, width, height, move, san, passed } of examples) {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.setViewport({ width, height });
+    await page.goto(http.url + "/drills");
+    await page.$eval("[name=player]", (node, value) => { node.value = value; }, profile);
+    await page.type("[name=token]", token);
+    await page.click("#login button");
+    await page.waitForSelector(".puzzle-board .board.playable");
+    assert.match(await page.$eval(".puzzle-instruction", (node) => node.textContent), /White to move.*Keep the win/);
+    const placement = await page.evaluate(() => {
+      const prompt = document.querySelector(".puzzle-instruction").getBoundingClientRect();
+      const board = document.querySelector(".puzzle-board").getBoundingClientRect();
+      return { above: prompt.bottom < board.top, beside: prompt.left > board.right,
+        fits: document.documentElement.scrollWidth <= innerWidth };
+    });
+    assert(placement.fits && (width === 390 ? placement.above : placement.beside));
+    await page.screenshot({ path: join(output, `prompt-${width}.png`), fullPage: true });
+
+    await page.locator(`[data-square="${move.slice(0, 2)}"]`).click();
+    await page.locator(`[data-square="${move.slice(2, 4)}"]`).click();
+    const pending = page.waitForResponse((response) => response.url().endsWith("/drills/attempts"));
+    await page.locator(`::-p-xpath(//button[normalize-space(.)=${JSON.stringify(`Play ${san}`)}])`).click();
+    const receipt = await (await pending).json();
+    assert.equal(receipt.status, "graded");
+    assert.equal(receipt.movePassed, passed);
+    await page.waitForSelector(".puzzle-replay");
+    const feedback = await page.$eval(".puzzle-explanation", (node) => node.textContent);
+    assert.match(feedback, /Qe6 stalemates/);
+    assert.match(feedback, /Qf8# gives checkmate/);
+    if (passed) {
+      assert.match(feedback, /Qe8# works/);
+      assert.equal(await page.$eval(".puzzle-replay button:last-child", (node) => node.textContent), san);
+    }
+    assert(await page.evaluate(() => document.querySelector(".puzzle-explanation").getBoundingClientRect().bottom
+      < document.querySelector(".puzzle-replay").getBoundingClientRect().top));
+    await page.screenshot({ path: join(output, `feedback-${width}.png`), fullPage: true });
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+  console.log("Passed 390 px and 1280 px feedback smoke with an accepted alternative and a stalemate correction.");
+} finally {
+  await browser?.close();
+  await http?.close();
+  await engine.close();
+  await sql.close();
+  await rm(directory, { recursive: true, force: true });
+}

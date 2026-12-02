@@ -61,24 +61,21 @@ export function rankPuzzles(
 ) {
   const ownOpening = openingWords(focus.opening ?? "");
   const familiarOpenings = openings.map(openingWords);
-  const targetByTheme = new Map<string, number>();
-  return catalog.map((puzzle) => {
-    const shared = focus.themes.filter((theme) => puzzle.themes.includes(theme));
+  return catalog.flatMap((puzzle) => {
+    const shared = focus.themes.filter((theme) => theme !== "defensiveMove" && puzzle.themes.includes(theme));
     const defense = puzzle.themes.includes("defensiveMove");
-    const theme = shared.find((tag) => tag !== "defensiveMove") ?? shared[0]
-      ?? (focus.side === "defend" && defense ? "defensiveMove" : puzzle.themes[0] ?? "advantage");
-    const target = targetByTheme.get(theme) ?? targetRating(theme, results);
-    targetByTheme.set(theme, target);
-    const gap = Math.abs(puzzle.rating - target);
+    const theme = shared[0] ?? (defense ? "defensiveMove" : puzzle.themes[0] ?? "advantage");
+    const gap = Math.abs(puzzle.rating - targetRating(theme, results));
+    if (gap > 300) return [];
     const tags = puzzle.openings.map(openingWords);
     const opening = tags.some((tag) => relatedOpening(tag, ownOpening))
-      ? 50 : tags.some((tag) => familiarOpenings.some((name) => relatedOpening(tag, name))) ? 30 : 0;
-    const intent = focus.side === "defend" ? (defense ? 90 : -60) : focus.side === "attack" && defense ? -90 : 0;
-    const score = Math.min(shared.length, 2) * 115 + intent + opening
-      + (focus.phase && puzzle.themes.includes(focus.phase) ? 35 : 0)
-      - gap * 0.45 - Math.max(gap - 220, 0) * 1.3 + puzzle.popularity * 0.12;
+      ? 2 : Number(tags.some((tag) => familiarOpenings.some((name) => relatedOpening(tag, name))));
+    const intent = Number(focus.side === (defense ? "defend" : "attack"));
+    const phase = Number(Boolean(focus.phase && puzzle.themes.includes(focus.phase)));
     let variety = 0;
     for (const char of seed + puzzle.id) variety = Math.imul(variety ^ char.charCodeAt(0), 16_777_619);
-    return { puzzle, theme, score: score + (variety >>> 0) % 40 };
-  }).sort((a, b) => b.score - a.score || a.puzzle.id.localeCompare(b.puzzle.id));
+    return [{ puzzle, theme, intent, shared: shared.length, phase, opening, gap, variety: variety >>> 0 }];
+  }).sort((a, b) => b.intent - a.intent || b.shared - a.shared || b.phase - a.phase ||
+    a.puzzle.moves.length - b.puzzle.moves.length || a.gap - b.gap || b.opening - a.opening ||
+    b.puzzle.popularity - a.puzzle.popularity || b.variety - a.variety || a.puzzle.id.localeCompare(b.puzzle.id));
 }

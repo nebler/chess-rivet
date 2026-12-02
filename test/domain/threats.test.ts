@@ -146,3 +146,22 @@ describe("threat confirmation", () => {
     expect(playLine(after, ["b5e2", "e1e2"]).steps[1]?.san).toBe("Kxe2");
   });
 });
+
+it("tags only a promotion by the side playing the line and only if it holds", () => {
+  const board = new Chess("8/4P1k1/8/8/8/8/1p4K1/8 w - - 0 1");
+  const opponentPromotes = playLine(board, ["g2g3", "b2b1q"]);
+  expect(lineMotifs(board, opponentPromotes.steps)).not.toContain("promotion");
+  expect(lineMotifs(board, playLine(board, ["e7e8q"]).steps)).toContain("promotion");
+  const hanging = new Chess("r7/4P1k1/8/8/8/8/6K1/8 w - - 0 1");
+  expect(lineMotifs(hanging, playLine(hanging, ["e7e8q", "a8e8"]).steps)).not.toContain("promotion");
+});
+
+it("omits a hanging-piece tag when the line gives back the material", () => {
+  const board = new Chess("4k3/8/8/1q6/8/8/p3P3/R3K3 w - - 0 1");
+  const profitable = playLine(board, ["a1a2"]);
+  const punished = playLine(board, ["a1a2", "b5b1", "e1f2", "b1a2"]);
+  expect(profitable.steps).toHaveLength(1);
+  expect(punished.steps).toHaveLength(4);
+  expect(lineMotifs(board, profitable.steps)).toContain("hangingPiece");
+  expect(lineMotifs(board, punished.steps)).not.toContain("hangingPiece");
+});

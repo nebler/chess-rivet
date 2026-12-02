@@ -4,23 +4,24 @@ import { Chess, type Square } from "chess.js";
 import { Effect, Schema } from "effect";
 import type { Submission } from "../../drill/judge.ts";
 import type { LineStep } from "../../domain/types.ts";
-import type { AttemptReceipt, DailyQueue } from "../../puzzles/types.ts";
+import type { AttemptReceipt, DailyQueue, Deferral } from "../../puzzles/types.ts";
 import { Board, type BoardEvent } from "../Board.ts";
 import "./puzzles.css";
 
 const Message = UiSchema.TaggedEnum({
-  Next: {}, Submit: {}, Hint: {}, ClearSquare: {}, Changed: { event: Schema.Unknown },
+  Next: {}, Submit: {}, Defer: {}, Hint: {}, ClearSquare: {}, Changed: { event: Schema.Unknown },
   Received: { value: Schema.Unknown }, Promote: { piece: Schema.String },
   Replay: { index: Schema.Number }, Line: { name: Schema.String },
 });
 const Model = Schema.Struct({
   queue: Schema.Unknown, receipt: Schema.Unknown, busy: Schema.Boolean, error: Schema.String,
+  indeterminate: Schema.Boolean,
   selected: Schema.NullOr(Schema.String), square: Schema.NullOr(Schema.String),
   move: Schema.NullOr(Schema.String), attemptId: Schema.NullOr(Schema.String),
   promotion: Schema.NullOr(Schema.String), drag: Schema.Unknown, hint: Schema.Number,
   index: Schema.Number, line: Schema.String, feedback: Schema.String,
 });
-type Reply = { queue: DailyQueue } | { receipt: AttemptReceipt } | { error: string };
+type Reply = { queue: DailyQueue } | { receipt: AttemptReceipt } | { error: string; indeterminate?: boolean } | { deferred: true };
 type Credentials = { player: string; token: string };
 
 class Request extends Command.Service<Request>()("puzzles/Request", {
@@ -31,7 +32,7 @@ type ReviewLine = "candidateLine" | "bestLine" | "punishLine";
 
 const fresh = {
   selected: null, square: null, move: null, attemptId: null, drag: null, promotion: null,
-  error: "", hint: 0, index: 0, line: "bestLine", feedback: "",
+  error: "", indeterminate: false, hint: 0, index: 0, line: "bestLine", feedback: "",
 };
 
 function hintKey(assignment: NonNullable<DailyQueue["assignment"]>) {
@@ -57,7 +58,10 @@ const App = Def.make({
     Received: ($, { value }) => {
       const reply = value as Reply;
       if ("queue" in reply) return $.evolve({ queue: reply.queue, busy: false, hint: savedHint(reply.queue.assignment) });
-      if ("error" in reply) return $.evolve({ busy: false, error: reply.error });
+      if ("deferred" in reply) return $.evolve({ ...fresh, busy: true, queue: null, receipt: null })
+        .run(Request.make({ submission: null }));
+      if ("error" in reply) return $.evolve({ busy: false, error: reply.error,
+        indeterminate: reply.indeterminate ?? $.model.indeterminate });
       const queue = $.model.queue as DailyQueue;
       if (queue.assignment) {
         try {
@@ -70,7 +74,8 @@ const App = Def.make({
           feedback: `${move.san} is right. Opponent played ${assignment.lastMove.san}.` });
       }
       const index = reply.receipt.status === "puzzle-complete" && reply.receipt.solved ? reply.receipt.line.length : 0;
-      return $.evolve({ receipt: reply.receipt, busy: false, index, error: "" });
+      const line = reply.receipt.status === "graded" && reply.receipt.movePassed ? "candidateLine" : "bestLine";
+      return $.evolve({ receipt: reply.receipt, busy: false, index, line, error: "", indeterminate: false });
     },
     Hint: ($) => {
       const assignment = ($.model.queue as DailyQueue | null)?.assignment;
@@ -90,6 +95,12 @@ const App = Def.make({
         ...($.model.hint > 0 ? { hinted: true } : {}),
         ...(assignment.source === "lichess" ? { step: assignment.step } : {}),
       };
+      return $.evolve({ busy: true, error: "" }).run(Request.make({ submission }));
+    },
+    Defer: ($) => {
+      const queue = $.model.queue as DailyQueue | null;
+      if (queue?.assignment?.source !== "own" || !$.model.indeterminate || $.model.busy) return $.model;
+      const submission: Deferral = { assignmentId: queue.assignment.id, day: queue.day, defer: true };
       return $.evolve({ busy: true, error: "" }).run(Request.make({ submission }));
     },
     Promote: ($, { piece }) => $.model.promotion
@@ -165,7 +176,7 @@ const App = Def.make({
     const lastMove = step ?? (receipt ? null : chosen ?? (assignment.source === "lichess" ? assignment.lastMove : null));
     const clean = ownResult ? ownResult.clean ?? (ownResult.movePassed && ownResult.squarePassed !== false)
       : catalogResult?.clean;
-    const heading = ownResult ? ownResult.movePassed && ownResult.squarePassed !== false ? "Good correction" : "Review this mistake"
+    const heading = ownResult ? ownResult.movePassed ? "Good move" : "Review this mistake"
       : catalogResult ? catalogResult.solved ? "Puzzle solved" : "Review the solution"
       : naming ? "Name the threatened square"
       : assignment.kind === "thrown-win" ? "Keep the win"
@@ -180,6 +191,12 @@ const App = Def.make({
     const progress = queue.completed + (receipt ? 1 : 0);
     const context = assignment.source === "own" ? assignment.context : null;
     return h.section.class("puzzle-layout").children(
+      h.div.class("puzzle-instruction").children(
+        h.p.class("puzzle-meta").children(context ? "From your game" : "Matched Lichess puzzle",
+          receipt ? "" : ` · ${root.turn() === "b" ? "Black" : "White"} to move`),
+        h.h2.attr("role", "status").children(heading),
+        context ? h.p.class("puzzle-meta").children(`vs ${context.opponent}, move ${context.moveNumber}. You played ${context.playedSan}.`) : null,
+      ),
       h.div.class("puzzle-board").children(Board(h, {
         fen: step?.fen ?? catalogResult?.rootFen ?? assignment.fen,
         flipped: root.turn() === "b", selected: model.selected, targets, lastMove,
@@ -197,13 +214,7 @@ const App = Def.make({
         h.div.class("puzzle-status puzzle-meta").children(
           h.span.children(`${progress} of ${queue.total} complete`), h.span.children(`Streak ${streak}`)),
         h.progress.attr("max", String(queue.total)).attr("value", String(progress)).attr("aria-label", "Daily set progress"),
-        h.div.class("puzzle-instruction").children(
-          h.p.class("puzzle-meta").children(context ? "From your game" : "Matched Lichess puzzle",
-            receipt ? "" : ` · ${root.turn() === "b" ? "Black" : "White"} to move`),
-          h.h2.attr("role", "status").children(heading),
-          context ? h.p.class("puzzle-meta").children(`vs ${context.opponent}, move ${context.moveNumber}. You played ${context.playedSan}.`) : null,
-          !receipt && model.feedback ? h.p.attr("role", "status").children(model.feedback) : null,
-        ),
+        !receipt && model.feedback ? h.p.attr("role", "status").children(model.feedback) : null,
         !receipt && model.square ? h.div.class("puzzle-actions").children(
           h.span.children(`Marked ${model.square}`), button("Change square", Message.ClearSquare(), "", model.busy),
         ) : null,
@@ -216,7 +227,7 @@ const App = Def.make({
           button(model.busy ? "Checking…" : chosen ? `Play ${chosen.san}` : "Play move", Message.Submit(),
             "puzzle-primary", model.busy || !chosen),
           model.hint < shownHints.length ? button(
-            ["Show threat hint", "Show square hint", "Show answer"][model.hint]!, Message.Hint(), "", model.busy,
+            ["Show hint", "Show square hint", "Show answer"][model.hint]!, Message.Hint(), "", model.busy,
           ) : null,
         ) : null,
         !receipt && model.hint ? h.dl.class("puzzle-hints").attr("aria-live", "polite").children(
@@ -224,13 +235,20 @@ const App = Def.make({
             h.div.children(h.dt.children(label), h.dd.children(text))),
         ) : null,
         receipt ? h.div.class("puzzle-review").children(
-          ownResult?.bestLine[0] ? h.p.children(h.strong.children(`Better move ${ownResult.bestLine[0].san}`)) : null,
-          catalogResult && !catalogResult.solved ? h.p.children(`You played ${catalogResult.candidate.san}. Follow the solution below.`) : null,
+          h.div.class("puzzle-explanation").attr("aria-live", "polite").children(
+            ownResult?.movePassed && ownResult.candidateLine[0]
+              ? h.p.children(h.strong.children(`${ownResult.candidateLine[0].san} works.`)) : null,
+            ...(ownResult?.explanation ?? catalogResult?.explanation ?? []).map((sentence) => h.p.children(sentence)),
+            ownResult && !ownResult.movePassed && !ownResult.explanation?.length && ownResult.bestLine[0]
+              ? h.p.children(h.strong.children(`Try ${ownResult.bestLine[0].san}.`)) : null,
+            catalogResult && !catalogResult.solved && !catalogResult.explanation?.length && catalogResult.line[assignment.source === "lichess" ? assignment.step : 0]
+              ? h.p.children(`Try ${catalogResult.line[assignment.source === "lichess" ? assignment.step : 0]!.san}.`) : null,
+          ),
           clean === false && (catalogResult?.solved || (ownResult?.movePassed && ownResult.squarePassed !== false))
             ? h.p.class("puzzle-meta").children("Solved with a hint") : null,
           ownResult?.squarePassed === false ? h.p.children(`The threatened square was ${ownResult.threatenedSquare}.`) : null,
           ownResult ? h.div.class("puzzle-actions").attr("aria-label", "Choose a line").children(
-            [["bestLine", "Best line"], ["candidateLine", "Your line"], ["punishLine", "Game punishment"]]
+            [["bestLine", "Best line"], ["candidateLine", "Your line"], ["punishLine", "Game move"]]
               .map(([name, label]) => ownResult[name as ReviewLine]?.length ? h.button
                 .attr("type", "button").attr("aria-pressed", model.line === name ? "true" : "false")
                 .on("click", () => Message.Line({ name: name! })).children(label!) : null),
@@ -244,7 +262,9 @@ const App = Def.make({
           ownResult ? h.p.class("puzzle-meta").children(`Review again ${new Date(ownResult.dueAt).toLocaleDateString()}`) : null,
           button(progress === queue.total ? "Finish daily set" : "Next puzzle", Message.Next(), "puzzle-primary"),
         ) : null,
-        error, model.error ? button("Reload puzzle", Message.Next()) : null,
+        error, model.indeterminate ? h.div.class("puzzle-actions").children(
+          button("Defer for today", Message.Defer(), "", model.busy),
+        ) : model.error ? button("Reload puzzle", Message.Next()) : null,
       ),
     );
   },
@@ -263,6 +283,10 @@ export function puzzlesApp(credentials: Credentials) {
       if (!response.ok) throw new Error(response.status === 401 ? "Check your owner token." : "Request failed. Try again.");
       const result = await response.json();
       if (!submission) return Message.Received({ value: { queue: result } });
+      if (result.status === "deferred") return Message.Received({ value: { deferred: true } });
+      if ("defer" in (submission as Submission | Deferral)) {
+        return Message.Received({ value: { error: "Could not defer this position. Try again." } });
+      }
       if (["graded", "continue", "puzzle-complete"].includes(result.status)) {
         return Message.Received({ value: { receipt: result } });
       }
@@ -270,7 +294,7 @@ export function puzzlesApp(credentials: Credentials) {
         : result.status === "expired" || result.status === "consumed" || result.status === "conflict"
           ? "This position changed. Reload the puzzle."
           : "The engine could not grade this attempt. Try again or choose another move.";
-      return Message.Received({ value: { error } });
+      return Message.Received({ value: { error, indeterminate: result.status === "indeterminate" } });
     } catch (error) {
       return Message.Received({ value: { error: error instanceof Error ? error.message : "Request failed." } });
     }

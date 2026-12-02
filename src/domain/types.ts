@@ -289,7 +289,8 @@ export type MomentMotif =
   | "queenRookEndgame"
   | "bishopEndgame"
   | "knightEndgame"
-  | "defensiveMove";
+  | "defensiveMove"
+  | "endgame";
 
 export interface MomentRuleTags {
   readonly motif: ReadonlyArray<MomentMotif>;

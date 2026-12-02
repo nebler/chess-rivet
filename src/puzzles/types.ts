@@ -47,6 +47,12 @@ export interface DailyQueue {
   streak: number;
 }
 
+export interface Deferral {
+  assignmentId: string;
+  day: string;
+  defer: true;
+}
+
 export type CatalogTurn = {
   status: "continue";
   attemptId: string;
@@ -63,6 +69,7 @@ export type CatalogReceipt = {
   rootFen: string;
   line: LineStep[];
   candidate: LineStep;
+  explanation?: readonly string[];
 };
 
 export type AttemptReceipt = Receipt | CatalogTurn | CatalogReceipt;

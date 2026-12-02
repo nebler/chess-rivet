@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { Chess } from "chess.js";
-import { endingTheme } from "../../domain/motifs.ts";
+import { CONVERSION_VERSION, type ConversionEntry } from "../../domain/classify-conversion.ts";
+import { endingTheme, explainPuzzleMove } from "../../domain/motifs.ts";
 import { moveUci } from "../../drill/judge.ts";
 import { asStep, readCatalog } from "../../puzzles/catalog.ts";
 import { catalogAssignment, lineHints, migratePuzzles, recordResult, saveDailySet } from "../../puzzles/daily.ts";
 import type { CatalogEntry, OwnEntry } from "../../puzzles/daily.ts";
 import { momentFocus } from "../../puzzles/match.ts";
-import type { AttemptReceipt, CatalogReceipt, CatalogTurn, DailyQueue } from "../../puzzles/types.ts";
+import type { AttemptReceipt, CatalogReceipt, CatalogTurn, DailyQueue, Deferral } from "../../puzzles/types.ts";
 import type { RawAccess } from "rivetkit/db";
 import type { MomentKind, MomentRecord, MomentRuleTags } from "../../domain/types.ts";
 import type { DrillPosition, Judgment, Receipt, Submission } from "../../drill/judge.ts";
@@ -30,17 +31,55 @@ export async function migrateDrills(sql: RawAccess) {
     id TEXT PRIMARY KEY, assignment_id TEXT NOT NULL, payload TEXT NOT NULL,
     receipt TEXT NOT NULL, committed_at INTEGER NOT NULL
   )`);
+  await sql.execute(`CREATE TABLE IF NOT EXISTS conversion_entries (
+    game_id TEXT NOT NULL, profile_id TEXT NOT NULL, version INTEGER NOT NULL,
+    pgn_hash TEXT NOT NULL, entry_ply INTEGER NOT NULL, material TEXT NOT NULL,
+    result TEXT NOT NULL, termination TEXT NOT NULL, PRIMARY KEY (game_id, profile_id, version, pgn_hash)
+  )`);
   await migratePuzzles(sql);
 }
 
-export async function publishDrill(sql: Pick<RawAccess, "execute">, moment: MomentRecord, now: number) {
-  if (!moment.bestUci) return;
+/** Call inside the fenced review commit, including for reviews with no moments. */
+export async function saveConversionEntry(
+  sql: Sql, review: { gameId: string; profileId: string; pgnHash: string }, conversion: ConversionEntry | null,
+) {
+  const { gameId, profileId, pgnHash } = review;
+  if (!conversion) {
+    await sql.execute("DELETE FROM conversion_entries WHERE game_id=? AND profile_id=? AND version=? AND pgn_hash=?",
+      gameId, profileId, CONVERSION_VERSION, pgnHash);
+    return;
+  }
+  await sql.execute(`INSERT INTO conversion_entries
+    (game_id, profile_id, version, pgn_hash, entry_ply, material, result, termination)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (game_id, profile_id, version, pgn_hash) DO UPDATE SET
+    entry_ply=excluded.entry_ply, material=excluded.material,
+    result=excluded.result, termination=excluded.termination`,
+    gameId, profileId, conversion.version, pgnHash, conversion.entryPly, JSON.stringify(conversion.entry),
+    conversion.result, conversion.termination);
+}
+
+// A published generic blunder carries a verified immediate mate or material lesson.
+// Older reviews can still teach a recorded mate in one.
+const eligible = `m.best_uci IS NOT NULL AND m.best_uci <> m.played_uci
+  AND json_extract(m.evidence_json, '$.bestLine[0].uci') = m.best_uci AND (
+    (m.kind='missed-threat' AND json_extract(m.evidence_json, '$.threat.uci') IS NOT NULL) OR
+    (m.kind='thrown-win' AND json_extract(m.evidence_json, '$.conversion.source') IS NOT NULL) OR
+    (m.kind='blunder' AND (
+      (m.best_san LIKE '%#' AND EXISTS (SELECT 1 FROM json_each(m.motif) WHERE value='mateIn1')) OR
+      (json_array_length(m.evidence_json, '$.explanation') > 0 AND EXISTS (
+        SELECT 1 FROM json_each(m.motif) WHERE value IN ('mateIn1','hangingPiece')
+      ))
+    ))
+  )`;
+
+export async function publishDrill(sql: Sql, moment: MomentRecord, now: number) {
   await sql.execute(`INSERT OR IGNORE INTO drills (moment_id, revision_id, due_at)
-    VALUES (?, ?, ?)`, moment.momentId, moment.revisionId, now);
+    SELECT moment_id, revision_id, ? FROM moments m WHERE moment_id=? AND revision_id=? AND ${eligible}`,
+    now, moment.momentId, moment.revisionId);
 }
 
 const current = `FROM drills d JOIN moments m USING (moment_id, revision_id)
-  JOIN games g ON g.game_id=m.game_id AND g.pgn_hash=m.pgn_hash`;
+  JOIN games g ON g.game_id=m.game_id AND g.pgn_hash=m.pgn_hash AND ${eligible}`;
 const payload = (input: Submission) => JSON.stringify([
   input.assignmentId, input.move, input.square,
   ...(input.hinted || input.step !== undefined ? [Boolean(input.hinted), input.step ?? null] : []),
@@ -79,7 +118,7 @@ export class DrillStore {
     return this.sql.transaction(async (tx) => {
       // Existing banks published moments before drill rows existed.
       await tx.execute(`INSERT OR IGNORE INTO drills (moment_id, revision_id, due_at)
-        SELECT moment_id, revision_id, ? FROM moments WHERE profile_id = ? AND best_uci IS NOT NULL`, now, profileId);
+        SELECT moment_id, revision_id, ? FROM moments m WHERE profile_id = ? AND ${eligible}`, now, profileId);
       const [summary] = await tx.execute(`SELECT
         COUNT(CASE WHEN d.due_at <= ? THEN 1 END) AS due,
         MIN(CASE WHEN d.due_at > ? THEN d.due_at END) AS next
@@ -189,7 +228,8 @@ export class DrillStore {
       ? JSON.parse(String(row.receipt)) as AttemptReceipt : { status: "conflict" } as const;
   }
 
-  async submit(input: Submission, now: () => number, judge: (position: DrillPosition) => Promise<Judgment>) {
+  async submit(input: Submission | Deferral, now: () => number, judge: (position: DrillPosition) => Promise<Judgment>) {
+    if ("defer" in input) return this.deferOwn(input, now());
     const prior = await this.receipt(input);
     if (prior) return prior;
     if (input.step !== undefined) return this.submitCatalog(input, now);
@@ -210,6 +250,8 @@ export class DrillStore {
         WHERE moment_id=? AND revision_id=? AND generation=?`,
         assignment.moment_id!, assignment.revision_id!, assignment.generation!);
       if (!drill) return { status: "consumed" } as const;
+      const [daily] = await tx.execute("SELECT profile_id, position, retired FROM puzzle_daily_items WHERE assignment_id=?", input.assignmentId);
+      if (daily?.retired) return { status: "deferred" } as const;
       const clean = verdict.movePassed && verdict.squarePassed !== false && !input.hinted;
       const due = nextDue(Number(drill.streak), clean, at);
       const result: Receipt = { ...verdict, attemptId: input.attemptId, dueAt: due.dueAt, clean };
@@ -219,7 +261,6 @@ export class DrillStore {
       await tx.execute("UPDATE drill_assignments SET consumed_attempt=? WHERE id=?", input.attemptId, input.assignmentId);
       await tx.execute(`UPDATE drills SET streak=?, due_at=?, generation=generation+1
         WHERE moment_id=? AND revision_id=?`, due.streak, due.dueAt, assignment.moment_id!, assignment.revision_id!);
-      const [daily] = await tx.execute("SELECT profile_id, position FROM puzzle_daily_items WHERE assignment_id=?", input.assignmentId);
       const review = position.review;
       if (review || daily) {
         const themes = review?.themes ?? (JSON.parse(String(daily?.position)) as OwnEntry).focus.themes;
@@ -227,6 +268,18 @@ export class DrillStore {
         await tx.execute("UPDATE puzzle_daily_items SET clean=? WHERE assignment_id=?", Number(clean), input.assignmentId);
       }
       return result;
+    });
+  }
+
+  private async deferOwn(input: Deferral, at: number) {
+    if (input.day !== utcDay(at)) return { status: "expired" } as const;
+    return this.sql.transaction(async (tx) => {
+      const [item] = await tx.execute(`SELECT clean FROM puzzle_daily_items
+        WHERE assignment_id=? AND source='own' AND day=?`, input.assignmentId, input.day);
+      if (!item) return { status: "expired" } as const;
+      if (item.clean != null) return { status: "consumed" } as const;
+      await tx.execute("UPDATE puzzle_daily_items SET retired=1 WHERE assignment_id=?", input.assignmentId);
+      return { status: "deferred" } as const;
     });
   }
 
@@ -243,18 +296,19 @@ export class DrillStore {
 
       const entry = JSON.parse(String(item.position)) as CatalogEntry;
       const board = new Chess(entry.line[cursor - 1]?.fen ?? entry.fen);
-      let candidate;
+      let played;
       try {
-        candidate = asStep(moveUci(board, input.move));
+        played = moveUci(board, input.move);
       } catch {
         return { status: "illegal" } as const;
       }
+      const candidate = asStep(played);
       const expected = entry.line[cursor]!;
-      const solved = candidate.uci === expected.uci || (expected.san.endsWith("#") && board.isCheckmate());
+      const solved = candidate.uci === expected.uci || board.isCheckmate();
       const hinted = Boolean(item.hinted || input.hinted);
       const next = entry.line[cursor + 1];
       let result: CatalogTurn | CatalogReceipt;
-      if (solved && next) {
+      if (candidate.uci === expected.uci && next) {
         result = { status: "continue", attemptId: input.attemptId, move: candidate,
           assignment: catalogAssignment(input.assignmentId, entry, cursor + 2, hinted) };
         await tx.execute("UPDATE puzzle_daily_items SET cursor=?, hinted=? WHERE id=?",
@@ -263,7 +317,9 @@ export class DrillStore {
         const clean = solved && !hinted;
         const line = solved ? [...entry.line.slice(0, cursor), candidate] : entry.line;
         result = { status: "puzzle-complete", attemptId: input.attemptId, solved, clean, line,
-          candidate, puzzleId: entry.puzzleId, rootFen: entry.fen };
+          candidate, puzzleId: entry.puzzleId, rootFen: entry.fen,
+          ...(!solved && { explanation: explainPuzzleMove(played, moveUci(new Chess(played.before), expected.uci)) }),
+        };
         await tx.execute("UPDATE puzzle_daily_items SET clean=? WHERE id=?", Number(clean), String(item.id));
         await recordResult(tx, input.attemptId, [entry.theme], clean, at, String(item.profile_id));
       }

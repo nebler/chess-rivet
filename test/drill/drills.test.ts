@@ -103,3 +103,63 @@ it("grades the named square separately from the move and probes a surviving capt
     .toMatchObject({ status: "graded", movePassed: false, squarePassed: true });
   expect(evaluate).toHaveBeenCalledWith(expect.objectContaining({ searchMove: "a8a2", history: ["e1f1"], lane: "judge" }));
 });
+
+it("accepts a stable conversion above 90 even when more than five points below mate", async () => {
+  const fen = "k7/8/2K5/2Q5/8/8/8/8 w - - 0 1";
+  const position: DrillPosition = {
+    fen, pgn: new Chess(fen).pgn(), ply: 0, kind: "thrown-win", fingerprint: null,
+    evidence: { bestLine: [], punishLine: [], cpBefore: 0, cpAfter: 0, mateBefore: null, mateAfter: null, classifierVersion: "fixture" },
+  };
+  const input = { assignmentId: "a", attemptId: "b", move: "c5a5", square: null };
+  const evaluate = vi.fn(async (request: EngineEvalRequest) => request.searchMove
+    ? { cp: 610, mate: false, pv: [request.searchMove] }
+    : { cp: 9999, mate: true, mateIn: 1, pv: ["c5a3"] });
+  expect(await judgeMove(position, input, { evaluate })).toMatchObject({
+    status: "graded", movePassed: true, drop: expect.any(Number), candidateLine: [{ san: "Qa5+" }],
+  });
+  expect(evaluate).toHaveBeenCalledWith(expect.objectContaining({ searchNodes: 1_200_000 }));
+  const unstable = async (request: EngineEvalRequest) => request.searchNodes === 1_200_000 && request.searchMove
+    ? { cp: 580, mate: false, pv: [request.searchMove] } : evaluate(request);
+  expect(await judgeMove(position, input, { evaluate: unstable })).toEqual({ status: "indeterminate" });
+});
+
+it("grades an exact conversion with the same verdict source as its review", async () => {
+  const fen = "k7/8/2K5/2Q5/8/8/8/8 w - - 0 1";
+  const material = { player: [1, 0, 0, 0, 0], opponent: [0, 0, 0, 0, 0] } as const;
+  const position: DrillPosition = {
+    fen, pgn: new Chess(fen).pgn(), ply: 0, kind: "thrown-win", fingerprint: null,
+    evidence: {
+      bestLine: [], punishLine: [], cpBefore: 0, cpAfter: 0, mateBefore: null, mateAfter: null, classifierVersion: "fixture",
+      conversion: { source: "tablebase", entry: material, position: material, entryPly: 0, result: "draw", termination: "stalemate" },
+    },
+  };
+  const evaluate = vi.fn(async () => { throw new Error("Engine must not override an exact verdict"); });
+  const input = { assignmentId: "a", attemptId: "b", move: "c5a5", square: null };
+  const exact = vi.fn(async (_root, _after, move) => ({ root: "win" as const,
+    child: move.lan === "c5b6" ? "draw" as const : "loss" as const }));
+  expect(await judgeMove(position, input, { evaluate }, exact)).toMatchObject({ status: "graded", movePassed: true });
+  expect(await judgeMove(position, { ...input, move: "c5b6" }, { evaluate }, exact)).toMatchObject({
+    status: "graded", movePassed: false,
+  });
+  expect(await judgeMove(position, input, { evaluate })).toEqual({ status: "indeterminate" });
+  expect(evaluate).not.toHaveBeenCalled();
+});
+
+it("stores one versioned conversion outcome across a repeated zero-moment review", async () => {
+  const { saveConversionEntry } = await import("../../src/actors/bank/drills.ts");
+  const board = new Chess("k7/8/2K5/2Q5/8/8/8/8 w - - 0 1");
+  const { materialSignature } = await import("../../src/domain/motifs.ts");
+  const sql = open(":memory:");
+  try {
+    await migrateDrills(sql);
+    const review = { gameId: "game", profileId: "profile", pgnHash: "revision" };
+    const entry = { version: 1, entryPly: 0, entry: materialSignature(board, "w"), result: "win", termination: "flag" } as const;
+    for (let retry = 0; retry < 2; retry++) await sql.transaction((tx) => saveConversionEntry(tx, review, entry));
+    expect(await sql.execute("SELECT game_id, version, entry_ply, result, termination FROM conversion_entries"))
+      .toEqual([{ game_id: "game", version: 1, entry_ply: 0, result: "win", termination: "flag" }]);
+    await sql.transaction((tx) => saveConversionEntry(tx, { ...review, pgnHash: "other-revision" }, null));
+    expect(await sql.execute("SELECT pgn_hash FROM conversion_entries")).toEqual([{ pgn_hash: review.pgnHash }]);
+  } finally {
+    await sql.close();
+  }
+});
