@@ -19,6 +19,7 @@ import {
 import {
   EngineBusyError,
   EngineQueueTimeoutError,
+  EngineTimeoutError,
   isRetryableEngineError,
 } from "../engines/errors.ts";
 import type { ConversionEntry } from "../domain/classify-conversion.ts";
@@ -274,7 +275,7 @@ export async function buildReviewedGame(input: {
 
 class SliceYieldError extends Error {
   readonly reason: "deadline" | "cancelled";
-  constructor(reason: "deadline" | "cancelled") {
+  constructor(reason: "deadline" | "cancelled", readonly engineDeadline = false) {
     super(`Review slice yielded (${reason})`);
     this.name = "SliceYieldError";
     this.reason = reason;
@@ -298,7 +299,8 @@ async function evaluateWithBudget(
 
   const evalPromise = engine.evaluate({
     ...request,
-    deadlineMs: Math.max(25, Math.min(15_000, remainingMs)),
+    deadlineMs: remainingMs,
+    ...(signal && { signal }),
   });
 
   // Ensure an abandoned slow evaluation never triggers an unhandled rejection.
@@ -327,7 +329,15 @@ async function evaluateWithBudget(
 
     evalPromise.then(
       (res) => finish(() => resolve(res)),
-      (err) => finish(() => reject(err)),
+      (err) => finish(() => {
+        if (signal?.aborted) {
+          reject(new SliceYieldError("cancelled"));
+        } else if (err instanceof EngineTimeoutError && now() >= effectiveDeadlineAt) {
+          reject(new SliceYieldError("deadline", true));
+        } else {
+          reject(err);
+        }
+      }),
     );
   });
 }
@@ -577,6 +587,7 @@ export function createResumableReviewRunner(
         completedEnd = start;
         let yieldedEarly = false;
         let yieldReason: "deadline" | "cancelled" | null = null;
+        let engineDeadline = false;
 
         const fingerprint = profile.profileFingerprint ?? review.profileFingerprint;
         const profileOptions = {
@@ -625,6 +636,7 @@ export function createResumableReviewRunner(
             if (!(failed.reason instanceof SliceYieldError)) throw failed.reason;
             yieldedEarly = true;
             yieldReason = failed.reason.reason;
+            engineDeadline = failed.reason.engineDeadline;
             break;
           }
         }
@@ -636,6 +648,7 @@ export function createResumableReviewRunner(
         if (
           yieldedEarly &&
           yieldReason === "deadline" &&
+          !engineDeadline &&
           completedEnd === start &&
           newEvals.length === 0 &&
           initialSliceBudgetMs >= Math.floor((leaseMs - leaseReserveMs) * 0.5)
@@ -709,7 +722,6 @@ export function createResumableReviewRunner(
           orderedEvals.push(found.eval);
         }
 
-        const scannedInSlice = newEvals.length;
         newEvals.length = 0;
         const pendingProbes = new Map<string, Promise<PositionEvaluation>>();
         const search: Parameters<typeof classifyReviewedGame>[0]["search"] = async (position, nodes, searchMove) => {
@@ -749,10 +761,6 @@ export function createResumableReviewRunner(
           });
         } catch (err) {
           if (!(err instanceof SliceYieldError)) throw err;
-          if (err.reason === "deadline" && scannedInSlice === 0 && newEvals.length === 0 &&
-            initialSliceBudgetMs >= Math.floor((leaseMs - leaseReserveMs) * 0.5)) {
-            throw new Error(`Confirmation exceeded slice budget (${initialSliceBudgetMs}ms)`);
-          }
           const saved = await store.checkpointReviewSlice({
             gameId: review.gameId, pgnHash: review.pgnHash, profileId: review.profileId,
             fence: review.fence, nextCursor: totalSteps, totalSteps, leaseUntil: 0, evaluations: newEvals,

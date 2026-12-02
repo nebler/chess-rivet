@@ -5,7 +5,7 @@ import type { RawAccess } from "rivetkit/db";
 import { describe, expect, it } from "vitest";
 import { migrateBankSchema } from "../../src/actors/bank/schema.ts";
 import { BankStore } from "../../src/actors/bank/store.ts";
-import { EngineCrashError, EngineQueueTimeoutError } from "../../src/engines/errors.ts";
+import { EngineCrashError, EngineQueueTimeoutError, EngineTimeoutError } from "../../src/engines/errors.ts";
 import { CONFIRM_NODES } from "../../src/domain/threats.ts";
 import { DEFAULT_ANALYSIS_PROFILE, type EngineService } from "../../src/domain/types.ts";
 import { parseChessComGame } from "../../src/import/chesscom.ts";
@@ -155,7 +155,7 @@ describe("P0-2: slice deadline, cancellation signal, checkpoint-before-yield, co
     }
   });
 
-  it("persists one conversion entry when a qualified review publishes zero moments", async () => {
+  it("persists insights and a conversion entry when a review publishes zero moments", async () => {
     const db = createInMemoryRawAccess();
     try {
       await migrateBankSchema(db);
@@ -184,6 +184,10 @@ describe("P0-2: slice deadline, cancellation signal, checkpoint-before-yield, co
       });
       expect(await run()).toMatchObject({ status: "completed", momentCount: 0 });
       expect(await run()).toMatchObject({ status: "idle" });
+      expect(await store.getReviewInsights(game.gameId, game.pgnHash, profile.profileId)).toEqual([
+        expect.objectContaining({ kind: "thrown-win", ply: 0 }),
+        expect.objectContaining({ kind: "stalemate", ply: 0 }),
+      ]);
       expect(await db.execute("SELECT game_id, profile_id, pgn_hash, version, entry_ply, result FROM conversion_entries"))
         .toEqual([{
           game_id: game.gameId, profile_id: profile.profileId, pgn_hash: game.pgnHash,
@@ -275,6 +279,61 @@ describe("P0-2: slice deadline, cancellation signal, checkpoint-before-yield, co
     } finally {
       await db.close();
     }
+  });
+
+  it("checkpoints confirmation progress when the engine reaches the slice deadline", async () => {
+    async function run(stall: boolean) {
+      const db = createInMemoryRawAccess();
+      try {
+        await migrateBankSchema(db);
+        const store = new BankStore(db);
+        let now = Date.now();
+        const game = await seedSingleGame(store, now);
+        const deadlineAt = now + 3_000;
+        let baselineCalls = 0;
+        let timedOut = false;
+        const engine: EngineService = {
+          async evaluate(req) {
+            const board = new Chess(req.fen);
+            for (const move of req.history ?? []) board.move(move);
+            if (req.searchNodes === CONFIRM_NODES && !req.history?.length && !req.searchMove) {
+              baselineCalls++;
+              return { cp: 250, mate: false, pv: ["d2d4"] };
+            }
+            if (stall && !timedOut && req.searchMove === "e2e4") {
+              timedOut = true;
+              await delay(1);
+              now = deadlineAt;
+              throw new EngineTimeoutError();
+            }
+            const move = req.searchMove ?? board.moves({ verbose: true })[0]!.lan;
+            return {
+              cp: req.searchMove ? -250 : Number(board.fen().split(" ")[5]) === 1 ? 250 : 0,
+              mate: false, pv: [move],
+            };
+          },
+        };
+        const runner = createResumableReviewRunner();
+        const request = {
+          playerId: "nebleroni", store, engine, profile: DEFAULT_ANALYSIS_PROFILE, sliceSize: 10,
+          leaseMs: 5_000, now: () => now, applyToNemesis: async () => ({ commitHash: "commit" }),
+        };
+        const first = await runner.runSlice({ ...request, deadlineAt });
+        if (stall) {
+          expect(first).toMatchObject({ status: "progressed", cursor: 7, yielded: true });
+          expect((await store.getReviewForGame(game.gameId))?.attempts).toBe(0);
+          expect(await runner.runSlice(request)).toMatchObject({ status: "completed", momentCount: 1 });
+        } else {
+          expect(first).toMatchObject({ status: "completed", momentCount: 1 });
+        }
+        expect(baselineCalls).toBe(1);
+        return await store.getMomentsForReview(game.gameId, game.pgnHash, DEFAULT_ANALYSIS_PROFILE.profileId);
+      } finally {
+        await db.close();
+      }
+    }
+
+    expect(await run(true)).toEqual(await run(false));
   });
 
   it("yields before lease/action deadline with slow evaluations and checkpoints completed work", async () => {

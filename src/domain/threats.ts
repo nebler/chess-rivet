@@ -194,8 +194,10 @@ export async function confirmThreat(input: ThreatInput): Promise<{
 
   const byVictim = new Map<Square, { capture: Move; proof: CaptureProof }[]>();
   for (const capture of available) {
-    const scan = await search(pass, SCAN_NODES, capture.lan);
-    if (!meetsThreshold(baseline - scoreFor(scan, pass.turn(), player), DROP_THRESHOLD - RECHECK_MARGIN)) continue;
+    if (nodes > SCAN_NODES) {
+      const scan = await search(pass, SCAN_NODES, capture.lan);
+      if (!meetsThreshold(baseline - scoreFor(scan, pass.turn(), player), DROP_THRESHOLD - RECHECK_MARGIN)) continue;
+    }
     const proof = await verifyCapture(pass, capture, player, search, nodes);
     if (proof === "short") {
       incomplete = true;

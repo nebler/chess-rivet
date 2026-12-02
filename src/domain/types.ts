@@ -106,6 +106,7 @@ export interface EngineEvalRequest {
   readonly lane?: "judge" | "background";
   readonly expectedProfileFingerprint?: string | undefined;
   readonly deadlineMs?: number;
+  readonly signal?: AbortSignal;
 }
 
 export interface EngineService {
