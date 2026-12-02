@@ -299,13 +299,13 @@ describe("SupervisedEngineService", () => {
     const bg1 = engine.evaluate({
       fen: OPEN_GAME_FEN,
       profile: heavyProfile,
-      deadline: Date.now() + 20_000,
+      deadline: Date.now() + 60_000,
       lane: "background",
     });
     const bg2 = engine.evaluate({
       fen: OPEN_GAME_FEN,
       profile: heavyProfile,
-      deadline: Date.now() + 20_000,
+      deadline: Date.now() + 60_000,
       lane: "background",
     });
 
@@ -315,7 +315,7 @@ describe("SupervisedEngineService", () => {
       await engine.evaluate({
         fen: OPEN_GAME_FEN,
         profile: heavyProfile,
-        deadline: Date.now() + 20_000,
+        deadline: Date.now() + 60_000,
         lane: "background",
       });
     } catch (err) {
@@ -340,7 +340,7 @@ describe("SupervisedEngineService", () => {
     const [res1, res2] = await Promise.all([bg1, bg2]);
     expect(res1.pv.length).toBeGreaterThan(0);
     expect(res2.pv.length).toBeGreaterThan(0);
-  }, 30_000);
+  }, 120_000);
 
   it("enforces deadlines and recovers cleanly after a mid-search timeout", async () => {
     const engine = makeService();

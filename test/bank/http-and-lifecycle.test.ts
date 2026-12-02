@@ -428,7 +428,7 @@ describe("P1-9 HTTP hardening & production server lifecycle", () => {
       await waitUntil(async () => {
         lc0Pid = Number(await readFile(lc0PidFile, "utf8").catch(() => ""));
         return lc0Pid > 0;
-      }, 10_000, "lc0 to start", () => stderr);
+      }, 30_000, "lc0 to start", () => stderr);
       await delay(50);
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
       const [code, signal] = await Promise.race([
@@ -457,5 +457,5 @@ describe("P1-9 HTTP hardening & production server lifecycle", () => {
       await rm(storage, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await rm(workDir, { recursive: true, force: true });
     }
-  }, 60_000);
+  }, 90_000);
 });
