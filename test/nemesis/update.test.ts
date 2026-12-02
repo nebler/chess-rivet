@@ -128,14 +128,14 @@ describe("computeNemesisUpdate", () => {
     });
 
     expect(third.styleChanged).toBe(true);
-    expect(third.promotedPatterns).toEqual(["knight-fork"]);
+    expect(third.promotedPatterns).toEqual(["checks and capture threats"]);
     expect(third.files["style.json"]).not.toBe(second.files["style.json"]);
     expect(third.style.generation).toBe(1);
     expect(third.style.targetPatterns).toHaveLength(1);
-    expect(third.style.targetPatterns[0]?.patternKey).toBe("knight-fork");
+    expect(third.style.targetPatterns[0]?.patternKey).toBe("checks and capture threats");
     expect(third.style.targetPatterns[0]?.gamesSeen).toBe(2);
-    expect(third.message).toContain("style updated for knight fork");
-    expect(third.files["README.md"]).toContain("knight-fork");
+    expect(third.message).toContain("style updated for checks and capture threats");
+    expect(third.files["README.md"]).toContain("knight fork");
   });
 
   it("handles a clean game with zero moments", () => {
@@ -186,4 +186,31 @@ describe("computeNemesisUpdate", () => {
     expect(second.message).toContain("Nc3");
   });
 
+});
+
+it("weights newer distinct games while keeping all motif counts", () => {
+  let current = EMPTY_FILES;
+  const apply = (index: number, kind: MomentSummary["kind"], patternKey: string, count = 1) => {
+    const gameId = `game-${index}`;
+    const result = computeNemesisUpdate({ playerId: "alice", gameId, profileVersion: "v1", current,
+      momentSummaries: Array.from({ length: count }, (_, ply) => makeMoment({ gameId, playedAt: index, kind, patternKey, ply })),
+    });
+    current = result.files;
+    return result;
+  };
+  apply(1, "thrown-win", "rook-endgame", 3);
+  apply(2, "thrown-win", "rook-endgame", 3);
+  apply(10, "missed-threat", "knight-fork");
+  const latest = apply(11, "missed-threat", "knight-fork");
+  expect(latest.style.targetPatterns).toMatchObject([
+    { kind: "missed-threat", patternKey: "checks and capture threats", weight: 0.548, gamesSeen: 2 },
+    { kind: "thrown-win", patternKey: "captures in endgames", weight: 0.452, gamesSeen: 2, occurrences: 6 },
+  ]);
+  expect(latest.weaknesses.patterns["rook-endgame"]).toMatchObject({ gameCount: 2, count: 6 });
+  for (let index = 12; index < 23; index++) apply(index, "missed-threat", "knight-fork");
+  const aged = apply(23, "missed-threat", "knight-fork");
+  expect(aged.style.targetPatterns).toEqual([
+    expect.objectContaining({ kind: "missed-threat", weight: 1 }),
+  ]);
+  expect(aged.weaknesses.patterns["rook-endgame"]?.count).toBe(6);
 });

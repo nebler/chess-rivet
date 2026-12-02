@@ -35,6 +35,7 @@ export interface NemesisWeaknesses {
   readonly gamesAnalyzed: number;
   readonly appliedGameIds?: ReadonlyArray<string>;
   readonly lastGameId: string | null;
+  readonly recentGames?: ReadonlyArray<{ gameId: string; playedAt: number }>;
   readonly countsByKind: Readonly<Record<string, number>>;
   readonly patterns: Readonly<Record<string, PatternStats>>;
 }
@@ -106,6 +107,7 @@ export interface NemesisUpdateResult {
 
 export const MIN_GAMES_FOR_STYLE_CHANGE = 2;
 const MAX_RECENT_EXAMPLES = 5;
+const STYLE_WINDOW = 12;
 const BASE_AGGRESSION = 0.5;
 const MAX_AGGRESSION = 0.95;
 
@@ -169,23 +171,36 @@ function roundWeight(n: number): number {
   return Math.round(n * 1000) / 1000;
 }
 
-function deriveStyleTargets(patterns: Readonly<Record<string, PatternStats>>): StyleTargetPattern[] {
-  const confirmed = Object.values(patterns)
-    .filter((p) => p.gameCount >= MIN_GAMES_FOR_STYLE_CHANGE)
-    .sort((a, b) => {
-      if (b.gameCount !== a.gameCount) return b.gameCount - a.gameCount;
-      if (b.count !== a.count) return b.count - a.count;
-      return a.patternKey < b.patternKey ? -1 : a.patternKey > b.patternKey ? 1 : 0;
-    });
+const styleBehaviors: Partial<Record<MomentKind, string>> = {
+  blunder: "checks or two threats",
+  "missed-threat": "checks and capture threats",
+  "hung-material": "threats to pieces",
+  "allowed-mate": "checks with few replies",
+  "thrown-win": "captures in endgames",
+};
 
-  const totalGames = confirmed.reduce((sum, p) => sum + p.gameCount, 0);
-  return confirmed.map((p) => ({
-    patternKey: p.patternKey,
-    kind: p.kind,
-    gamesSeen: p.gameCount,
-    occurrences: p.count,
-    weight: totalGames > 0 ? roundWeight(p.gameCount / totalGames) : 0,
-  }));
+function deriveStyleTargets(
+  patterns: Readonly<Record<string, PatternStats>>, recentGames: NonNullable<NemesisWeaknesses["recentGames"]>,
+): StyleTargetPattern[] {
+  const groups = new Map<MomentKind, { games: Set<string>; occurrences: number }>();
+  for (const pattern of Object.values(patterns)) {
+    const kind = pattern.kind === "mistake" ? "blunder" : pattern.kind;
+    if (!styleBehaviors[kind]) continue;
+    const group = groups.get(kind) ?? { games: new Set<string>(), occurrences: 0 };
+    for (const id of pattern.gameIds) group.games.add(id);
+    group.occurrences += pattern.count;
+    groups.set(kind, group);
+  }
+
+  const targets = [...groups].flatMap(([kind, { games, occurrences }]) => {
+    if (games.size < MIN_GAMES_FOR_STYLE_CHANGE) return [];
+    const score = recentGames.reduce((sum, { gameId }, index) =>
+      sum + (games.has(gameId) ? STYLE_WINDOW - index : 0), 0);
+    if (!score) return [];
+    return [{ patternKey: styleBehaviors[kind]!, kind, gamesSeen: games.size, occurrences, score }];
+  }).sort((a, b) => b.score - a.score || a.patternKey.localeCompare(b.patternKey));
+  const total = targets.reduce((sum, target) => sum + target.score, 0);
+  return targets.map(({ score, ...target }) => ({ ...target, weight: roundWeight(score / total) }));
 }
 
 function styleContentEqual(a: NemesisStyle, b: Omit<NemesisStyle, "generation">): boolean {
@@ -270,10 +285,10 @@ function renderReadme(
   if (style.targetPatterns.length === 0) {
     lines.push("- No pattern confirmed in 2+ games yet (observing).");
   } else {
-    lines.push(`- Aggression: ${style.aggression}`);
+    lines.push(`- Aggression: ${style.aggression}`, "- Weights use the 12 most recent games. Counts cover all reviewed games.");
     for (const target of style.targetPatterns) {
       lines.push(
-        `- \`${target.patternKey}\` (${target.kind}): ${target.gamesSeen} games, ${target.occurrences} occurrences, weight ${target.weight}`,
+        `- ${target.patternKey}. ${target.gamesSeen} games, ${target.occurrences} occurrences, weight ${target.weight}.`,
       );
     }
   }
@@ -371,7 +386,8 @@ export function computeNemesisUpdate(input: NemesisUpdateInput): NemesisUpdateRe
       drop: moment.drop,
       playedAt: moment.playedAt,
     };
-    const nextRecent = [...(existing?.recent ?? []), example].slice(-MAX_RECENT_EXAMPLES);
+    const nextRecent = [...(existing?.recent ?? []).filter(({ gameId }) => gameId !== input.gameId), example]
+      .sort((a, b) => a.playedAt - b.playedAt).slice(-MAX_RECENT_EXAMPLES);
 
     patterns.set(key, {
       patternKey: key,
@@ -383,11 +399,18 @@ export function computeNemesisUpdate(input: NemesisUpdateInput): NemesisUpdateRe
     });
   }
 
+  const ctx = extractGameContext(moments, input.gameMeta);
+  const knownGames = prevWeaknesses.recentGames ?? Object.values(prevWeaknesses.patterns)
+    .flatMap((pattern) => pattern.recent);
+  const gamesByTime = [...new Map([...knownGames, { gameId: input.gameId, playedAt: ctx?.playedAt ?? 0 }]
+    .map(({ gameId, playedAt }) => [gameId, { gameId, playedAt }])).values()];
+  const recentGames = gamesByTime.sort((a, b) => b.playedAt - a.playedAt || a.gameId.localeCompare(b.gameId)).slice(0, STYLE_WINDOW);
   const nextWeaknesses: NemesisWeaknesses = {
     version: 1,
     gamesAnalyzed: prevWeaknesses.gamesAnalyzed + 1,
     appliedGameIds: [...appliedGameIds],
     lastGameId: input.gameId,
+    recentGames,
     countsByKind: sortedRecord(countsByKind),
     patterns: sortedRecord(patterns),
   };
@@ -395,7 +418,6 @@ export function computeNemesisUpdate(input: NemesisUpdateInput): NemesisUpdateRe
   // Openings update
   const white = new Map(Object.entries(prevOpenings.white));
   const black = new Map(Object.entries(prevOpenings.black));
-  const ctx = extractGameContext(moments, input.gameMeta);
   if (ctx) {
     const bucket = ctx.color === "white" ? white : black;
     const prev = bucket.get(ctx.opening);
@@ -416,7 +438,7 @@ export function computeNemesisUpdate(input: NemesisUpdateInput): NemesisUpdateRe
   };
 
   // Style update: ONLY changes when a pattern has been seen in >= 2 distinct games.
-  const nextTargets = deriveStyleTargets(nextWeaknesses.patterns);
+  const nextTargets = deriveStyleTargets(nextWeaknesses.patterns, recentGames);
   const nextAggression = roundWeight(
     Math.min(MAX_AGGRESSION, BASE_AGGRESSION + nextTargets.length * 0.05),
   );
