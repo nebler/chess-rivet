@@ -191,7 +191,7 @@ describe("P1-9 HTTP hardening & production server lifecycle", () => {
     }
   });
 
-  it("validates puzzle submissions before lookup and forwards the hint and step fields", async () => {
+  it("validates puzzle submissions before lookup and forwards hints, steps, and deferrals", async () => {
     const submissions: unknown[] = [];
     let lookups = 0;
     const fakeClient = {
@@ -210,17 +210,21 @@ describe("P1-9 HTTP hardening & production server lifecycle", () => {
     const server = await startHttpServer(fakeClient, { port: 0, ownerToken: "test-owner", enableNemesisGit: false });
     try {
       const body = { assignmentId: "assignment", attemptId: "attempt", move: "e2e4", square: null };
-      const post = (fields: object) => fetch(`${server.url}/api/players/owner/drills/attempts`, {
+      const post = (body: object) => fetch(`${server.url}/api/players/owner/drills/attempts`, {
         method: "POST",
         headers: { authorization: "Bearer test-owner", "content-type": "application/json" },
-        body: JSON.stringify({ ...body, ...fields }),
+        body: JSON.stringify(body),
       });
       for (const fields of [{ step: -1 }, { step: 0.5 }, { hinted: "false" }, { assignmentId: "?" }]) {
-        expect((await post(fields)).status).toBe(400);
+        expect((await post({ ...body, ...fields })).status).toBe(400);
       }
+      expect((await post({ assignmentId: "assignment", defer: true, day: "today" })).status).toBe(400);
+      expect((await post({ assignmentId: "assignment", defer: false, day: "2026-12-02" })).status).toBe(400);
       expect(lookups).toBe(0);
-      expect((await post({ step: 0, hinted: false })).status).toBe(200);
-      expect(submissions).toEqual([{ ...body, step: 0, hinted: false }]);
+      const deferral = { assignmentId: "assignment", defer: true, day: "2026-12-02" };
+      expect((await post(deferral)).status).toBe(200);
+      expect((await post({ ...body, step: 0, hinted: false })).status).toBe(200);
+      expect(submissions).toEqual([deferral, { ...body, step: 0, hinted: false }]);
     } finally {
       await server.close();
     }
@@ -275,8 +279,13 @@ describe("P1-9 HTTP hardening & production server lifecycle", () => {
 
     const fakeLc0 = join(workDir, "lc0");
     const lc0PidFile = join(workDir, "lc0.pid");
-    await writeFile(fakeLc0, '#!/bin/sh\nprintf "%s\\n" "$$" > "$TEST_LC0_PID_PATH"\nexec sleep 30\n',
-      { mode: 0o755 });
+    await writeFile(fakeLc0, [
+      "#!/bin/sh",
+      'printf "%s\\n" "$$" > "$TEST_LC0_PID_PATH"',
+      'kill -TERM "$PPID"',
+      "exec sleep 30",
+      "",
+    ].join("\n"), { mode: 0o755 });
 
     const cleanEnv: Record<string, string> = {};
     for (const [k, v] of Object.entries(process.env)) {
@@ -404,20 +413,22 @@ describe("P1-9 HTTP hardening & production server lifecycle", () => {
       expect(enginePidsBefore.length).toBeGreaterThanOrEqual(1);
       expect(stockfishPidsBefore.length).toBeGreaterThanOrEqual(1);
 
-      // Start a real Rematch bot turn and signal while the lc0 fixture is still running.
+      // The lc0 fixture signals its parent as it starts, so shutdown overlaps the bot turn.
+      const exited = once(child, "exit");
       const match = await fetch(`${httpUrl}/api/players/nebleroni/matches`, {
         method: "POST",
         headers: authHeaders,
         body: JSON.stringify({ ownerColor: "black" }),
       });
       expect(match.status).toBe(201);
+      const { matchId } = await match.json() as { matchId: string };
+      void fetch(`${httpUrl}/api/players/nebleroni/matches/${matchId}`, { headers: authHeaders }).catch(() => {});
+
       let lc0Pid = 0;
       await waitUntil(async () => {
         lc0Pid = Number(await readFile(lc0PidFile, "utf8").catch(() => ""));
-        return lc0Pid > 0 && isAlive(lc0Pid);
-      }, 5_000, "lc0 to start");
-      const exited = once(child, "exit");
-      child.kill("SIGTERM");
+        return lc0Pid > 0;
+      }, 10_000, "lc0 to start", () => stderr);
       await delay(50);
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
       const [code, signal] = await Promise.race([

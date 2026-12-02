@@ -1,6 +1,8 @@
 import { DrillStore } from "./drills.ts";
 import { judgeMove, type Submission } from "../../drill/judge.ts";
 import { actor, UserError, type ActorSchedule } from "rivetkit";
+import type { ExactConversionProbe } from "../../domain/classify-conversion.ts";
+import type { Deferral } from "../../puzzles/types.ts";
 import { db } from "rivetkit/db";
 import {
   DEFAULT_ANALYSIS_PROFILE,
@@ -75,6 +77,7 @@ export interface ReviewRunner {
     readonly now: () => number;
     readonly gameId?: string;
     readonly ignoreLease?: boolean;
+    readonly exactConversion?: ExactConversionProbe;
     readonly applyToNemesis: (
       gameId: string,
       profileVersion: string,
@@ -114,6 +117,7 @@ export interface MistakeBankDeps {
   readonly importer?: ChessComImporter;
   readonly engine?: EngineService;
   readonly reviewRunner?: ReviewRunner;
+  readonly exactConversion?: ExactConversionProbe;
   readonly nemesis?: NemesisApplyClient;
   readonly nemesisAuthToken?: string;
   readonly profile?: AnalysisProfile;
@@ -384,19 +388,27 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
 
       nextDrill: async (c) => new DrillStore(c.db).next(now(), profile.profileId),
 
-      submitAttempt: async (c, input: Submission) => {
-        if (!input || typeof input.assignmentId !== "string" || !/^[\w-]{1,128}$/.test(input.assignmentId)
-          || typeof input.attemptId !== "string" || !/^[\w-]{1,128}$/.test(input.attemptId)
+      submitAttempt: async (c, input: Submission | Deferral) => {
+        if (!input || typeof input.assignmentId !== "string" || !/^[\w-]{1,128}$/.test(input.assignmentId)) {
+          return { status: "invalid" } as const;
+        }
+        const drills = new DrillStore(c.db);
+        if ("defer" in input) {
+          if (input.defer !== true || typeof input.day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(input.day)) {
+            return { status: "invalid" } as const;
+          }
+          return drills.submit(input, now, async () => ({ status: "indeterminate" }));
+        }
+        if (typeof input.attemptId !== "string" || !/^[\w-]{1,128}$/.test(input.attemptId)
           || typeof input.move !== "string" || !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(input.move)
           || ("hinted" in input && typeof input.hinted !== "boolean")
           || ("step" in input && (typeof input.step !== "number" || !Number.isSafeInteger(input.step) || input.step < 0))
           || (input.square !== null && (typeof input.square !== "string" || !/^[a-h][1-8]$/.test(input.square)))) {
           return { status: "invalid" } as const;
         }
-        const drills = new DrillStore(c.db);
         const result = await drills.submit(input, now, async (position) => {
           if (!deps.engine) return { status: "indeterminate" };
-          const verdict = await judgeMove(position, input, deps.engine);
+          const verdict = await judgeMove(position, input, deps.engine, deps.exactConversion);
           if (verdict.status === "graded") {
             await serializeSchedule(c, () => armRecoveryWake(c.schedule as ActorSchedule, { now: now() }));
           }
@@ -904,6 +916,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
               now,
               ...(input?.gameId !== undefined ? { gameId: input.gameId } : {}),
               ...(input?.ignoreLease !== undefined ? { ignoreLease: input.ignoreLease } : {}),
+              ...(deps.exactConversion && { exactConversion: deps.exactConversion }),
               applyToNemesis: (gameId, profileVersion, momentSummaries, meta) =>
                 callNemesisActor(c, deps, gameId, profileVersion, momentSummaries, meta),
               ...(deps.onAfterNemesisApplyBeforeBankRecord

@@ -47,6 +47,10 @@ if (process.env.TEST_LEGACY_NEMESIS === "1") {
       nemesisAuthToken: "test-internal",
       actionTimeoutMs: 2_500,
       actionReserveMs: 1_500,
+      exactConversion: async (_root, _after, move) => {
+        if (move.lan === "c5c4") return undefined;
+        return { root: "win", child: move.lan === "c5b6" ? "draw" : "loss" };
+      },
       engine: {
         async evaluate(request) {
           process.send?.({ event: "evaluation", key: request.requestKey, deadlineMs: request.deadlineMs });
@@ -54,6 +58,9 @@ if (process.env.TEST_LEGACY_NEMESIS === "1") {
               && !delayed.has(request.requestKey)) {
             delayed.add(request.requestKey);
             return new Promise(() => {});
+          }
+          if (request.requestKey.startsWith("rematch:tablebase-")) {
+            return { cp: 1000, mate: false, pv: ["c5a5"] };
           }
           return { cp: 0, mate: false, pv: [] };
         },

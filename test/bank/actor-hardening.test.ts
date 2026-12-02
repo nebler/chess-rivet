@@ -1,3 +1,4 @@
+import { Chess } from "chess.js";
 import { fileURLToPath } from "node:url";
 import { createClient } from "rivetkit/client";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -87,6 +88,52 @@ it("forwards the registry action timeout to the active review slice", async () =
   await expect.poll(() => bank.getReview({ gameId })).toMatchObject({
     review: { cursor: 1, leaseUntil: 0 }, evaluationCount: 1,
   });
+}, 20_000);
+
+it.each(["grade", "defer"] as const)("uses the review's tablebase probe to %s an own puzzle", async (action) => {
+  const playerId = `tablebase-${action}`;
+  const bank = client.mistakeBank.getOrCreate([playerId]);
+  await bank.configure({ autoReview: false });
+  const board = new Chess("k7/8/2K5/2Q5/8/8/8/8 w - - 0 1");
+  board.setHeader("Result", "1/2-1/2");
+  board.move("Qb6");
+  const pgn = board.pgn();
+  const gameId = `rematch:${playerId}`;
+  await bank.importRematch({
+    gameId, externalId: playerId, provider: "rematch", pgn, pgnHash: hashPgn(pgn),
+    playedAt: Math.floor(Date.now() / 1000), color: "white", result: "draw", termination: "stalemate",
+    rated: false, timeControl: "-", timeClass: null, myRating: 1200, opponentRating: 1200,
+    opponent: "rival", opening: "", url: "",
+  }, "test-internal");
+  await bank.processWork({ gameId, sliceSize: 12, maxSlices: 5, rearmNext: false });
+  expect(await bank.getReview({ gameId })).toMatchObject({
+    moments: [{ kind: "thrown-win", evidence: { conversion: { source: "tablebase" } } }],
+  });
+
+  const queue = await bank.nextDrill();
+  expect(queue.assignment).toMatchObject({ source: "own", kind: "thrown-win" });
+  const assignmentId = queue.assignment!.id;
+  const post = async (input: object) => {
+    const response = await fetch(`${base}/${playerId}/drills/attempts`, {
+      method: "POST", headers, body: JSON.stringify({ assignmentId, ...input }),
+    });
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+
+  if (action === "grade") {
+    expect(await post({ attemptId: "exact-grade", move: "c5a5", square: null }))
+      .toMatchObject({ status: "graded", movePassed: true, clean: true });
+    expect(harness.events.some(({ event, key }) => event === "evaluation" && String(key).startsWith("exact-grade:")))
+      .toBe(false);
+  } else {
+    expect(await post({ attemptId: "exact-unavailable", move: "c5c4", square: null }))
+      .toEqual({ status: "indeterminate" });
+    expect(await post({ day: queue.day, defer: true })).toEqual({ status: "deferred" });
+    expect(await bank.nextDrill()).toMatchObject({ due: queue.due, completed: 0, clean: 0, streak: 0 });
+    const progress = await fetch(`${base}/${playerId}/progress`, { headers });
+    await expect(progress.json()).resolves.toMatchObject({ practiceByTheme: [] });
+  }
 }, 20_000);
 
 it("authenticates progress, validates its windows and returns an empty bank", async () => {

@@ -18,6 +18,7 @@ import {
   EngineQueueTimeoutError,
   isRetryableEngineError,
 } from "../engines/errors.ts";
+import type { ConversionEntry } from "../domain/classify-conversion.ts";
 import { SCAN_NODES, terminalScore } from "../domain/threats.ts";
 import type {
   AnalysisProfile,
@@ -387,6 +388,7 @@ export function createResumableReviewRunner(
       now,
       gameId,
       ignoreLease,
+      exactConversion = options.exactConversion,
       applyToNemesis,
       onAfterNemesisApplyBeforeBankRecord,
     }): Promise<ReviewSliceOutcome> {
@@ -688,11 +690,13 @@ export function createResumableReviewRunner(
         };
 
         let selected: ClassifiedCandidate[];
+        let conversionEntry: ConversionEntry | null = null;
         try {
           selected = await classifyReviewedGame({
             moves, evaluations: orderedEvals, playerColor: game.color, result: game.result,
             termination: game.termination, maxMoments, search,
-            ...(options.exactConversion && { exactConversion: options.exactConversion }),
+            ...(exactConversion && { exactConversion }),
+            onConversionEntry: (entry) => { conversionEntry = entry; },
           });
         } catch (err) {
           if (!(err instanceof SliceYieldError)) throw err;
@@ -728,6 +732,7 @@ export function createResumableReviewRunner(
           fence: review.fence,
           totalSteps,
           moments,
+          conversionEntry,
           now: now(),
           leaseUntil: publishNow ? now() + leaseMs : 0,
         });

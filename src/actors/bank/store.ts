@@ -1,5 +1,6 @@
-import { publishDrill } from "./drills.ts";
+import { publishDrill, saveConversionEntry } from "./drills.ts";
 import type { RawAccess } from "rivetkit/db";
+import type { ConversionEntry } from "../../domain/classify-conversion.ts";
 import { classifyIncomingGame } from "../../domain/game-identity.ts";
 import {
   DEFAULT_ANALYSIS_PROFILE,
@@ -1148,6 +1149,7 @@ export class BankStore {
     fence: number;
     totalSteps: number;
     moments: ReadonlyArray<MomentRecord>;
+    conversionEntry?: ConversionEntry | null;
     now: number;
     leaseUntil: number;
   }): Promise<boolean> {
@@ -1161,6 +1163,10 @@ export class BankStore {
       const current = currentRows[0];
       if (!current || num(current.fence) !== input.fence || str(current.phase) !== "scanning") {
         return false;
+      }
+
+      if (input.conversionEntry !== undefined) {
+        await saveConversionEntry(tx, input, input.conversionEntry);
       }
 
       const revisionId = `${input.pgnHash}:${input.profileId}`;

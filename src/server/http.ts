@@ -282,10 +282,21 @@ export function createBankHttpHandler(
 
       if (method === "POST" && rest === "drills/attempts") {
         const input = await readBoundedJsonBody(req, maxBodyBytes);
-        const { assignmentId, attemptId, move, square, hinted } = input;
+        const { assignmentId, attemptId, move, square, hinted, defer, day } = input;
+        if (typeof assignmentId !== "string" || !/^[\w-]{1,128}$/.test(assignmentId)) {
+          throw new HttpRequestError(400, "Invalid drill submission");
+        }
+        if ("defer" in input) {
+          if (defer !== true || typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+            throw new HttpRequestError(400, "Invalid drill deferral");
+          }
+          const result = await client.mistakeBank.getOrCreate([playerId]).submitAttempt({ assignmentId, day, defer });
+          sendJson(res, 200, result);
+          return;
+        }
+
         const step = parseBoundedBodyInt("step", input.step, 0, Number.MAX_SAFE_INTEGER);
-        if (typeof assignmentId !== "string" || !/^[\w-]{1,128}$/.test(assignmentId) ||
-          typeof attemptId !== "string" || !/^[\w-]{1,128}$/.test(attemptId) ||
+        if (typeof attemptId !== "string" || !/^[\w-]{1,128}$/.test(attemptId) ||
           typeof move !== "string" || !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(move) ||
           (square !== null && (typeof square !== "string" || !/^[a-h][1-8]$/.test(square))) ||
           (hinted !== undefined && typeof hinted !== "boolean")) {

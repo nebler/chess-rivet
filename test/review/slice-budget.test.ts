@@ -155,6 +155,45 @@ describe("P0-2: slice deadline, cancellation signal, checkpoint-before-yield, co
     }
   });
 
+  it("persists one conversion entry when a qualified review publishes zero moments", async () => {
+    const db = createInMemoryRawAccess();
+    try {
+      await migrateBankSchema(db);
+      const store = new BankStore(db);
+      const now = Date.now();
+      const seed = await seedSingleGame(store, now);
+      const board = new Chess("k7/8/2K5/2Q5/8/8/8/8 w - - 0 1");
+      board.setHeader("Result", "1/2-1/2");
+      board.move("Qb6");
+      const game = parseChessComGame("nebleroni", {
+        url: "https://www.chess.com/game/live/888002",
+        pgn: board.pgn(),
+        end_time: seed.playedAt,
+        time_control: "600", time_class: "rapid", rules: "chess",
+        white: { username: "nebleroni", rating: 1500, result: "stalemate" },
+        black: { username: "opp", rating: 1500, result: "stalemate" },
+      })!;
+      const profile = DEFAULT_ANALYSIS_PROFILE;
+      await store.importGame(game, profile.profileId, now);
+      const runner = createResumableReviewRunner({ maxMoments: 0 });
+      const run = () => runner.runSlice({
+        playerId: "nebleroni", store, profile, gameId: game.gameId, sliceSize: 10,
+        leaseMs: 5_000, now: () => now,
+        engine: { evaluate: async () => ({ cp: 1000, mate: false, pv: ["c5a5"] }) },
+        applyToNemesis: async () => ({ commitHash: "receipt" }),
+      });
+      expect(await run()).toMatchObject({ status: "completed", momentCount: 0 });
+      expect(await run()).toMatchObject({ status: "idle" });
+      expect(await db.execute("SELECT game_id, profile_id, pgn_hash, version, entry_ply, result FROM conversion_entries"))
+        .toEqual([{
+          game_id: game.gameId, profile_id: profile.profileId, pgn_hash: game.pgnHash,
+          version: 1, entry_ply: 0, result: "draw",
+        }]);
+    } finally {
+      await db.close();
+    }
+  });
+
   it("clears legacy scan rows and begins at ply zero with full history", async () => {
     const db = createInMemoryRawAccess();
     try {
