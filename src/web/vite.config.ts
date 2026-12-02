@@ -5,5 +5,5 @@ export default defineConfig({
   root: "src/web",
   base: "/drills/",
   plugins: [tailwindcss()],
-  build: { outDir: "../../.data/drill-web", emptyOutDir: true },
+  build: { outDir: process.env.CHESS_WEB_BUILD_DIR ?? "../../.data/drill-web", emptyOutDir: true },
 });

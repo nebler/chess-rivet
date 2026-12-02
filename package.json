@@ -5,6 +5,7 @@
   "version": "0.0.0",
   "scripts": {
     "dev": "tsx watch src/server/main.ts",
+    "dev:shots": "tsx scripts/dev/run.ts",
     "check": "tsc --noEmit -p .",
     "test": "vitest run",
     "build:web": "vite build --config src/web/vite.config.ts",

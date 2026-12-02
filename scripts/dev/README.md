@@ -1,0 +1,18 @@
+# Fast UI verification
+
+Run `pnpm dev:shots` from the repository root with Node 24, pnpm and Chrome installed. Set
+`CHROME_PATH` when Chrome or Chromium lives outside the default installation path.
+
+The command builds the frontend, seeds 30- and 1,000-game SQLite banks, starts the
+HTTP router on a free loopback port, captures both color schemes at 390 and
+1,280 pixels, and closes Chrome and the server. It prints the screenshot
+directory and elapsed time. Each run has its own output under `.data/dev/`.
+Set `CHESS_DEV_OUTPUT` to choose another output directory.
+
+Run `pnpm dev:shots --serve` for interactive work. The command prints a
+local URL and temporary owner token. Press Ctrl+C to stop the server.
+
+Fixtures use synthetic rated rapid games and legal positions around a 1,000
+rating. This harness exercises the production UI, HTTP routes, game store and
+drill store. It uses local fixtures for actor transport, the nemesis history and
+move grading. It needs no Chess.com access, Rivet engine or Stockfish.
