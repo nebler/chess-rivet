@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { Chess, type Move } from "chess.js";
-import { Effect } from "effect";
+import { Effect, Semaphore } from "effect";
 import type { BotInput, BotMove } from "../domain/types.ts";
 import { createEngineService, type EvaluateRequest } from "../engines/service.ts";
 import { DEFAULT_PINNED_PROFILE } from "../engines/profile.ts";
@@ -13,6 +13,16 @@ export type { BotInput, BotMove } from "../domain/types.ts";
 
 export class BotError extends Error {
   override readonly name = "BotError";
+}
+
+const MATE_SCORE = 9_000;
+const SAFETY_RECHECK_NODES = 300_000;
+const MATCH_CONCURRENCY = 2;
+const MATCH_QUEUE_LIMIT = 8;
+
+function withinSafetyMargin(cp: number, bestCp: number, maxLoss: number): boolean {
+  if (Math.abs(bestCp) >= MATE_SCORE) return bestCp - cp <= 2;
+  return cp > -MATE_SCORE && bestCp - cp <= maxLoss && !(bestCp >= 0 && cp <= -60);
 }
 
 function positionRequest(input: BotInput, board: Chess) {
@@ -66,7 +76,7 @@ export function makeMoveChooser(engine?: BotEvaluator) {
         try {
           const evaluator = engine ?? ownedEngine!;
           const evaluate = (
-            searchNodes: number, options?: Pick<EvaluateRequest, "multiPv" | "searchMoves" | "deadline">,
+            searchNodes: number, options?: Pick<EvaluateRequest, "multiPv" | "searchMove" | "searchMoves" | "deadline">,
           ) => evaluator.evaluate({
             ...position,
             lane: "judge",
@@ -140,17 +150,35 @@ export function makeMoveChooser(engine?: BotEvaluator) {
           });
           const bestCp = Math.max(...scored.map(({ safetyCp }) => safetyCp));
           const maxLoss = Math.max(35, Math.min(70, 70 - (input.targetElo - 1050) / 12));
-          const candidates = scored.filter(({ safetyCp }) => {
-            if (bestCp >= 9_000 || bestCp <= -9_000) return bestCp - safetyCp <= 2;
-            if (safetyCp <= -9_000) return false;
-            // Keep a tighter margin around equal positions, where a pawn matters most.
-            return bestCp - safetyCp <= maxLoss && !(bestCp >= 0 && safetyCp <= -60);
-          });
+          let candidates = scored.filter(({ safetyCp }) => withinSafetyMargin(safetyCp, bestCp, maxLoss));
           // One point of exploit outweighs the full prior and seeded variation.
           const rank = (candidate: (typeof candidates)[number]) =>
             candidate.exploit + policyRank(input.seed, candidate);
           candidates.sort((a, b) => rank(b) - rank(a) || a.uci.localeCompare(b.uci));
-          const chosen = candidates[0]!;
+          const anchor = scored.find(({ uci }) => uci === bestUci)!;
+          let chosen = candidates[0]!;
+          if (chosen.uci !== bestUci) {
+            // MultiPV is a shortlist probe. Compare the selected move with the anchor
+            // using two single-PV root searches with the same node budget.
+            const safetyDeadline = Math.min(deadline - 150, Date.now() + 2_500);
+            const recheck = async (searchMove: string) => {
+              const result = await evaluate(SAFETY_RECHECK_NODES, { searchMove, deadline: safetyDeadline })
+                .catch(() => undefined);
+              return result?.pv[0] === searchMove && Number.isFinite(result.cp) ? result.cp : undefined;
+            };
+            const [anchorCp, chosenCp] = await Promise.all([recheck(bestUci), recheck(chosen.uci)]);
+            if (anchorCp !== undefined) anchor.safetyCp = anchorCp;
+            let rejected: typeof chosen | undefined;
+            if (chosenCp === undefined || anchorCp === undefined || !withinSafetyMargin(chosenCp, anchorCp, maxLoss)) {
+              rejected = chosen;
+              chosen = anchor;
+            } else {
+              chosen.safetyCp = chosenCp;
+            }
+            const limit = Math.max(anchor.safetyCp, chosen.safetyCp);
+            candidates = [chosen, ...candidates.filter((candidate) =>
+              candidate !== chosen && candidate !== rejected && withinSafetyMargin(candidate.safetyCp, limit, maxLoss))];
+          }
           if (Date.now() >= deadline) throw new BotError("Bot deadline expired");
           return {
             uci: chosen.uci,
@@ -170,12 +198,30 @@ export function makeMoveChooser(engine?: BotEvaluator) {
 
 export const chooseMove = makeMoveChooser();
 
-/** Reuses the Stockfish process across turns, with cold hash for each probe. */
+/** Bounds whole move selections so both Stockfish and Maia share the same admission limit. */
 export function createBotSession() {
-  const engine = createEngineService();
+  const engine = createEngineService({ lanes: { judge: { concurrency: MATCH_CONCURRENCY } } });
   const pick = makeMoveChooser(engine);
+  const slots = Semaphore.makeUnsafe(MATCH_CONCURRENCY);
+  const shutdown = new AbortController();
+  let pending = 0;
   return {
-    choose: (input: BotInput) => Effect.runPromise(pick(input)),
-    close: () => engine.close(),
+    async choose(input: BotInput) {
+      const remaining = Math.ceil(input.deadlineMs - Date.now());
+      if (!Number.isFinite(remaining) || remaining <= 0) throw new BotError("Bot deadline expired");
+      if (shutdown.signal.aborted) throw new BotError("Bot session closed");
+      if (pending >= MATCH_CONCURRENCY + MATCH_QUEUE_LIMIT) throw new BotError("Bot move queue is full");
+      pending++;
+      try {
+        const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(remaining)]);
+        return await Effect.runPromise(slots.withPermits(1)(pick(input)), { signal });
+      } finally {
+        pending--;
+      }
+    },
+    close() {
+      shutdown.abort();
+      return engine.close();
+    },
   };
 }

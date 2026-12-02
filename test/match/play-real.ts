@@ -1,5 +1,6 @@
 // MAIA_WEIGHTS_DIR="$HOME/.local/share/chess-rivet/maia" pnpm exec tsx test/match/play-real.ts
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { Chess } from "chess.js";
@@ -7,11 +8,16 @@ import { createClient } from "rivetkit/client";
 import { createBotSession, policyRank } from "../../src/bot/index.ts";
 import type { BotInput, BotMove, Color, MatchState, MomentSummary } from "../../src/domain/types.ts";
 import { createEngineService } from "../../src/engines/service.ts";
+import { createChessComImporter, type ChessComRawGame } from "../../src/import/chesscom.ts";
 import { createChessRegistry, type ChessRegistry } from "../../src/registry.ts";
 import { createLocalRivetHarness } from "../bank/rivet-harness.ts";
 import { runEmbeddedTestRegistry } from "../nemesis/runner-lifecycle.ts";
 
 const token = "local-match-demo";
+const archivePath = process.env.PLAY_REAL_IMPORT_ARCHIVE;
+const archive = archivePath
+  ? JSON.parse(await readFile(archivePath, "utf8")) as { account: string; games: ChessComRawGame[] }
+  : undefined;
 interface Turn {
   event: "reply";
   input: BotInput;
@@ -20,27 +26,34 @@ interface Turn {
 }
 
 if (process.env.PLAY_REAL_CHILD === "1") {
-  let session = createBotSession();
-  let activeMatch: string | undefined;
+  const session = createBotSession();
+  const importEngine = archive ? createEngineService() : undefined;
+  const monthUrl = "https://api.chess.com/pub/player/benchmark/games/2026/12";
   const registry = createChessRegistry({
     startEngine: true, startServices: false, engineHost: "127.0.0.1",
     enginePort: Number(process.env.TEST_ENGINE_PORT), noWelcome: true,
     shutdown: { disableSignalHandlers: true, gracePeriodMs: 2_000 },
-    bank: { nemesisAuthToken: token },
+    bank: {
+      nemesisAuthToken: token,
+      ...(archive && importEngine && {
+        engine: importEngine,
+        importer: createChessComImporter({
+          fetch: async (url) => String(url).endsWith("/archives")
+            ? Response.json({ archives: [monthUrl] })
+            : Response.json({ games: archive.games }),
+        }),
+      }),
+    },
     match: { choose: async (input) => {
-      const matchId = input.seed.split(":")[0];
-      if (activeMatch && activeMatch !== matchId) {
-        await session.close();
-        session = createBotSession();
-      }
-      activeMatch = matchId;
       const start = performance.now();
       const reply = await session.choose(input);
       process.send?.({ event: "reply", input, reply, ms: Math.round(performance.now() - start) } satisfies Turn);
       return reply;
     } },
   });
-  await runEmbeddedTestRegistry(registry, () => session.close());
+  await runEmbeddedTestRegistry(registry, async () => {
+    await Promise.all([session.close(), importEngine?.close()]);
+  });
 } else {
   assert(process.env.MAIA_WEIGHTS_DIR, "Set MAIA_WEIGHTS_DIR to play against Maia");
   const harness = await createLocalRivetHarness(fileURLToPath(import.meta.url));
@@ -141,11 +154,25 @@ if (process.env.PLAY_REAL_CHILD === "1") {
     await harness.start({ PLAY_REAL_CHILD: "1" });
     client = createClient<ChessRegistry>({ endpoint: harness.endpoint });
     audit = createEngineService();
-    const games = [await play("white", 1), await play("black", 2)];
+    let games;
+    let importProgress;
+    if (archive) {
+      const bank = client.mistakeBank.getOrCreate(["benchmark-import"]);
+      await bank.configure({ account: archive.account, autoReview: true, nextPollAt: Date.now() + 60_000 });
+      await bank.pollArchives({ force: true });
+      const before = await bank.getImportProgress();
+      assert(before.gamesFound > 0 && before.gamesReviewed + before.gamesFailed < before.gamesFound);
+      games = await Promise.all([play("white", 1), play("black", 2)]);
+      importProgress = await bank.getImportProgress();
+      assert(importProgress.gamesReviewed + importProgress.gamesFailed < importProgress.gamesFound,
+        "Import finished before both matches were audited");
+    } else {
+      games = [await play("white", 1), await play("black", 2)];
+    }
     const ms = games.flatMap((game) => game.ms).sort((a, b) => a - b);
     console.log(JSON.stringify({ measured: ms.length, changed: games.map((game) => game.changed),
       worstLossCp: games.map((game) => game.worstLossCp), medianMs: (ms[Math.floor((ms.length - 1) / 2)]! + ms[Math.floor(ms.length / 2)]!) / 2,
-      p95Ms: ms[Math.ceil(0.95 * ms.length) - 1], rangeMs: [ms[0], ms.at(-1)] }));
+      p95Ms: ms[Math.ceil(0.95 * ms.length) - 1], rangeMs: [ms[0], ms.at(-1)], importProgress }));
   } finally {
     await close();
   }

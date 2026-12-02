@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { chooseMove, makeMoveChooser, type BotInput } from "../../src/bot/index.ts";
 import { maiaWeights } from "../../src/engines/maia.ts";
 import type { EvaluateRequest } from "../../src/engines/service.ts";
+import { escapeMove, exposedKingFen, exposedKingHistory, matingMistake } from "./fixtures/mate-in-five.ts";
 
 const initial = new Chess().fen();
 const style: BotInput["style"] = {
@@ -16,8 +17,8 @@ const input = (fen = initial): BotInput => ({
 afterEach(() => vi.unstubAllEnvs());
 
 function fixedEvaluation(choices: readonly string[], cp: (uci: string) => number = () => 25) {
-  return async ({ searchMoves, multiPv = 1 }: EvaluateRequest) => {
-    const variations = (searchMoves ?? choices.slice(0, multiPv))
+  return async ({ searchMove, searchMoves, multiPv = 1 }: EvaluateRequest) => {
+    const variations = (searchMove ? [searchMove] : searchMoves ?? choices.slice(0, multiPv))
       .map((uci) => ({ pv: [uci], cp: cp(uci) }));
     return { ...variations[0]!, variations };
   };
@@ -136,4 +137,28 @@ it("keeps the verified Stockfish move when a preferred candidate has no exact sc
     }] },
   }));
   expect(reply).toMatchObject({ san: "d4", candidates: [{ uci: "d2d4" }] });
+});
+
+it.each([-9995, undefined])("keeps c6 when the deeper Kd6 probe returns %s", async (deepScore) => {
+  vi.stubEnv("MAIA_WEIGHTS_PATH", "");
+  vi.stubEnv("MAIA_WEIGHTS_DIR", "");
+  const board = new Chess();
+  const history = exposedKingHistory.split(/\s+/).map((san) => board.move(san).lan);
+  expect(board.fen()).toBe(exposedKingFen);
+  expect(history).toHaveLength(53);
+  const evaluate = vi.fn(async (request: EvaluateRequest) => {
+    if (request.searchMove) {
+      if (request.searchMove === matingMistake && deepScore === undefined) throw new Error("Search timed out");
+      return { pv: [request.searchMove], cp: request.searchMove === escapeMove ? -1132 : deepScore! };
+    }
+    if (request.searchMoves) return { pv: [matingMistake], cp: -1114 };
+    if (request.multiPv) return { pv: [matingMistake], cp: -1114 };
+    return { pv: [escapeMove], cp: -1091 };
+  });
+  const reply = await Effect.runPromise(makeMoveChooser({ evaluate })({ ...input(board.fen()), history, targetElo: 1125 }));
+  expect(reply).toMatchObject({ uci: escapeMove, san: "c6", candidates: [{ uci: escapeMove }] });
+  const checks = evaluate.mock.calls.map(([request]) => request).filter(({ searchMove }) => searchMove);
+  expect(checks.map(({ searchMove }) => searchMove)).toEqual([escapeMove, matingMistake]);
+  expect(checks[0]!.searchNodes).toBe(checks[1]!.searchNodes);
+  expect(checks[0]!.searchNodes).toBeGreaterThan(24_000);
 });

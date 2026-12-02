@@ -31,22 +31,24 @@ export async function maiaPolicy(
     const output = createInterface({ input: proc.stdout });
     const policy = new Map<string, number>();
 
-    let settled = false;
-    function finish(result: Map<string, number>) {
-      if (settled) return;
-      settled = true;
+    let result: Map<string, number> | undefined;
+    function finish(policy: Map<string, number>) {
+      if (result) return;
+      result = policy;
       clearTimeout(timer);
       signal.removeEventListener("abort", abort);
       output.close();
       proc.kill("SIGKILL");
-      resolve(result);
     }
 
     const abort = () => finish(new Map());
     const timer = setTimeout(abort, budgetMs);
     signal.addEventListener("abort", abort, { once: true });
     proc.once("error", abort);
-    proc.once("exit", abort);
+    proc.once("close", () => {
+      abort();
+      resolve(result!);
+    });
     proc.stdin.on("error", abort);
     output.on("line", (line) => {
       if (line === "uciok") proc.stdin.write("setoption name VerboseMoveStats value true\nisready\n");

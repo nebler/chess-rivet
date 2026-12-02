@@ -2,7 +2,7 @@ import { randomInt } from "node:crypto";
 import { createBotSession } from "../../bot/index.ts";
 import { openingSample } from "../../bot/openings.ts";
 import { deriveOpeningTargets } from "../../bot/strategy.ts";
-import { matchStrength } from "./strength.ts";
+import { loadMatchStrength, type ListStrengthGames } from "./strength.ts";
 import { legacyStyleTargets, type NemesisWeaknesses } from "../nemesis/update.ts";
 import { Chess } from "chess.js";
 import { actor, UserError, type ActorSchedule } from "rivetkit";
@@ -23,13 +23,13 @@ type StartInput = { playerId: string; ownerColor: Color | "random"; initialFen?:
 type Context = {
   key: string[];
   db: RawAccess;
-  vars: { work: Promise<void> | null; bot: ReturnType<typeof createBotSession> | null };
+  vars: { work: Promise<void> | null };
   schedule: ActorSchedule;
   broadcast: (event: string, state: MatchState) => void;
   client: () => {
     mistakeBank: { getOrCreate: (key: string[]) => {
       importRematch: (game: ImportedGame, token: string) => Promise<void>;
-      listGames: (input: { limit: number }) => Promise<{ games: ImportedGame[] }>;
+      listGames: ListStrengthGames & ((input: { limit: number }) => Promise<{ games: ImportedGame[] }>);
     } };
     nemesis: { getOrCreate: (key: string[]) => {
       log: (limit: number) => Promise<NemesisCommitInfo[]>;
@@ -110,13 +110,8 @@ function publish(c: Context, state: MatchState, move: boolean) {
   if (state.result) c.broadcast("finished", state);
 }
 
-async function closeBot(vars: Context["vars"]) {
-  const bot = vars.bot;
-  vars.bot = null;
-  await bot?.close();
-}
-
 export function createMatchActor(deps: MatchDeps = {}) {
+  let bot: ReturnType<typeof createBotSession> | undefined;
   async function advance(c: Context) {
     const matchId = c.key[0]!;
     let match = await load(c.db, matchId);
@@ -125,7 +120,7 @@ export function createMatchActor(deps: MatchDeps = {}) {
       const { state, fence, botInput } = match;
       const ply = state.history.length;
       const seed = `${matchId}:${ply}`;
-      const choose = deps.choose ?? (c.vars.bot ??= createBotSession()).choose;
+      const choose = deps.choose ?? (bot ??= createBotSession()).choose;
       const reply = await choose({
         ...botInput, fen: state.fen, history: state.history.map(({ uci }) => uci), seed,
         deadlineMs: Date.now() + 8_000,
@@ -143,7 +138,6 @@ export function createMatchActor(deps: MatchDeps = {}) {
       match = await load(c.db, matchId);
     }
     if (!match?.state.result) return;
-    await closeBot(c.vars);
     if (match.imported) return;
     const { state, chess, finishedAt, botInput } = match;
     const externalId = state.matchId;
@@ -176,9 +170,7 @@ export function createMatchActor(deps: MatchDeps = {}) {
   }
 
   return actor({
-    createVars: (): Context["vars"] => ({ work: null, bot: null }),
-    onSleep: async (c) => closeBot(c.vars),
-    onDestroy: async (c) => closeBot(c.vars),
+    createVars: (): Context["vars"] => ({ work: null }),
     db: db({ onMigrate: async (sql) => {
       await sql.execute(`CREATE TABLE IF NOT EXISTS matches (
         id TEXT PRIMARY KEY, player_id TEXT NOT NULL, owner_color TEXT NOT NULL,
@@ -217,9 +209,11 @@ export function createMatchActor(deps: MatchDeps = {}) {
         const ownerColor = input.ownerColor === "random" ? (randomInt(2) ? "white" : "black") : input.ownerColor;
         const client = c.client();
         const nemesis = client.nemesis.getOrCreate([input.playerId]);
-        const [[tip], recent] = await Promise.all([
+        const bank = client.mistakeBank.getOrCreate([input.playerId]);
+        const [[tip], recent, strength] = await Promise.all([
           nemesis.log(1),
-          client.mistakeBank.getOrCreate([input.playerId]).listGames({ limit: 60 }),
+          bank.listGames({ limit: 60 }),
+          loadMatchStrength((query) => bank.listGames(query)),
         ]);
         const nemesisCommit = tip?.oid ?? null;
         const [styleFile, weaknessesFile] = nemesisCommit
@@ -247,7 +241,7 @@ export function createMatchActor(deps: MatchDeps = {}) {
           ...parsedStyle, openingTargets,
           targetPatterns: legacyTargets.length ? legacyTargets : parsedStyle.targetPatterns,
         };
-        const botInput: PinnedBotInput = { ...matchStrength(recent.games), style };
+        const botInput: PinnedBotInput = { ...strength, style };
         await wake(c);
         const outcome = terminal(chess);
         const { state, created } = await c.db.transaction(async (tx) => {
