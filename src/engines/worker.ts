@@ -9,6 +9,7 @@ import {
   EngineProvenanceError,
   EngineTimeoutError,
 } from "./errors.ts";
+import { trackEngineProcess } from "./processes.ts";
 import {
   type EngineProfile,
   type EngineProvenance,
@@ -308,6 +309,7 @@ export class UciWorker {
     const p = spawn(this.#binaryPath, [...this.#args], {
       stdio: ["pipe", "pipe", "pipe"],
     });
+    trackEngineProcess(p);
     this.#proc = p;
     this.#configuredKey = null;
 

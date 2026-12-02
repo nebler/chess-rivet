@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { createClient } from "rivetkit/client";
 import { createEngineService } from "../engines/index.ts";
+import { stopChessEngineProcesses } from "../engines/processes.ts";
 import { createChessComImporter } from "../import/chesscom.ts";
 import { createChessRegistry, type ChessRegistry } from "../registry.ts";
 import { canonicalizePlayerId, startHttpServer } from "./http.ts";
@@ -42,7 +43,7 @@ export async function findEmbeddedRivetEnginePids(
     });
     const pids = new Set<number>();
     for (const line of stdout.split("\n")) {
-      const match = /^\s*(\d+)\s+(\d+)\s+\S*\brivet-engine(?:\s|$)(.*)$/.exec(line);
+      const match = /^\s*(\d+)\s+(\d+)\s+(?:\S*\/)?rivet-engine(?:\s|$)(.*)$/.exec(line);
       if (!match) continue;
       const pid = Number(match[1]);
       const ppid = Number(match[2]);
@@ -75,6 +76,10 @@ export async function stopEmbeddedRivetEngines(
   const killDeadline = Date.now() + 1_500;
   while (Date.now() < killDeadline && unique.some(isAlive)) {
     await delay(50);
+  }
+  const survivors = unique.filter(isAlive);
+  if (survivors.length > 0) {
+    throw new Error(`rivet-engine processes did not exit: ${survivors.join(", ")}`);
   }
 }
 
@@ -160,7 +165,7 @@ export async function startProductionServer(
     noWelcome: true,
     // Own SIGINT/SIGTERM in this module so Stockfish and the embedded Rivet engine
     // are both stopped deterministically before exit.
-    shutdown: { disableSignalHandlers: true },
+    shutdown: { disableSignalHandlers: true, gracePeriodMs: 2_000 },
     nemesis: {
       ownerToken,
       internalToken,
@@ -217,24 +222,39 @@ export async function startProductionServer(
         : [];
       await http.close().catch(() => {});
       await client.dispose().catch(() => {});
-      await registry.shutdown().catch(() => {});
-      await engine.close().catch(() => {});
-      if (startLocalEngine) {
-        const trailingEnginePids = await findEmbeddedRivetEnginePids(process.pid, storagePath);
-        await stopEmbeddedRivetEngines([...currentEnginePids, ...trailingEnginePids]);
+      try {
+        await registry.shutdown();
+      } finally {
+        await engine.close().catch(() => {});
+        try {
+          if (startLocalEngine) {
+            const trailingEnginePids = await findEmbeddedRivetEnginePids(process.pid, storagePath);
+            await stopEmbeddedRivetEngines([...currentEnginePids, ...trailingEnginePids]);
+          }
+        } finally {
+          await stopChessEngineProcesses();
+        }
       }
     })();
     return shutdownPromise;
   };
 
   if (options.registerSignalHandlers !== false) {
+    let exiting = false;
     const onSignal = (signal: NodeJS.Signals) => {
-      void shutdown().finally(() => {
-        process.exit(signal === "SIGINT" ? 130 : 143);
-      });
+      if (exiting) return;
+      exiting = true;
+      void shutdown().then(
+        () => process.exit(signal === "SIGINT" ? 130 : 143),
+        (error) => {
+          console.error("chess-rivet shutdown failed:", error);
+          process.exit(1);
+        },
+      );
     };
-    process.once("SIGINT", () => onSignal("SIGINT"));
-    process.once("SIGTERM", () => onSignal("SIGTERM"));
+    // A second signal can arrive while the registry is draining.
+    process.on("SIGINT", onSignal);
+    process.on("SIGTERM", onSignal);
   }
 
   console.log(

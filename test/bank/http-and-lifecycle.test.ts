@@ -1,11 +1,12 @@
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer, type Server } from "node:http";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import type { Client } from "rivetkit";
 import { describe, expect, it } from "vitest";
@@ -225,7 +226,7 @@ describe("P1-9 HTTP hardening & production server lifecycle", () => {
     }
   });
 
-  it("production main.ts mounts nemesis git endpoint and stops embedded Rivet engine + Stockfish cleanly on SIGTERM", async () => {
+  it("production main.ts mounts nemesis git endpoint and stops embedded Rivet engine, Stockfish, and active lc0 on SIGTERM", async () => {
     const storage = await mkdtemp(join(tmpdir(), "chess-main-lifecycle-"));
     const workDir = await mkdtemp(join(tmpdir(), "chess-main-git-"));
     const enginePort = await freePort();
@@ -272,9 +273,11 @@ describe("P1-9 HTTP hardening & production server lifecycle", () => {
     await new Promise<void>((resolve) => mockChessCom.listen(0, "127.0.0.1", resolve));
     mockBaseUrl = `http://127.0.0.1:${(mockChessCom.address() as AddressInfo).port}`;
 
-    // Spawn src/server/main.ts via a small bootstrap? No — spawn src/server/main.ts DIRECTLY!
-    // Wait: main.ts reads CHESS_OWNER_TOKEN, PORT, HOST, RIVET_ENGINE_PORT, RIVETKIT_STORAGE_PATH,
-    // and we can pass CHESSCOM_BASE_URL via env! Let's check env support or call startProductionServer.
+    const fakeLc0 = join(workDir, "lc0");
+    const lc0PidFile = join(workDir, "lc0.pid");
+    await writeFile(fakeLc0, '#!/bin/sh\nprintf "%s\\n" "$$" > "$TEST_LC0_PID_PATH"\nexec sleep 30\n',
+      { mode: 0o755 });
+
     const cleanEnv: Record<string, string> = {};
     for (const [k, v] of Object.entries(process.env)) {
       if (v === undefined) continue;
@@ -302,6 +305,9 @@ describe("P1-9 HTTP hardening & production server lifecycle", () => {
         RIVET_ENGINE_PORT: String(enginePort),
         RIVETKIT_STORAGE_PATH: storage,
         RIVET_LOG_LEVEL: "error",
+        LC0_PATH: fakeLc0,
+        MAIA_WEIGHTS_PATH: join(workDir, "unused-maia-weights.pb.gz"),
+        TEST_LC0_PID_PATH: lc0PidFile,
       },
     });
 
@@ -398,34 +404,31 @@ describe("P1-9 HTTP hardening & production server lifecycle", () => {
       expect(enginePidsBefore.length).toBeGreaterThanOrEqual(1);
       expect(stockfishPidsBefore.length).toBeGreaterThanOrEqual(1);
 
-      // 4. Send SIGTERM -> server, embedded rivet-engine, AND Stockfish children MUST all exit!
+      // Start a real Rematch bot turn and signal while the lc0 fixture is still running.
+      const match = await fetch(`${httpUrl}/api/players/nebleroni/matches`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ ownerColor: "black" }),
+      });
+      expect(match.status).toBe(201);
+      let lc0Pid = 0;
+      await waitUntil(async () => {
+        lc0Pid = Number(await readFile(lc0PidFile, "utf8").catch(() => ""));
+        return lc0Pid > 0 && isAlive(lc0Pid);
+      }, 5_000, "lc0 to start");
       const exited = once(child, "exit");
       child.kill("SIGTERM");
-      await Promise.race([
+      await delay(50);
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+      const [code, signal] = await Promise.race([
         exited,
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error(`main.ts did not exit on SIGTERM\n${stderr}`)), 12_000),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error(`main.ts did not exit on SIGTERM\n${stderr}`)), 8_000).unref(),
         ),
       ]);
-
-      await waitUntil(
-        async () => {
-          const remainingEngines = await findEmbeddedRivetEnginePids(serverPid, storage);
-          const anyOldEngineAlive = enginePidsBefore.some(isAlive);
-          const anyOldStockfishAlive = stockfishPidsBefore.some(isAlive);
-          return remainingEngines.length === 0 && !anyOldEngineAlive && !anyOldStockfishAlive;
-        },
-        6_000,
-        "embedded rivet-engine and Stockfish children to stop after SIGTERM",
-        async () =>
-          JSON.stringify({
-            enginePidsBefore,
-            aliveEngines: enginePidsBefore.filter(isAlive),
-            stockfishPidsBefore,
-            aliveStockfish: stockfishPidsBefore.filter(isAlive),
-            remainingByStorage: await findEmbeddedRivetEnginePids(serverPid, storage),
-          }),
-      );
+      expect([code, signal]).toEqual([143, null]);
+      expect(await findEmbeddedRivetEnginePids(serverPid, storage)).toEqual([]);
+      expect([...enginePidsBefore, ...stockfishPidsBefore, lc0Pid].filter(isAlive)).toEqual([]);
     } finally {
       if (child.exitCode === null && child.signalCode === null) {
         child.kill("SIGKILL");

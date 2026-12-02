@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { trackEngineProcess } from "./processes.ts";
 
 export function maiaWeights(elo: number): string | undefined {
   if (process.env.MAIA_WEIGHTS_PATH) return process.env.MAIA_WEIGHTS_PATH;
@@ -26,6 +27,7 @@ export async function maiaPolicy(
       `--weights=${weights}`,
       `--backend=${process.env.MAIA_BACKEND || "blas"}`,
     ], { stdio: ["pipe", "pipe", "ignore"] });
+    trackEngineProcess(proc);
     const output = createInterface({ input: proc.stdout });
     const policy = new Map<string, number>();
 
