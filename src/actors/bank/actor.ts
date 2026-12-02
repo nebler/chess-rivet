@@ -39,6 +39,7 @@ import {
 } from "./schedule.ts";
 import {
   BankStore,
+  type GameSelection,
   DEFAULT_IMPORT_CHUNK_SIZE,
   DEFAULT_POLL_INTERVAL_MS,
   num,
@@ -790,11 +791,12 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         }
       },
 
-      listGames: async (c, opts?: { limit?: number; offset?: number }) => {
+      listGames: async (c, opts?: { limit?: number; offset?: number; selection?: GameSelection }) => {
         await ensurePlayerConfig(c);
         const store = storeOf(c);
         const games = await store.listGames({
           ...(opts?.limit !== undefined ? { limit: num(opts.limit) } : {}),
+          ...(opts?.selection !== undefined ? { selection: opts.selection } : {}),
           ...(opts?.offset !== undefined ? { offset: num(opts.offset) } : {}),
         });
         return {

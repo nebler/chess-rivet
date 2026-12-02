@@ -98,6 +98,13 @@ export async function migrateBankSchema(sql: RawAccess): Promise<void> {
     ON games (played_at DESC, game_id DESC)
   `);
 
+  await sql.execute(`CREATE INDEX IF NOT EXISTS idx_games_rated
+    ON games (played_at DESC, game_id DESC) WHERE rated = 1`);
+  await sql.execute(`CREATE INDEX IF NOT EXISTS idx_games_rated_rapid
+    ON games (played_at DESC, game_id DESC) WHERE rated = 1 AND time_class = 'rapid'`);
+  await sql.execute(`CREATE INDEX IF NOT EXISTS idx_games_rematch
+    ON games (played_at DESC, game_id DESC) WHERE provider = 'rematch'`);
+
   await sql.execute(`
     CREATE TABLE IF NOT EXISTS reviews (
       game_id TEXT NOT NULL,

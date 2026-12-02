@@ -303,3 +303,29 @@ it("distinguishes import discovery, retry, and a successfully empty archive", as
     await sql.close();
   }
 });
+
+it("filters rated and rematch games before applying pagination", async () => {
+  const sql = openDatabase();
+  try {
+    await migrateBankSchema(sql);
+    const store = new BankStore(sql);
+    const rapid = { ...game("rapid", "2026-11-18T12:00:00Z"), gameId: "chesscom:live/rapid",
+      provider: "chesscom", rated: true, timeClass: "rapid" } as const;
+    const rematch = game("rematch", "2026-11-18T13:00:00Z");
+    await store.importGame(rapid, profileId, now);
+    await store.importGame(rematch, profileId, now);
+    for (let i = 0; i < 60; i++) {
+      await store.importGame({ ...rapid, gameId: `chesscom:live/${i}`, externalId: String(i),
+        timeClass: "blitz", playedAt: rematch.playedAt + i + 1 }, profileId, now);
+    }
+    const ids = async (selection?: Parameters<BankStore["listGames"]>[0]) =>
+      (await store.listGames({ limit: 1, ...selection })).map((row) => row.gameId);
+    expect(await ids()).toEqual(["chesscom:live/59"]);
+    expect(await ids({ selection: "rated", offset: 1 })).toEqual(["chesscom:live/58"]);
+    expect(await ids({ selection: "rated-rapid" })).toEqual([rapid.gameId]);
+    expect(await ids({ selection: "rematch" })).toEqual([rematch.gameId]);
+    expect(await ids({ selection: "rematch", offset: 1 })).toEqual([]);
+  } finally {
+    await sql.close();
+  }
+});

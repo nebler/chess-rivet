@@ -27,6 +27,8 @@ export const DEFAULT_POLL_INTERVAL_MS = 5 * 60_000;
 export const DEFAULT_IMPORT_CHUNK_SIZE = 100;
 const FULL_DEPTH_GAMES = 50;
 
+export type GameSelection = "rated-rapid" | "rated" | "rematch";
+
 export interface BankConfig {
   readonly provider: Provider;
   readonly account: string;
@@ -857,9 +859,14 @@ export class BankStore {
     return action;
   }
 
-  async listGames(opts?: { limit?: number; offset?: number }): Promise<GameRecord[]> {
+  async listGames(opts?: { limit?: number; offset?: number; selection?: GameSelection }): Promise<GameRecord[]> {
     const limit = Math.max(1, Math.min(500, opts?.limit ?? 100));
     const offset = Math.max(0, opts?.offset ?? 0);
+    const filter =
+      opts?.selection === "rated-rapid" ? "WHERE g.rated = 1 AND g.time_class = 'rapid'"
+      : opts?.selection === "rated" ? "WHERE g.rated = 1"
+      : opts?.selection === "rematch" ? "WHERE g.provider = 'rematch'"
+      : "";
     const rows = await this.#sql.execute(
       `SELECT
          g.*,
@@ -869,6 +876,7 @@ export class BankStore {
          (SELECT COUNT(*) FROM moments m
           WHERE m.game_id = g.game_id AND m.pgn_hash = g.pgn_hash) AS moment_count
        FROM games g
+       ${filter}
        ORDER BY g.played_at DESC, g.game_id DESC
        LIMIT ? OFFSET ?`,
       limit,
