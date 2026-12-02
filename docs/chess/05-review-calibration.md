@@ -25,3 +25,20 @@ pnpm exec tsx test/review/acceptance.ts /path/to/fixture.json /path/to/eval-cach
 ```
 
 Pass a scan node count as the third argument to compare scan budgets. Add `backfill` as the fourth argument to use the older-game confirmation budget. An existing evaluation cache saves engine calls, so use a fresh path for a timing run.
+
+## Owner sample
+
+The December 2, 2026 run used the same 31 Chess.com games for both profiles. Both runs started with an empty evaluation cache, used two concurrent reviews, and shared the machine with other development work. Motif counts include moments with multiple tags.
+
+| Measure | Recent | Backfill |
+| --- | ---: | ---: |
+| Wall time per game | 10.67 s | 4.38 s |
+| Missed tactics | 20 | 18 |
+| Missed threats | 3 | 4 |
+| Blunders | 16 | 17 |
+| Thrown wins | 1 | 1 |
+| Moments with a motif and explanation | 38 of 40 (95%) | 37 of 40 (92.5%) |
+| Games with an insight | 31 of 31 | 31 of 31 |
+| Insights per game | 1.13 | 1.13 |
+
+Both profiles found the missed knight fork after `6...Nc6`. The recent profile exceeded the roughly eight-second target on this run.
