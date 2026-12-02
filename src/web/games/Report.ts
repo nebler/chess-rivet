@@ -10,10 +10,14 @@ import "./games.css";
 function position(moment: MomentRecord, color: GameRecord["color"]) {
   let ranks: ReturnType<Chess["board"]>;
   try { ranks = new Chess(moment.fen).board(); }
-  catch { return el("p", "Position unavailable."); }
+  catch {
+    const unavailable = el("p", "Position unavailable.");
+    unavailable.className = "report-position";
+    return unavailable;
+  }
   if (color === "black") ranks.reverse().forEach((rank) => rank.reverse());
   const board = el("figure");
-  board.className = "report-board";
+  board.className = "report-position report-board";
   board.setAttribute("role", "img");
   board.setAttribute("aria-label", `Position before ${moment.playedSan}, ${color} at the bottom`);
   ranks.forEach((rank, row) => rank.forEach((piece, column) => {
@@ -50,7 +54,9 @@ function momentCard(moment: MomentRecord, game: GameRecord, index: number, takea
     .filter((sentence) => !takeaways.has(sentence)).map((sentence) => el("p", sentence));
   const scores = el("p", `Estimated win chance ${Math.round(moment.beforeWin)}% → ${Math.round(moment.afterWin)}%`);
   scores.className = "drill-meta";
-  const details = el("div", category, heading);
+  const header = el("header", category, heading);
+  header.className = "moment-heading";
+  const details = el("div");
   details.className = "moment-copy";
   if (moment.motif?.length) details.append(motifs);
   details.append(...explanation, scores);
@@ -60,7 +66,7 @@ function momentCard(moment: MomentRecord, game: GameRecord, index: number, takea
   } else if (moment.bestSan && moment.bestSan !== moment.playedSan) {
     details.append(el("p", `Engine’s choice: ${moment.bestSan}`));
   }
-  const card = el("article", position(moment, game.color), details);
+  const card = el("article", header, position(moment, game.color), details);
   card.id = `moment-${index + 1}`;
   card.className = "drill-card report-moment";
   return card;

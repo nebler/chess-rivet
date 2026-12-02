@@ -50,6 +50,8 @@
   border-left: 3px solid var(--chart); background: var(--surface); overflow-wrap: anywhere;
 }
 .puzzle-explanation p { max-width: 72ch; }
+.puzzle-candidate { font-size: 1.05rem; font-weight: 650; }
+.puzzle-candidate + .puzzle-game-move { margin-top: 2px; color: var(--muted); }
 .puzzle-explanation:empty { display: none; }
 .puzzle-finish { width: min(100%, 620px); }
 .puzzle-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; border-block: 1px solid var(--border); padding-block: 14px; }

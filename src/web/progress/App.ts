@@ -98,12 +98,21 @@ function trend(data: PlayerProgress) {
     const dates = el("div", el("span", weeks[0]!.date), el("span", weeks.at(-1)!.date));
     dates.className = "trend-dates";
     dates.setAttribute("aria-hidden", "true");
+    const current = weeks.at(-1)!;
+    columns.lastElementChild?.classList.add("trend-current");
+    const mistakes = `${number.format(current.count)} ${current.count === 1 ? "mistake" : "mistakes"}`;
+    const currentSummary = el("p", el("strong", "Week to date"), el("span",
+      current.games
+        ? `${number.format(current.games)} reviewed · ${mistakes} · ${rate(current.count, current.games)} per game`
+        : "No reviewed games"));
+    currentSummary.className = "trend-current-summary";
     const details = el("details", el("summary", "Weekly counts and rates"), table(
       ["Week of", "Games reviewed", "Mistakes", "Per game"],
-      weeks.map(({ date, games, count }) => [date, games ? number.format(games) : "No games",
+      weeks.map(({ date, games, count }, index) => [index === weeks.length - 1 ? `${date} (Week to date)` : date,
+        games ? number.format(games) : "No games",
         games ? number.format(count) : "—", rate(count, games)]),
     ));
-    chart.replaceChildren(plot, dates, details);
+    chart.replaceChildren(plot, dates, currentSummary, details);
   }
   select.addEventListener("change", draw);
   draw();

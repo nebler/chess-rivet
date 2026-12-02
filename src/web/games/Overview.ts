@@ -7,8 +7,11 @@ import { button, el, errorText, link, message } from "./dom.ts";
 import "./games.css";
 
 const pageSize = 12;
-const active = (progress: ImportProgress) => progress.backfillPending ||
+const reviewsPending = (progress: ImportProgress) =>
   progress.gamesReviewed + progress.gamesFailed < progress.gamesFound;
+const active = (progress: ImportProgress) => progress.discoveryStatus === "discovering" ||
+  progress.discoveryStatus === "index_error" ||
+  (progress.discoveryStatus === "complete" && reviewsPending(progress));
 
 function eta(seconds: number) {
   const minutes = Math.ceil(seconds / 60);
@@ -18,8 +21,14 @@ function eta(seconds: number) {
 }
 
 function summary(data: ImportProgress) {
-  const busy = active(data);
-  const title = busy ? "Importing from Chess.com" : data.gamesFound ? "Chess.com history" : "No games found";
+  const reviewing = data.discoveryStatus === "complete" && reviewsPending(data);
+  const titles = {
+    not_started: "Ready to import",
+    discovering: "Importing from Chess.com",
+    index_error: "Couldn’t load Chess.com archives",
+    empty: "No games found",
+    complete: reviewing ? "Reviewing games" : "Chess.com history",
+  } satisfies Record<ImportProgress["discoveryStatus"], string>;
   const stats = [
     ["Games found", formatCount(data.gamesFound)],
     ["Reviewed", formatCount(data.gamesReviewed)],
@@ -27,24 +36,31 @@ function summary(data: ImportProgress) {
   ];
   const counts = el("dl", ...stats.map(([label, value]) => el("div", el("dt", label!), el("dd", value!))));
   counts.className = "import-counts";
-  const section = el("section", el("div", el("h2", title), el("p", `@${data.playerId}`)), counts);
+  const section = el("section", el("div", el("h2", titles[data.discoveryStatus]), el("p", `@${data.playerId}`)));
   section.className = "import-summary";
-  if (busy) {
+  if (data.gamesFound || data.discoveryStatus === "empty") section.append(counts);
+  if (data.discoveryStatus === "discovering" || reviewing) {
     const bar = el("progress");
-    bar.setAttribute("aria-label", "Games reviewed");
-    if (data.gamesFound > data.gamesReviewed) {
+    bar.setAttribute("aria-label", reviewing ? "Games reviewed" : "Discovering games");
+    if (reviewing) {
       bar.max = data.gamesFound;
       bar.value = data.gamesReviewed;
     }
-    const note = el("p", [
-      data.gamesFound === 0 ? "Looking for completed games"
-        : data.gamesReviewed === data.gamesFound ? "Looking for older games"
-        : "Reviews appear as they finish",
-      data.etaSeconds !== null && data.etaSeconds >= 0 ? eta(data.etaSeconds) : "",
-    ].filter(Boolean).join(" · "));
+    const detail = reviewing ? "Reviews appear as they finish"
+      : data.archivesFound === null ? "Looking up your Chess.com archives" : "Looking for games in your archives";
+    const note = el("p", reviewing && data.etaSeconds !== null && data.etaSeconds >= 0
+      ? `${detail} · ${eta(data.etaSeconds)}` : `${detail}…`);
     note.className = "drill-meta";
     section.append(bar, note);
-  } else if (data.gamesFound === 0) {
+  } else if (data.discoveryStatus === "not_started") {
+    section.append(el("p", "Import your completed games to start reviewing them."));
+  } else if (data.discoveryStatus === "index_error") {
+    const retryAt = data.indexFailure?.retryAt;
+    section.append(message(data.indexFailure?.message ?? "The archive lookup failed.", "alert"),
+      el("p", retryAt && retryAt > Date.now()
+        ? `Next retry at ${new Date(retryAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`
+        : "The server will retry automatically."));
+  } else if (data.discoveryStatus === "empty") {
     section.append(el("p", "Play a game on this Chess.com account, then check again."));
   }
   return section;
@@ -119,16 +135,27 @@ export async function openGames(mount: HTMLElement, credentials: Credentials, in
   let latest: string | undefined;
   let current = initial;
   let version = 0;
-  const refresh = button("Check again", () => { void update(); });
+  let shouldPoll = false;
+  const refresh = () => button("Check again", () => { void update(); });
+  const startImport = button("Import games", () => {
+    startImport.disabled = true;
+    void update(false, true);
+  });
 
-  async function update(jump = false) {
+  async function update(jump = false, start = false) {
     const attempt = ++version;
+    let progressLoaded = false;
     try {
-      const progress = current ?? await ownerJson<ImportProgress>(credentials, "import-progress");
+      const progress = start ? await ownerJson<ImportProgress>(credentials, "import", "POST")
+        : current ?? await ownerJson<ImportProgress>(credentials, "import-progress");
       current = undefined;
       if (attempt !== version) return;
-      banner.replaceChildren(summary(progress));
-      if (!active(progress) && !progress.gamesFound) banner.firstElementChild?.append(refresh);
+      progressLoaded = true;
+      shouldPoll = active(progress);
+      const section = summary(progress);
+      if (progress.discoveryStatus === "not_started") section.append(startImport);
+      if (progress.discoveryStatus === "index_error" || progress.discoveryStatus === "empty") section.append(refresh());
+      banner.replaceChildren(section);
       const [overview, history] = await Promise.all([
         ownerJson<PlayerProgress>(credentials, "progress?games=30&weeks=1"),
         ownerJson<{ games: GameRecord[] }>(credentials, `games?limit=${pageSize + 1}&offset=${offset}`),
@@ -159,22 +186,25 @@ export async function openGames(mount: HTMLElement, credentials: Credentials, in
       const range = message(`${formatCount(offset + 1)}–${formatCount(offset + games.length)}`);
       const pagination = el("div", range, el("div", previous, next));
       pagination.className = "game-pagination";
-      entries.replaceChildren(...(games.length ? [rows, pagination] : [message("Games will appear here as they’re imported.")]));
+      entries.replaceChildren(...(games.length ? [rows, pagination] : [message(progress.discoveryStatus === "empty"
+        ? "No completed Chess.com games to show." : "Games will appear here as they’re imported.")]));
       if (jump) {
         list.tabIndex = -1;
         list.focus({ preventScroll: true });
         list.scrollIntoView({ block: "start" });
       }
-      if (active(progress)) {
+    } catch (error) {
+      if (attempt !== version) return;
+      const block = el("div", message(errorText(error), "alert"), start && !progressLoaded ? startImport : refresh());
+      block.className = "drill-card game-error";
+      (progressLoaded ? entries : banner).replaceChildren(block);
+    } finally {
+      if (start) startImport.disabled = false;
+      if (attempt === version && shouldPoll) {
         window.setTimeout(() => {
           if (attempt === version) void update();
         }, 2_500);
       }
-    } catch (error) {
-      if (attempt !== version) return;
-      const block = el("div", message(errorText(error), "alert"), refresh);
-      block.className = "drill-card game-error";
-      (banner.querySelector(".import-summary") ? entries : banner).replaceChildren(block);
     }
   }
 

@@ -7,9 +7,16 @@ import type { MatchState } from "../../src/domain/types.ts";
 import { getImportProgress } from "../../src/progress/import.ts";
 import { getPlayerProgress } from "../../src/progress/query.ts";
 import type { ChessRegistry } from "../../src/registry.ts";
+import type { ImportProgress } from "../../src/web/games/api.ts";
 import { asStep, profile, seed } from "./seed.ts";
 
 export const profiles = { rapid30: 30, rapid1000: 1_000 } as const;
+export const importProfiles = {
+  "import-not-started": "not_started",
+  "import-discovering": "discovering",
+  "import-index-error": "index_error",
+  "import-empty": "empty",
+} as const satisfies Record<string, ImportProgress["discoveryStatus"]>;
 
 export async function makeFixtureClient(directory: string) {
   const close: Array<() => Promise<void>> = [];
@@ -23,15 +30,24 @@ export async function makeFixtureClient(directory: string) {
     const empty = await seed(join(directory, "empty.sqlite"), "new-player", 0);
     close.push(() => empty.sql.close());
     const matchStates = new Map<string, MatchState>();
+    const retryAt = Date.now() + 5 * 60_000;
     const forPlayer = (player: string) => fixtures.get(player) ?? empty;
     const bank = ([player]: string[]) => {
       const playerId = player!;
       const { bank, sql } = forPlayer(playerId);
       const drills = new DrillStore(sql);
-      const progress = (backfillPending: boolean) => getImportProgress(sql, {
-        playerId, profileId: profile.profileId, archivesFound: fixtures.has(playerId) ? 3 : 0,
-        backfillPending, autoReview: false,
-      });
+      const progress = (starting: boolean): Promise<ImportProgress> => {
+        const status = fixtures.has(playerId) ? "complete"
+          : importProfiles[playerId as keyof typeof importProfiles] ?? "not_started";
+        return getImportProgress(sql, {
+          playerId, profileId: profile.profileId,
+          archivesFound: status === "complete" ? 3 : status === "empty" ? 0 : null,
+          discoveryStarted: starting || status !== "not_started",
+          indexFailure: status === "index_error" ? { message: "Chess.com returned HTTP 503.", retryAt } : null,
+          backfillPending: status === "discovering" || starting && status !== "empty",
+          autoReview: false,
+        });
+      };
       return {
         startImport: () => progress(true),
         getImportProgress: () => progress(false),

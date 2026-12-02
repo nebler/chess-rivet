@@ -59,14 +59,18 @@
 .review-insights li + li { border-top: 1px solid var(--border); padding-top: 12px; }
 .game-turning-points { display: grid; gap: 10px; }
 .report-moment {
-  display: grid; grid-template-columns: min(100%, 12rem) minmax(0, 1fr); align-items: start; gap: 18px;
+  display: grid;
+  grid-template: "board heading" auto "board copy" 1fr / 12rem minmax(0, 1fr);
+  align-items: start; gap: 8px 18px;
   scroll-margin-top: 20px;
 }
 .report-moment > * { margin: 0; }
-.moment-copy { display: grid; gap: 7px; }
-.moment-copy h3 { font-size: 1.18rem; font-weight: 650; }
+.moment-heading { grid-area: heading; }
+.moment-heading h3 { font-size: 1.18rem; font-weight: 650; }
+.moment-copy { grid-area: copy; display: grid; gap: 7px; }
 .moment-copy .review-link { justify-self: start; }
 .moment-themes { font-weight: 600; }
+.report-position { grid-area: board; }
 .report-board { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); border-radius: 4px; overflow: hidden; }
 .report-board > span { display: grid; position: relative; aspect-ratio: 1; place-items: center; }
 .report-board img { width: 92%; height: 92%; }
@@ -89,9 +93,11 @@
   #app a.game-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
   .game-row > .game-row-opening { display: none; }
   .import-counts { justify-content: start; }
-  .report-moment { grid-template-columns: 1fr; }
-  .report-moment > figure { width: min(100%, 13rem); }
-  .moment-copy { grid-row: 1; }
+  .report-moment {
+    grid-template: "heading" "board" "copy" / minmax(0, 1fr);
+    gap: 12px;
+  }
+  .report-board { width: min(100%, 23rem); }
 }
 
 .import-summary progress::-webkit-progress-bar { background: var(--raised); border-radius: 2px; }

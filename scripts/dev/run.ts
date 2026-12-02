@@ -5,7 +5,7 @@ import { mkdir, mkdtemp } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import puppeteer, { type Page } from "puppeteer-core";
-import { makeFixtureClient, profiles } from "./server.ts";
+import { importProfiles, makeFixtureClient, profiles } from "./server.ts";
 
 const started = performance.now();
 const output = resolve(process.env.CHESS_DEV_OUTPUT ?? ".data/dev");
@@ -52,6 +52,7 @@ try {
   http = await startHttpServer(fixtures!.client, { port: 0, ownerToken: token, enableNemesisGit: false });
   if (serving) {
     console.log(`Open ${http.url}/games · Username rapid30 or rapid1000 · Owner token ${token}`);
+    console.log(`Import fixtures: ${Object.keys(importProfiles).join(", ")}`);
     console.log(`Storage: ${storage}\nPress Ctrl+C to stop.`);
     if (!stop.signal.aborted) await new Promise<void>((done) => stop.signal.addEventListener("abort", () => done(), { once: true }));
   } else {
@@ -67,32 +68,35 @@ try {
       await page.setViewport({ width, height: width === 390 ? 844 : 900 });
       await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: theme },
         { name: "prefers-reduced-motion", value: "reduce" }]);
+      const click = async (selector: string, label: string) => {
+        const clicked = await page.$$eval(selector, (items, text) => {
+          const item = items.find((element) => element.textContent?.trim() === text);
+          if (!(item instanceof HTMLElement) || item.matches(":disabled")) return false;
+          item.click();
+          return true;
+        }, label);
+        assert(clicked, `Could not activate ${label}`);
+      };
+      const open = async (path: string) => {
+        const response = await page.goto(http!.url + path, { waitUntil: "load" });
+        assert.equal(response?.status(), 200, path);
+      };
+      const captureFor = async (player: string) => {
+        const target = join(directory, "shots", player, `${width}-${theme}`);
+        await mkdir(target, { recursive: true });
+        return async (name: string) => {
+          assert(await page.evaluate(async () => {
+            await document.fonts.ready;
+            return document.documentElement.scrollWidth <= innerWidth;
+          }), `${name} overflows at ${width}px`);
+          assert.deepEqual(errors, [], `${name} raised a browser error`);
+          await page.screenshot({ path: join(target, `${name}.png`), fullPage: true, optimizeForSpeed: true });
+          screenshotCount++;
+        };
+      };
       try {
         for (const player of Object.keys(profiles)) {
-          const target = join(directory, "shots", player, `${width}-${theme}`);
-          await mkdir(target, { recursive: true });
-          const click = async (selector: string, label: string) => {
-            const clicked = await page.$$eval(selector, (items, text) => {
-              const item = items.find((element) => element.textContent?.trim() === text);
-              if (!(item instanceof HTMLElement) || item.matches(":disabled")) return false;
-              item.click();
-              return true;
-            }, label);
-            assert(clicked, `Could not activate ${label}`);
-          };
-          const open = async (path: string) => {
-            const response = await page.goto(http!.url + path, { waitUntil: "load" });
-            assert.equal(response?.status(), 200, path);
-          };
-          const capture = async (name: string) => {
-            assert(await page.evaluate(async () => {
-              await document.fonts.ready;
-              return document.documentElement.scrollWidth <= innerWidth;
-            }), `${name} overflows at ${width}px`);
-            assert.deepEqual(errors, [], `${name} raised a browser error`);
-            await page.screenshot({ path: join(target, `${name}.png`), fullPage: true, optimizeForSpeed: true });
-            screenshotCount++;
-          };
+          const capture = await captureFor(player);
 
           if (page.url() !== "about:blank") await page.evaluate(() => sessionStorage.clear());
           await open("/");
@@ -119,6 +123,16 @@ try {
 
           await open("/timeline");
           await page.waitForSelector(".report-moment");
+          assert(await page.$eval(".report-moment", (moment) => {
+            const heading = moment.querySelector(".moment-heading");
+            const board = moment.querySelector(".report-board");
+            const practice = moment.querySelector(".moment-copy .review-link");
+            if (!heading || !board || !practice) return false;
+            const boardRect = board.getBoundingClientRect();
+            return Boolean(heading.compareDocumentPosition(board) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+              Boolean(board.compareDocumentPosition(practice) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+              (innerWidth > 650 || boardRect.width >= 300 && boardRect.bottom <= practice.getBoundingClientRect().top);
+          }), "Expected the lesson heading, board, and practice link in reading order");
           await capture("game-review");
 
           await open("/timeline?gameId=chesscom%3Alive%2F190000000001");
@@ -141,7 +155,9 @@ try {
           assert(await page.evaluate(() => {
             const explanation = document.querySelector(".puzzle-explanation");
             const board = document.querySelector(".puzzle-board");
-            return Boolean(explanation?.textContent?.includes("Qxf7#") && board &&
+            return Boolean(explanation?.firstElementChild?.matches(".puzzle-candidate") &&
+              explanation.firstElementChild.textContent?.startsWith("g6 blocks the route to f7, preventing Qxf7#") &&
+              explanation.querySelector(".puzzle-game-move")?.textContent?.startsWith("In the game you played Nf6") && board &&
               explanation.getBoundingClientRect().bottom <= board.getBoundingClientRect().top);
           }));
           await capture("puzzle-review");
@@ -155,10 +171,36 @@ try {
 
           await open("/progress");
           await page.waitForSelector(".progress-grid");
+          assert.match(await page.$eval(".trend-current-summary", (node) => node.textContent ?? ""), /Week to date.*reviewed.*mistakes?.*per game/);
           await capture("progress");
           await open("/nemesis");
           await waitForView(page);
           await capture("nemesis");
+        }
+        const importTitles = {
+          not_started: "Ready to import",
+          discovering: "Importing from Chess.com",
+          index_error: "Couldn’t load Chess.com archives",
+          empty: "No games found",
+        } as const;
+        for (const [player, status] of Object.entries(importProfiles)) {
+          const capture = await captureFor(player);
+          await page.evaluate((credentials) => {
+            sessionStorage.setItem("chess-rivet:owner", JSON.stringify(credentials));
+          }, { player, token });
+          await open("/games");
+          await page.waitForSelector(".import-summary h2");
+          await page.waitForSelector(".game-history [role=status]");
+          assert.equal(await page.$eval(".import-summary h2", (node) => node.textContent), importTitles[status]);
+          if (status === "discovering" || status === "index_error") {
+            const response = await page.waitForResponse((response) =>
+              response.url().endsWith(`/players/${player}/import-progress`));
+            assert.equal((await response.json()).discoveryStatus, status);
+          }
+          if (status === "index_error") {
+            assert.match(await page.$eval(".import-summary", (node) => node.textContent ?? ""), /HTTP 503.*Next retry at/);
+          }
+          await capture("import");
         }
       } finally {
         await context.close();

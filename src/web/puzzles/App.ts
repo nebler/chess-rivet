@@ -3,6 +3,7 @@ import { Html } from "@effect/ui/html";
 import { Chess, type Square } from "chess.js";
 import { Effect, Schema } from "effect";
 import type { Submission } from "../../drill/judge.ts";
+import { lineTactics } from "../../domain/motifs.ts";
 import type { LineStep } from "../../domain/types.ts";
 import type { AttemptReceipt, DailyQueue, Deferral } from "../../puzzles/types.ts";
 import { reportUrl } from "../games/copy.ts";
@@ -30,6 +31,40 @@ class Request extends Command.Service<Request>()("puzzles/Request", {
 }) {}
 
 type ReviewLine = "candidateLine" | "bestLine" | "punishLine";
+
+function whyMoveWorks(root: Chess, receipt: Extract<AttemptReceipt, { status: "graded" }>, kind: string) {
+  const move = receipt.candidateLine[0];
+  if (!move) return "Your move passed the engine check.";
+  if (move.san.endsWith("#")) return `${move.san} gives checkmate.`;
+  const counter = receipt.punishLine[1];
+  const after = new Chess(move.fen);
+  if (counter?.san.endsWith("#") && !after.moves({ verbose: true }).some((reply) => reply.san.endsWith("#"))) {
+    if (move.to === counter.from) return `${move.san} captures the piece that could deliver ${counter.san}.`;
+    const enemy = after.turn();
+    if (!after.attackers(counter.to as Square, enemy).includes(counter.from as Square)) {
+      // Remove only the submitted piece to see whether it blocks the mating route.
+      after.remove(move.to as Square);
+      if (after.attackers(counter.to as Square, enemy).includes(counter.from as Square)) {
+        return `${move.san} blocks the route to ${counter.to}, preventing ${counter.san}.`;
+      }
+    }
+    return `${move.san} stops the threat of ${counter.san}.`;
+  }
+  const tactic = lineTactics(root, receipt.candidateLine.slice(0, 5)).values().next().value;
+  if (tactic) return tactic;
+  if (kind === "thrown-win") return `${move.san} keeps the winning position.`;
+  if (receipt.bestLine[0]?.uci === move.uci) return `${move.san} is the engine’s first choice here.`;
+  return `${move.san} keeps your win chance within five percentage points of the engine’s best move.`;
+}
+
+function gameFeedback(played: string, explanations: readonly string[]) {
+  const lead = `You played ${played}`;
+  const [first, ...rest] = explanations;
+  if (first === lead || first?.startsWith(`${lead}.`) || first?.startsWith(`${lead} `)) {
+    return [`In the game you${first.slice(3)}`, ...rest];
+  }
+  return [`In the game you played ${played}.`, ...explanations];
+}
 
 const fresh = {
   selected: null, square: null, move: null, attemptId: null, drag: null, promotion: null,
@@ -197,21 +232,24 @@ const App = Def.make({
     const progress = queue.completed + (receipt ? 1 : 0);
     const context = assignment.source === "own" ? assignment.context : null;
     const explanations = ownResult?.explanation ?? catalogResult?.explanation ?? [];
-    const answer = ownResult && (!ownResult.movePassed || !explanations.length)
-      ? ownResult.movePassed ? ownResult.candidateLine[0] : ownResult.bestLine[0]
+    const solvedReason = ownResult?.movePassed ? whyMoveWorks(root, ownResult, assignment.kind) : null;
+    const gameNotes = ownResult && context ? gameFeedback(context.playedSan, explanations) : [];
+    const answer = ownResult && !ownResult.movePassed ? ownResult.bestLine[0]
       : catalogResult && !catalogResult.solved ? catalogResult.line[assignment.source === "lichess" ? assignment.step : 0] : null;
     return h.section.class("puzzle-layout").children(
       h.div.class("puzzle-instruction").children(
         h.p.class("puzzle-meta").children(context ? "From your game" : "Matched Lichess puzzle",
           receipt ? "" : ` · ${root.turn() === "b" ? "Black" : "White"} to move`),
         h.h2.attr("role", "status").children(heading),
-        context ? h.p.class("puzzle-meta").children(`vs ${context.opponent}, move ${context.moveNumber}. You played ${context.playedSan}.`) : null,
+        context ? h.p.class("puzzle-meta").children(`vs ${context.opponent}, move ${context.moveNumber}.`,
+          receipt ? "" : ` You played ${context.playedSan}.`) : null,
       ),
-      receipt && (explanations.length || answer || ownResult?.squarePassed === false)
+      receipt && (solvedReason || gameNotes.length || explanations.length || answer || ownResult?.squarePassed === false)
         ? h.div.class("puzzle-explanation").attr("aria-live", "polite").children(
-          ...explanations.map((sentence) => h.p.children(sentence)),
-          answer && !explanations.length
-            ? h.p.children(ownResult?.movePassed ? `${answer.san} works.` : `Try ${answer.san}.`) : null,
+          solvedReason ? h.p.class("puzzle-candidate").children(solvedReason) : null,
+          ...gameNotes.map((sentence, index) => h.p.class(index === 0 ? "puzzle-game-move" : "").children(sentence)),
+          ...(!ownResult ? explanations.map((sentence) => h.p.children(sentence)) : []),
+          answer && !explanations.length ? h.p.children(`Try ${answer.san}.`) : null,
           ownResult?.squarePassed === false ? h.p.children(`The threatened square was ${ownResult.threatenedSquare}.`) : null,
         ) : null,
       h.div.class("puzzle-board").children(Board(h, {
