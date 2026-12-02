@@ -258,7 +258,7 @@ async function callNemesisActor(
 export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
   const importer = deps.importer ?? createChessComImporter();
   const reviewRunner = deps.reviewRunner ?? (deps.engine ? createResumableReviewRunner() : undefined);
-  const scanSlots = deps.reviewRunner ? 1 : Math.min(2, deps.engine?.backgroundConcurrency ?? 1);
+  const scanSlots = deps.reviewRunner ? 1 : Math.max(1, Math.min(2, deps.engine?.backgroundConcurrency ?? 1));
   const scheduledBatch = scanSlots > 1 ? { maxSlices: 6 } : {};
   const now = deps.now ?? Date.now;
   const random = deps.random ?? Math.random;
@@ -638,7 +638,11 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
             let indexNextPollAt = cfg.indexNextPollAt;
 
             if (indexStatus === "backed_off") {
-              nextPollAt = Math.max(finishedAt + (pollRes.retryAfterMs ?? 1_000), cfg.indexNextPollAt);
+              nextPollAt = Math.max(
+                finishedAt + (pollRes.retryAfterMs ?? 1_000),
+                cfg.indexNextPollAt,
+                cfg.nextPollAt ?? 0,
+              );
             } else if (indexStatus === "rate_limited" || indexStatus === "error") {
               const nextIndexFailures = cfg.indexFailures + 1;
               const backoffMs = computeBackoffMs(nextIndexFailures, pollRes.retryAfterMs, {

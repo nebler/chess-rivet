@@ -171,7 +171,7 @@ describe("P1-3 coalescing, P1-4 lost-alarm recovery & natural sleep, P1-7 persis
     index429Players.add(player);
 
     const bank = client.mistakeBank.getOrCreate([player]);
-    await bank.configure({ account: player, pollIntervalMs: 60_000 });
+    await bank.configure({ account: player, pollIntervalMs: 600_000 });
 
     // 1. First poll hits 429 with Retry-After: 60s
     const first = await bank.pollArchives({ force: true });
@@ -183,12 +183,17 @@ describe("P1-3 coalescing, P1-4 lost-alarm recovery & natural sleep, P1-7 persis
     expect(status.config.indexFailures).toBe(1);
     expect(status.config.indexNextPollAt).toBeGreaterThan(Date.now());
 
-    // 2. Immediate repeat poll MUST be skipped with ZERO upstream HTTP requests!
-    const second = await bank.pollArchives({ force: true });
+    // Restart to clear the in-memory origin cooldown and verify the deadline
+    // still comes from the actor's SQLite state.
+    await client.dispose();
+    await harness.restart();
+    client = createClient<ChessRegistry>({ endpoint: harness.endpoint });
+    const restarted = client.mistakeBank.getOrCreate([player]);
+    const second = await restarted.pollArchives({ force: true });
     expect(second.backedOff).toBe(true);
     expect(second.indexStatus).toBe("backed_off");
-    expect(indexRequestsByPlayer.get(player)).toBe(1); // Still 1!
-  }, 20_000);
+    expect(indexRequestsByPlayer.get(player)).toBe(1);
+  }, 50_000);
 
   it("P1-4 (natural sleep): actor sleeps naturally (onSleep barrier) and wakes on its scheduled alarm with zero RPCs", async () => {
     const player = "sleep-natural";

@@ -136,7 +136,8 @@ export function parseRetryAfterMs(header: string | null, nowMs: number): number 
   if (!header) return null;
   const trimmed = header.trim();
   if (/^\d+$/.test(trimmed)) {
-    return Math.max(0, Number(trimmed) * 1000);
+    const milliseconds = Number(trimmed) * 1_000;
+    return Number.isSafeInteger(milliseconds) ? milliseconds : null;
   }
   const dateMs = Date.parse(trimmed);
   if (!Number.isNaN(dateMs)) {
