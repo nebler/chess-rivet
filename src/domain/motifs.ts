@@ -187,6 +187,33 @@ function noSafeEscape(board: Chess, square: Square): boolean {
   });
 }
 
+/** Explain a material difference the principal variations actually keep. */
+export function materialPunishment(
+  before: Chess, after: Chess, bestLine: ReadonlyArray<LineStep>, punishLine: ReadonlyArray<LineStep>,
+): { motif: MomentMotif; explanation: string } | null {
+  const punish = playLine(after, punishLine.map(({ uci }) => uci));
+  if (punish.end.isDraw()) return null;
+  const attacker = after.turn();
+  const gain = material(punish.end, attacker) - material(before, attacker);
+  if (gain < 100) return null;
+  const better = playLine(before, bestLine.map(({ uci }) => uci));
+  if (material(punish.end, attacker) <= material(better.end, attacker)) return null;
+
+  const captures = punish.moves.filter((move, index) => index % 2 === 0 && move.captured);
+  const loose = captures.findLast((move) => captureExchange(new Chess(move.before), move) >= 100);
+  if (loose) {
+    return { motif: "hangingPiece",
+      explanation: `${loose.san} wins the ${PIECE_NAMES[loose.captured!]} on ${victimSquare(loose)}.` };
+  }
+  // An equal local exchange can still be bad when the engine line keeps the piece.
+  const substantial = captures.find((move) => move.captured !== "p");
+  if (substantial && punish.moves.length >= 4 && gain >= 300) {
+    return { motif: "defensiveMove",
+      explanation: `${substantial.san} takes your ${PIECE_NAMES[substantial.captured!]} on ${victimSquare(substantial)}, and the line leaves you down material.` };
+  }
+  return null;
+}
+
 function forcesMateInTwo(root: Chess, move: Move): boolean {
   const { end } = playLine(root, [move.lan]);
   return !end.isGameOver() && end.moves({ verbose: true }).every((reply) => {

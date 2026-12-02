@@ -14,14 +14,20 @@ describe("missed tactics", () => {
   it("explains the Black knight fork missed in Chess.com game 188530019818", async () => {
     const board = new Chess(forkFen);
     const played = board.move("Nc6");
+    board.move("Nh3");
+    board.move("Ngxe5");
+    const searchedRoots: string[] = [];
     const [moment] = await classifyReviewedGame({
-      moves: [played], evaluations: [fork, evalLine(-217, ...chosen.pv.slice(1))],
-      playerColor: "black", result: "win", termination: "checkmated",
+      moves: board.history({ verbose: true }),
+      evaluations: [fork, evalLine(0, ...chosen.pv.slice(1)), evalLine(200), evalLine(200)],
+      playerColor: "black", result: "win", termination: "checkmated", maxMoments: 1,
       search: async (position, _nodes, searchMove) => {
+        if (!searchMove) searchedRoots.push(position.fen());
         if (position.fen() !== played.before) return evalLine(0, ...(searchMove ? [searchMove] : []));
         return searchMove === played.lan ? chosen : fork;
       },
     });
+    expect(searchedRoots).toEqual([played.before]);
     expect(moment).toMatchObject({
       kind: "missed-tactic", side: "attack", tacticalLesson: true,
       patternKey: "missed-tactic:fork",
@@ -77,4 +83,44 @@ it("caps the ordinary shortlist and confirms equally ranked candidates in parall
   expect(peak).toBe(2);
   expect(rootCalls).toEqual([moves[0]!.before, moves[2]!.before]);
   expect(moments.map(({ ply }) => ply)).toEqual([0, 2]);
+});
+
+it("explains a delayed material loss on the legal punishment line", async () => {
+  const before = new Chess("1k1r3r/pbpqppbp/1pnp1np1/8/2PP1B2/1P1BPN2/P2N1PPP/R2Q1RK1 w - - 1 11");
+  const after = new Chess(before.fen());
+  const played = after.move("Rb1");
+  const best = playLine(before, ["f4g3", "f6h5", "g3h4"]).moves;
+  const punished = playLine(after, ["c6b4", "d3e2", "b4a2", "d1c2"]).moves;
+  expect(punished.map(({ san }) => san)).toEqual(["Nb4", "Be2", "Nxa2", "Qc2"]);
+  const bestEval = evalLine(160, ...best.map(({ lan }) => lan));
+  const punishEval = evalLine(160, ...punished.map(({ lan }) => lan));
+  const [moment] = await classifyReviewedGame({
+    moves: [played], evaluations: [bestEval, punishEval],
+    playerColor: "white", result: "win", termination: "fixture",
+    search: async (board, _nodes, move) => board.fen() !== before.fen() ? evalLine(0, move!) :
+      move ? evalLine(-160, move, ...punishEval.pv) : bestEval,
+  });
+  expect(moment).toMatchObject({
+    motif: ["hangingPiece"], tacticalLesson: true,
+    explanation: ["You played Rb1. Your opponent can start with Nb4. Nxa2 wins the pawn on a2.", "Try Bg3."],
+  });
+});
+
+it("limits rechecks when multiple candidates are near the same threshold", async () => {
+  const { moves } = playLine(new Chess(), ["e2e4", "e7e5", "g1f3", "b8c6", "f1b5"]);
+  const rechecked: string[] = [];
+  const moments = await classifyReviewedGame({
+    moves, evaluations: Array.from({ length: 6 }, () => evalLine(72)),
+    playerColor: "white", result: "win", termination: "fixture",
+    confirmationProfile: { nodes: 100, recheckNodes: 200, maxRechecks: 1 },
+    confirmationConcurrency: 2,
+    search: async (board, nodes, searchMove) => {
+      if (searchMove) return evalLine(-72, searchMove);
+      if (nodes === 200) rechecked.push(board.fen());
+      const played = moves.find((move) => move.before === board.fen())!;
+      return evalLine(72, board.moves({ verbose: true }).find((move) => move.lan !== played.lan)!.lan);
+    },
+  });
+  expect(rechecked).toEqual([moves[0]!.before]);
+  expect(moments.map(({ ply }) => ply)).toEqual([0]);
 });

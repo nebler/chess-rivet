@@ -1,7 +1,7 @@
 import { Chess, type Color as ChessColor, type Move } from "chess.js";
 import { CONVERSION_VERSION, CONVERSION_WIN, keepsWin, type ConversionEntry, type ExactConversionProbe } from "./classify-conversion.ts";
 import {
-  endingTheme, explainMove, gamePhase, lineTactics, materialSignature, nonPawnPieces,
+  endingTheme, explainMove, gamePhase, lineTactics, materialPunishment, materialSignature, nonPawnPieces,
 } from "./motifs.ts";
 import {
   CONFIRM_NODES, DROP_THRESHOLD, RECHECK_MARGIN, RECHECK_NODES, confirmThreat, copyPosition,
@@ -18,18 +18,20 @@ export const BLUNDER_DROP_THRESHOLD = 25;
 export const DEFAULT_MAX_MOMENTS_PER_GAME = 2;
 const TACTICAL_DROP = 8;
 const MAX_CONFIRMATION_CANDIDATES = 6;
+const MAX_RECHECKS = 2;
 const SATURATED_TACTICAL_CP_DROP = 180;
 /** An inexpensive scan can disagree with confirmation by several win-chance points. */
 export const SCAN_MARGIN = 4;
 const TACTIC_PRIORITY: ReadonlyArray<MomentMotif> = [
   "mateIn1", "mateIn2", "mateIn3", "backRankMate", "fork", "skewer", "pin", "discoveredAttack",
-  "trappedPiece", "promotion", "capturingDefender", "deflection", "hangingPiece", "doubleCheck",
+  "trappedPiece", "promotion", "capturingDefender", "deflection", "hangingPiece", "defensiveMove", "doubleCheck",
 ];
 
 export interface ConfirmationProfile {
   readonly nodes: number;
   readonly recheckNodes: number;
   readonly maxCandidates?: number;
+  readonly maxRechecks?: number;
 }
 
 export const DEFAULT_CONFIRMATION_PROFILE: ConfirmationProfile = {
@@ -183,9 +185,9 @@ async function confirmMove(
   const attack = !inverted && tacticalDrop(best, penalty, beforeWin, afterWin)
     ? attackTactics(before, best, penalty, move) : new Map<MomentMotif, string>();
   const near = (value: number, gate: number) => Math.abs(value - gate) <= RECHECK_MARGIN;
-  let recheck = inverted || near(drop, MISTAKE_DROP_THRESHOLD) && beforeWin > afterWin ||
+  let recheck = !inverted && (attack.size === 0 && near(drop, MISTAKE_DROP_THRESHOLD) && beforeWin > afterWin ||
     (attack.size > 0 && !shortMate(best) && near(drop, TACTICAL_DROP)) ||
-    (canConvert && (near(beforeWin, CONVERSION_WIN) || near(afterWin, CONVERSION_WIN)));
+    canConvert && (near(beforeWin, CONVERSION_WIN) || near(afterWin, CONVERSION_WIN)));
   let threat: ConfirmedThreat | null = null;
   let incompleteThreat = false;
   let punishLine = playLine(after, penalty.pv.slice(1)).steps;
@@ -198,7 +200,7 @@ async function confirmMove(
     const confirmed = await confirmThreat({
       before, after, played: move, best, strongestReply, search, nodes,
     });
-    recheck ||= confirmed.recheck;
+    recheck ||= confirmed.recheck && (Boolean(confirmed.threat) || attack.size === 0 && confirmed.incomplete);
     incompleteThreat = confirmed.incomplete;
     threat = confirmed.threat;
     if (threat) punishLine = [...threat.punishLine];
@@ -235,6 +237,10 @@ function annotate(
   const attacking = kind === "missed-tactic" || kind === "thrown-win";
   const tactics = kind === "missed-tactic" ? attack : lineTactics(attacking ? before : after,
     attacking ? bestLine : punishLine, attacking ? mateDistance(best) : -(mateDistance(played) ?? 0));
+  if (verified && kind === "blunder" && !tactics.size) {
+    const payoff = materialPunishment(before, after, bestLine, punishLine);
+    if (payoff) tactics.set(payoff.motif, payoff.explanation);
+  }
   const primary = TACTIC_PRIORITY.find((motif) => tactics.has(motif));
   const motifs: MomentMotif[] = [...tactics.keys()];
   if (threat) motifs.push("defensiveMove");
@@ -333,6 +339,7 @@ export async function classifyReviewedGame(input: {
   }
   const profile = input.confirmationProfile ?? DEFAULT_CONFIRMATION_PROFILE;
   const scanMargin = input.scanMargin ?? RECHECK_MARGIN;
+  const capacity = Math.max(0, Math.min(input.maxMoments ?? DEFAULT_MAX_MOMENTS_PER_GAME, DEFAULT_MAX_MOMENTS_PER_GAME));
   const firstFen = moves[0]!.before;
   const board = new Chess(firstFen);
   const player = chessColor(playerColor);
@@ -359,7 +366,7 @@ export async function classifyReviewedGame(input: {
       const attack = best.pv[0] !== move.lan && tacticalDrop(best, played, beforeWin, afterWin, scanMargin)
         ? attackTactics(board, best, { ...played, pv: [move.lan, ...reply.pv] }, move)
         : new Map<MomentMotif, string>();
-      if (input.maxMoments !== 0 && (ordinary || attack.size || conversionCandidate) && board.moves().length > 1) {
+      if (capacity > 0 && (ordinary || attack.size || conversionCandidate) && board.moves().length > 1) {
         const mateBonus = shortMate(best) && !shortMate(played) ? 20 : 0;
         scan.push({ ply, canConvert, conversionCandidate, priority: beforeWin - afterWin + (attack.size ? 8 : 0) + mateBonus });
       }
@@ -367,24 +374,29 @@ export async function classifyReviewedGame(input: {
     board.move(move);
   }
 
-  const ordinary = scan.filter((candidate) => !candidate.conversionCandidate)
-    .sort((a, b) => b.priority - a.priority || a.ply - b.ply)
-    .slice(0, profile.maxCandidates ?? MAX_CONFIRMATION_CANDIDATES);
-  const shortlist = [...ordinary, ...scan.filter(({ conversionCandidate }) => conversionCandidate)].sort((a, b) => a.ply - b.ply);
   const concurrency = Math.max(1, Math.floor(input.confirmationConcurrency ?? 1));
+  let rechecksLeft = profile.maxRechecks ?? MAX_RECHECKS;
   let threwWin = false;
 
   async function probe(candidate: ScanCandidate) {
-    const { ply, canConvert } = candidate;
+    const { ply } = candidate;
+    const canConvert = candidate.canConvert && !threwWin;
     const move = moves[ply]!;
     const before = new Chess(firstFen);
     for (let i = 0; i < ply; i++) before.move(moves[i]!);
     const after = copyPosition(before);
     after.move(move);
     const exact = canConvert ? await input.exactConversion?.(before, after, move) : undefined;
-    let confirmed = await confirmMove(before, after, move, profile.nodes, search, canConvert, exact);
+    const confirmed = await confirmMove(before, after, move, profile.nodes, search, canConvert, exact);
+    return { ply, move, before, after, exact, confirmed, canConvert };
+  }
+
+  type Probe = Awaited<ReturnType<typeof probe>>;
+  async function settle(probe: Probe, recheck: boolean): Promise<Probe> {
+    const { before, after, move, exact, canConvert } = probe;
+    let { confirmed } = probe;
     if (confirmed?.recheck) {
-      const second = await confirmMove(before, after, move, profile.recheckNodes, search, canConvert, exact);
+      const second = recheck ? await confirmMove(before, after, move, profile.recheckNodes, search, canConvert, exact) : null;
       if (!second || second.ordinary !== confirmed.ordinary || second.conversion !== confirmed.conversion ||
         second.newMate !== confirmed.newMate ||
         (second.attack.size === 0) !== (confirmed.attack.size === 0) ||
@@ -403,18 +415,17 @@ export async function classifyReviewedGame(input: {
         confirmed = { ...confirmed, conversion: false };
       }
     }
-    return { ply, move, before, after, exact, confirmed };
+    return { ...probe, confirmed };
   }
 
-  for (let start = 0; start < shortlist.length; start += concurrency) {
-    const batch = shortlist.slice(start, start + concurrency);
-    const results = await Promise.allSettled(batch.map((candidate) =>
-      probe(threwWin ? { ...candidate, canConvert: false } : candidate)));
-    const failure = results.find((result) => result.status === "rejected");
-    if (failure?.status === "rejected") throw failure.reason;
-    for (const result of results) {
-      if (result.status !== "fulfilled") continue;
-      const { ply, move, before, after, exact, confirmed } = result.value;
+  async function confirmBatch(batch: ReadonlyArray<ScanCandidate>) {
+    const primaries = await finishBatch(batch.map(probe));
+    const verified = await finishBatch(primaries.map((probe) => {
+      const recheck = Boolean(probe.confirmed?.recheck && rechecksLeft > 0);
+      if (recheck) rechecksLeft--;
+      return settle(probe, recheck);
+    }));
+    for (const { ply, move, before, after, exact, confirmed } of verified) {
       if (!confirmed || confirmed.inverted) continue;
       const conversionLost: boolean = confirmed.conversion && !threwWin;
       if (!confirmed.ordinary && !conversionLost && !confirmed.attack.size) continue;
@@ -425,7 +436,7 @@ export async function classifyReviewedGame(input: {
         ...entry!,
         position: materialSignature(before, player),
         source: exact ? "tablebase" : "engine",
-        result: input.result,
+        result,
         termination,
       } : undefined;
       if (conversion) threwWin = true;
@@ -437,10 +448,39 @@ export async function classifyReviewedGame(input: {
       if (candidate) candidates.push(candidate);
     }
   }
+
+  const conversions = scan.filter(({ conversionCandidate }) => conversionCandidate);
+  let checkedConversions = 0;
+  while (!threwWin && checkedConversions < conversions.length) {
+    const batch = conversions.slice(checkedConversions, checkedConversions + Math.min(concurrency, capacity));
+    await confirmBatch(batch);
+    checkedConversions += batch.length;
+  }
+
+  const ordinary = [...scan.filter(({ conversionCandidate }) => !conversionCandidate), ...conversions.slice(checkedConversions)]
+    .sort((a, b) => b.priority - a.priority || a.ply - b.ply)
+    .slice(0, profile.maxCandidates ?? MAX_CONFIRMATION_CANDIDATES);
+  for (let start = 0; start < ordinary.length;) {
+    const remaining = capacity - candidates.filter(({ tacticalLesson }) => tacticalLesson).length;
+    if (remaining <= 0) break;
+    const batch = ordinary.slice(start, start + Math.min(concurrency, remaining));
+    await confirmBatch(batch);
+    start += batch.length;
+  }
   input.onConversionEntry?.(entry ? { ...entry, version: CONVERSION_VERSION, result, termination } : null);
   return rankMoments(candidates, input.maxMoments);
 }
 
 function replyColor(player: ChessColor): ChessColor {
   return player === "w" ? "b" : "w";
+}
+
+
+// Let all in-flight probes checkpoint before a slice handles the first error.
+async function finishBatch<T>(pending: ReadonlyArray<Promise<T>>): Promise<T[]> {
+  const values = await Promise.allSettled(pending);
+  return values.map((value) => {
+    if (value.status === "rejected") throw value.reason;
+    return value.value;
+  });
 }
