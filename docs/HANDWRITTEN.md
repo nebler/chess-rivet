@@ -1,9 +1,6 @@
 # Hand-written core
 
-Files the author will rewrite by hand (see docs/BUILD-1.md).
+The author owns these parts of the code.
 
-- `src/domain/game-identity.ts` — canonical external ID, stable game ID, PGN normalization/hash, duplicate vs revised-PGN classification.
-- `src/actors/nemesis/update.ts` — pure nemesis profile update rule (moments → `weaknesses.json`, `openings.json`, `style.json`, `README.md`; style only changes once a pattern is seen in ≥2 distinct games).
-- `src/domain/classify.ts` — placeholder win-chance-drop classifier (`winChance`, `cpFromPlayerPov`, `classifyWinChanceDrop`, `selectMomentsByWinDrop`).
-
-
+- `src/domain/game-identity.ts` defines canonical external IDs, stable game IDs, PGN normalization and hashing, and the distinction between a duplicate and a revision.
+- `src/drill/schedule.ts` and the drill attempt receipt logic define spacing and when to apply an attempt. Keep the public interface and tests stable.

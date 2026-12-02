@@ -1,14 +1,4 @@
-// HAND-WRITTEN CORE: author to rewrite by hand; keep the tests
-//
-// Reviewer aggregation guidance (Build 1 review, P1-5):
-// If PGN revisions or new analysis profiles replace prior contributions for an
-// already-applied gameId, derive/update the aggregate files (weaknesses.json,
-// openings.json, style.json) from per-game contributions rather than adding
-// deltas on top of previous totals, so the same game does not inflate opening
-// and weakness totals. Until the author replaces this placeholder rule, the
-// nemesis actor explicitly skips re-aggregating revised PGNs for an already-
-// applied (gameId, profileVersion) while recording a durable receipt in grove.
-
+import { motifLabel } from "../../domain/motifs.ts";
 import type { ApplyGameMeta, Color, GameOutcome, MomentKind, MomentSummary } from "../../domain/types.ts";
 
 export const NEMESIS_FILE_PATHS = [
@@ -43,6 +33,7 @@ export interface PatternStats {
 export interface NemesisWeaknesses {
   readonly version: 1;
   readonly gamesAnalyzed: number;
+  readonly appliedGameIds?: ReadonlyArray<string>;
   readonly lastGameId: string | null;
   readonly countsByKind: Readonly<Record<string, number>>;
   readonly patterns: Readonly<Record<string, PatternStats>>;
@@ -152,16 +143,26 @@ function parseJsonOr<T>(raw: string | null, fallback: () => T): T {
 }
 
 function sortedRecord<T>(entries: Iterable<[string, T]>): Record<string, T> {
-  const out: Record<string, T> = {};
-  for (const [k, v] of [...entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-    out[k] = v;
-  }
-  return out;
+  return Object.fromEntries([...entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
 function patternKeyOf(m: MomentSummary): string {
   const trimmed = m.patternKey.trim();
   return trimmed.length > 0 ? trimmed : m.kind;
+}
+
+function patternLabel(key: string): string {
+  const [kind, theme] = key.split(":");
+  if (kind === "win-drop") return theme === "mistake" ? "missed a better move" : "blunder";
+  if (theme) {
+    const name = motifLabel(theme);
+    if (kind === "missed-threat") return `missed ${name} threat`;
+    if (kind === "thrown-win") return `let a winning ${name} slip`;
+    return name;
+  }
+  if (key === "missed-threat") return "missed a capture threat";
+  if (key === "thrown-win") return "let a winning endgame slip";
+  return key.replaceAll("-", " ");
 }
 
 function roundWeight(n: number): number {
@@ -277,6 +278,14 @@ function renderReadme(
     }
   }
 
+  lines.push("", "## Latest examples by pattern", "");
+  for (const pattern of Object.values(weaknesses.patterns)) {
+    const example = pattern.recent.at(-1);
+    if (!example) continue;
+    const defense = example.bestSan ? ` Instead, consider ${example.bestSan}.` : "";
+    lines.push(`- ${patternLabel(pattern.patternKey)}. Move ${example.moveNumber} in \`${example.gameId}\` was ${example.playedSan}.${defense}`);
+  }
+  if (Object.keys(weaknesses.patterns).length === 0) lines.push("- None recorded yet.");
   lines.push("", "## Openings", "");
   const whiteEntries = Object.entries(openings.white);
   const blackEntries = Object.entries(openings.black);
@@ -308,21 +317,49 @@ export function computeNemesisUpdate(input: NemesisUpdateInput): NemesisUpdateRe
   const prevOpenings = parseJsonOr(input.current["openings.json"], emptyOpenings);
   const prevStyle = parseJsonOr(input.current["style.json"], emptyStyle);
 
-  const countsByKind: Record<string, number> = { ...prevWeaknesses.countsByKind };
-  const patterns: Record<string, PatternStats> = { ...prevWeaknesses.patterns };
+  const trailers = [
+    `Nemesis-Game: ${input.gameId}`,
+    `Nemesis-Profile: ${input.profileVersion}`,
+    ...(input.pgnHash ? [`Nemesis-Pgn-Hash: ${input.pgnHash}`] : []),
+  ].join("\n");
+  const appliedGameIds = new Set(prevWeaknesses.appliedGameIds ?? [
+    ...Object.values(prevWeaknesses.patterns).flatMap((pattern) => pattern.gameIds),
+    ...(prevWeaknesses.lastGameId ? [prevWeaknesses.lastGameId] : []),
+  ]);
+  if (appliedGameIds.has(input.gameId)) {
+    return {
+      files: {
+        "weaknesses.json": input.current["weaknesses.json"] ?? formatJson(prevWeaknesses),
+        "openings.json": input.current["openings.json"] ?? formatJson(prevOpenings),
+        "style.json": input.current["style.json"] ?? formatJson(prevStyle),
+        "README.md": input.current["README.md"] ?? renderReadme(
+          input.playerId, input.gameId, input.profileVersion, prevWeaknesses, prevOpenings, prevStyle,
+        ),
+      },
+      message: `game ${input.gameId} already recorded\n\n${trailers}\n`,
+      styleChanged: false,
+      promotedPatterns: [],
+      weaknesses: prevWeaknesses,
+      openings: prevOpenings,
+      style: prevStyle,
+    };
+  }
+  appliedGameIds.add(input.gameId);
+
+  const moments = [...new Map(input.momentSummaries.map((moment) => [moment.ply, moment])).values()];
+  const countsByKind = new Map(Object.entries(prevWeaknesses.countsByKind));
+  const patterns = new Map(Object.entries(prevWeaknesses.patterns));
 
   const observedPatternsInGame = new Set<string>();
 
-  for (const moment of input.momentSummaries) {
-    countsByKind[moment.kind] = (countsByKind[moment.kind] ?? 0) + 1;
+  for (const moment of moments) {
+    countsByKind.set(moment.kind, (countsByKind.get(moment.kind) ?? 0) + 1);
 
     const key = patternKeyOf(moment);
     observedPatternsInGame.add(key);
 
-    const existing = patterns[key];
-    const prevGames = existing ? [...existing.gameIds] : [];
-    const hasGame = prevGames.includes(input.gameId);
-    const nextGameIds = hasGame ? prevGames : [...prevGames, input.gameId];
+    const existing = patterns.get(key);
+    const nextGameIds = [...new Set([...(existing?.gameIds ?? []), input.gameId])];
 
     const example: RecentMomentExample = {
       gameId: input.gameId,
@@ -336,45 +373,46 @@ export function computeNemesisUpdate(input: NemesisUpdateInput): NemesisUpdateRe
     };
     const nextRecent = [...(existing?.recent ?? []), example].slice(-MAX_RECENT_EXAMPLES);
 
-    patterns[key] = {
+    patterns.set(key, {
       patternKey: key,
       kind: moment.kind,
       count: (existing?.count ?? 0) + 1,
       gameCount: nextGameIds.length,
       gameIds: nextGameIds,
       recent: nextRecent,
-    };
+    });
   }
 
   const nextWeaknesses: NemesisWeaknesses = {
     version: 1,
     gamesAnalyzed: prevWeaknesses.gamesAnalyzed + 1,
+    appliedGameIds: [...appliedGameIds],
     lastGameId: input.gameId,
-    countsByKind: sortedRecord(Object.entries(countsByKind)),
-    patterns: sortedRecord(Object.entries(patterns)),
+    countsByKind: sortedRecord(countsByKind),
+    patterns: sortedRecord(patterns),
   };
 
   // Openings update
-  const white: Record<string, OpeningStats> = { ...prevOpenings.white };
-  const black: Record<string, OpeningStats> = { ...prevOpenings.black };
-  const ctx = extractGameContext(input.momentSummaries, input.gameMeta);
+  const white = new Map(Object.entries(prevOpenings.white));
+  const black = new Map(Object.entries(prevOpenings.black));
+  const ctx = extractGameContext(moments, input.gameMeta);
   if (ctx) {
     const bucket = ctx.color === "white" ? white : black;
-    const prev = bucket[ctx.opening];
-    bucket[ctx.opening] = {
+    const prev = bucket.get(ctx.opening);
+    bucket.set(ctx.opening, {
       games: (prev?.games ?? 0) + 1,
       wins: (prev?.wins ?? 0) + (ctx.result === "win" ? 1 : 0),
       draws: (prev?.draws ?? 0) + (ctx.result === "draw" ? 1 : 0),
       losses: (prev?.losses ?? 0) + (ctx.result === "loss" ? 1 : 0),
-      moments: (prev?.moments ?? 0) + input.momentSummaries.length,
+      moments: (prev?.moments ?? 0) + moments.length,
       lastPlayedAt: Math.max(prev?.lastPlayedAt ?? 0, ctx.playedAt),
-    };
+    });
   }
 
   const nextOpenings: NemesisOpenings = {
     version: 1,
-    white: sortedRecord(Object.entries(white)),
-    black: sortedRecord(Object.entries(black)),
+    white: sortedRecord(white),
+    black: sortedRecord(black),
   };
 
   // Style update: ONLY changes when a pattern has been seen in >= 2 distinct games.
@@ -399,34 +437,30 @@ export function computeNemesisUpdate(input: NemesisUpdateInput): NemesisUpdateRe
     ? { ...candidateStyle, generation: prevStyle.generation + 1 }
     : prevStyle;
 
-  const momentCount = input.momentSummaries.length;
+  const observations = [...observedPatternsInGame].sort();
+  const singletons = observations.filter((key) => nextWeaknesses.patterns[key]!.gameCount === 1);
+  const supported = observations.filter((key) => nextWeaknesses.patterns[key]!.gameCount >= MIN_GAMES_FOR_STYLE_CHANGE);
   const noteParts: string[] = [];
-  if (momentCount === 0) {
-    noteParts.push("clean game (0 moments)");
-  } else {
-    noteParts.push(`${momentCount} moment${momentCount === 1 ? "" : "s"}`);
-    if (promotedPatterns.length > 0) {
-      noteParts.push(`style updated: ${promotedPatterns.join(", ")}`);
-    } else if (styleChanged) {
-      noteParts.push(`style weights updated (gen ${nextStyle.generation})`);
-    } else {
-      const singletons = [...observedPatternsInGame].filter(
-        (key) => (nextWeaknesses.patterns[key]?.gameCount ?? 0) < MIN_GAMES_FOR_STYLE_CHANGE,
-      );
-      if (singletons.length > 0) {
-        noteParts.push(`observed once: ${singletons.sort().join(", ")}`);
-      }
-    }
+  if (!moments.length) noteParts.push("clean game (0 moments)");
+  if (promotedPatterns.length) {
+    noteParts.push(`style updated for ${promotedPatterns.map(patternLabel).join(", ")}`);
+  } else if (supported.length) {
+    noteParts.push(`more evidence for ${supported.map(patternLabel).join(", ")}`);
   }
-
-  const subject = `game ${input.gameId} (${input.profileVersion}): ${noteParts.join("; ")}`;
-  const pgnTrailer = input.pgnHash ? `Nemesis-Pgn-Hash: ${input.pgnHash}\n` : "";
-  const message = `${subject}\n\nNemesis-Game: ${input.gameId}\nNemesis-Profile: ${input.profileVersion}\n${pgnTrailer}`;
+  if (singletons.length) noteParts.push(`observed once: ${singletons.map(patternLabel).join(", ")}`);
+  const opponent = ctx ? ` vs ${ctx.opponent.replace(/\s+/g, " ").trim()}` : "";
+  const subject = `game ${input.gameId} (${input.profileVersion})${opponent}: ${noteParts.join(". ")}`;
+  const detail = moments.map((moment) =>
+    `Move ${moment.moveNumber}: ${moment.playedSan} (${patternLabel(patternKeyOf(moment))})` +
+    (moment.bestSan ? `. Suggested move: ${moment.bestSan}.` : "."),
+  ).join("\n");
+  const message = `${subject}\n\n${detail ? `${detail}\n\n` : ""}${trailers}\n`;
 
   const files: NextNemesisFiles = {
     "weaknesses.json": formatJson(nextWeaknesses),
     "openings.json": formatJson(nextOpenings),
-    "style.json": formatJson(nextStyle),
+    "style.json": !styleChanged && input.current["style.json"] !== null
+      ? input.current["style.json"] : formatJson(nextStyle),
     "README.md": renderReadme(
       input.playerId,
       input.gameId,

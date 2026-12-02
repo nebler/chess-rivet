@@ -42,7 +42,7 @@ function makeMoment(overrides: Partial<MomentSummary> = {}): MomentSummary {
   };
 }
 
-describe("computeNemesisUpdate (hand-written core)", () => {
+describe("computeNemesisUpdate", () => {
   it("records counts per kind on first game without changing style.json (pattern seen in only 1 game)", () => {
     const res = computeNemesisUpdate({
       playerId: "alice",
@@ -73,7 +73,7 @@ describe("computeNemesisUpdate (hand-written core)", () => {
     expect(res.promotedPatterns).toEqual([]);
     expect(style.generation).toBe(0);
     expect(style.targetPatterns).toEqual([]);
-    expect(res.message).toContain("observed once: knight-fork");
+    expect(res.message).toContain("observed once: knight fork");
   });
 
   it("leaves style.json byte-identical when a second game has only a new unseen pattern, then updates style once a pattern appears in >=2 games", () => {
@@ -134,7 +134,7 @@ describe("computeNemesisUpdate (hand-written core)", () => {
     expect(third.style.targetPatterns).toHaveLength(1);
     expect(third.style.targetPatterns[0]?.patternKey).toBe("knight-fork");
     expect(third.style.targetPatterns[0]?.gamesSeen).toBe(2);
-    expect(third.message).toContain("style updated: knight-fork");
+    expect(third.message).toContain("style updated for knight fork");
     expect(third.files["README.md"]).toContain("knight-fork");
   });
 
@@ -159,4 +159,31 @@ describe("computeNemesisUpdate (hand-written core)", () => {
     expect(res.styleChanged).toBe(false);
     expect(res.message).toContain("clean game (0 moments)");
   });
+  it("keeps all four files byte-identical when retrying old clean and reviewed games", () => {
+    const base = { playerId: "alice", profileVersion: "v1" };
+    const clean = {
+      ...base, gameId: "clean", momentSummaries: [],
+      gameMeta: { opening: "Italian Game", color: "white", result: "win" } as const,
+    };
+    const reviewed = {
+      ...base, gameId: "reviewed",
+      momentSummaries: [makeMoment({ gameId: "reviewed", patternKey: "missed-threat:fork" })],
+    };
+    const first = computeNemesisUpdate({ ...clean, current: EMPTY_FILES });
+    const second = computeNemesisUpdate({ ...reviewed, current: first.files });
+    const third = computeNemesisUpdate({ ...clean, gameId: "later", current: second.files });
+
+    for (const game of [clean, reviewed]) {
+      const retried = computeNemesisUpdate({ ...game, profileVersion: "v2", current: third.files });
+      expect(retried.files).toEqual(third.files);
+      expect(retried.styleChanged).toBe(false);
+      expect(retried.weaknesses.gamesAnalyzed).toBe(3);
+      expect(retried.openings.white["Italian Game"]?.games).toBe(3);
+    }
+    expect(second.message).toContain("game reviewed (v1) vs rival");
+    expect(second.message).toContain("observed once: missed fork threat");
+    expect(second.message).toContain("Move 8: d3");
+    expect(second.message).toContain("Nc3");
+  });
+
 });
