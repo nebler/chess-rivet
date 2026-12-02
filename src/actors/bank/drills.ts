@@ -27,6 +27,7 @@ export async function migrateDrills(sql: RawAccess) {
   )`);
   await sql.execute(`CREATE INDEX IF NOT EXISTS drill_assignments_source
     ON drill_assignments (moment_id, revision_id, generation, expires_at)`);
+  await sql.execute("CREATE INDEX IF NOT EXISTS drill_assignments_expiry ON drill_assignments (expires_at)");
   await sql.execute(`CREATE TABLE IF NOT EXISTS drill_attempts (
     id TEXT PRIMARY KEY, assignment_id TEXT NOT NULL, payload TEXT NOT NULL,
     receipt TEXT NOT NULL, committed_at INTEGER NOT NULL
@@ -88,7 +89,12 @@ const payload = (input: Submission) => JSON.stringify([
   input.assignmentId, input.move, input.square,
   ...(input.hinted || input.step !== undefined ? [Boolean(input.hinted), input.step ?? null] : []),
 ]);
-const drillPosition = (value: unknown) => JSON.parse(String(value)) as DrillPosition;
+type StoredDrillPosition = Omit<DrillPosition, "pgn"> & { pgn?: string };
+const drillPosition = (value: unknown) => JSON.parse(String(value)) as StoredDrillPosition;
+
+async function pruneAssignments(sql: Sql, now: number) {
+  await sql.execute("DELETE FROM drill_assignments WHERE expires_at<=?", now);
+}
 
 type Sql = Pick<RawAccess, "execute">;
 type Row = Record<string, unknown>;
@@ -111,6 +117,7 @@ export class DrillStore {
   constructor(private readonly sql: RawAccess) {}
 
   async nextAlarm(now: number, profileId: string) {
+    await pruneAssignments(this.sql, now);
     const [row] = await this.sql.execute(
       `SELECT MIN(d.due_at) AS next ${current} WHERE d.due_at > ? AND m.profile_id = ?`, now, profileId);
     return row?.next == null ? null : Number(row.next);
@@ -120,6 +127,7 @@ export class DrillStore {
     const day = utcDay(now);
     const catalog = await readCatalog();
     return this.sql.transaction(async (tx) => {
+      await pruneAssignments(tx, now);
       // Existing banks published moments before drill rows existed.
       await tx.execute(`INSERT OR IGNORE INTO drills (moment_id, revision_id, due_at)
         SELECT moment_id, revision_id, ? FROM moments m WHERE profile_id = ? AND ${eligible}`, now, profileId);
@@ -187,6 +195,7 @@ export class DrillStore {
 
   async forMoment(now: number, profileId: string, momentId: string): Promise<DailyQueue> {
     return this.sql.transaction(async (tx) => {
+      await pruneAssignments(tx, now);
       // The report may reference a moment reviewed before drill rows were introduced.
       await tx.execute(`INSERT OR IGNORE INTO drills (moment_id, revision_id, due_at)
         SELECT moment_id, revision_id, ? FROM moments m
@@ -205,7 +214,7 @@ export class DrillStore {
   }
 
   private async ownAssignment(tx: Sql, momentId: string, revisionId: string, now: number, profileId: string, dailyItemId?: string) {
-    const [row] = await tx.execute(`SELECT m.*, d.generation, g.pgn, g.opponent, g.opening, r.profile_fingerprint
+    const [row] = await tx.execute(`SELECT m.*, d.generation, g.opponent, g.opening, r.profile_fingerprint
       ${current} LEFT JOIN reviews r
         ON r.game_id=m.game_id AND r.pgn_hash=m.pgn_hash AND r.profile_id=m.profile_id
       WHERE d.moment_id=? AND d.revision_id=? AND d.due_at<=? AND m.profile_id=?`,
@@ -219,8 +228,8 @@ export class DrillStore {
       opponent: String(row.opponent), moveNumber: Number(row.move_number),
       playedSan: String(row.played_san),
     };
-    const position: DrillPosition = active ? drillPosition(active.position) : {
-      fen: String(row.fen), ply: Number(row.ply), kind: String(row.kind), pgn: String(row.pgn),
+    const position: StoredDrillPosition = active ? drillPosition(active.position) : {
+      fen: String(row.fen), ply: Number(row.ply), kind: String(row.kind),
       fingerprint: row.profile_fingerprint == null ? null : String(row.profile_fingerprint),
       evidence: JSON.parse(String(row.evidence_json)),
       review: { themes: focusFor(row).themes, profileId },
@@ -269,7 +278,13 @@ export class DrillStore {
     if (!assignment || Number(assignment.expires_at) <= now()) return { status: "expired" } as const;
     if (assignment.consumed_attempt) return await this.receipt(input) ?? { status: "consumed" } as const;
     const position = drillPosition(assignment.position);
-    const verdict = await judge(position);
+    // Older assignments carry a pinned PGN. New ones resolve their exact moment
+    // revision and expire if the source moved to a different PGN.
+    const pgn = position.pgn ?? (await this.sql.execute(`SELECT g.pgn FROM moments m
+      JOIN games g ON g.game_id=m.game_id AND g.pgn_hash=m.pgn_hash
+      WHERE m.moment_id=? AND m.revision_id=?`, assignment.moment_id!, assignment.revision_id!))[0]?.pgn;
+    if (typeof pgn !== "string") return await this.receipt(input) ?? { status: "expired" } as const;
+    const verdict = await judge({ ...position, pgn });
     if (verdict.status !== "graded") return await this.receipt(input) ?? verdict;
 
     return this.sql.transaction(async (tx) => {

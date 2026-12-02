@@ -7,6 +7,7 @@ import { RECHECK_NODES } from "../../src/domain/threats.ts";
 import type { EngineEvalRequest } from "../../src/domain/types.ts";
 import { expect, it, vi } from "vitest";
 import { DrillStore, migrateDrills } from "../../src/actors/bank/drills.ts";
+import { migrateBankSchema } from "../../src/actors/bank/schema.ts";
 import { judgeMove, type DrillPosition } from "../../src/drill/judge.ts";
 import { DAY_MS, nextDue } from "../../src/drill/schedule.ts";
 import { createEngineService } from "../../src/engines/index.ts";
@@ -16,9 +17,9 @@ it("returns the same receipt under concurrent retries and after reopening SQLite
   const file = join(directory, "bank.sqlite");
   let sql = open(file);
   try {
-    await migrateDrills(sql);
+    await migrateBankSchema(sql);
     await sql.execute("INSERT INTO drills VALUES ('moment', 'rev', 0, 0, 0)");
-    await sql.execute("INSERT INTO drill_assignments VALUES ('assignment', 'moment', 'rev', 0, '{}', 100, NULL)");
+    await sql.execute(`INSERT INTO drill_assignments VALUES ('assignment', 'moment', 'rev', 0, '{"pgn":"*"}', 100, NULL)`);
     const input = { assignmentId: "assignment", attemptId: "attempt", move: "e2e4", square: null };
     const judge = vi.fn(async () => ({
       status: "graded" as const, movePassed: true, squarePassed: null, threatenedSquare: null,
@@ -39,12 +40,50 @@ it("returns the same receipt under concurrent retries and after reopening SQLite
     await sql.close();
     sql = open(file);
     const restarted = new DrillStore(sql);
+    await restarted.nextAlarm(200, "profile");
+    expect(await sql.execute("SELECT id FROM drill_assignments")).toEqual([]);
     expect(await restarted.submit(input, () => 200, judge)).toEqual(results[0]);
     expect(await restarted.submit({ ...input, move: "d2d4" }, () => 200, judge)).toEqual({ status: "conflict" });
     expect(judge).toHaveBeenCalledTimes(2);
   } finally {
     await sql.close();
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("resolves the assigned PGN by revision and expires the assignment if the source changes", async () => {
+  const sql = open(":memory:");
+  const board = new Chess();
+  const fen = board.fen();
+  board.move("Nh3");
+  const original = board.pgn();
+  try {
+    await migrateBankSchema(sql);
+    await sql.execute(`INSERT INTO games
+      (game_id, provider, external_id, pgn_hash, pgn, played_at, color, result, termination,
+       rated, time_control, my_rating, opponent_rating, opponent, opening, url, imported_at)
+      VALUES ('game', 'chesscom', 'game', 'v1', ?, 1, 'white', 'loss', 'resigned', 1, '600',
+        1000, 1000, 'rival', 'Unknown', '', 1)`, original);
+    await sql.execute(`INSERT INTO moments
+      (moment_id, revision_id, game_id, pgn_hash, profile_id, ply, move_number, kind, tags, pattern_key,
+       before_win, after_win, drop_points, fen, played_uci, played_san, best_uci, best_san, evidence_json,
+       motif, phase, side)
+      VALUES ('moment', 'rev', 'game', 'v1', 'profile', 0, 1, 'missed-tactic', '[]', 'hangingPiece',
+        70, 30, 40, ?, 'g1h3', 'Nh3', 'e2e4', 'e4', ?, '["hangingPiece"]', 'opening', 'attack')`,
+      fen, JSON.stringify({ bestLine: [{ uci: "e2e4", san: "e4", from: "e2", to: "e4" }], explanation: ["Play e4."] }));
+    const store = new DrillStore(sql);
+    const assignment = (await store.forMoment(0, "profile", "moment")).assignment!;
+    const [saved] = await sql.execute("SELECT position FROM drill_assignments WHERE id=?", assignment.id);
+    expect(JSON.parse(String(saved!.position))).not.toHaveProperty("pgn");
+    const judge = vi.fn(async (_position: DrillPosition) => ({ status: "indeterminate" as const }));
+    const input = { assignmentId: assignment.id, attemptId: "attempt", move: "e2e4", square: null };
+    expect(await store.submit(input, () => 1, judge)).toEqual({ status: "indeterminate" });
+    expect(judge).toHaveBeenCalledWith(expect.objectContaining({ fen, pgn: original }));
+    await sql.execute("UPDATE games SET pgn_hash='v2', pgn='1. d4'");
+    expect(await store.submit(input, () => 1, judge)).toEqual({ status: "expired" });
+    expect(judge).toHaveBeenCalledTimes(1);
+  } finally {
+    await sql.close();
   }
 });
 
