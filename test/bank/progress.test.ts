@@ -393,3 +393,33 @@ it("preserves the import's work alarm when processWork waits for the schedule qu
     await sql.close();
   }
 });
+
+it("uses index order to claim the newest game and find the next review deadline", async () => {
+  const sql = openDatabase();
+  try {
+    await migrateBankSchema(sql);
+    const store = new BankStore(sql);
+    const old = game("queued-old", "2026-11-18T12:00:00Z");
+    const recent = game("queued-recent", "2026-12-01T10:00:00Z");
+    await store.importGame(recent, profileId, now);
+    await store.importGame(old, profileId, now);
+    const execute = sql.execute.bind(sql);
+    const plans: string[] = [];
+    sql.execute = async (query, ...args) => {
+      if (query.includes("idx_review_claim") || query.includes("idx_review_due_at")) {
+        const plan = await execute<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, ...args);
+        plans.push(...plan.map(({ detail }) => detail));
+      }
+      return execute(query, ...args);
+    };
+
+    const claim = await store.claimReviewSlice({ profileId, now, leaseMs: 1_000 });
+    expect(claim?.game.gameId).toBe(recent.gameId);
+    expect(await store.getNextPendingReviewDueAt({ profileId })).toBe(now + 1_000);
+    expect(plans.some((line) => line.includes("SEARCH") && line.includes("idx_review_claim"))).toBe(true);
+    expect(plans.some((line) => line.includes("SEARCH") && line.includes("idx_review_due_at"))).toBe(true);
+    expect(plans.some((line) => line.includes("USE TEMP B-TREE"))).toBe(false);
+  } finally {
+    await sql.close();
+  }
+});

@@ -1,6 +1,8 @@
 import { publishDrill, saveConversionEntry } from "./drills.ts";
 import type { RawAccess } from "rivetkit/db";
-import type { ConversionEntry } from "../../domain/classify-conversion.ts";
+import { GAME_INSIGHTS_VERSION } from "../../review/insights.ts";
+import type { ConfirmationProfile } from "../../domain/classify.ts";
+import type { ConversionEntry, ExactConversionProbe } from "../../domain/classify-conversion.ts";
 import { classifyIncomingGame } from "../../domain/game-identity.ts";
 import {
   DEFAULT_ANALYSIS_PROFILE,
@@ -26,6 +28,8 @@ import type { MonthPollResult, MonthValidator } from "../../import/chesscom.ts";
 export const DEFAULT_POLL_INTERVAL_MS = 5 * 60_000;
 export const DEFAULT_IMPORT_CHUNK_SIZE = 100;
 const FULL_DEPTH_GAMES = 50;
+
+export type ExactConfirmationResults = Record<string, NonNullable<Awaited<ReturnType<ExactConversionProbe>>> | null>;
 
 export type GameSelection = "rated-rapid" | "rated" | "rematch";
 
@@ -209,13 +213,8 @@ function mapReviewRow(row: Record<string, unknown>): ReviewRecord {
   };
 }
 
-/**
- * Shared SQL eligibility predicate used by both `claimReviewSlice` and
- * `getNextPendingReviewDueAt` so the scheduler NEVER wakes for a review row
- * that the worker cannot claim (superseded PGN revisions or unsupported profiles).
- */
-function buildReviewEligibilityFilter(scanSlots: number, opts: {
-  readonly profileId?: string;
+/** Eligibility for callers that request work across profiles. */
+function buildCrossProfileEligibility(scanSlots: number, opts: {
   readonly gameId?: string;
 }): {
   readonly join: string;
@@ -234,16 +233,17 @@ function buildReviewEligibilityFilter(scanSlots: number, opts: {
     clauses.push(`r.game_id = ?`);
     args.push(opts.gameId);
   }
-  if (opts.profileId) {
-    clauses.push(`r.profile_id = ?`);
-    args.push(opts.profileId);
-  }
   return {
     join: `JOIN games g ON g.game_id = r.game_id AND g.pgn_hash = r.pgn_hash`,
     clauses,
     args,
   };
 }
+
+const REVIEW_WORK_PHASES = ["nemesis_pending", "scanning", "queued"] as const;
+const ACTIVE_REVIEW_WORK = "r.game_played_at IS NOT NULL AND r.phase IN ('queued', 'scanning', 'nemesis_pending')";
+const SCAN_SLOTS = `SELECT s.lease_until FROM reviews s
+  WHERE s.profile_id = ? AND s.game_played_at IS NOT NULL AND s.phase = 'scanning'`;
 
 function mapMomentRow(row: Record<string, unknown>): MomentRecord {
   return {
@@ -962,6 +962,86 @@ export class BankStore {
     });
   }
 
+  async #pickReviewForProfile(
+    tx: RawAccess,
+    opts: { profileId: string; gameId?: string; now: number; ignoreLease?: boolean },
+  ): Promise<Record<string, unknown> | undefined> {
+    const [active] = await tx.execute(
+      `SELECT COUNT(*) AS count FROM (${SCAN_SLOTS} AND s.lease_until > ? LIMIT ?)`,
+      opts.profileId, opts.now, this.scanSlots + 1,
+    );
+    const activeScans = num(active?.count);
+    for (const phase of REVIEW_WORK_PHASES) {
+      const clauses = ["r.profile_id = ?", "r.phase = ?", ACTIVE_REVIEW_WORK, "r.retry_at <= ?"];
+      const args: unknown[] = [opts.profileId, phase, opts.now];
+      if (opts.gameId) {
+        clauses.push("r.game_id = ?");
+        args.push(opts.gameId);
+      }
+      if (!opts.ignoreLease) {
+        clauses.push("r.lease_until <= ?");
+        args.push(opts.now);
+      }
+      if (activeScans >= this.scanSlots && phase !== "nemesis_pending") {
+        if (phase === "queued" || !opts.ignoreLease || activeScans > this.scanSlots) break;
+        // A targeted lease takeover can reuse the candidate's existing slot.
+        clauses.push("r.lease_until > ?");
+        args.push(opts.now);
+      }
+      if (phase === "queued") {
+        clauses.push(`NOT EXISTS (${SCAN_SLOTS} LIMIT 1 OFFSET ?)`);
+        args.push(opts.profileId, this.scanSlots - 1);
+      }
+      const [picked] = await tx.execute(
+        `SELECT r.* FROM reviews r ${opts.gameId ? "" : "INDEXED BY idx_review_claim"}
+         WHERE ${clauses.join(" AND ")}
+         ORDER BY r.game_played_at DESC, r.game_id DESC LIMIT 1`,
+        ...args,
+      );
+      if (picked) return picked;
+    }
+  }
+
+  async #pickReviewAcrossProfiles(
+    tx: RawAccess,
+    opts: { gameId?: string; now: number; ignoreLease?: boolean },
+  ): Promise<Record<string, unknown> | undefined> {
+    const eligibility = buildCrossProfileEligibility(this.scanSlots, opts);
+    const clauses = [...eligibility.clauses];
+    const args: unknown[] = [...eligibility.args];
+    if (!opts.ignoreLease) {
+      clauses.push(`r.lease_until <= ?`);
+      args.push(opts.now);
+    }
+    // Older banks can have more scanning rows than available slots.
+    clauses.push(`(r.phase = 'nemesis_pending' OR NOT EXISTS (
+      SELECT 1 FROM reviews s JOIN games sg USING (game_id, pgn_hash)
+      WHERE s.phase = 'scanning' AND s.profile_id = r.profile_id
+        AND s.game_id != r.game_id AND s.lease_until > ?
+      LIMIT 1 OFFSET ?
+    ))`);
+    args.push(opts.now, this.scanSlots - 1);
+    clauses.push(`r.retry_at <= ?`);
+    args.push(opts.now);
+
+    const candidates = await tx.execute(
+      `SELECT r.* FROM reviews r
+       ${eligibility.join}
+       WHERE ${clauses.join(" AND ")}
+       ORDER BY
+         CASE r.phase
+           WHEN 'nemesis_pending' THEN 0
+           WHEN 'scanning' THEN 1
+           ELSE 2
+         END ASC,
+         g.played_at DESC,
+         r.game_id DESC
+       LIMIT 1`,
+      ...args,
+    );
+    return candidates[0];
+  }
+
   /**
    * Claim the next runnable review whose lease is expired and retryAt <= now.
    * Atomically increments `fence` and sets `lease_until = now + leaseMs`.
@@ -974,45 +1054,18 @@ export class BankStore {
     profileFingerprint?: string;
     scanVersion?: number;
     ignoreLease?: boolean;
-  }): Promise<{ review: ReviewRecord; game: GameRecord; backfill: boolean } | null> {
+  }): Promise<{
+    review: ReviewRecord;
+    game: GameRecord;
+    backfill: boolean;
+    confirmationProfile: ConfirmationProfile | null;
+    confirmationYields: number;
+    exactConfirmationResults: ExactConfirmationResults;
+  } | null> {
     return this.#sql.transaction(async (tx) => {
-      const eligibility = buildReviewEligibilityFilter(this.scanSlots, {
-        ...(opts.gameId !== undefined ? { gameId: opts.gameId } : {}),
-        ...(opts.profileId !== undefined ? { profileId: opts.profileId } : {}),
-      });
-      const clauses = [...eligibility.clauses];
-      const args: unknown[] = [...eligibility.args];
-      if (!opts.ignoreLease) {
-        clauses.push(`r.lease_until <= ?`);
-        args.push(opts.now);
-      }
-      // Older banks can have more scanning rows than available slots.
-      clauses.push(`(r.phase = 'nemesis_pending' OR NOT EXISTS (
-        SELECT 1 FROM reviews s JOIN games sg USING (game_id, pgn_hash)
-        WHERE s.phase = 'scanning' AND s.profile_id = r.profile_id
-          AND s.game_id != r.game_id AND s.lease_until > ?
-        LIMIT 1 OFFSET ?
-      ))`);
-      args.push(opts.now, this.scanSlots - 1);
-      clauses.push(`r.retry_at <= ?`);
-      args.push(opts.now);
-
-      const candidates = await tx.execute(
-        `SELECT r.* FROM reviews r
-         ${eligibility.join}
-         WHERE ${clauses.join(" AND ")}
-         ORDER BY
-           CASE r.phase
-             WHEN 'nemesis_pending' THEN 0
-             WHEN 'scanning' THEN 1
-             ELSE 2
-           END ASC,
-           g.played_at DESC,
-           r.game_id DESC
-         LIMIT 1`,
-        ...args,
-      );
-      const picked = candidates[0];
+      const picked = opts.profileId
+        ? await this.#pickReviewForProfile(tx, { ...opts, profileId: opts.profileId })
+        : await this.#pickReviewAcrossProfiles(tx, opts);
       if (!picked) return null;
 
       const gameId = str(picked.game_id);
@@ -1028,7 +1081,8 @@ export class BankStore {
           gameId, pgnHash, profileId,
         );
         await tx.execute(
-          `UPDATE reviews SET scan_version = ?, cursor = 0, total_steps = 0
+          `UPDATE reviews SET scan_version = ?, cursor = 0, total_steps = 0,
+             confirmation_profile = NULL, confirmation_yields = 0, confirmation_exact_json = NULL
            WHERE game_id = ? AND pgn_hash = ? AND profile_id = ?`,
           opts.scanVersion, gameId, pgnHash, profileId,
         );
@@ -1070,14 +1124,21 @@ export class BankStore {
       if (!gameRows[0]) return null;
 
       const game = mapGameRow(gameRows[0]);
-      const newer = game.provider === "chesscom"
+      const savedProfile = nullableStr(updatedRows[0]!.confirmation_profile);
+      const confirmationProfile = savedProfile ? JSON.parse(savedProfile) as ConfirmationProfile : null;
+      const newer = !confirmationProfile && game.provider === "chesscom"
         ? await tx.execute(
-            `SELECT 1 FROM games WHERE provider = 'chesscom' AND (played_at, game_id) > (?, ?)
+            `SELECT 1 FROM games INDEXED BY idx_games_chesscom_played
+             WHERE provider = 'chesscom' AND (played_at, game_id) > (?, ?)
              ORDER BY played_at DESC, game_id DESC LIMIT 1 OFFSET ?`,
             game.playedAt, game.gameId, FULL_DEPTH_GAMES - 1,
           )
         : [];
-      return { review: updated, game, backfill: newer.length > 0 };
+      return {
+        review: updated, game, backfill: newer.length > 0, confirmationProfile,
+        confirmationYields: num(updatedRows[0]!.confirmation_yields),
+        exactConfirmationResults: JSON.parse(str(updatedRows[0]!.confirmation_exact_json, "{}")) as ExactConfirmationResults,
+      };
     });
   }
 
@@ -1094,14 +1155,20 @@ export class BankStore {
     gameId: string,
     pgnHash: string,
     profileId: string,
+    selection?: "scan" | readonly string[],
   ): Promise<Map<string, StoredEvaluation>> {
+    if (selection?.length === 0) return new Map();
+    const filter = selection === "scan" ? "AND step_key GLOB 'ply:*'"
+      : selection ? `AND step_key IN (${selection.map(() => "?").join(", ")})`
+      : "";
     const rows = await this.#sql.execute(
       `SELECT step_key, fen, cp, mate, mate_in, pv, nodes, evaluated_at
        FROM evaluations
-       WHERE game_id = ? AND pgn_hash = ? AND profile_id = ?`,
+       WHERE game_id = ? AND pgn_hash = ? AND profile_id = ? ${filter}`,
       gameId,
       pgnHash,
       profileId,
+      ...(selection && selection !== "scan" ? selection : []),
     );
     const out = new Map<string, StoredEvaluation>();
     for (const r of rows) {
@@ -1135,6 +1202,10 @@ export class BankStore {
     nextCursor: number;
     totalSteps: number;
     leaseUntil: number;
+    confirmationProfile?: ConfirmationProfile;
+    confirmationYields?: number;
+    confirmationRetryAt?: number;
+    exactConfirmationResults?: ExactConfirmationResults;
     evaluations: ReadonlyArray<{
       stepKey: string;
       fen: string;
@@ -1175,11 +1246,21 @@ export class BankStore {
 
       await tx.execute(
         `UPDATE reviews
-         SET cursor = ?, total_steps = ?, lease_until = ?
+         SET cursor = ?, total_steps = ?, lease_until = ?,
+             confirmation_profile = COALESCE(confirmation_profile, ?),
+             confirmation_yields = COALESCE(?, confirmation_yields),
+             confirmation_exact_json = COALESCE(?, confirmation_exact_json),
+             phase = CASE WHEN ? IS NULL THEN phase ELSE 'queued' END,
+             retry_at = COALESCE(?, retry_at)
          WHERE game_id = ? AND pgn_hash = ? AND profile_id = ? AND fence = ?`,
         input.nextCursor,
         input.totalSteps,
         input.leaseUntil,
+        input.confirmationProfile === undefined ? null : JSON.stringify(input.confirmationProfile),
+        input.confirmationYields ?? null,
+        input.exactConfirmationResults === undefined ? null : JSON.stringify(input.exactConfirmationResults),
+        input.confirmationRetryAt ?? null,
+        input.confirmationRetryAt ?? null,
         input.gameId,
         input.pgnHash,
         input.profileId,
@@ -1258,13 +1339,16 @@ export class BankStore {
 
       await tx.execute(
         `UPDATE reviews
-         SET phase = 'nemesis_pending', cursor = ?, total_steps = ?, lease_until = ?, review_committed_at = ?, insights_json = ?
+         SET phase = 'nemesis_pending', cursor = ?, total_steps = ?, lease_until = ?, review_committed_at = ?,
+             confirmation_exact_json = NULL,
+             insights_json = ?, insights_version = ?
          WHERE game_id = ? AND pgn_hash = ? AND profile_id = ? AND fence = ?`,
         input.totalSteps,
         input.totalSteps,
         input.leaseUntil,
         input.now,
         input.insights === undefined ? null : JSON.stringify(input.insights),
+        input.insights === undefined ? 0 : GAME_INSIGHTS_VERSION,
         input.gameId,
         input.pgnHash,
         input.profileId,
@@ -1411,7 +1495,33 @@ export class BankStore {
     readonly profileId?: string;
     readonly gameId?: string;
   }): Promise<number | null> {
-    const eligibility = buildReviewEligibilityFilter(this.scanSlots, opts ?? {});
+    if (opts?.profileId) {
+      const args: unknown[] = [opts.profileId, this.scanSlots - 1];
+      const selects = (["scanning", "nemesis_pending", "queued"] as const).map((phase) => {
+        args.push(opts.profileId);
+        if (opts.gameId) args.push(opts.gameId);
+        if (phase === "queued") args.push(opts.profileId, this.scanSlots - 1);
+        return `SELECT MAX(r.lease_until, r.retry_at) AS next_at
+          FROM reviews r ${opts.gameId ? "" : "INDEXED BY idx_review_due_at"}
+          WHERE r.profile_id = ? AND r.phase = '${phase}' AND ${ACTIVE_REVIEW_WORK}
+            ${opts.gameId ? "AND r.game_id = ?" : ""}
+            ${phase === "queued" ? `AND NOT EXISTS (${SCAN_SLOTS} LIMIT 1 OFFSET ?)` : ""}
+          ORDER BY next_at LIMIT 1`;
+      });
+      const [scanning, pending, queued] = selects;
+      // The slot lease delays scanning as a group. Publication has no scan slot limit.
+      const [row] = await this.#sql.execute(
+        `SELECT MIN(due_at) AS due_at FROM (
+          SELECT MAX(next_at, COALESCE((${SCAN_SLOTS} ORDER BY s.lease_until DESC LIMIT 1 OFFSET ?), 0)) AS due_at
+          FROM (${scanning})
+          UNION ALL SELECT next_at FROM (${pending})
+          UNION ALL SELECT next_at FROM (${queued})
+        )`,
+        ...args,
+      );
+      return nullableNum(row?.due_at);
+    }
+    const eligibility = buildCrossProfileEligibility(this.scanSlots, opts ?? {});
     const rows = await this.#sql.execute(
       `SELECT MIN(MAX(r.lease_until, r.retry_at,
          CASE WHEN r.phase = 'nemesis_pending' THEN 0 ELSE COALESCE((
@@ -1461,11 +1571,30 @@ export class BankStore {
   }
 
   async getReviewInsights(gameId: string, pgnHash: string, profileId: string): Promise<GameInsight[]> {
-    const [row] = await this.#sql.execute<{ insights_json: string | null }>(
-      `SELECT insights_json FROM reviews WHERE game_id = ? AND pgn_hash = ? AND profile_id = ?`,
+    return (await this.getReviewInsightSnapshot(gameId, pgnHash, profileId)).insights;
+  }
+
+  async getReviewInsightSnapshot(gameId: string, pgnHash: string, profileId: string) {
+    const [row] = await this.#sql.execute(
+      `SELECT insights_version, insights_json FROM reviews WHERE game_id = ? AND pgn_hash = ? AND profile_id = ?`,
       gameId, pgnHash, profileId,
     );
-    return row?.insights_json ? JSON.parse(row.insights_json) as GameInsight[] : [];
+    return {
+      version: num(row?.insights_version),
+      insights: row?.insights_json ? JSON.parse(str(row.insights_json)) as GameInsight[] : [],
+    };
+  }
+
+  async backfillCompletedReviewInsights(review: ReviewRecord, insights: ReadonlyArray<GameInsight>): Promise<void> {
+    await this.#sql.execute(
+      `UPDATE reviews SET insights_json = ?, insights_version = ?
+       WHERE game_id = ? AND pgn_hash = ? AND profile_id = ? AND phase = 'completed'
+         AND fence = ? AND insights_version < ? AND EXISTS (
+           SELECT 1 FROM games g WHERE g.game_id = reviews.game_id AND g.pgn_hash = reviews.pgn_hash
+         )`,
+      JSON.stringify(insights), GAME_INSIGHTS_VERSION, review.gameId, review.pgnHash,
+      review.profileId, review.fence, GAME_INSIGHTS_VERSION,
+    );
   }
 
   async getMomentsForReview(

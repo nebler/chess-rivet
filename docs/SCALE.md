@@ -62,6 +62,28 @@ The newest 50 Chess.com games use 300k-node confirmation and up to two 600k-node
 
 `POST /api/players/:id/import` schedules a first poll and returns immediately. `GET /api/players/:id/import-progress` reports games found, reviewed, and failed. It reports an ETA once archive discovery finishes and there are at least two recent review commit timestamps.
 
+## Review queue and evaluation reads
+
+The Build 3 queue reproducer measured the mean of 30 in-memory SQLite
+iterations on an Apple M4 Pro with Node 24.22.1. Each iteration claimed the
+next job for one profile, reset the claim to queued, and looked up the next
+due time. Both runs used the same fixture and two scan slots.
+
+| Queued reviews | Before (`5398d71`) | Indexed queue |
+| --- | ---: | ---: |
+| 1,000 | 2.73 ms | 0.43 ms |
+| 10,000 | 35.01 ms | 0.38 ms |
+
+The claim index orders active revisions by profile, phase, and game date.
+The due-time index orders them by the later of the lease and retry deadlines.
+The scheduler checks scan slots separately. SQLite updates the claim index's
+game date when an import changes the active PGN revision.
+
+A scan reads only the stored evaluations in its current ply window, up to 25
+positions per slice. Confirmation reads the ordered scan once per attempt and
+loads cached confirmation probes by key. The runner caps the conversion
+shortlist at six candidates per game in addition to the ordinary shortlist.
+
 ## Grove history
 
 Keep one commit per game for live reviews and backfill. Each review keeps its published hash, so Rematch can pin that exact generation. New receipts use two levels of hash prefixes. Grove retains lifetime counts and recent examples in the profile files. Its durable per-game ledger owns game membership. Legacy flat receipts remain readable during recovery.

@@ -2,14 +2,16 @@ import { Chess } from "chess.js";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import type { RawAccess } from "rivetkit/db";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { migrateBankSchema } from "../../src/actors/bank/schema.ts";
 import { BankStore } from "../../src/actors/bank/store.ts";
 import { EngineCrashError, EngineQueueTimeoutError, EngineTimeoutError } from "../../src/engines/errors.ts";
 import { CONFIRM_NODES } from "../../src/domain/threats.ts";
+import { hashPgn } from "../../src/domain/game-identity.ts";
 import { DEFAULT_ANALYSIS_PROFILE, type EngineService } from "../../src/domain/types.ts";
 import { parseChessComGame } from "../../src/import/chesscom.ts";
-import { createResumableReviewRunner } from "../../src/review/resumable.ts";
+import { GAME_INSIGHTS_VERSION } from "../../src/review/insights.ts";
+import { createResumableReviewRunner, readOrBackfillReviewInsights } from "../../src/review/resumable.ts";
 
 function createInMemoryRawAccess(): RawAccess {
   const db = new DatabaseSync(":memory:");
@@ -597,4 +599,186 @@ describe("P0-2: slice deadline, cancellation signal, checkpoint-before-yield, co
 
     await raw.close();
   });
+});
+
+it("backs off repeated confirmation stalls and publishes only the verified subset", async () => {
+  const db = createInMemoryRawAccess();
+  try {
+    await migrateBankSchema(db);
+    const store = new BankStore(db);
+    let now = Date.now();
+    const game = await seedSingleGame(store, now);
+    const profile = DEFAULT_ANALYSIS_PROFILE;
+    let receipts = 0;
+    let stalls = 0;
+    const run = (deadlineMs = 3_000) => createResumableReviewRunner({ retryDelayMs: 1_000 }).runSlice({
+      playerId: "nebleroni", store: new BankStore(db), profile, sliceSize: 10, leaseMs: 4_000,
+      deadlineAt: now + deadlineMs, now: () => now,
+      applyToNemesis: async () => ({ commitHash: `commit-${++receipts}` }),
+      engine: { async evaluate(req) {
+        const board = new Chess(req.fen);
+        for (const move of req.history ?? []) board.move(move);
+        const ply = req.history?.length ?? Number(req.requestKey.split(":").at(-1));
+        if (req.history && ply === 2) {
+          stalls++;
+          now += req.deadlineMs!;
+          throw new EngineTimeoutError();
+        }
+        // Verify the drop on e4 first, then stall on the smaller Nf3 candidate.
+        if (req.history) {
+          return { cp: req.searchMove ? -250 : 400, mate: false,
+            pv: [req.searchMove ?? board.moves({ verbose: true }).find((move) => move.lan !== "e2e4")!.lan] };
+        }
+        return { cp: [400, 250, 300, 180, 0, 0, 0][ply]!, mate: false,
+          pv: [board.moves({ verbose: true })[0]!.lan] };
+      } },
+    });
+    const row = async () => (await db.execute("SELECT confirmation_yields, phase, retry_at FROM reviews"))[0];
+    expect(await run()).toMatchObject({ status: "progressed", yielded: true });
+    expect(await row()).toMatchObject({ confirmation_yields: 0 });
+    expect(await run(100)).toMatchObject({ status: "progressed", yielded: true });
+    expect(await row()).toMatchObject({ confirmation_yields: 0 });
+    expect(await run()).toMatchObject({ status: "progressed", yielded: true });
+    expect(await row()).toMatchObject({ confirmation_yields: 1 });
+    for (const consecutive of [2, 3]) {
+      expect(await run()).toMatchObject({ status: "progressed", yielded: true });
+      expect(await row()).toMatchObject({ confirmation_yields: consecutive, phase: "queued", retry_at: now + 1_000 });
+      expect(await run()).toMatchObject({ status: "idle" });
+      now += 1_000;
+    }
+    expect(await run()).toMatchObject({ status: "progressed", yielded: true });
+    expect(await row()).toMatchObject({ confirmation_yields: 4 });
+    expect(receipts).toBe(0);
+    expect(await run()).toMatchObject({ status: "completed", momentCount: 1, nemesisCommitHash: "commit-1" });
+    expect(stalls).toBe(6);
+    expect((await store.getMomentsForReview(game.gameId, game.pgnHash, profile.profileId)).map((moment) => moment.ply))
+      .toEqual([0]);
+    expect(await store.getReviewInsights(game.gameId, game.pgnHash, profile.profileId)).not.toHaveLength(0);
+    expect((await store.listTimeline({ gameId: game.gameId })).map(({ step }) => step))
+      .toEqual(["reviewCommitted", "nemesisCommit"]);
+  } finally {
+    await db.close();
+  }
+});
+
+it("keeps the confirmation tier when newly imported games move a paused review into history", async () => {
+  const db = createInMemoryRawAccess();
+  try {
+    await migrateBankSchema(db);
+    const store = new BankStore(db);
+    let now = Date.now();
+    const game = await seedSingleGame(store, now);
+    let paused = false;
+    const confirmationNodes: number[] = [];
+    const engine: EngineService = { async evaluate(req) {
+      const board = new Chess(req.fen);
+      for (const move of req.history ?? []) board.move(move);
+      if (req.history) {
+        confirmationNodes.push(req.searchNodes!);
+        if (!paused) {
+          paused = true;
+          now += req.deadlineMs!;
+          throw new EngineTimeoutError();
+        }
+      }
+      return { cp: req.searchMove ? -250 : Number(board.fen().split(" ")[5]) === 1 ? 250 : 0,
+        mate: false, pv: [req.searchMove ?? board.moves({ verbose: true })[0]!.lan] };
+    } };
+    const run = () => createResumableReviewRunner().runSlice({
+      playerId: "nebleroni", store: new BankStore(db), engine, profile: DEFAULT_ANALYSIS_PROFILE,
+      sliceSize: 10, leaseMs: 5_000, now: () => now, gameId: game.gameId,
+      applyToNemesis: async () => ({ commitHash: "commit" }),
+    });
+    expect(await run()).toMatchObject({ status: "progressed", cursor: 7, yielded: true });
+    for (let i = 1; i <= 50; i++) {
+      await store.importGame({ ...game, gameId: `chesscom:live/${i}`, externalId: String(i),
+        playedAt: game.playedAt + i }, DEFAULT_ANALYSIS_PROFILE.profileId, now);
+    }
+    expect(await run()).toMatchObject({ status: "completed" });
+    expect(confirmationNodes.length).toBeGreaterThan(1);
+    expect(confirmationNodes.slice(0, 2)).toEqual([CONFIRM_NODES, CONFIRM_NODES]);
+  } finally {
+    await db.close();
+  }
+});
+
+it("backfills a legacy completed review from stored PGN and evaluations without publishing again", async () => {
+  const db = createInMemoryRawAccess();
+  try {
+    await migrateBankSchema(db);
+    const store = new BankStore(db);
+    const now = Date.now();
+    const game = await seedSingleGame(store, now);
+    const profile = DEFAULT_ANALYSIS_PROFILE;
+    let publications = 0;
+    const run = () => createResumableReviewRunner().runSlice({
+      playerId: "nebleroni", store, profile, sliceSize: 10, leaseMs: 5_000, now: () => now,
+      applyToNemesis: async () => ({ commitHash: `receipt-${++publications}` }),
+      engine: { evaluate: async () => ({ cp: 0, mate: false, pv: [] }) },
+    });
+    expect(await run()).toMatchObject({ status: "completed", nemesisCommitHash: "receipt-1" });
+    const insights = await store.getReviewInsights(game.gameId, game.pgnHash, profile.profileId);
+    expect(insights).not.toHaveLength(0);
+    const completed = (await store.getReviewForGame(game.gameId, profile.profileId))!;
+    const timeline = await store.listTimeline({ gameId: game.gameId });
+    await db.execute("UPDATE reviews SET insights_json = NULL, insights_version = 0");
+    await migrateBankSchema(db);
+
+    const opened = new BankStore(db);
+    const storedGame = (await opened.getGame(game.gameId))!;
+    expect(await readOrBackfillReviewInsights(opened, storedGame, completed, [])).toEqual(insights);
+    expect(await opened.getReviewInsightSnapshot(game.gameId, game.pgnHash, profile.profileId))
+      .toEqual({ version: GAME_INSIGHTS_VERSION, insights });
+    expect(await readOrBackfillReviewInsights(opened, storedGame, completed, [])).toEqual(insights);
+    expect(await store.enqueueReview(game.gameId, profile.profileId)).toEqual(completed);
+    expect(await run()).toMatchObject({ status: "idle" });
+    expect(publications).toBe(1);
+    expect(await store.listTimeline({ gameId: game.gameId })).toEqual(timeline);
+  } finally {
+    await db.close();
+  }
+});
+
+it("reads only the current scan window and caps conversion confirmation work", async () => {
+  const db = createInMemoryRawAccess();
+  try {
+    await migrateBankSchema(db);
+    const store = new BankStore(db);
+    const now = Date.now();
+    const board = new Chess("4k3/8/8/8/8/8/1R6/4K3 w - - 0 1");
+    const seen = new Set([board.fen().split(" ").slice(0, 4).join(" ")]);
+    for (let ply = 0; ply < 30; ply++) {
+      const move = board.moves({ verbose: true }).find((candidate) =>
+        !candidate.captured && !seen.has(candidate.after.split(" ").slice(0, 4).join(" ")))!;
+      board.move(move);
+      seen.add(move.after.split(" ").slice(0, 4).join(" "));
+    }
+    const pgn = board.pgn();
+    const baseGame = await seedSingleGame(store, now);
+    const game = { ...baseGame, pgn, pgnHash: hashPgn(pgn), result: "loss" as const };
+    const profile = DEFAULT_ANALYSIS_PROFILE;
+    await store.importGame(game, profile.profileId, now);
+    const reads = vi.spyOn(store, "getEvaluations");
+    let conversionChecks = 0;
+    const run = (sliceSize: number) => createResumableReviewRunner().runSlice({
+      playerId: "nebleroni", store, profile, sliceSize, leaseMs: 5_000,
+      now: () => now, applyToNemesis: async () => ({ commitHash: "receipt" }),
+      exactConversion: async () => { conversionChecks++; return undefined; },
+      engine: { evaluate: async (req) => ({ cp: req.fen.includes(" w ") ? 1000 : -1000, mate: false, pv: [] }) },
+    });
+    expect(await run(4)).toMatchObject({ status: "progressed", cursor: 4 });
+    expect(await run(4)).toMatchObject({ status: "progressed", cursor: 8 });
+    expect(reads.mock.calls.map((call) => call[3])).toEqual([
+      ["ply:0", "ply:1", "ply:2", "ply:3"], ["ply:4", "ply:5", "ply:6", "ply:7"],
+    ]);
+    expect(await run(25)).toMatchObject({ status: "completed", cursor: 31 });
+    const selections = reads.mock.calls.slice(2).map((call) => call[3]);
+    expect(selections[0]).toHaveLength(23);
+    expect(selections[1]).toBe("scan");
+    expect(selections.slice(2)).toHaveLength(6);
+    expect(selections.slice(2).every((keys) => Array.isArray(keys) && keys.length === 1)).toBe(true);
+    expect(conversionChecks).toBe(6);
+  } finally {
+    await db.close();
+  }
 });

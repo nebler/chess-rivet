@@ -25,7 +25,7 @@ import {
 import type { ConversionEntry } from "../domain/classify-conversion.ts";
 import { terminalScore } from "../domain/threats.ts";
 import { REVIEW_CONFIRM_NODES, REVIEW_SCAN_NODES } from "../engines/index.ts";
-import { buildGameInsights, clockSeconds } from "./insights.ts";
+import { GAME_INSIGHTS_VERSION, buildGameInsights, clockSeconds } from "./insights.ts";
 import type {
   AnalysisProfile,
   ApplyGameMeta,
@@ -39,10 +39,14 @@ import type {
   MomentRecord,
   MomentSummary,
   PositionEvaluation,
+  ReviewRecord,
 } from "../domain/types.ts";
 
 // Version 3 checks terminal positions with history and scans other positions by FEN.
 const SCAN_VERSION = 3;
+const CONFIRMATION_YIELDS_BEFORE_BACKOFF = 2;
+const CONFIRMATION_YIELDS_BEFORE_FALLBACK = 4;
+const MAX_CONVERSION_CANDIDATES = 6;
 
 export interface ScanProfile {
   readonly nodes: number;
@@ -254,6 +258,8 @@ export async function buildReviewedGame(input: {
   readonly search: Parameters<typeof classifyReviewedGame>[0]["search"];
   readonly confirmationProfile?: ConfirmationProfile;
   readonly confirmationConcurrency?: number;
+  readonly isUnavailableProbe?: (error: unknown) => boolean;
+  readonly maxConversionCandidates?: number;
   readonly exactConversion?: Parameters<typeof classifyReviewedGame>[0]["exactConversion"];
 }): Promise<{ moments: MomentRecord[]; insights: GameInsight[]; conversionEntry: ConversionEntry | null }> {
   const { game, positions, evaluations, profileId, search, exactConversion, maxMoments } = input;
@@ -265,12 +271,44 @@ export async function buildReviewedGame(input: {
     scanMargin: SCAN_MARGIN,
     confirmationConcurrency: input.confirmationConcurrency ?? 1,
     ...(maxMoments !== undefined && { maxMoments }),
+    ...(input.isUnavailableProbe && { isUnavailableProbe: input.isUnavailableProbe }),
+    ...(input.maxConversionCandidates !== undefined && { maxConversionCandidates: input.maxConversionCandidates }),
     ...(exactConversion && { exactConversion }),
     onConversionEntry: (entry) => { conversionEntry = entry; },
   });
   const moments = toMomentRecords(game, profileId, positions.moves, selected);
   const insights = buildGameInsights({ game, ...positions, evaluations, moments });
   return { moments, insights, conversionEntry };
+}
+
+/** Upgrade a completed review on read using only its durable inputs. */
+export async function readOrBackfillReviewInsights(
+  store: BankStore,
+  game: GameRecord,
+  review: ReviewRecord,
+  moments: ReadonlyArray<MomentRecord>,
+): Promise<GameInsight[]> {
+  const snapshot = await store.getReviewInsightSnapshot(review.gameId, review.pgnHash, review.profileId);
+  if (review.phase !== "completed" || game.pgnHash !== review.pgnHash || snapshot.version >= GAME_INSIGHTS_VERSION) {
+    return snapshot.insights;
+  }
+
+  let positions: ExtractedGamePositions;
+  try {
+    positions = extractGamePositions(game.pgn);
+  } catch {
+    return snapshot.insights;
+  }
+  const stored = await store.getEvaluations(review.gameId, review.pgnHash, review.profileId, "scan");
+  const evaluations: PositionEvaluation[] = [];
+  for (const [ply, fen] of positions.fens.entries()) {
+    const evaluation = stored.get(stepKeyForPly(ply));
+    if (!evaluation || evaluation.fen !== fen) return snapshot.insights;
+    evaluations.push(evaluation.eval);
+  }
+  const insights = buildGameInsights({ game, ...positions, evaluations, moments });
+  await store.backfillCompletedReviewInsights(review, insights);
+  return store.getReviewInsights(review.gameId, review.pgnHash, review.profileId);
 }
 
 class SliceYieldError extends Error {
@@ -282,13 +320,14 @@ class SliceYieldError extends Error {
   }
 }
 
-async function evaluateWithBudget(
-  engine: EngineService,
-  request: EngineEvalRequest,
+class UnavailableConfirmationError extends Error {}
+
+async function withBudget<T>(
+  start: (remainingMs: number, signal: AbortSignal) => Promise<T>,
   effectiveDeadlineAt: number,
   now: () => number,
   signal?: AbortSignal,
-): Promise<PositionEvaluation> {
+): Promise<T> {
   if (signal?.aborted) {
     throw new SliceYieldError("cancelled");
   }
@@ -297,16 +336,13 @@ async function evaluateWithBudget(
     throw new SliceYieldError("deadline");
   }
 
-  const evalPromise = engine.evaluate({
-    ...request,
-    deadlineMs: remainingMs,
-    ...(signal && { signal }),
-  });
+  const controller = new AbortController();
+  const evalPromise = start(remainingMs, controller.signal);
 
   // Ensure an abandoned slow evaluation never triggers an unhandled rejection.
   evalPromise.catch(() => {});
 
-  return await new Promise<PositionEvaluation>((resolve, reject) => {
+  return await new Promise<T>((resolve, reject) => {
     let settled = false;
     const finish = (fn: () => void) => {
       if (settled) return;
@@ -316,9 +352,15 @@ async function evaluateWithBudget(
       fn();
     };
 
-    const onAbort = () => finish(() => reject(new SliceYieldError("cancelled")));
+    const onAbort = () => finish(() => {
+      controller.abort(signal?.reason);
+      reject(new SliceYieldError("cancelled"));
+    });
     const timer = setTimeout(() => {
-      finish(() => reject(new SliceYieldError("deadline")));
+      finish(() => {
+        controller.abort();
+        reject(new SliceYieldError("deadline"));
+      });
     }, Math.max(1, remainingMs));
 
     if (signal?.aborted) {
@@ -340,6 +382,19 @@ async function evaluateWithBudget(
       }),
     );
   });
+}
+
+function evaluateWithBudget(
+  engine: EngineService,
+  request: EngineEvalRequest,
+  effectiveDeadlineAt: number,
+  now: () => number,
+  signal?: AbortSignal,
+): Promise<PositionEvaluation> {
+  return withBudget(
+    (deadlineMs, probeSignal) => engine.evaluate({ ...request, deadlineMs, signal: probeSignal }),
+    effectiveDeadlineAt, now, signal,
+  );
 }
 
 export interface ResumableReviewRunnerOptions {
@@ -452,6 +507,7 @@ export function createResumableReviewRunner(
       sliceSize,
       leaseMs,
       deadlineAt,
+      freshBudgetMs,
       signal,
       now,
       gameId,
@@ -500,17 +556,20 @@ export function createResumableReviewRunner(
       }
 
       const { review, game } = claimed;
-      const confirmationProfile = options.confirmationProfile ?? (claimed.backfill
+      const confirmationProfile = claimed.confirmationProfile ?? options.confirmationProfile ?? (claimed.backfill
         ? options.backfillConfirmationProfile ?? BACKFILL_CONFIRMATION_PROFILE
         : REVIEW_CONFIRMATION_PROFILE);
       const leaseReserveMs = Math.min(4_000, Math.max(50, Math.floor(leaseMs * 0.25)));
-      const leaseDeadlineAt = claimedAt + Math.max(100, leaseMs - leaseReserveMs);
+      const leaseBudgetMs = Math.max(100, leaseMs - leaseReserveMs);
+      const leaseDeadlineAt = claimedAt + leaseBudgetMs;
+      const fullBudgetThresholdMs = Math.floor(Math.min(leaseBudgetMs, freshBudgetMs ?? Infinity) * 0.5);
       const effectiveDeadlineAt =
         deadlineAt !== undefined ? Math.min(deadlineAt, leaseDeadlineAt) : leaseDeadlineAt;
       const initialSliceBudgetMs = effectiveDeadlineAt - claimedAt;
 
       let totalStepsForCatch = review.totalSteps;
       let completedEnd = review.cursor;
+      const exactResults = { values: claimed.exactConfirmationResults, changed: false };
       const newEvals: Array<{
         stepKey: string;
         fen: string;
@@ -576,14 +635,13 @@ export function createResumableReviewRunner(
         const { moves, fens } = positions;
         const totalSteps = fens.length;
         totalStepsForCatch = totalSteps;
-        const existingEvals = await store.getEvaluations(
-          review.gameId,
-          review.pgnHash,
-          review.profileId,
-        );
-
         const start = Math.min(review.cursor, totalSteps);
         const end = Math.min(totalSteps, start + sliceSize);
+        const existingEvals = await store.getEvaluations(
+          review.gameId, review.pgnHash, review.profileId,
+          Array.from({ length: end - start }, (_, offset) => stepKeyForPly(start + offset)),
+        );
+
         completedEnd = start;
         let yieldedEarly = false;
         let yieldReason: "deadline" | "cancelled" | null = null;
@@ -651,7 +709,7 @@ export function createResumableReviewRunner(
           !engineDeadline &&
           completedEnd === start &&
           newEvals.length === 0 &&
-          initialSliceBudgetMs >= Math.floor((leaseMs - leaseReserveMs) * 0.5)
+          initialSliceBudgetMs >= fullBudgetThresholdMs
         ) {
           throw new Error(
             `Evaluation exceeded slice budget (${initialSliceBudgetMs}ms) at ply ${start}`,
@@ -691,7 +749,9 @@ export function createResumableReviewRunner(
           };
         }
 
-        // Final slice: checkpoint any remaining evaluations first (holding lease).
+        // Pin confirmation settings with the last scan checkpoint.
+        const confirmationBudgetMs = effectiveDeadlineAt - now();
+        const cachedOnly = claimed.confirmationYields >= CONFIRMATION_YIELDS_BEFORE_FALLBACK;
         const checkpointOk = await store.checkpointReviewSlice({
           gameId: review.gameId,
           pgnHash: review.pgnHash,
@@ -701,6 +761,7 @@ export function createResumableReviewRunner(
           totalSteps,
           leaseUntil: now() + leaseMs,
           evaluations: newEvals,
+          confirmationProfile,
         });
         if (!checkpointOk) {
           return {
@@ -713,9 +774,10 @@ export function createResumableReviewRunner(
         }
 
         // Assemble the ordered evaluation array and derive moments deterministically.
+        const scanEvals = await store.getEvaluations(review.gameId, review.pgnHash, review.profileId, "scan");
         const orderedEvals: PositionEvaluation[] = [];
         for (let i = 0; i < totalSteps; i++) {
-          const found = existingEvals.get(stepKeyForPly(i));
+          const found = scanEvals.get(stepKeyForPly(i));
           if (!found) {
             throw new Error(`Missing evaluation for ${review.gameId} at ${stepKeyForPly(i)}`);
           }
@@ -723,6 +785,7 @@ export function createResumableReviewRunner(
         }
 
         newEvals.length = 0;
+        existingEvals.clear();
         const pendingProbes = new Map<string, Promise<PositionEvaluation>>();
         const search: Parameters<typeof classifyReviewedGame>[0]["search"] = async (position, nodes, searchMove) => {
           const played = position.history({ verbose: true });
@@ -730,49 +793,78 @@ export function createResumableReviewRunner(
           const history = played.map(moveToUci);
           const hash = createHash("sha256").update(JSON.stringify([fen, history, searchMove, nodes])).digest("hex");
           const stepKey = `rules:${CLASSIFIER_VERSION}:${hash}`;
-          const cached = existingEvals.get(stepKey);
-          if (cached) return cached.eval;
           const inFlight = pendingProbes.get(stepKey);
           if (inFlight) return inFlight;
-          const probe = evaluateWithBudget(engine, {
-            requestKey: `${review.gameId}:${review.pgnHash}:${review.profileId}:${stepKey}`,
-            fen,
-            history,
-            ...profileOptions,
-            ...(searchMove !== undefined && { searchMove }),
-            searchNodes: nodes,
-            lane: "background",
-          }, effectiveDeadlineAt, now, signal).then((evaluation) => {
+          const probe = (async () => {
+            const cached = existingEvals.get(stepKey) ?? (
+              await store.getEvaluations(review.gameId, review.pgnHash, review.profileId, [stepKey])
+            ).get(stepKey);
+            if (cached) {
+              existingEvals.set(stepKey, cached);
+              return cached.eval;
+            }
+            if (cachedOnly) throw new UnavailableConfirmationError();
+            const evaluation = await evaluateWithBudget(engine, {
+              requestKey: `${review.gameId}:${review.pgnHash}:${review.profileId}:${stepKey}`,
+              fen,
+              history,
+              ...profileOptions,
+              ...(searchMove !== undefined && { searchMove }),
+              searchNodes: nodes,
+              lane: "background",
+            }, effectiveDeadlineAt, now, signal);
             const item = { stepKey, fen: position.fen(), eval: evaluation, evaluatedAt: now() };
             newEvals.push(item);
             existingEvals.set(stepKey, item);
             return evaluation;
-          }).finally(() => pendingProbes.delete(stepKey));
+          })().finally(() => pendingProbes.delete(stepKey));
           pendingProbes.set(stepKey, probe);
           return probe;
         };
+
+        const confirmExact: typeof exactConversion = exactConversion && (async (before, after, played) => {
+          const key = `${before.history().length}:${played.lan}`;
+          if (Object.hasOwn(exactResults.values, key)) return exactResults.values[key] ?? undefined;
+          if (cachedOnly) throw new UnavailableConfirmationError();
+          const result = await withBudget(() => exactConversion(before, after, played), effectiveDeadlineAt, now, signal);
+          exactResults.values[key] = result ?? null;
+          exactResults.changed = true;
+          return result;
+        });
 
         let report: Awaited<ReturnType<typeof buildReviewedGame>>;
         try {
           report = await buildReviewedGame({
             game, positions, evaluations: orderedEvals, profileId: review.profileId,
             maxMoments, search, confirmationProfile, confirmationConcurrency: concurrency,
-            ...(exactConversion && { exactConversion }),
+            ...(cachedOnly && { isUnavailableProbe: (error) => error instanceof UnavailableConfirmationError }),
+            maxConversionCandidates: MAX_CONVERSION_CANDIDATES,
+            ...(confirmExact && { exactConversion: confirmExact }),
           });
         } catch (err) {
           if (!(err instanceof SliceYieldError)) throw err;
+          const fullBudgetYield = err.reason === "deadline" &&
+            confirmationBudgetMs >= fullBudgetThresholdMs;
+          const confirmationYields = newEvals.length > 0 || exactResults.changed ? 0
+            : claimed.confirmationYields + Number(fullBudgetYield);
+          const backoff = fullBudgetYield && confirmationYields >= CONFIRMATION_YIELDS_BEFORE_BACKOFF &&
+            confirmationYields < CONFIRMATION_YIELDS_BEFORE_FALLBACK;
           const saved = await store.checkpointReviewSlice({
             gameId: review.gameId, pgnHash: review.pgnHash, profileId: review.profileId,
             fence: review.fence, nextCursor: totalSteps, totalSteps, leaseUntil: 0, evaluations: newEvals,
+            confirmationYields,
+            ...(exactResults.changed && { exactConfirmationResults: exactResults.values }),
+            ...(backoff && { confirmationRetryAt: now() + retryDelayMs }),
           });
           return { status: saved ? "progressed" : "stale_fence", gameId: review.gameId,
             cursor: totalSteps, totalSteps, hasMoreWork: true, yielded: true };
         }
-        if (newEvals.length > 0) {
+        if (newEvals.length > 0 || exactResults.changed) {
           const saved = await store.checkpointReviewSlice({
             gameId: review.gameId, pgnHash: review.pgnHash, profileId: review.profileId,
             fence: review.fence, nextCursor: totalSteps, totalSteps,
             leaseUntil: now() + leaseMs, evaluations: newEvals,
+            ...(exactResults.changed && { exactConfirmationResults: exactResults.values }),
           });
           if (!saved) return { status: "stale_fence", gameId: review.gameId, hasMoreWork: true };
           newEvals.length = 0;
@@ -837,7 +929,7 @@ export function createResumableReviewRunner(
       } catch (err) {
         // Checkpoint any already-completed evaluations before recording failure/retry so
         // progress is never thrown away when a later position errors.
-        if (newEvals.length > 0 && review.phase !== "nemesis_pending") {
+        if ((newEvals.length > 0 || exactResults.changed) && review.phase !== "nemesis_pending") {
           try {
             await store.checkpointReviewSlice({
               gameId: review.gameId,
@@ -848,6 +940,8 @@ export function createResumableReviewRunner(
               totalSteps: totalStepsForCatch,
               leaseUntil: 0,
               evaluations: newEvals,
+              ...(claimed.confirmationProfile && { confirmationYields: 0 }),
+              ...(exactResults.changed && { exactConfirmationResults: exactResults.values }),
             });
           } catch {
             // Best-effort checkpoint before recording retry.

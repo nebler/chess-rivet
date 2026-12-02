@@ -6,7 +6,7 @@
  *
  * `confirmationProfile.nodes` and `recheckNodes` set the candidate search budgets.
  * Confirmation passes the initial FEN, UCI history, and an optional forced move.
- * The runner confirms up to six ordinary candidates plus conversion candidates.
+ * The runner confirms up to six ordinary candidates and six conversion candidates.
  * It stops once it has enough verified lessons and rechecks at most two borderline
  * positions by default. The profile can override these limits.
  * For older games it uses `backfillConfirmationProfile`. An explicit
@@ -26,6 +26,7 @@ export {
   extractGamePositions,
   moveToUci,
   playUciLine,
+  readOrBackfillReviewInsights,
   REVIEW_CONFIRMATION_PROFILE,
   stepKeyForPly,
   terminalEvaluation,

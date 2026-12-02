@@ -128,8 +128,13 @@ export async function migrateBankSchema(sql: RawAccess): Promise<void> {
   await ensureColumn(sql, "reviews", "profile_fingerprint", "TEXT");
   await ensureColumn(sql, "reviews", "engine_retries", "INTEGER NOT NULL DEFAULT 0");
   await ensureColumn(sql, "reviews", "scan_version", "INTEGER NOT NULL DEFAULT 1");
+  await ensureColumn(sql, "reviews", "confirmation_profile", "TEXT");
+  await ensureColumn(sql, "reviews", "confirmation_yields", "INTEGER NOT NULL DEFAULT 0");
+  await ensureColumn(sql, "reviews", "confirmation_exact_json", "TEXT");
   await ensureColumn(sql, "reviews", "review_committed_at", "INTEGER");
   await ensureColumn(sql, "reviews", "insights_json", "TEXT");
+  await ensureColumn(sql, "reviews", "insights_version", "INTEGER NOT NULL DEFAULT 0");
+  await sql.execute(`UPDATE reviews SET insights_version = 1 WHERE insights_version = 0 AND insights_json IS NOT NULL`);
   await sql.execute(`CREATE INDEX IF NOT EXISTS idx_review_commit_time
     ON reviews (profile_id, review_committed_at DESC) WHERE review_committed_at IS NOT NULL`);
 
@@ -137,6 +142,33 @@ export async function migrateBankSchema(sql: RawAccess): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_reviews_work
     ON reviews (phase, retry_at, lease_until)
   `);
+
+  // The sort key is present only for the current PGN revision.
+  await ensureColumn(sql, "reviews", "game_played_at", "INTEGER");
+  await sql.execute(`CREATE TRIGGER IF NOT EXISTS reviews_set_game_played_at AFTER INSERT ON reviews
+    BEGIN
+      UPDATE reviews SET game_played_at = (
+        SELECT played_at FROM games WHERE game_id = new.game_id AND pgn_hash = new.pgn_hash
+      ) WHERE game_id = new.game_id AND pgn_hash = new.pgn_hash AND profile_id = new.profile_id;
+    END`);
+  await sql.execute(`CREATE TRIGGER IF NOT EXISTS games_update_review_played_at
+    AFTER UPDATE OF pgn_hash, played_at ON games
+    BEGIN
+      UPDATE reviews SET game_played_at = CASE WHEN pgn_hash = new.pgn_hash THEN new.played_at END
+      WHERE game_id = new.game_id;
+    END`);
+  await sql.execute(`UPDATE reviews SET game_played_at = g.played_at FROM games g
+    WHERE reviews.game_id = g.game_id AND reviews.pgn_hash = g.pgn_hash AND reviews.game_played_at IS NULL`);
+  await sql.execute(`CREATE INDEX IF NOT EXISTS idx_review_claim
+    ON reviews (profile_id, phase, game_played_at DESC, game_id DESC)
+    WHERE game_played_at IS NOT NULL AND phase IN ('queued', 'scanning', 'nemesis_pending')`);
+  await sql.execute(`CREATE INDEX IF NOT EXISTS idx_review_due_at
+    ON reviews (profile_id, phase, MAX(lease_until, retry_at))
+    WHERE game_played_at IS NOT NULL AND phase IN ('queued', 'scanning', 'nemesis_pending')`);
+  await sql.execute(`CREATE INDEX IF NOT EXISTS idx_review_scan_slots
+    ON reviews (profile_id, lease_until DESC) WHERE game_played_at IS NOT NULL AND phase = 'scanning'`);
+  await sql.execute(`CREATE INDEX IF NOT EXISTS idx_games_chesscom_played
+    ON games (played_at DESC, game_id DESC) WHERE provider = 'chesscom'`);
 
   await sql.execute(`
     CREATE TABLE IF NOT EXISTS evaluations (

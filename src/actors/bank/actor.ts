@@ -18,7 +18,7 @@ import {
   createChessComImporter,
   type ChessComImporter,
 } from "../../import/chesscom.ts";
-import { createResumableReviewRunner } from "../../review/index.ts";
+import { createResumableReviewRunner, readOrBackfillReviewInsights } from "../../review/index.ts";
 import {
   DEFAULT_PROGRESS_GAMES,
   DEFAULT_PROGRESS_WEEKS,
@@ -75,6 +75,7 @@ export interface ReviewRunner {
     readonly sliceSize: number;
     readonly leaseMs: number;
     readonly deadlineAt?: number;
+    readonly freshBudgetMs?: number;
     readonly signal?: AbortSignal;
     readonly now: () => number;
     readonly gameId?: string;
@@ -862,7 +863,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
           ? await store.getMomentsForReview(review.gameId, review.pgnHash, review.profileId)
           : [];
         const insights = review
-          ? await store.getReviewInsights(review.gameId, review.pgnHash, review.profileId)
+          ? await readOrBackfillReviewInsights(store, game, review, moments)
           : [];
         const evaluationCount = review
           ? await store.countScanEvaluations(review.gameId, review.pgnHash, review.profileId)
@@ -953,7 +954,8 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         }
 
         const startedAt = now();
-        const actionDeadlineAt = startedAt + Math.max(200, actionTimeoutMs - actionReserveMs);
+        const freshBudgetMs = Math.max(200, actionTimeoutMs - actionReserveMs);
+        const actionDeadlineAt = startedAt + freshBudgetMs;
         const maxSlices = Math.max(1, Math.min(20, num(input?.maxSlices, 1)));
         const sliceSize = Math.max(1, Math.min(25, num(input?.sliceSize, defaultSliceSize)));
         const outcomes: ReviewSliceOutcome[] = [];
@@ -979,6 +981,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
             sliceSize,
             leaseMs: defaultLeaseMs,
             deadlineAt: actionDeadlineAt,
+            freshBudgetMs,
             signal: controller.signal,
             now,
             ...(input?.gameId !== undefined ? { gameId: input.gameId } : {}),

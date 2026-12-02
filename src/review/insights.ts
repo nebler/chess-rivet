@@ -3,6 +3,8 @@ import { cpFromPlayerPov, mateDistance } from "../domain/classify.ts";
 import { endingTheme, motifLabel, nonPawnPieces } from "../domain/motifs.ts";
 import type { GameInsight, GameRecord, MomentRecord, PositionEvaluation } from "../domain/types.ts";
 
+export const GAME_INSIGHTS_VERSION = 1;
+
 export type InsightMoment = Pick<MomentRecord, "ply" | "playedSan" | "moveNumber" | "kind"> & {
   readonly evidence: Pick<MomentRecord["evidence"], "punishLine" | "explanation">;
 };
