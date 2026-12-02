@@ -35,7 +35,7 @@ type ReviewLine = "candidateLine" | "bestLine" | "punishLine";
 function whyMoveWorks(root: Chess, receipt: Extract<AttemptReceipt, { status: "graded" }>, kind: string) {
   const move = receipt.candidateLine[0];
   if (!move) return "Your move passed the engine check.";
-  if (move.san.endsWith("#")) return `${move.san} gives checkmate.`;
+  if (move.san.endsWith("#")) return `${move.san} works because it gives checkmate.`;
   const counter = receipt.punishLine[1];
   const after = new Chess(move.fen);
   if (counter?.san.endsWith("#") && !after.moves({ verbose: true }).some((reply) => reply.san.endsWith("#"))) {
