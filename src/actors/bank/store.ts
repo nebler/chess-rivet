@@ -210,6 +210,11 @@ function buildReviewEligibilityFilter(opts: {
   readonly args: unknown[];
 } {
   const clauses = [`r.phase IN ('queued', 'scanning', 'nemesis_pending')`];
+  // Keep the current scan ahead of queued games, including between slices.
+  clauses.push(`(r.phase != 'queued' OR NOT EXISTS (
+    SELECT 1 FROM reviews s JOIN games sg USING (game_id, pgn_hash)
+    WHERE s.phase = 'scanning' AND s.profile_id = r.profile_id
+  ))`);
   const args: unknown[] = [];
   if (opts.gameId) {
     clauses.push(`r.game_id = ?`);
@@ -786,8 +791,17 @@ export class BankStore {
       // never claimed or counted as due work.
       await tx.execute(
         `UPDATE reviews
-         SET phase = 'superseded', lease_until = 0, error = 'superseded by newer PGN revision'
+         SET phase = 'superseded', fence = fence + 1, lease_until = 0, error = 'superseded by newer PGN revision'
          WHERE game_id = ? AND pgn_hash != ? AND phase IN ('queued', 'scanning', 'nemesis_pending')`,
+        game.gameId,
+        game.pgnHash,
+      );
+
+      await tx.execute(
+        `UPDATE reviews
+         SET phase = CASE WHEN review_committed_at IS NULL THEN 'queued' ELSE 'nemesis_pending' END,
+             fence = fence + 1, lease_until = 0, retry_at = 0, error = NULL
+         WHERE game_id = ? AND pgn_hash = ? AND phase = 'superseded'`,
         game.gameId,
         game.pgnHash,
       );
@@ -914,6 +928,7 @@ export class BankStore {
     gameId?: string;
     profileId?: string;
     profileFingerprint?: string;
+    scanVersion?: number;
     ignoreLease?: boolean;
   }): Promise<{ review: ReviewRecord; game: GameRecord } | null> {
     return this.#sql.transaction(async (tx) => {
@@ -927,6 +942,14 @@ export class BankStore {
         clauses.push(`r.lease_until <= ?`);
         args.push(opts.now);
       }
+      // Older banks may already have several scanning rows. Let existing
+      // leases expire before starting a different game.
+      clauses.push(`(r.phase = 'nemesis_pending' OR NOT EXISTS (
+        SELECT 1 FROM reviews s JOIN games sg USING (game_id, pgn_hash)
+        WHERE s.phase = 'scanning' AND s.profile_id = r.profile_id
+          AND s.game_id != r.game_id AND s.lease_until > ?
+      ))`);
+      args.push(opts.now);
       clauses.push(`r.retry_at <= ?`);
       args.push(opts.now);
 
@@ -954,6 +977,18 @@ export class BankStore {
       const prevFence = num(picked.fence, 0);
       const nextFence = prevFence + 1;
       const nextPhase = str(picked.phase) === "queued" ? "scanning" : str(picked.phase);
+      if (nextPhase === "scanning" && opts.scanVersion !== undefined &&
+          num(picked.scan_version) !== opts.scanVersion) {
+        await tx.execute(
+          "DELETE FROM evaluations WHERE game_id = ? AND pgn_hash = ? AND profile_id = ?",
+          gameId, pgnHash, profileId,
+        );
+        await tx.execute(
+          `UPDATE reviews SET scan_version = ?, cursor = 0, total_steps = 0
+           WHERE game_id = ? AND pgn_hash = ? AND profile_id = ?`,
+          opts.scanVersion, gameId, pgnHash, profileId,
+        );
+      }
       const leaseUntil = opts.now + opts.leaseMs;
       const storedFingerprint = nullableStr(picked.profile_fingerprint);
       const nextFingerprint = storedFingerprint ?? opts.profileFingerprint ?? null;
@@ -1165,11 +1200,12 @@ export class BankStore {
 
       await tx.execute(
         `UPDATE reviews
-         SET phase = 'nemesis_pending', cursor = ?, total_steps = ?, lease_until = ?
+         SET phase = 'nemesis_pending', cursor = ?, total_steps = ?, lease_until = ?, review_committed_at = ?
          WHERE game_id = ? AND pgn_hash = ? AND profile_id = ? AND fence = ?`,
         input.totalSteps,
         input.totalSteps,
         input.leaseUntil,
+        input.now,
         input.gameId,
         input.pgnHash,
         input.profileId,
@@ -1255,10 +1291,11 @@ export class BankStore {
     now: number;
     maxAttempts: number;
     retryDelayMs: number;
+    engineRetry?: "queue" | "transient";
   }): Promise<void> {
     await this.#sql.transaction(async (tx) => {
       const rows = await tx.execute(
-        `SELECT fence, attempts FROM reviews WHERE game_id = ? AND pgn_hash = ? AND profile_id = ?`,
+        `SELECT fence, phase, attempts, engine_retries FROM reviews WHERE game_id = ? AND pgn_hash = ? AND profile_id = ?`,
         input.gameId,
         input.pgnHash,
         input.profileId,
@@ -1266,33 +1303,32 @@ export class BankStore {
       const row = rows[0];
       if (!row || num(row.fence) !== input.fence) return;
 
-      const attempts = num(row.attempts, 0) + 1;
-      if (attempts >= input.maxAttempts) {
-        await tx.execute(
-          `UPDATE reviews
-           SET phase = 'failed', attempts = ?, error = ?, lease_until = 0
-           WHERE game_id = ? AND pgn_hash = ? AND profile_id = ? AND fence = ?`,
-          attempts,
-          input.error,
-          input.gameId,
-          input.pgnHash,
-          input.profileId,
-          input.fence,
-        );
-      } else {
-        await tx.execute(
-          `UPDATE reviews
-           SET attempts = ?, error = ?, lease_until = 0, retry_at = ?
-           WHERE game_id = ? AND pgn_hash = ? AND profile_id = ? AND fence = ?`,
-          attempts,
-          input.error,
-          input.now + input.retryDelayMs,
-          input.gameId,
-          input.pgnHash,
-          input.profileId,
-          input.fence,
-        );
-      }
+      const phase = str(row.phase);
+      if (phase !== "scanning" && phase !== "nemesis_pending") return;
+
+      const attempts = num(row.attempts) + (input.engineRetry === "queue" ? 0 : 1);
+      const engineRetries = input.engineRetry ? num(row.engine_retries) + 1 : 0;
+      const nextPhase = input.engineRetry
+        ? (phase === "scanning" ? "queued" : phase)
+        : (attempts >= input.maxAttempts ? "failed" : phase);
+      const delay = input.engineRetry
+        ? Math.min(300_000, input.retryDelayMs * 2 ** Math.min(engineRetries - 1, 16))
+        : input.retryDelayMs;
+
+      await tx.execute(
+        `UPDATE reviews
+         SET phase = ?, attempts = ?, engine_retries = ?, error = ?, lease_until = 0, retry_at = ?
+         WHERE game_id = ? AND pgn_hash = ? AND profile_id = ? AND fence = ?`,
+        nextPhase,
+        attempts,
+        engineRetries,
+        input.error,
+        input.now + delay,
+        input.gameId,
+        input.pgnHash,
+        input.profileId,
+        input.fence,
+      );
     });
   }
 
@@ -1318,7 +1354,12 @@ export class BankStore {
   }): Promise<number | null> {
     const eligibility = buildReviewEligibilityFilter(opts ?? {});
     const rows = await this.#sql.execute(
-      `SELECT MIN(MAX(r.lease_until, r.retry_at)) AS due_at
+      `SELECT MIN(MAX(r.lease_until, r.retry_at,
+         CASE WHEN r.phase = 'nemesis_pending' THEN 0 ELSE COALESCE((
+           SELECT MAX(s.lease_until)
+           FROM reviews s JOIN games sg USING (game_id, pgn_hash)
+           WHERE s.phase = 'scanning' AND s.profile_id = r.profile_id
+         ), 0) END)) AS due_at
        FROM reviews r
        ${eligibility.join}
        WHERE ${eligibility.clauses.join(" AND ")}`,

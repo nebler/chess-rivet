@@ -63,6 +63,66 @@ function makeRawGame(id: number, moves: string) {
 }
 
 describe("P0-1: scheduler eligibility matches claim eligibility", () => {
+  it("keeps queued games behind the current scan, even with a targeted claim", async () => {
+    const raw = createInMemoryRawAccess();
+    try {
+      await migrateBankSchema(raw);
+      const store = new BankStore(raw);
+      const profileId = DEFAULT_ANALYSIS_PROFILE.profileId;
+      const now = 10_000;
+      const first = makeRawGame(555020, "1. e4 e5");
+      const second = makeRawGame(555021, "1. d4 d5");
+      await store.importGame(first, profileId, now);
+      await store.importGame(second, profileId, now);
+
+      const claim = await store.claimReviewSlice({ gameId: first.gameId, profileId, now, leaseMs: 1_000 });
+      expect(claim?.review.phase).toBe("scanning");
+      expect(await store.claimReviewSlice({ gameId: second.gameId, profileId, now, leaseMs: 1_000 })).toBeNull();
+      expect(await store.getNextPendingReviewDueAt({ profileId })).toBe(now + 1_000);
+      expect(await store.getNextPendingReviewDueAt({ gameId: second.gameId, profileId })).toBeNull();
+      expect((await store.getCounts()).reviewsScanning).toBe(1);
+
+      await store.releaseLease(claim!.review);
+      expect((await store.claimReviewSlice({ profileId, now, leaseMs: 1_000 }))?.game.gameId).toBe(first.gameId);
+      expect((await store.getCounts()).reviewsScanning).toBe(1);
+    } finally {
+      await raw.close();
+    }
+  });
+
+  it("reactivates a reverted PGN under a new fence and preserves its checkpoint", async () => {
+    const raw = createInMemoryRawAccess();
+    try {
+      await migrateBankSchema(raw);
+      const store = new BankStore(raw);
+      const profileId = DEFAULT_ANALYSIS_PROFILE.profileId;
+      const now = 10_000;
+      const original = makeRawGame(555010, "1. e4 e5");
+      const revised = makeRawGame(555010, "1. d4 d5");
+      await store.importGame(original, profileId, now);
+      const initial = await store.claimReviewSlice({ profileId, now, leaseMs: 1_000, scanVersion: 2 });
+      const args = { ...initial!.review, nextCursor: 1, totalSteps: 3, leaseUntil: now + 1_000, evaluations: [] };
+      expect(await store.checkpointReviewSlice(args)).toBe(true);
+      await store.importGame(revised, profileId, now + 1);
+      await store.importGame(original, profileId, now + 2);
+
+      const active = await store.claimReviewSlice({ profileId, now: now + 2, leaseMs: 1_000, scanVersion: 2 });
+      expect(active?.review).toMatchObject({ pgnHash: original.pgnHash, cursor: 1, totalSteps: 3 });
+      expect(active!.review.fence).toBeGreaterThan(initial!.review.fence);
+      expect(await store.checkpointReviewSlice({ ...args, nextCursor: 2 })).toBe(false);
+
+      expect(await store.commitReviewMoments({
+        ...active!.review, totalSteps: 3, moments: [], now: now + 3, leaseUntil: 0,
+      })).toBe(true);
+      await store.importGame(revised, profileId, now + 4);
+      await store.importGame(original, profileId, now + 5);
+      const committed = await store.claimReviewSlice({ profileId, now: now + 5, leaseMs: 1_000, scanVersion: 2 });
+      expect(committed?.review).toMatchObject({ pgnHash: original.pgnHash, phase: "nemesis_pending", cursor: 3 });
+    } finally {
+      await raw.close();
+    }
+  });
+
   it("marks superseded PGN revision reviews explicitly and never reports them as due", async () => {
     const raw = createInMemoryRawAccess();
     await migrateBankSchema(raw);

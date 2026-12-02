@@ -140,6 +140,29 @@ it("aggregates current reviews by UTC week and last games and counts finalized a
   }
 });
 
+it("keeps a zero-moment review in progress after publication permanently fails", async () => {
+  const sql = openDatabase();
+  try {
+    await migrateBankSchema(sql);
+    const store = new BankStore(sql);
+    const clean = game("publication-failed", "2026-12-01T10:00:00Z");
+    await commit(store, clean, profileId, []);
+    const review = (await store.getReviewForGame(clean.gameId, profileId))!;
+    await store.failOrRetryReview({
+      ...review, error: "publication failed", now, maxAttempts: 1, retryDelayMs: 1_000,
+    });
+    expect((await store.getReviewForGame(clean.gameId, profileId))?.phase).toBe("failed");
+    expect((await getPlayerProgress(sql, settings)).totals).toMatchObject({ gamesReviewed: 1, moments: 0 });
+
+    // Simulate a pre-migration failed publication with only the timeline row.
+    await sql.execute("UPDATE reviews SET review_committed_at = NULL");
+    await migrateBankSchema(sql);
+    expect((await getPlayerProgress(sql, settings)).totals).toMatchObject({ gamesReviewed: 1, moments: 0 });
+  } finally {
+    await sql.close();
+  }
+});
+
 it("counts the completed scan positions and skips rule confirmation keys", async () => {
   const sql = openDatabase();
   try {

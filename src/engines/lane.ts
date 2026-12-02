@@ -3,6 +3,7 @@ import {
   EngineClosedError,
   type EngineLane,
   EngineTimeoutError,
+  EngineQueueTimeoutError,
 } from "./errors.ts";
 import type { EngineProfile, EngineProvenance } from "./profile.ts";
 import {
@@ -106,7 +107,7 @@ export class EngineLanePool {
           const idx = this.#queue.indexOf(entry);
           if (idx >= 0) this.#queue.splice(idx, 1);
           entry.cleanupSignal?.();
-          reject(new EngineTimeoutError("Engine request timed out in queue"));
+          reject(new EngineQueueTimeoutError());
         }, remainingMs),
         cleanupSignal: req.signal
           ? () => req.signal?.removeEventListener("abort", onAbort)
@@ -160,7 +161,7 @@ export class EngineLanePool {
         continue;
       }
       if (Date.now() >= next.req.deadlineAt) {
-        next.reject(new EngineTimeoutError("Engine request timed out in queue"));
+        next.reject(new EngineQueueTimeoutError());
         continue;
       }
       slot.busy = true;

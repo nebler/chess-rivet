@@ -116,6 +116,9 @@ export async function migrateBankSchema(sql: RawAccess): Promise<void> {
   `);
 
   await ensureColumn(sql, "reviews", "profile_fingerprint", "TEXT");
+  await ensureColumn(sql, "reviews", "engine_retries", "INTEGER NOT NULL DEFAULT 0");
+  await ensureColumn(sql, "reviews", "scan_version", "INTEGER NOT NULL DEFAULT 1");
+  await ensureColumn(sql, "reviews", "review_committed_at", "INTEGER");
 
   await sql.execute(`
     CREATE INDEX IF NOT EXISTS idx_reviews_work
@@ -192,5 +195,34 @@ export async function migrateBankSchema(sql: RawAccess): Promise<void> {
   await sql.execute(`
     CREATE INDEX IF NOT EXISTS idx_timeline_game
     ON timeline (game_id, at ASC, id ASC)
+  `);
+
+  // The timeline also covers failed and superseded reviews with zero moments.
+  await sql.execute(`
+    UPDATE reviews
+    SET review_committed_at = (
+      SELECT MIN(t.at) FROM timeline t
+      WHERE t.game_id = reviews.game_id AND t.step = 'reviewCommitted'
+        AND t.ref = reviews.pgn_hash || ':' || reviews.profile_id
+    )
+    WHERE review_committed_at IS NULL AND phase != 'queued' AND phase != 'scanning'
+  `);
+  await sql.execute(`
+    UPDATE reviews
+    SET review_committed_at = COALESCE(completed_at, 0)
+    WHERE review_committed_at IS NULL AND phase IN ('nemesis_pending', 'completed')
+  `);
+
+  // Restore reviews that exhausted the old retry budget on transient engine errors.
+  await sql.execute(`
+    UPDATE reviews
+    SET phase = CASE WHEN review_committed_at IS NULL THEN 'queued' ELSE 'nemesis_pending' END,
+        retry_at = MAX(retry_at, unixepoch() * 1000 + 5000), attempts = 0, engine_retries = 1, lease_until = 0
+    WHERE phase = 'failed' AND (
+      error = 'Engine request timed out in queue'
+      OR error = 'Engine evaluation deadline exceeded'
+      OR error LIKE 'Engine lane "%" is busy%'
+      OR error LIKE 'Stockfish exited unexpectedly%'
+    )
   `);
 }

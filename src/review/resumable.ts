@@ -13,6 +13,11 @@ import {
   selectMomentsByWinDrop,
   type CandidateMoveInput,
 } from "../domain/classify.ts";
+import {
+  EngineBusyError,
+  EngineQueueTimeoutError,
+  isRetryableEngineError,
+} from "../engines/errors.ts";
 import { SCAN_NODES, terminalScore } from "../domain/threats.ts";
 import type {
   AnalysisProfile,
@@ -27,6 +32,9 @@ import type {
   MomentSummary,
   PositionEvaluation,
 } from "../domain/types.ts";
+
+// Build 1 evaluated isolated FENs. Version 2 uses the initial FEN and full move history.
+const SCAN_VERSION = 2;
 
 export interface ExtractedGamePositions {
   readonly moves: ReadonlyArray<Move>;
@@ -410,6 +418,7 @@ export function createResumableReviewRunner(
         leaseMs,
         ...(gameId !== undefined ? { gameId } : {}),
         profileId: profile.profileId,
+        scanVersion: SCAN_VERSION,
         ...(profile.profileFingerprint !== undefined
           ? { profileFingerprint: profile.profileFingerprint }
           : {}),
@@ -781,6 +790,9 @@ export function createResumableReviewRunner(
           }
         }
         const message = err instanceof Error ? err.message : String(err);
+        const engineRetry = err instanceof EngineQueueTimeoutError || err instanceof EngineBusyError
+          ? "queue"
+          : isRetryableEngineError(err) ? "transient" : undefined;
         await store.failOrRetryReview({
           gameId: review.gameId,
           pgnHash: review.pgnHash,
@@ -790,6 +802,7 @@ export function createResumableReviewRunner(
           now: now(),
           maxAttempts,
           retryDelayMs,
+          ...(engineRetry && { engineRetry }),
         });
         const nextDue = await store.getNextPendingReviewDueAt({
           profileId: profile.profileId,

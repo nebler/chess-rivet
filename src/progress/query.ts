@@ -43,7 +43,7 @@ export async function getPlayerProgress(
         SELECT g.game_id, g.pgn_hash, g.played_at,
           date(g.played_at, 'unixepoch', 'weekday 0', '-6 days') AS week_start
         FROM games g JOIN reviews r USING (game_id, pgn_hash)
-        WHERE r.profile_id = ? AND r.phase IN ('nemesis_pending', 'completed')
+        WHERE r.profile_id = ? AND r.review_committed_at IS NOT NULL
       ),
       recent AS (
         SELECT game_id, pgn_hash FROM reviewed ORDER BY played_at DESC, game_id DESC LIMIT ?

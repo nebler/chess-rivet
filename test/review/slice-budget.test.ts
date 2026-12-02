@@ -5,6 +5,7 @@ import type { RawAccess } from "rivetkit/db";
 import { describe, expect, it } from "vitest";
 import { migrateBankSchema } from "../../src/actors/bank/schema.ts";
 import { BankStore } from "../../src/actors/bank/store.ts";
+import { EngineCrashError, EngineQueueTimeoutError } from "../../src/engines/errors.ts";
 import { CONFIRM_NODES } from "../../src/domain/threats.ts";
 import { DEFAULT_ANALYSIS_PROFILE, type EngineService } from "../../src/domain/types.ts";
 import { parseChessComGame } from "../../src/import/chesscom.ts";
@@ -100,6 +101,98 @@ async function seedSingleGame(store: BankStore, now: number) {
 }
 
 describe("P0-2: slice deadline, cancellation signal, checkpoint-before-yield, competing claims", () => {
+  it("backs off after queue timeouts and recovers reviews after transient engine failures", async () => {
+    const db = createInMemoryRawAccess();
+    try {
+      await migrateBankSchema(db);
+      const store = new BankStore(db);
+      let now = Date.now();
+      const game = await seedSingleGame(store, now);
+      const profile = DEFAULT_ANALYSIS_PROFILE;
+      const runner = createResumableReviewRunner({ maxAttempts: 1, retryDelayMs: 1_000 });
+      const run = (evaluate: EngineService["evaluate"]) => runner.runSlice({
+        playerId: "nebleroni", store, engine: { evaluate }, profile, sliceSize: 10,
+        leaseMs: 5_000, now: () => now, applyToNemesis: async () => ({ commitHash: "recovered" }),
+      });
+
+      await run(async () => { throw new EngineQueueTimeoutError(); });
+      expect(await store.getReviewForGame(game.gameId)).toMatchObject({
+        phase: "queued", attempts: 0, retryAt: now + 1_000,
+      });
+      expect((await run(async () => { throw new Error("Claimed before retry"); })).status).toBe("idle");
+
+      now += 1_000;
+      await run(async () => { throw new EngineCrashError(1, null); });
+      expect(await store.getReviewForGame(game.gameId)).toMatchObject({
+        phase: "queued", attempts: 1, retryAt: now + 2_000,
+      });
+
+      now += 2_000;
+      const finished = await run(async () => ({ cp: 0, mate: false, pv: [] }));
+      expect(finished.status).toBe("completed");
+      expect((await store.getCounts()).reviewsFailed).toBe(0);
+    } finally {
+      await db.close();
+    }
+  });
+
+  it("requeues reviews that previously exhausted the retry budget waiting for the engine", async () => {
+    const db = createInMemoryRawAccess();
+    try {
+      await migrateBankSchema(db);
+      const store = new BankStore(db);
+      const now = Date.now();
+      const game = await seedSingleGame(store, now);
+      await db.execute(`UPDATE reviews SET phase = 'failed', attempts = 5, error = 'Engine request timed out in queue'`);
+      await migrateBankSchema(db);
+      const review = await store.getReviewForGame(game.gameId);
+      expect(review).toMatchObject({ phase: "queued", attempts: 0 });
+      expect(review!.retryAt).toBeGreaterThan(now);
+      expect(await store.claimReviewSlice({ now, leaseMs: 5_000 })).toBeNull();
+      expect((await store.claimReviewSlice({ now: review!.retryAt, leaseMs: 5_000 }))?.game.gameId).toBe(game.gameId);
+    } finally {
+      await db.close();
+    }
+  });
+
+  it("clears legacy scan rows and begins at ply zero with full history", async () => {
+    const db = createInMemoryRawAccess();
+    try {
+      await migrateBankSchema(db);
+      const store = new BankStore(db);
+      const now = Date.now();
+      const game = await seedSingleGame(store, now);
+      const legacy = await store.claimReviewSlice({ now, leaseMs: 5_000 });
+      await store.checkpointReviewSlice({
+        ...legacy!.review, nextCursor: 2, totalSteps: 7, leaseUntil: 0,
+        evaluations: ["ply:0", "ply:1"].map((stepKey) => ({
+          stepKey, fen: "legacy", eval: { cp: 999, mate: false, pv: [] }, evaluatedAt: now,
+        })),
+      });
+
+      const histories: Array<ReadonlyArray<string> | undefined> = [];
+      const runner = createResumableReviewRunner();
+      const slice = () => runner.runSlice({
+        playerId: "nebleroni", store, profile: DEFAULT_ANALYSIS_PROFILE, sliceSize: 2,
+        leaseMs: 5_000, now: () => now, applyToNemesis: async () => ({ commitHash: "commit" }),
+        engine: { async evaluate(req) {
+          expect(req.fen).toBe(new Chess().fen());
+          histories.push(req.history);
+          return { cp: 0, mate: false, pv: [] };
+        } },
+      });
+      expect(await slice()).toMatchObject({ status: "progressed", cursor: 2 });
+      expect(histories).toEqual([[], ["e2e4"]]);
+      expect([...(await store.getEvaluations(game.gameId, game.pgnHash, legacy!.review.profileId)).values()]
+        .map(({ eval: evaluation }) => evaluation.cp)).toEqual([0, 0]);
+
+      expect(await slice()).toMatchObject({ status: "progressed", cursor: 4 });
+      expect(histories.slice(2)).toEqual([["e2e4", "e7e5"], ["e2e4", "e7e5", "g1f3"]]);
+    } finally {
+      await db.close();
+    }
+  });
+
   it("checkpoints a completed forced-search baseline when the review yields and reuses it on resume", async () => {
     const db = createInMemoryRawAccess();
     try {

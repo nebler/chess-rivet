@@ -33,6 +33,13 @@ export class EngineTimeoutError extends EngineError {
   }
 }
 
+export class EngineQueueTimeoutError extends EngineTimeoutError {
+  constructor() {
+    super("Engine request timed out in queue");
+    this.name = "EngineQueueTimeoutError";
+  }
+}
+
 export class EngineCrashError extends EngineError {
   readonly code = "ENGINE_CRASH";
   readonly retryable = true;
