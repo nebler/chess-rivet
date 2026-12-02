@@ -69,7 +69,7 @@ describe("Step 3: resumable review, crash/restart mid-review, and nemesis commit
     harness = await createLocalRivetHarness(RUNNER_PATH, {
       TEST_CHESSCOM_BASE_URL: mockBaseUrl,
       TEST_SLICE_SIZE: "4",
-      TEST_LEASE_MS: "800",
+      TEST_LEASE_MS: "2500",
       TEST_EVAL_DELAY_MS: "5",
       TEST_CRASH_AFTER_NEMESIS_PLAYER: "crash-after-nemesis",
     });
