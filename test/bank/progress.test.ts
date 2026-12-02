@@ -190,7 +190,7 @@ it("publishes fenced insights and counts a zero-moment game before its Grove com
     const store = new BankStore(sql);
     const source = { ...game("clean", "2026-11-18T12:00:00Z"), gameId: "chesscom:live/clean",
       provider: "chesscom" as const };
-    const progress = { playerId: "owner", profileId, archivesFound: 2, backfillPending: false, autoReview: true };
+    const progress = { playerId: "owner", profileId, archivesFound: 2, discoveryStarted: true, indexFailure: null, backfillPending: false, autoReview: true };
     const insights: GameInsight[] = [{ kind: "game-summary", explanation: "You finished the attack.", ply: 0 }];
     await store.importGame(source, profileId, now);
     const claim = await store.claimReviewSlice({ profileId, now, leaseMs: 1_000 });
@@ -263,6 +263,42 @@ it("advances the first import deadline once and preserves a leased or completed 
     expect(completed).toMatchObject({ archiveMonths: 0, backfillPending: false, nextPollAt: now + 60_000 });
     await store.startImport(now + 1);
     expect(await store.getConfig()).toEqual(completed);
+  } finally {
+    await sql.close();
+  }
+});
+
+it("distinguishes import discovery, retry, and a successfully empty archive", async () => {
+  const sql = openDatabase();
+  try {
+    await migrateBankSchema(sql);
+    const store = new BankStore(sql);
+    await store.ensureConfig({ account: "owner", profileId, pollIntervalMs: 60_000, now, autoReview: true });
+    const read = async () => {
+      const cfg = (await new BankStore(sql).getConfig())!;
+      return getImportProgress(sql, {
+        playerId: "owner", profileId, archivesFound: cfg.archiveMonths,
+        discoveryStarted: cfg.discoveryStarted, backfillPending: cfg.backfillPending,
+        autoReview: cfg.autoReview,
+        indexFailure: cfg.indexLastError ? { message: cfg.indexLastError, retryAt: cfg.nextPollAt } : null,
+      });
+    };
+    expect(await read()).toMatchObject({ discoveryStatus: "not_started", archivesFound: null, etaSeconds: null });
+    await store.startImport(now);
+    expect(await read()).toMatchObject({ discoveryStatus: "discovering", archivesFound: null });
+    const poll = {
+      account: "owner", provider: "chesscom", profileId, now, nextPollAt: now + 60_000,
+      months: [], monthNextPollAt: new Map(),
+    } as const;
+    await store.commitPollResult({ ...poll, indexError: "Temporarily unavailable", indexStatus: "error" });
+    expect(await read()).toMatchObject({
+      discoveryStatus: "index_error", indexFailure: { message: "Temporarily unavailable", retryAt: now + 60_000 },
+      gamesFound: 0, etaSeconds: null,
+    });
+    await store.commitPollResult({ ...poll, indexError: null, archiveMonths: 2, backfillPending: true });
+    expect(await read()).toMatchObject({ discoveryStatus: "discovering", indexFailure: null, gamesFound: 0 });
+    await store.commitPollResult({ ...poll, indexError: null, archiveMonths: 0, backfillPending: false });
+    expect(await read()).toMatchObject({ discoveryStatus: "empty", archivesFound: 0, gamesFound: 0, etaSeconds: 0 });
   } finally {
     await sql.close();
   }

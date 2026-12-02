@@ -39,3 +39,28 @@ is empty. An empty player returns HTTP 200.
 
 Invalid IDs or out-of-range query parameters return HTTP 400. Missing or
 incorrect owner credentials return HTTP 401.
+
+## Chess.com import discovery
+
+`POST /api/players/:id/import` returns HTTP 202 and schedules the first import.
+`GET /api/players/:id/import-progress` returns HTTP 200. Both require the owner
+token and return an import progress snapshot.
+
+| Field | Contents |
+| --- | --- |
+| `discoveryStatus` | `not_started`, `discovering`, `index_error`, `empty`, or `complete` |
+| `indexFailure` | `null` or `{ message, retryAt }`. The retry time is a Unix timestamp in milliseconds or `null`. |
+| `archivesFound` | Archive count from the last successful index lookup, or `null` before the first success |
+| `backfillPending` | Whether archive months still need to be fetched |
+| `gamesFound`, `gamesReviewed`, `gamesFailed` | Counts for imported Chess.com games in the bank |
+| `etaSeconds` | Estimated review time remaining, or `null` during discovery or when unavailable |
+| `playerId` | Canonical player ID |
+
+`not_started` means discovery has yet to start. `discovering` covers the queued
+or running lookup and any remaining archive backfill. `index_error` reports a
+failed index lookup while it waits for a successful retry. Clients can keep
+polling in `discovering` and `index_error`.
+
+`empty` is the state for “No games found.” It requires a successful index
+lookup and a finished backfill. `complete` means discovery finished with games
+in the bank. Reviews can continue after discovery completes.

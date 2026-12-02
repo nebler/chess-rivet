@@ -1,9 +1,13 @@
 import type { RawAccess } from "rivetkit/db";
 
+export type ImportDiscoveryStatus = "not_started" | "discovering" | "index_error" | "empty" | "complete";
+
 export async function getImportProgress(sql: RawAccess, input: {
   playerId: string;
   profileId: string;
   archivesFound: number | null;
+  discoveryStarted: boolean;
+  indexFailure: { message: string; retryAt: number | null } | null;
   backfillPending: boolean;
   autoReview: boolean;
 }) {
@@ -19,11 +23,18 @@ export async function getImportProgress(sql: RawAccess, input: {
   const gamesFound = Number(counts?.found ?? 0);
   const gamesReviewed = Number(counts?.reviewed ?? 0);
   const gamesFailed = Number(counts?.failed ?? 0);
+  let discoveryStatus: ImportDiscoveryStatus;
+  if (input.indexFailure) discoveryStatus = "index_error";
+  else if (input.backfillPending) discoveryStatus = "discovering";
+  else if (input.archivesFound !== null) discoveryStatus = gamesFound === 0 ? "empty" : "complete";
+  else discoveryStatus = input.discoveryStarted ? "discovering" : "not_started";
+
+  const discoveryComplete = discoveryStatus === "empty" || discoveryStatus === "complete";
   const remaining = gamesFound - gamesReviewed - gamesFailed;
   let etaSeconds: number | null = null;
-  if (input.archivesFound !== null && !input.backfillPending && remaining === 0) {
+  if (discoveryComplete && remaining === 0) {
     etaSeconds = 0;
-  } else if (input.autoReview && !input.backfillPending && remaining > 0) {
+  } else if (input.autoReview && discoveryComplete && remaining > 0) {
     const [sample] = await sql.execute(
       `SELECT MIN(at) AS first, MAX(at) AS last, COUNT(*) AS samples FROM (
          SELECT r.review_committed_at AS at
@@ -44,6 +55,8 @@ export async function getImportProgress(sql: RawAccess, input: {
     gamesFailed,
     archivesFound: input.archivesFound,
     backfillPending: input.backfillPending,
+    discoveryStatus,
+    indexFailure: input.indexFailure,
     etaSeconds,
   };
 }

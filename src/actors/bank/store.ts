@@ -39,6 +39,7 @@ export interface BankConfig {
   readonly indexNextPollAt: number;
   readonly indexLastError: string | null;
   readonly archiveMonths: number | null;
+  readonly discoveryStarted: boolean;
   readonly backfillPending: boolean;
   readonly lastPollAt: number | null;
   readonly nextPollAt: number | null;
@@ -137,6 +138,7 @@ function mapConfig(row: Record<string, unknown>): BankConfig {
     indexNextPollAt: num(row.index_next_poll_at, 0),
     indexLastError: nullableStr(row.index_last_error),
     archiveMonths: nullableNum(row.archive_months),
+    discoveryStarted: num(row.discovery_started) !== 0 || row.last_poll_at != null,
     backfillPending: num(row.backfill_pending) !== 0,
     lastPollAt: nullableNum(row.last_poll_at),
     nextPollAt: nullableNum(row.next_poll_at),
@@ -392,6 +394,7 @@ export class BankStore {
                index_last_error = CASE WHEN ? THEN NULL ELSE index_last_error END,
                last_poll_at = CASE WHEN ? THEN NULL ELSE last_poll_at END,
                archive_months = CASE WHEN ? THEN NULL ELSE archive_months END,
+               discovery_started = CASE WHEN ? THEN 0 ELSE discovery_started END,
                backfill_pending = CASE WHEN ? THEN 0 ELSE backfill_pending END,
                next_poll_at = ?, profile_id = ?, auto_review = ?
            WHERE id = 1`,
@@ -400,6 +403,7 @@ export class BankStore {
           pollIntervalMs,
           pollGeneration,
           configGeneration,
+          accountChanged ? 1 : 0,
           accountChanged ? 1 : 0,
           accountChanged ? 1 : 0,
           accountChanged ? 1 : 0,
@@ -419,10 +423,12 @@ export class BankStore {
 
   async startImport(now: number): Promise<void> {
     await this.#sql.execute(
-      `UPDATE bank_config SET next_poll_at = ?, poll_generation = poll_generation + 1
-       WHERE id = 1 AND archive_months IS NULL AND last_poll_at IS NULL
-         AND poll_lease_until <= ? AND (next_poll_at IS NULL OR next_poll_at > ?)`,
-      now, now, now,
+      `UPDATE bank_config
+       SET discovery_started = 1,
+           next_poll_at = MIN(COALESCE(next_poll_at, ?), ?),
+           poll_generation = poll_generation + (next_poll_at IS NULL OR next_poll_at > ?)
+       WHERE id = 1 AND archive_months IS NULL AND last_poll_at IS NULL AND poll_lease_until <= ?`,
+      now, now, now, now,
     );
   }
 
@@ -461,7 +467,8 @@ export class BankStore {
       const nextFence = cfg.pollFence + 1;
       const leaseUntil = opts.now + Math.max(100, opts.leaseMs);
       await tx.execute(
-        `UPDATE bank_config SET poll_fence = ?, poll_lease_until = ? WHERE id = 1 AND poll_fence = ?`,
+        `UPDATE bank_config SET poll_fence = ?, poll_lease_until = ?, discovery_started = 1
+         WHERE id = 1 AND poll_fence = ?`,
         nextFence,
         leaseUntil,
         cfg.pollFence,

@@ -49,6 +49,7 @@ export async function migrateBankSchema(sql: RawAccess): Promise<void> {
   await ensureColumn(sql, "bank_config", "index_next_poll_at", "INTEGER NOT NULL DEFAULT 0");
   await ensureColumn(sql, "bank_config", "index_last_error", "TEXT");
   await ensureColumn(sql, "bank_config", "archive_months", "INTEGER");
+  await ensureColumn(sql, "bank_config", "discovery_started", "INTEGER NOT NULL DEFAULT 0");
   await ensureColumn(sql, "bank_config", "backfill_pending", "INTEGER NOT NULL DEFAULT 0");
 
   await sql.execute(`

@@ -303,6 +303,10 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
       playerId: playerIdOf(c.key),
       profileId: cfg.profileId,
       archivesFound: cfg.archiveMonths,
+      discoveryStarted: cfg.discoveryStarted,
+      indexFailure: cfg.indexFailures > 0
+        ? { message: cfg.indexLastError ?? "Archive index lookup failed", retryAt: cfg.nextPollAt }
+        : null,
       backfillPending: cfg.backfillPending,
       autoReview: cfg.autoReview,
     });

@@ -321,9 +321,10 @@ export function createChessComImporter(opts: ChessComImporterOptions = {}): Ches
           };
         }
         const body = (await indexRes.json()) as { archives?: unknown };
-        archives = Array.isArray(body.archives)
-          ? body.archives.filter((u): u is string => typeof u === "string")
-          : [];
+        if (!Array.isArray(body.archives) || !body.archives.every((url) => typeof url === "string")) {
+          throw new Error("Invalid Chess.com archive index");
+        }
+        archives = body.archives;
       } catch (err) {
         return {
           account: key,
