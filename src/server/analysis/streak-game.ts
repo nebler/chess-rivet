@@ -120,7 +120,7 @@ export async function analyseGame(
     const best = e.bestLine.map(step => step.uci);
     const reply = e.punishLine.map(step => step.uci);
     evaluations.set(m.fen, { win: Math.round(m.beforeWin), lines: [
-      { cp: e.cpBefore, mate: e.mateBefore, pv: best, move: best[0] ?? "" },
+      { cp: e.cpBefore, mate: e.mateBefore, pv: best, move: best[0] ?? m.bestUci ?? "" },
     ] });
     evaluations.set(fens[m.ply + 1]!, { win: Math.round(m.afterWin), lines: [
       { cp: -e.cpAfter, mate: e.mateAfter == null ? null : -e.mateAfter, pv: reply, move: reply[0] ?? "" },

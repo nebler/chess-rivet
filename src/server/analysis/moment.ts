@@ -14,8 +14,9 @@ import type { Cost, Focus } from "./story.ts";
  * the punishment, and how every legal move would have scored. Plus "try a move" replies.
  *
  *   GET  moment/scan?game=ID          → progress, then every owner move with win chance before/after
- *   GET  moment/at?game=ID&ply=N      → the four steps for the owner's move at ply N (0-based)
- *   POST moment/try {fen, uci}        → the engine's reply and the owner's win chance after it
+ *   GET  moment/at?game=ID&ply=N      → replay plus scores for all legal moves (ply is 0-based)
+ *   GET  moment/at?game=ID&ply=N&replay=1 → saved replay only
+ *   POST moment/try {fen, uci, owner}        → the engine's reply and the owner's win chance after it
  */
 
 const COARSE_NODES = 40_000;
@@ -223,7 +224,8 @@ export const route: AnalysisRoute = async (request) => {
     const body = (await request.body()) as { fen?: unknown; uci?: unknown; owner?: unknown } | null;
     const fen = typeof body?.fen === "string" ? body.fen : "";
     const uci = typeof body?.uci === "string" ? body.uci : "";
-    const owner: Color = body?.owner === "black" ? "b" : "w";
+    if (body?.owner !== "white" && body?.owner !== "black") { sendJson(400, { error: "owner required" }); return true; }
+    const owner: Color = body.owner === "black" ? "b" : "w";
     let chess: Chess;
     try {
       chess = new Chess(fen);
@@ -231,7 +233,7 @@ export const route: AnalysisRoute = async (request) => {
       chess.move(uciMove(uci));
     } catch { sendJson(400, { error: "illegal move" }); return true; }
     const afterOwner = chess.fen();
-    if (chess.isGameOver()) { sendJson(200, { reply: null, fen: afterOwner, win: ownerWin(afterOwner, [], owner) }); return true; }
+    if (chess.isGameOver()) { sendJson(200, { reply: null, ended: true, fen: afterOwner, win: ownerWin(afterOwner, [], owner) }); return true; }
     try {
       const lines = await analysisEngine.analyse(afterOwner, { nodes: TRY_NODES });
       const replyUci = lines[0]?.move;
