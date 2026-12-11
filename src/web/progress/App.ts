@@ -66,7 +66,7 @@ function puzzleLink(text = "Open puzzles", moment?: string) {
   return link;
 }
 
-function trend(data: PlayerProgress) {
+function trend(data: PlayerProgress, previous?: HTMLElement) {
   const motifs = new Set(data.weekly.flatMap((week) => Object.keys(week.byMotif) as Motif[]));
   const select = el("select", ...[["", "All mistakes"], ...[...motifs].sort().map((motif) => [motif, label(motif)])]
     .map(([value, name]) => {
@@ -74,7 +74,10 @@ function trend(data: PlayerProgress) {
       option.value = value!;
       return option;
     }));
-  const caption = el("p", "Bars show mistakes per reviewed game each week. A solid mark at the baseline means zero mistakes. A dashed mark means no reviewed games.");
+  const selected = previous?.querySelector("select")?.value;
+  const wasOpen = previous?.querySelector("details")?.open ?? false;
+  if (selected && motifs.has(selected as Motif)) select.value = selected;
+  const caption = el("p", "Mistakes per reviewed game each week. A solid baseline mark means zero mistakes. A dashed mark means no games.");
   caption.className = "drill-meta";
   const chart = el("div");
   function draw() {
@@ -124,6 +127,7 @@ function trend(data: PlayerProgress) {
         games ? number.format(games) : "No games",
         games ? number.format(count) : "—", rate(count, games)]),
     ));
+    details.open = chart.querySelector("details")?.open ?? wasOpen;
     chart.replaceChildren(plot, dates, currentSummary, details);
   }
   select.addEventListener("change", draw);
@@ -155,7 +159,16 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
   recent.classList.add("table-card");
   recent.querySelector("label")!.className = "progress-filter";
   const recentBody = el("div");
-  recent.append(recentBody);
+  const feedback = el("div");
+  recent.append(feedback, recentBody);
+  const grid = el("div", recent);
+  grid.className = "progress-grid";
+  const content = el("div");
+  mount.replaceChildren(filter, content);
+  let currentTrend: HTMLElement | undefined;
+  let currentHero: HTMLElement | undefined;
+  let practiceTable: HTMLElement | undefined;
+  let displayedGames = games;
   const setStatus = (body: HTMLElement, role: string, message: string) => {
     const status = el("p", message);
     status.setAttribute("role", role);
@@ -167,7 +180,12 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
     pending?.abort();
     const controller = new AbortController();
     pending = controller;
-    setStatus(first ? mount : recentBody, "status", first ? "Loading training progress…" : "Loading recent games…");
+    if (first) {
+      currentTrend = undefined;
+      setStatus(content, "status", "Loading training progress…");
+    } else {
+      setStatus(feedback, "status", `Loading ${games} games…`);
+    }
     try {
       const response = await fetch(`/api/players/${encodeURIComponent(credentials.player)}/progress?games=${games}&weeks=12&selection=${selection.value}`, {
         headers: { authorization: `Bearer ${credentials.token}` },
@@ -176,6 +194,7 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
       if (!response.ok) throw new Error(response.status === 401 ? "Check your owner token." : "Could not load training progress.");
       const data: PlayerProgress = await response.json();
       if (controller.signal.aborted) return;
+      feedback.replaceChildren();
       const stats = data.lastGames;
       const previous = data.previous?.gamesReviewed === games ? data.previous : undefined;
       const kinds = Object.entries(kindLabels);
@@ -191,7 +210,7 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
       summary.className = "progress-summary";
       if (previous) summary.append(` · previous ${games} games averaged ${rate(previous.moments, games)}`);
       else if (stats.gamesReviewed) summary.append(` · ${games * 2} reviews needed for two equal groups`);
-      const peak = Math.max(1, ...counts.map(([, count]) => Number(count!.replace(/\D/g, "")) || 0));
+      const peak = Math.max(1, ...Object.values(stats.byKind));
       recentBody.replaceChildren(summary, ...(stats.gamesReviewed ? [meter(table(["Mistake type", "Count", "Per game", ...(previous ? ["Prior rate"] : [])], counts), 1,
         kinds.map(([kind]) => (stats.byKind[kind as keyof Counts["byKind"]] ?? 0) / peak))] : []));
 
@@ -206,12 +225,13 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
         ...(practice.length ? [] : [puzzleLink()]),
       );
       practiceCard.classList.add("table-card");
-      const grid = el("div", recent, practiceCard);
-      grid.className = "progress-grid";
+      if (practiceTable) practiceTable.replaceWith(practiceCard);
+      else grid.append(practiceCard);
+      practiceTable = practiceCard;
       const totals = data.totals;
       const intro = totals.gamesReviewed === 0
-        ? "Once Chess Rivet reviews a finished game in this group, its mistakes will appear here."
-        : `${number.format(totals.gamesReviewed)} games reviewed · ${number.format(totals.moments)} mistakes · ${rate(totals.moments, totals.gamesReviewed)} per game`;
+        ? "Once Chess Rivet reviews a finished game in this group, its mistakes will appear here. You can also choose another group above."
+        : `All ${number.format(totals.gamesReviewed)} reviewed games · ${number.format(totals.moments)} mistakes · ${rate(totals.moments, totals.gamesReviewed)} per game`;
       const summaryLine = el("p", intro);
       summaryLine.className = "progress-intro";
       const figure = el("div");
@@ -236,15 +256,32 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
         focus.className = "progress-intro progress-focus";
         hero.append(focus);
       }
-      mount.replaceChildren(filter, hero, trend(data), grid);
+      const chart = trend(data, currentTrend);
+      if (first || !currentHero || !currentTrend) content.replaceChildren(hero, chart, grid);
+      else {
+        currentHero.replaceWith(hero);
+        currentTrend.replaceWith(chart);
+      }
+      displayedGames = games;
+      currentHero = hero;
+      currentTrend = chart;
     } catch (error) {
       if (controller.signal.aborted) return;
-      const target = first ? mount : recentBody;
+      const requestedGames = games;
+      if (!first) {
+        games = displayedGames;
+        windowSize.value = String(games);
+      }
+      const target = first ? content : feedback;
       setStatus(target, "alert", error instanceof TypeError || error instanceof DOMException
         ? "Could not reach the server." : error instanceof Error ? error.message : "Could not load training progress.");
-      const retry = el("button", "Try again");
+      const retry = el("button", first ? "Try again" : `Retry ${requestedGames} games`);
       retry.className = "control";
-      retry.addEventListener("click", () => { void load(first); });
+      retry.addEventListener("click", () => {
+        games = requestedGames;
+        windowSize.value = String(games);
+        void load(first);
+      });
       target.append(retry);
     }
   }

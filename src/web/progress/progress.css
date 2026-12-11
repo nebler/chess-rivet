@@ -21,7 +21,7 @@
 .progress-focus > span:last-child { color: var(--ink-2); font-size: 15px; font-variant-numeric: tabular-nums; }
 
 /* === Mistakes over time === */
-.trend-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 24px; margin-top: 120px; border-top: 1px solid var(--rule); padding-top: 18px; }
+.trend-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 24px; margin-top: 64px; border-top: 1px solid var(--rule); padding-top: 18px; }
 .trend-card > h2, .table-card > h2 { font-size: 26px; font-weight: 550; letter-spacing: -.02em; line-height: 1.2; }
 .trend-card > h2 { grid-column: 1; }
 .trend-card > .drill-meta { grid-column: 1; grid-row: 2; margin-top: 6px; max-width: 70ch; }
@@ -46,7 +46,7 @@
 .trend-current-summary strong { font-weight: 650; color: var(--mistake); }
 
 /* === Tables === */
-.progress-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 72px; margin-top: 120px; align-items: start; }
+.progress-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 48px; margin-top: 64px; align-items: start; }
 .table-card { border-top: 1px solid var(--rule); padding-top: 18px; display: grid; gap: 14px; }
 .table-card > .progress-filter { margin-top: -4px; }
 .progress-summary { color: var(--ink-2); font-variant-numeric: tabular-nums; }
@@ -67,14 +67,15 @@ td.meter-win::before { background: var(--good); }
   .progress-hero, .progress-grid { grid-template-columns: minmax(0, 1fr); gap: 36px; }
   .progress-number { font-size: 120px; }
   #app .progress-focus a { color: var(--ink); font-size: 34px; }
-  .trend-card { grid-template-columns: minmax(0, 1fr); margin-top: 72px; }
+  .trend-card { grid-template-columns: minmax(0, 1fr); margin-top: 40px; }
   .trend-card > .progress-filter { grid-column: 1; grid-row: auto; margin-top: 14px; }
   .trend-card > div { margin-top: 20px; }
   .trend-plot { height: 160px; }
   .trend-bars { gap: 4px; }
-  .progress-grid { margin-top: 72px; gap: 72px; }
+  .progress-grid { margin-top: 40px; gap: 48px; }
 }
 @media (prefers-reduced-motion: reduce) { .trend-bars span { animation: none; } }
 
-.progress-selection { display: flex; align-items: center; gap: 12px; color: var(--ink-2); }
-.progress-selection select { font: inherit; background: var(--page); color: var(--ink); padding: 8px; border: 1px solid var(--hair); border-radius: var(--r); }
+.table-card > div:empty { display: none; }
+.progress-selection { margin-bottom: 16px; display: flex; align-items: center; gap: 12px; color: var(--ink-2); }
+.progress-selection select { min-height: 44px; font: inherit; background: var(--page); color: var(--ink); padding: 8px; border: 1px solid var(--hair); border-radius: var(--r); }

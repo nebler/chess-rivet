@@ -101,7 +101,7 @@ function progressFixture(games) {
     monday.setUTCDate(monday.getUTCDate() + 7);
     return { weekStart, ...count(6, i === 1 ? 0 : (i * 3) % 8 + 1, i === 1 ? 0 : i % 4) };
   }).slice(1);
-  return { playerId: player, profileId: "smoke", practiceTargets: { fork: "smoke" }, previous: count(games, games, games), totals: count(500, 300, 150), weekly,
+  return { playerId: player, profileId: "smoke", practiceTargets: { fork: "smoke" }, previous: count(games, games, games), totals: count(1000, 750, 375), weekly,
     lastGames: { limit: games, ...count(games, Math.round(games / 2), Math.round(games / 4)) },
     practiceByTheme: [{ theme: "fork", attempts: 80, clean: 60 }, { theme: "endgame", attempts: 30, clean: 12 }] };
 }
@@ -547,8 +547,16 @@ try {
       await page.click(".trend-plot ~ details summary");
       assert.match(await page.$eval(".trend-plot ~ details tbody", (node) => node.textContent), /No games——/);
       assert.match(await page.$eval(".progress-grid tbody", (node) => node.textContent), /Mistakes \(legacy\)1/);
+      failProgress = true;
       await page.select(".progress-grid select", "500");
+      await page.waitForSelector(".progress-grid [role=alert]");
+      assert.equal(await page.$eval(".progress-grid select", n => n.value), "30");
+      assert.match(await page.$eval(".progress-summary", n => n.textContent), /30 reviewed/);
+      await button("Retry 500 games").click();
       await page.waitForFunction(() => document.querySelector(".progress-summary")?.textContent.startsWith("500 reviewed"));
+      assert.equal(await page.$eval(".trend-card select", n => n.value), "fork");
+      assert(await page.$eval(".trend-card details", n => n.open));
+      assert.equal(await page.$eval(".progress-grid select", n => n.value), "500");
       assert.match(await page.$eval(".progress-summary", (node) => node.textContent), /500 reviewed · 250 mistakes · 0\.5 per game/);
     }
     await screenshot("progress");
