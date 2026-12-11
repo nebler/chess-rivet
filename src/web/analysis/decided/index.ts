@@ -2,6 +2,7 @@ import { Chess } from "chess.js";
 import type { Cause, DecidedResult, Guess } from "../../../server/analysis/decided-analyse.ts";
 import { loadDetail, loading, tryMove } from "../moment/index.ts";
 import { film } from "../shared/film.ts";
+import { scanDelay } from "../shared/scan.ts";
 import { Stage } from "../shared/stage.ts";
 import type { AnalysisView } from "../types.ts";
 import { GUESSES, clockText, guessLabel, rule, tally, verdict } from "./copy.ts";
@@ -52,6 +53,7 @@ export const view: AnalysisView = {
     let result: DecidedResult | null = null;
     let progress = { done: 0, total: 0 };
     let misses = 0;
+    let delay = scanDelay();
     let playing: ReturnType<typeof film> | null = null;
     const key = `chess-rivet:decided:v2:${encodeURIComponent(ctx.credentials.player)}`;
     const game = JSON.stringify([ctx.game.gameId, ctx.game.pgnHash]);
@@ -71,9 +73,11 @@ export const view: AnalysisView = {
           else root.querySelector(".an-decided-end .an-note")!.textContent = endLine();
         } else if (reply.status === "error") fail();
         else {
+          const next = delay(reply.done);
+          if (next === null) return fail("No progress for 90 seconds. Check again to resume.");
           progress = { done: reply.done, total: reply.total };
           if (guess) root.querySelector(".an-loading")?.replaceWith(loading("Checking every move:", progress.done, progress.total));
-          timer = setTimeout(poll, 600);
+          timer = setTimeout(poll, next);
         }
       } catch {
         if (!alive) return;
@@ -81,13 +85,13 @@ export const view: AnalysisView = {
       }
     };
 
-    function fail() {
+    function fail(message = "The engine couldn't check this game.") {
       const again = node("button", "control", "Try again");
       again.type = "button";
-      again.addEventListener("click", () => { misses = 0; ask(); void poll(true); });
+      again.addEventListener("click", () => { misses = 0; delay = scanDelay(); ask(); void poll(true); });
       const actions = node("div", "an-actions");
       actions.append(again);
-      root.replaceChildren(node("p", "an-note", "The engine couldn't check this game."), actions);
+      root.replaceChildren(node("p", "an-note", message), actions);
     }
 
     function endLine(plyCount?: number, lastClock?: number) {

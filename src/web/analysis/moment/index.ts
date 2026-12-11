@@ -1,5 +1,6 @@
 import { isTrainableMoment } from "../../../puzzles/eligibility.ts";
 import { Chess } from "chess.js";
+import { scanDelay } from "../shared/scan.ts";
 import { Stage } from "../shared/stage.ts";
 import type { MomentReplay, ScanMove, ScanState } from "../../../server/analysis/moment.ts";
 import { film, type TryResult } from "../shared/film.ts";
@@ -106,6 +107,8 @@ export const view: AnalysisView = {
     }
 
     const fail = (text: string, retry: () => void) => {
+      playing?.stop();
+      playing = null;
       root.classList.remove("is-swapping");
       const again = node("button", "control", "Try again");
       again.type = "button";
@@ -161,28 +164,37 @@ export const view: AnalysisView = {
     }
 
     let misses = 0;
+    let delay = scanDelay();
+    function reconnect() {
+      delay = scanDelay();
+      misses = 0;
+      showLoading("Reconnecting…");
+      void poll(true);
+    }
     async function poll(retry = false) {
       let state: ScanState;
       try { state = await ctx.api<ScanState>(`moment/scan?${new URLSearchParams({ game: ctx.game.gameId, ...(retry ? { retry: "1" } : {}) })}`); }
       catch {
         if (!alive) return;
         if (++misses < 3) timer = window.setTimeout(() => void poll(), 1500);
-        else fail("Couldn’t load the analysis.", () => { misses = 0; showLoading("Reconnecting…"); void poll(true); });
+        else fail("Couldn’t load the analysis.", reconnect);
         return;
       }
       misses = 0;
       if (!alive) return;
       if (state.state === "running") {
+        const next = delay(state.done);
+        if (next === null) return fail("No progress for 90 seconds. Check again to resume.", reconnect);
         showLoading("Checking every move", state.done, state.total);
-        timer = window.setTimeout(() => void poll(), 500);
-      } else if (state.state === "error") fail(state.message, () => void poll(true));
+        timer = window.setTimeout(() => void poll(), next);
+      } else if (state.state === "error") fail(state.message, reconnect);
       else if (!state.moves.length) root.replaceChildren(node("p", "an-note", "This game has no moves of yours to look at."));
       else {
         scan = state;
         const requested = new URLSearchParams(location.search).get("ply");
         if (requested === null) void show(state.decisivePly ?? state.moves[0]!.ply);
         else if (/^\d+$/.test(requested) && state.moves.some(m => m.ply === Number(requested))) void show(Number(requested));
-        else root.replaceChildren(node("p", "an-note", "This move is unavailable in the current game."));
+        else fail("This move is unavailable. Try again to see the key move.", () => ctx.open(ctx.game.gameId, "moment"));
       }
     }
 
