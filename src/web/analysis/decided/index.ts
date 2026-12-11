@@ -153,7 +153,7 @@ export const view: AnalysisView = {
       const [bold, grey] = !r.decisive && !story ? ["Too few moves to identify a turning point.", "Ungraded."] : story
         ? [story.headline, story.source === "preview" ? "Preview · saved review unavailable" : ""]
         : verdict(guess, r);
-      const kicker = node("p", "an-kicker", `You said: ${guessLabel(guess)}`);
+      const kicker = node("p", "an-kicker", `Your guess · ${guessLabel(guess)}`);
       const change = node("button", "", "Change");
       change.type = "button";
       change.addEventListener("click", () => { guess = null; ask(); });
@@ -179,7 +179,7 @@ export const view: AnalysisView = {
       }
 
       const lead = node("div", "an-decided-lead");
-      lead.append(kicker, head, ...(grey ? [sub] : []), ...(facts.childNodes.length ? [facts] : []));
+      lead.append(head, kicker, ...(grey ? [sub] : []), ...(facts.childNodes.length ? [facts] : []));
 
       const ruleLine = node("p", "an-rule");
       ruleLine.append(node("small", "", "Over the board"), story?.rule ?? rule(r));
@@ -192,7 +192,7 @@ export const view: AnalysisView = {
         actions.append(practice);
       }
       if (next) {
-        const button = node("button", "button-primary", `Next loss: ${next.opponent}`);
+        const button = node("button", story?.practiceId ? "control" : "button-primary", `Next loss: ${next.opponent}`);
         button.type = "button";
         button.addEventListener("click", () => ctx.select(next.gameId));
         actions.append(button);

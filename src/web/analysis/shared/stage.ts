@@ -355,7 +355,7 @@ export class Stage {
       button.textContent = name;
       button.onclick = () => {
         if (!promotion) return cancel();
-        menu.remove();
+        cancel();
         this.#play?.onMove({ from, to, promotion });
       };
       menu.append(button);

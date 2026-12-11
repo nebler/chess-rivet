@@ -1,11 +1,11 @@
 import { Chess } from "chess.js";
 import type { MomentReplay } from "../../../server/analysis/moment.ts";
-import { describe, fallback, PIECE } from "./film-focus.ts";
-import { Stage, pieceImage, wait, type MoveRef } from "./stage.ts";
+import { describe, fallback } from "./film-focus.ts";
+import { Stage, wait, type MoveRef } from "./stage.ts";
 
 /**
  * One moment, played on the board in four beats: their move, your move, what it cost, what held.
- * The board carries the story; the side holds one number, one caption and the four beats.
+ * The board carries the story; the side holds the change in win chance, one caption and the four beats.
  */
 
 export interface TryResult {
@@ -23,7 +23,7 @@ export interface FilmOptions {
   readonly lead?: HTMLElement;
 }
 
-const BEATS = ["Their move", "Your move", "What followed", "Try a better move"] as const;
+const BEATS = ["Their move", "Your move", "Reply", "Try a move"] as const;
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") {
@@ -57,10 +57,11 @@ export function film(d: MomentReplay, options: FilmOptions) {
   const track = node("span", "an-meter-track");
   track.append(fill);
   const meter = node("div", "an-meter");
-  const lost = node("span", "an-meter-lost");
+  const prior = node("span", "an-meter-before");
+  const estimate = node("span", "an-meter-label", "Estimated win chance");
   const score = node("span", "an-meter-score");
-  score.append(number, lost);
-  meter.append(score, node("span", "an-meter-label", "estimated win chance"), track);
+  score.append(prior, number);
+  meter.append(score, estimate, track);
 
   const caption = node("p", "an-film-cap");
   caption.setAttribute("aria-live", "polite");
@@ -68,7 +69,8 @@ export function film(d: MomentReplay, options: FilmOptions) {
   const buttons = BEATS.map((label, i) => {
     const button = node("button");
     button.type = "button";
-    button.append(node("span", "an-beat-n", String(i + 1)), label);
+    button.textContent = i === 0 && !d.fenPrev ? "Start" : label;
+    if (i === 3) button.className = "button-primary";
     button.addEventListener("click", () => { engineLine = false; token++; void enter(i, true); });
     const li = node("li");
     li.append(button);
@@ -90,14 +92,14 @@ export function film(d: MomentReplay, options: FilmOptions) {
   hint.type = "button";
   branches.hidden = hint.hidden = true;
   let engineLine = false;
-  const branchButtons = ["In your game", "Best reply"].map((label, index) => {
+  const branchButtons = ["In your game", "Engine line"].map((label, index) => {
     const button = node("button", "control", label);
     button.type = "button";
     button.onclick = () => { engineLine = index === 1; token++; void enter(2, true); };
     branches.append(button);
     return button;
   });
-  side.append(meter, caption, branches, hint, beats, again);
+  side.append(meter, caption, beats, branches, hint, again);
   el.append(boardWrap, side);
 
   let token = 0;
@@ -105,9 +107,11 @@ export function film(d: MomentReplay, options: FilmOptions) {
   let trying = false;
   let frame = 0;
 
-  function setMeter(value: number, animate: boolean) {
+  function setMeter(value: number, animate: boolean, after?: string) {
+    prior.textContent = after ? `${d.before}% → ` : "";
+    estimate.textContent = after ? `Est. win chance after ${after}` : "Estimated win chance";
     cancelAnimationFrame(frame);
-    fill.style.transform = `scaleX(${Math.max(0.02, value / 100)})`;
+    fill.style.transform = `scaleX(${value / 100})`;
     meter.classList.toggle("is-down", value <= d.before - 15);
     const from = shown;
     shown = value;
@@ -134,7 +138,6 @@ export function film(d: MomentReplay, options: FilmOptions) {
     });
     again.textContent = "Play again";
     trying = false;
-    lost.replaceChildren();
   }
 
   const derived = d.focus && d.cost ? null : fallback(d);
@@ -146,6 +149,12 @@ export function film(d: MomentReplay, options: FilmOptions) {
     const target = focus.target;
     if (!target || (before && !focus.stillThere)) return;
     if (focus.kind === "mate") {
+      // A later mate can involve a different king square and a piece that hasn't moved there yet.
+      if (cost.at > 0) {
+        const first = d.punish.line[0];
+        if (first) stage.arrow(first.from, first.to, "threat");
+        return;
+      }
       if (focus.move) stage.arrow(focus.move.from, focus.move.to, "threat");
       focus.blocked.forEach((square) => stage.shade(square));
     } else {
@@ -173,7 +182,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
     const live = () => mine === token;
     stage.playable(null);
     mark(beat);
-    branches.hidden = beat !== 2 || !d.punish.line.length;
+    if (beat !== 2) branches.hidden = true;
     hint.hidden = beat !== 3 || !d.best;
     if (beat !== 2) engineLine = false;
     branchButtons.forEach((b, i) => b.setAttribute("aria-pressed", String(engineLine === (i === 1))));
@@ -201,6 +210,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
       say(`${nameMove(d.fenBefore, d.played.san, "You")}.`);
       await stage.play(d.played, animate);
       if (!live()) return;
+      setMeter(d.after, animate, d.played.san);
       drawAttack();
       stage.cue(d.played.to);
       if (focus.stillThere) say(`${nameMove(d.fenBefore, d.played.san, "You")}. The attack is still there.`);
@@ -209,6 +219,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
 
     if (beat === 2) {
       stage.set(d.fenAfter);
+      setMeter(d.after, animate, d.played.san);
       const mating = cost.kind === "mate" && d.punish.line[cost.at];
       const plainMate = mating && cost.text.startsWith(mating.san)
         ? nameMove(cost.at === 0 ? d.fenAfter : d.punish.line[cost.at - 1]!.fen, mating.san, "They") + "."
@@ -219,11 +230,13 @@ export function film(d: MomentReplay, options: FilmOptions) {
       const variation = d.punish.line.slice(0, Math.max(1, cost.at + 1, lastCapture + 1));
       const actual = d.actual.slice(0, Math.max(1, variation.length));
       const matches = variation.length > 0 && variation.every((m, i) => m.uci === actual[i]?.uci);
+      branches.hidden = !variation.length || matches;
       const line = engineLine ? variation : actual;
       const recorded = actual.length ? lineText(d.moveNumber + (ownerWhite ? 0 : 1), !ownerWhite, actual.map(m => m.san)) : "";
       const continuation = lineText(d.moveNumber + (ownerWhite ? 0 : 1), !ownerWhite, variation.map(m => m.san));
-      if (engineLine) say(`Engine line · ${continuation}. ${plainMate}`);
-      else if (matches) say(`${recorded}. ${plainMate}`);
+      const consequence = cost.kind === "position" ? "" : `. ${plainMate}`;
+      if (engineLine) say(`Engine line · ${continuation}${consequence}`);
+      else if (matches) say(`In your game · ${recorded}${consequence}`);
       else if (!recorded) say(`The game ended after ${d.played.san}.`);
       else if (actual.length < variation.length && actual.every((m, i) => m.uci === variation[i]?.uci))
         say(`The game ended after ${recorded}.`);
@@ -234,14 +247,10 @@ export function film(d: MomentReplay, options: FilmOptions) {
         await stage.play(move, animate);
         if (!live()) return;
       }
-      setMeter(d.after, animate);
+
       if (!engineLine && !matches) return;
       if (cost.piece) {
         if (line.length === cost.at + 1) stage.ghost(cost.piece.square, color, cost.piece.type);
-        const icon = pieceImage(color, cost.piece.type);
-        icon.className = "an-lost-icon";
-        icon.alt = `Lost ${PIECE[cost.piece.type]}`;
-        lost.append(icon);
       } else if (cost.kind === "mate" && mating) {
         const king = new Chess(stage.fen).board().flat().find((p) => p?.color === color && p.type === "k");
         if (king) stage.ring(king.square, "threat");
@@ -253,7 +262,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
 
     setMeter(d.before, animate);
     stage.set(d.fenBefore);
-    say("Your turn. Try a move here without affecting your practice score.");
+    say("Your turn. This won’t change your practice score.");
     hint.textContent = "Hint";
     hint.onclick = () => {
       if (!d.best) return;
@@ -265,6 +274,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
         stage.arrow(d.best.from, d.best.to, "good");
         say(`Try ${d.best.san}.`);
         hint.hidden = true;
+        stage.el.querySelector<HTMLButtonElement>('.an-key[tabindex="0"]')?.focus({ preventScroll: true });
       }
     };
     stage.playable({ color: ownerWhite ? "w" : "b", onMove: (move) => void attempt(move) });
@@ -273,6 +283,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
 
   async function attempt(move: MoveRef) {
     const mine = ++token;
+    const restoreFocus = stage.el.contains(document.activeElement);
     const fen = stage.fen;
     let san = "";
     let uci = `${move.from}${move.to}`;
@@ -302,12 +313,23 @@ export function film(d: MomentReplay, options: FilmOptions) {
     if (mine !== token) return;
     if (result.reply) await stage.play(result.reply);
     if (mine !== token) return;
-    setMeter(result.win, true);
-    const feedback = fen !== d.fenBefore ? "" : result.win >= d.before - 7
-      ? "That holds. " : "Try another defense. ";
-    say(feedback + (result.reply ? `${words}. Engine reply · ${result.reply.san}.` : `${words}. The game ends.`));
+    const ended = !result.reply || result.ended;
+    setMeter(result.win, true, san);
+    if (ended) {
+      if (!new Chess(stage.fen).isCheckmate()) say("The position is drawn.");
+      else say(result.reply ? `${result.reply.san} is checkmate.` : `${san} is checkmate. You win.`);
+    } else {
+      const firstTry = fen === d.fenBefore;
+      const feedback = !firstTry ? "" : result.win < d.before - 7 ? "Try another defense. "
+        : result.win < 10 ? "Still in trouble. " : uci === d.played.uci ? "That’s the move you played. " : "That holds. ";
+      say(`${feedback}${words}. Engine reply · ${result.reply!.san}.`);
+    }
     stage.cue(result.reply?.to ?? move.to);
-    if (result.reply && !result.ended) stage.playable({ color: ownerWhite ? "w" : "b", onMove: (next) => void attempt(next) });
+    if (!ended) stage.playable({ color, onMove: (next) => void attempt(next) });
+    if (restoreFocus && document.activeElement === document.body) {
+      const target = ended ? again : stage.el.querySelector<HTMLButtonElement>('.an-key[tabindex="0"]');
+      target?.focus({ preventScroll: true });
+    }
   }
 
   /** The film: beats one to three, in order, once. */
@@ -336,7 +358,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
   if ((options.autoplay ?? true) && !reduced()) {
     stage.set(d.fenPrev ?? d.fenBefore);
     mark(0);
-    setTimeout(() => { if (token === 0) void run(); }, 400);
+    setTimeout(() => { if (token === 0 && el.isConnected) void run(); }, 400);
   } else void enter(0, false);
 
   return { el, stop: () => { token++; cancelAnimationFrame(frame); } };

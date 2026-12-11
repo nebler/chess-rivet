@@ -140,7 +140,7 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
   if (path === "/analysis/moment/scan") return send(res, 200, {
     state: "done", owner: "black", decisivePly: null, moves: [{ ply: 0, san: played.san, moveNumber: 14, before: 90, after: 37, drop: 53 }],
   });
-  if (path === "/analysis/moment/at" && url.searchParams.get("ply") === "0") return send(res, 200, {
+  if (path === "/analysis/moment/at" && url.searchParams.get("replay") === "1" && url.searchParams.get("ply") === "0") return send(res, 200, {
     source: "review", owner: "black", ply: 0, moveNumber: 14, fenBefore: forkFen, fenAfter: played.after,
     played: step(played), actual: [step(actual)], before: 90, after: 37, threat: {}, punish: { line: [step(bestReply)] },
     finding: { headline: "A knight fork was possible.", rule: "Check for forks." }, best: step(new Chess(forkFen).move("d7d5")),
@@ -476,7 +476,10 @@ try {
       await page.waitForSelector(".an-beats");
       await page.click('.an-tabs [aria-selected="true"]');
       assert.equal(page.url(), url);
+      await page.click(".an-beats li:nth-child(2) button");
+      assert.equal(await page.$eval(".an-meter-score", n => n.textContent), "90% → 37%");
       await page.click(".an-beats li:nth-child(3) button");
+      assert.equal(await page.$eval(".an-meter-score", n => n.textContent), "90% → 37%");
       assert.match(await page.$eval(".an-film-cap", n => n.textContent), /Nd6/);
       await page.click(".an-choices button:last-child");
       assert.match(await page.$eval(".an-film-cap", n => n.textContent), /Engine line/);
@@ -492,6 +495,7 @@ try {
       await page.click(".an-promote button:nth-child(4)");
       assert.equal(JSON.parse((await request).postData()).uci, "h2h1n");
       await page.waitForFunction(() => document.querySelector(".an-film-cap")?.textContent.includes("Try another defense"));
+      assert(await page.evaluate(() => document.activeElement.matches(".an-key")));
       await page.click(".an-beats li:last-child button");
       await page.click(".an-film-side > .control");
       await page.click(".an-film-side > .control");

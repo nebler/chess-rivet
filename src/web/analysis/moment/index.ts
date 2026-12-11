@@ -55,11 +55,11 @@ function gameLine(moves: readonly ScanMove[], selected: number, choose: (ply: nu
   svg.append(mid, path);
   el.append(svg);
   const picker = node("select", "an-moment-picker");
-  picker.setAttribute("aria-label", "Costly move");
+  picker.setAttribute("aria-label", "Replay a move");
   picker.addEventListener("change", () => choose(Number(picker.value)));
   moves.forEach((m, i) => {
     const costly = m.drop >= 10;
-    if (!costly && m.ply !== selected) return;
+
     const dot = node("button", `an-moment-dot${m.ply === selected ? " is-on" : ""}`);
     dot.type = "button";
     dot.style.left = `${x(i)}%`;
@@ -70,6 +70,7 @@ function gameLine(moves: readonly ScanMove[], selected: number, choose: (ply: nu
     option.value = String(m.ply);
     option.selected = m.ply === selected;
     picker.append(option);
+    if (!costly && m.ply !== selected) return;
     dot.addEventListener("click", () => choose(m.ply));
     el.append(dot);
   });
@@ -129,7 +130,7 @@ export const view: AnalysisView = {
 
       const head = node("h2", "an-head", detail.finding.headline);
       const lineWrap = node("div", "an-moment-game");
-      lineWrap.append(node("p", "an-note", "Estimated win chance after each of your moves. Select a dot to explore."), gameLine(scan.moves, ply, (p) => {
+      lineWrap.append(node("p", "an-note", "Estimated win chance after each of your moves"), gameLine(scan.moves, ply, (p) => {
         if (p === ply) return;
         const url = new URL(location.href);
         url.searchParams.set("ply", String(p));
@@ -149,14 +150,14 @@ export const view: AnalysisView = {
         actions.append(practice);
       }
       if (next) {
-        const button = node("button", "button-primary", `Next loss: ${next.opponent}`);
+        const button = node("button", lesson ? "control" : "button-primary", `Next loss: ${next.opponent}`);
         button.type = "button";
         button.addEventListener("click", () => ctx.select(next.gameId));
         actions.append(button);
       }
       root.classList.remove("is-swapping");
-      root.replaceChildren(...(detail.source === "preview" ? [node("p", "an-kicker", "Preview · saved review unavailable")] : []),
-        head, playing.el, ...(scan.moves.length >= 3 ? [lineWrap] : []), rule, actions);
+      root.replaceChildren(head, ...(detail.source === "preview" ? [node("p", "an-note", "Preview · saved review unavailable")] : []),
+        playing.el, ...(scan.moves.length >= 3 ? [lineWrap] : []), rule, actions);
     }
 
     let misses = 0;
