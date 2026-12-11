@@ -45,6 +45,7 @@ it("deduplicates owner moves and recovers exactly one bot reply after a runner k
     harness.events.indexOf(event) >= restartEventCursor, 15_000, "bot computation after restart");
   await expect.poll(async () => (await resumed.get({ matchId })).history.length, { timeout: 15_000 }).toBe(2);
   await resumed.recover();
+  expect((await resumed.get({ matchId })).history[1]?.decision).toEqual({ planId: "fork", reason: "Test fork plan" });
   expect((await resumed.move(input)).history.map(({ by }) => by)).toEqual(["owner", "bot"]);
   expect(harness.events.filter((event) => event.seed === "recovery:1")).toHaveLength(2);
   await resumed.resign({ matchId });

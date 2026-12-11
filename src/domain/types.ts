@@ -258,6 +258,7 @@ export interface BotMove {
   san: string;
   source: "maia" | "stockfish-limited";
   reason?: string;
+  planId?: import("../bot/strategy.ts").Exploit | "opening";
   candidates: Array<{ uci: string; prior: number; safetyCp: number; exploit: number }>;
 }
 
@@ -266,7 +267,9 @@ export interface MatchState {
   playerId: string;
   ownerColor: Color;
   fen: string;
-  history: { uci: string; san: string; by: "owner" | "bot"; at: number }[];
+  plan?: { id: NonNullable<BotMove["planId"]>; behavior: string } | null;
+  history: { uci: string; san: string; by: "owner" | "bot"; at: number;
+    decision?: { planId: NonNullable<BotMove["planId"]>; reason: string } }[];
   status: "ongoing" | "checkmate" | "stalemate" | "draw" | "resigned";
   result?: "1-0" | "0-1" | "1/2-1/2";
   botThinking: boolean;

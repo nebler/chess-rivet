@@ -22,7 +22,7 @@ const registry = createChessRegistry({
         return { uci: Number(seed.split(":")[1]) % 4 === 1 ? "g8f6" : "f6g8" };
       }
       const chess = new Chess(fen);
-      return { uci: chess.moves({ verbose: true })[0]!.lan };
+      return { uci: chess.moves({ verbose: true })[0]!.lan, planId: "fork", reason: "Test fork plan" };
     },
   },
 });

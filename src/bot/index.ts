@@ -144,10 +144,10 @@ export function makeMoveChooser(engine?: BotEvaluator) {
             : undefined;
           const byMove = new Map((probe?.variations ?? (probe ? [probe] : []))
             .map((variation) => [variation.pv[0], variation]));
-          const scored = shortlist.flatMap(({ uci, prior, exploit, reason }) => {
+          const scored = shortlist.flatMap(({ uci, prior, exploit, reason, planId }) => {
             const result = uci === bestUci ? best : byMove.get(uci);
             if (!result || !Number.isFinite(result.cp)) return [];
-            const strategy = needsReply ? scoreExploit(legal.get(uci)!, result.pv[1]) : { exploit, reason };
+            const strategy = needsReply ? scoreExploit(legal.get(uci)!, result.pv[1]) : { exploit, reason, planId };
             return [{ uci, prior, safetyCp: result.cp, ...strategy }];
           });
           const bestCp = Math.max(...scored.map(({ safetyCp }) => safetyCp));
@@ -192,8 +192,8 @@ export function makeMoveChooser(engine?: BotEvaluator) {
             uci: chosen.uci,
             san: legal.get(chosen.uci)!.san,
             source,
-            ...(chosen.reason && { reason: chosen.reason }),
-            candidates: candidates.map(({ reason: _reason, ...candidate }) => candidate),
+            ...(chosen.reason && chosen.planId && { reason: chosen.reason, planId: chosen.planId }),
+            candidates: candidates.map(({ reason: _reason, planId: _planId, ...candidate }) => candidate),
           };
         } finally {
           controller.abort();

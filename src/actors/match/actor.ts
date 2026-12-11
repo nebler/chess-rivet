@@ -1,17 +1,17 @@
 import { randomInt } from "node:crypto";
 import { createBotSession } from "../../bot/index.ts";
 import { openingSample } from "../../bot/openings.ts";
-import { deriveOpeningTargets } from "../../bot/strategy.ts";
+import { behaviors, exploitFor, deriveOpeningTargets } from "../../bot/strategy.ts";
 import { loadMatchStrength, type ListStrengthGames } from "./strength.ts";
 import { legacyStyleTargets, type NemesisWeaknesses } from "../nemesis/update.ts";
 import { Chess } from "chess.js";
 import { actor, UserError, type ActorSchedule } from "rivetkit";
 import { db, type RawAccess } from "rivetkit/db";
 import { hashPgn, makeGameId } from "../../domain/game-identity.ts";
-import type { BotInput, Color, ImportedGame, MatchState, NemesisCommitInfo } from "../../domain/types.ts";
+import type { BotInput, BotMove, Color, ImportedGame, MatchState, NemesisCommitInfo } from "../../domain/types.ts";
 
 export interface MatchDeps {
-  choose?: (input: BotInput) => Promise<{ uci: string }>;
+  choose?: (input: BotInput) => Promise<Pick<BotMove, "uci" | "reason" | "planId">>;
   internalToken?: string;
 }
 
@@ -74,18 +74,25 @@ async function load(sql: RawAccess, matchId: string) {
   const history: MatchState["history"] = moves.map((move) => {
     const uci = String(move.uci);
     const san = play(chess, uci).san;
-    return { uci, san, by: move.side as "owner" | "bot", at: Number(move.at) };
+    return { uci, san, by: move.side as "owner" | "bot", at: Number(move.at),
+      ...(move.decision ? { decision: JSON.parse(String(move.decision)) } : {}) };
   });
   const ownerColor = row.owner_color as Color;
   const status = row.status as MatchState["status"];
+  const botInput = JSON.parse(String(row.bot_input)) as PinnedBotInput;
+  const target = botInput.style?.targetPatterns?.[0];
+  const id = target && (target.exploit ?? exploitFor(target.kind, target.patternKey.split(":").at(-1)));
+  const opening = botInput.style?.openingTargets?.find(o => o.color === ownerColor);
   const state: MatchState = {
+    plan: id ? { id, behavior: target?.behavior ?? behaviors[id] }
+      : opening ? { id: "opening", behavior: opening.behavior } : null,
     matchId, playerId: String(row.player_id), ownerColor, fen: chess.fen(), history, status,
     ...(row.result ? { result: row.result as NonNullable<MatchState["result"]> } : {}),
     nemesisCommit: row.nemesis_commit == null ? null : String(row.nemesis_commit),
     botThinking: status === "ongoing" && chess.turn() !== ownerColor[0],
   };
   return { state, chess, moves, imported: Boolean(row.imported), finishedAt: Number(row.finished_at),
-    fence: Number(row.fence), botInput: JSON.parse(String(row.bot_input)) as PinnedBotInput };
+    fence: Number(row.fence), botInput };
 }
 
 async function requireMatch(c: Context, sql: RawAccess, input: Lookup) {
@@ -129,8 +136,9 @@ export function createMatchActor(deps: MatchDeps = {}) {
         const current = await load(tx, matchId);
         if (!current?.state.botThinking || current.fence !== fence) return null;
         play(current.chess, reply.uci);
-        await tx.execute("INSERT INTO moves (ply, uci, side, at, seed) VALUES (?, ?, 'bot', ?, ?)",
-          ply, reply.uci, Date.now(), seed);
+        const decision = reply.planId && reply.reason ? JSON.stringify({ planId: reply.planId, reason: reply.reason }) : null;
+        await tx.execute("INSERT INTO moves (ply, uci, side, at, seed, decision) VALUES (?, ?, 'bot', ?, ?, ?)",
+          ply, reply.uci, Date.now(), seed, decision);
         await saveStatus(tx, state, terminal(current.chess));
         return load(tx, matchId);
       });
@@ -184,8 +192,12 @@ export function createMatchActor(deps: MatchDeps = {}) {
       }
       await sql.execute(`CREATE TABLE IF NOT EXISTS moves (
         ply INTEGER PRIMARY KEY, uci TEXT NOT NULL, side TEXT NOT NULL, at INTEGER NOT NULL,
-        client_move_id TEXT UNIQUE, seed TEXT
+        client_move_id TEXT UNIQUE, seed TEXT, decision TEXT
       )`);
+      const moveColumns = await sql.execute("PRAGMA table_info(moves)");
+      if (!moveColumns.some(({ name }) => name === "decision")) {
+        await sql.execute("ALTER TABLE moves ADD COLUMN decision TEXT");
+      }
     } }),
     onWake: async (raw) => {
       const c = raw as unknown as Context;

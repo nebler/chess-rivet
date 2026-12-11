@@ -82,7 +82,7 @@ it("uses the safe fork for a fork profile and rejects an alternative that allows
     ...style,
     targetPatterns: [{ kind: "missed-threat", patternKey: "fork", exploit: "fork", weight: 1, gamesSeen: 2, occurrences: 2 }],
   } }));
-  expect(reply).toMatchObject({ san: "Nf6+", reason: "Fork your king or pieces" });
+  expect(reply).toMatchObject({ san: "Nf6+", planId: "fork", reason: "Fork your king or pieces" });
   expect(reply.candidates).toHaveLength(2);
   expect(reply.candidates[0]?.exploit).toBe(1);
 });
@@ -98,7 +98,7 @@ it("uses actual moves to follow a weak opening as the correct color", async () =
   };
   const position = input();
   const reply = await Effect.runPromise(chooser({ ...position, style: { ...style, openingTargets: [opening] } }));
-  expect(reply).toMatchObject({ san: "e4", reason: opening.behavior });
+  expect(reply).toMatchObject({ san: "e4", planId: "opening", reason: opening.behavior });
   expect(evaluate.mock.calls.every(([request]) => request.searchMove === undefined)).toBe(true);
   const otherSide = await Effect.runPromise(chooser({
     ...position, style: { ...style, openingTargets: [{ ...opening, color: "white" }] },
