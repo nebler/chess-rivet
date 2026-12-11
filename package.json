@@ -17,6 +17,7 @@
     "chess.js": "1.4.0",
     "effect": "4.1.7",
     "grove-format-napi": "link:../ai/grove/crates/format-napi",
+    "grove-git": "link:../ai/grove/packages/git",
     "grove-store": "link:../ai/grove/packages/store",
     "rivetkit": "3.1.2-rc.9"
   },

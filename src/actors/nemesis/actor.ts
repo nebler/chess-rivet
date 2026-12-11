@@ -1,14 +1,13 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
-  type Access,
   Admission,
   BusyError,
   type Limits,
   Repository,
   type Sql,
-  gitHttp,
   worstCase,
 } from "grove-store";
+import { type Access, gitHttp } from "grove-git";
 import { actor, UserError } from "rivetkit";
 import { type RawAccess, db } from "rivetkit/db";
 import type {

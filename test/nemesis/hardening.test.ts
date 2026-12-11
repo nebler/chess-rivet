@@ -22,12 +22,8 @@ function createSqliteRawAccess(): RawAccess {
     ...args: unknown[]
   ): Promise<TRow[]> => {
     const stmt = db.prepare(query);
-    const trimmed = query.trimStart().toUpperCase();
-    if (trimmed.startsWith("SELECT") || trimmed.startsWith("PRAGMA")) {
-      return stmt.all(...(args as any[])) as TRow[];
-    }
-    stmt.run(...(args as any[]));
-    return [];
+    // Row-producing statements include Grove's WITH queries and INSERT … RETURNING.
+    return stmt.all(...(args as any[])) as TRow[];
   };
 
   const access: RawAccess = {

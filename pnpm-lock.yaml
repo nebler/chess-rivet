@@ -20,6 +20,9 @@ importers:
       grove-format-napi:
         specifier: link:../ai/grove/crates/format-napi
         version: link:../ai/grove/crates/format-napi
+      grove-git:
+        specifier: link:../ai/grove/packages/git
+        version: link:../ai/grove/packages/git
       grove-store:
         specifier: link:../ai/grove/packages/store
         version: link:../ai/grove/packages/store
@@ -90,7 +93,7 @@ packages:
     os: [win32]
 
   '@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82':
-    resolution: {integrity: sha512-NWpUOSgnBrGWucyyeeN10r/F8CuUrTZjkt6h518n++mvXsNNBkvVKx79VgTYmpD5DbsN2J5M42Yug7NpJtD5YA==, tarball: https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82}
+    resolution: {tarball: https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82}
     version: 0.0.0
     peerDependencies:
       effect: ^4.1.4
