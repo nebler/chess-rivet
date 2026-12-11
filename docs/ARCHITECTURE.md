@@ -85,7 +85,7 @@ flowchart LR
 | `reviews` | `(gameId, pgnHash, profileId)`, phase, cursor, leaseUntil, fence, retryAt, error, completedAt |
 | `evaluations` | `(gameId, pgnHash, profileId, stepKey)`, score, WDL, PV, nodes |
 | `moments` | `(momentId, revisionId)`, review reference, ply, kind tags, evidence JSON, patternKey |
-| `drills` | `drillId`, moment revision, dueAt, interval, generation, enabled |
+| `drills` | moment ID and revision, last practice time (`due_at`), generation |
 | `assignments` | `assignmentId`, drill and generation, pinned position, variant flag, expiresAt, unique consumed attempt |
 | `attempts` | `attemptId`, unique assignmentId, payloadHash, submittedAt, status, verdict, receipt |
 | `reports` | `(cohortId, batchNo, reportRevision)`, member review IDs, metrics, generatedAt |
@@ -141,7 +141,7 @@ sequenceDiagram
     B-->>U: attemptJudged
 ```
 
-Alternate spaced reviews with unseen positions drawn by pattern and difficulty. Include verified safe and unsafe examples. Record exposure on assignment, so a reconnect cannot make an old example unseen. Score the threat answer separately from move quality. Initial intervals are one, three, seven, and fourteen days after successful reviews. A miss returns to one day. Apply the schedule once against the assignment's generation. Variant attempts count toward practice history and leave the source interval intact.
+A player can practise a reviewed position at any time. The daily set rotates through the least recently practised positions first and mixes in unfamiliar puzzles. The bank records the last practice time in `drills.due_at`. It scores the threat answer separately from move quality and applies the result once per assignment generation.
 
 ```mermaid
 sequenceDiagram
@@ -187,13 +187,13 @@ For local development, define `pnpm dev` to run the registry with `registry.star
 
 The exact chess definitions, thresholds, edge cases and fixtures for these modules live in
 `docs/chess/01-threats-tactics.md` (threat.ts), `02-endgames-thrown-wins.md` (classify.ts, Challenge
-adjudication, tablebase grading), `03-drills-transfer.md` (schedule.ts, transfer.ts) and
+adjudication, tablebase grading), `03-drills-transfer.md` (practice receipts and transfer measurement) and
 `04-classification-explanations.md` (judging, explain.ts). Where those documents and this one differ, the
 chess documents win for chess rules and this document wins for actor/storage design.
 
 - `threat.ts detectThreat(position, profile): Effect<ThreatEvidence | null, EngineError>`. Test illegal passes, poisoned captures, en passant, and genuine threats.
 - `classify.ts classify(move, evidence, outcome): Kind[]` and `conversionEntry(review): Ply | null`. Test sign inversion, threshold boundaries, draws, and counting first entry once.
-- `schedule.ts nextDue(previous, result, now): Schedule` and `pickVariant(catalog, exposures, seed): Snapshot | null`. Test deterministic ordering, safe and unsafe fixtures, expiry, and repeated delivery.
+- `pickVariant(catalog, exposures, seed): Snapshot | null`. Test deterministic ordering, safe and unsafe fixtures, expiry, and repeated delivery.
 - `attempt.ts commitVerdict(tx, attemptId, verdict): Receipt`. Test commit ambiguity, conflicting payloads, stale generations, and concurrent replay.
 - `explain.ts explain(evidence): Explanation[]`. Replay cited lines and require every named square and arrow endpoint to occur in its cited moves, including special-move squares.
 - `transfer.ts measure(reviews, profile): BatchMetrics`. Verify denominator membership, one conversion per game, and reproducible late corrections.

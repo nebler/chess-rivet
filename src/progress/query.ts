@@ -1,5 +1,6 @@
 import type { RawAccess } from "rivetkit/db";
-import type { MomentKind, MomentMotif } from "../domain/types.ts";
+import { eligible } from "../puzzles/eligible-sql.ts";
+import type { MomentKind, MomentMotif, TimeClass } from "../domain/types.ts";
 
 export const DEFAULT_PROGRESS_GAMES = 30;
 export const MAX_PROGRESS_GAMES = 500;
@@ -13,7 +14,11 @@ export interface ProgressCounts {
   byMotif: Partial<Record<MomentMotif, number>>;
 }
 
+export type ProgressSelection = TimeClass | "rematch";
+
 export interface PlayerProgress {
+  previous?: ProgressCounts;
+  practiceTargets?: Record<string, string>;
   playerId: string;
   profileId: string;
   totals: ProgressCounts;
@@ -33,9 +38,12 @@ function emptyCounts(): ProgressCounts {
 
 export async function getPlayerProgress(
   sql: RawAccess,
-  input: { playerId: string; profileId: string; games: number; weeks: number; now: number },
+  input: { playerId: string; profileId: string; games: number; weeks: number; now: number; selection?: ProgressSelection },
 ): Promise<PlayerProgress> {
   const { playerId, profileId, games, weeks, now } = input;
+  const selection = input.selection ?? null;
+  const filter = `(? IS NULL OR (? = 'rematch' AND g.provider = 'rematch')
+    OR (g.provider = 'chesscom' AND g.rated = 1 AND g.time_class = ?))`;
   const nowSeconds = Math.floor(now / 1000);
   return sql.transaction(async (tx) => {
     const rows = await tx.execute(
@@ -43,15 +51,20 @@ export async function getPlayerProgress(
         SELECT g.game_id, g.pgn_hash, g.played_at,
           date(g.played_at, 'unixepoch', 'weekday 0', '-6 days') AS week_start
         FROM games g JOIN reviews r USING (game_id, pgn_hash)
-        WHERE r.profile_id = ? AND r.review_committed_at IS NOT NULL
+        WHERE r.profile_id = ? AND r.review_committed_at IS NOT NULL AND ${filter}
       ),
       recent AS (
         SELECT game_id, pgn_hash FROM reviewed ORDER BY played_at DESC, game_id DESC LIMIT ?
+      ),
+      prior AS (
+        SELECT game_id, pgn_hash FROM reviewed ORDER BY played_at DESC, game_id DESC LIMIT ? OFFSET ?
       ),
       buckets AS (
         SELECT game_id, pgn_hash, 'total' AS bucket FROM reviewed
         UNION ALL
         SELECT game_id, pgn_hash, 'recent' FROM recent
+        UNION ALL
+        SELECT game_id, pgn_hash, 'previous' FROM prior
         UNION ALL
         SELECT game_id, pgn_hash, week_start FROM reviewed
         WHERE week_start BETWEEN
@@ -73,15 +86,26 @@ export async function getPlayerProgress(
         FROM bucket_moments, json_each(bucket_moments.motif) tag
       ) GROUP BY bucket, motif
       ORDER BY bucket, metric, label`,
-      profileId, games, nowSeconds, weeks, nowSeconds, profileId,
+      profileId, selection, selection, selection, games, selection ? games : 0, games, nowSeconds, weeks, nowSeconds, profileId,
     );
 
+    const targets = selection ? await tx.execute(
+      `WITH ranked AS (
+        SELECT tag.value AS theme, m.moment_id,
+          row_number() OVER (PARTITION BY tag.value ORDER BY g.played_at DESC, m.drop_points DESC, m.moment_id) AS rank
+        FROM games g JOIN reviews r USING (game_id, pgn_hash)
+        JOIN moments m USING (game_id, pgn_hash, profile_id), json_each(m.motif) tag
+        WHERE r.profile_id = ? AND r.review_committed_at IS NOT NULL AND ${filter} AND ${eligible}
+      ) SELECT theme, moment_id FROM ranked WHERE rank = 1`,
+      profileId, selection, selection, selection,
+    ) : [];
+    const previous = emptyCounts();
     const totals = emptyCounts();
     const lastGames = { ...emptyCounts(), limit: games };
     const byWeek = new Map<string, ProgressCounts & { weekStart: string }>();
     for (const row of rows) {
       const bucket = String(row.bucket);
-      let counts = bucket === "total" ? totals : bucket === "recent" ? lastGames : byWeek.get(bucket);
+      let counts = bucket === "total" ? totals : bucket === "recent" ? lastGames : bucket === "previous" ? previous : byWeek.get(bucket);
       if (!counts) {
         const week = { ...emptyCounts(), weekStart: bucket };
         byWeek.set(bucket, week);
@@ -126,6 +150,7 @@ export async function getPlayerProgress(
     );
 
     return {
+      ...(selection && { previous, practiceTargets: Object.fromEntries(targets.map(row => [String(row.theme), String(row.moment_id)])) }),
       playerId, profileId, totals, lastGames, weekly: [...byWeek.values()],
       practiceByTheme: practice.map((row) => ({
         theme: String(row.theme), attempts: Number(row.attempts), clean: Number(row.clean),

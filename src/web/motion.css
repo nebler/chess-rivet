@@ -1,0 +1,48 @@
+/*
+ * Shared motion vocabulary for the board, puzzles and rematch.
+ * Every motion here answers to an input or a server reply; nothing loops except "thinking" dots.
+ * Only transform-family properties (translate/scale/transform) and opacity animate.
+ */
+:root {
+  /* Strong ease-out for things arriving and for feedback. */
+  --m-out: cubic-bezier(0.23, 1, 0.32, 1);
+  /* Travel across the board: departs briskly, lands softly. */
+  --m-travel: cubic-bezier(0.45, 0, 0.1, 1);
+  /* Press and hover feedback. */
+  --m-press: 120ms;
+  /* A piece crossing the board. */
+  --m-move: 200ms;
+  /* The pause between a move and its reply when both arrive together. */
+  --m-beat: 300ms;
+  /* Small arrivals: dots, badges, text. */
+  --m-enter: 200ms;
+}
+
+@keyframes m-fade-in { from { opacity: 0; } }
+@keyframes m-fade-up { from { opacity: 0; translate: 0 6px; } }
+@keyframes m-pop { from { opacity: 0; scale: 0.6; } }
+@keyframes m-pop-overshoot {
+  0% { opacity: 0; scale: 0.55; }
+  65% { opacity: 1; scale: 1.1; }
+  100% { opacity: 1; scale: 1; }
+}
+@keyframes m-dialog-in { from { opacity: 0; scale: 0.97; translate: 0 6px; } }
+@keyframes m-think {
+  0%, 80%, 100% { opacity: 0.25; scale: 0.8; }
+  40% { opacity: 1; scale: 1; }
+}
+
+/* Pressables respond on press, not on release. */
+.m-press { transition: scale var(--m-press) var(--m-out); -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.m-press:active:not(:disabled) { scale: 0.97; }
+
+/* Three dots that say the other side is working. */
+.m-thinking { display: inline-flex; gap: 3px; margin-left: 6px; vertical-align: middle; }
+.m-thinking i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; animation: m-think 1s linear infinite; }
+.m-thinking i:nth-child(2) { animation-delay: 160ms; }
+.m-thinking i:nth-child(3) { animation-delay: 320ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  .m-press:active:not(:disabled) { scale: none; }
+  .m-thinking i { animation: none; opacity: 0.7; }
+}

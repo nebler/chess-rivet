@@ -12,6 +12,7 @@ import { MAX_PROGRESS_GAMES, MAX_PROGRESS_WEEKS } from "../progress/query.ts";
 import type { ChessRegistry } from "../registry.ts";
 
 import { renderNemesis, renderTimeline } from "./views/launch.ts";
+import { handleAnalysisRoute } from "./analysis/index.ts";
 
 export const DEFAULT_MAX_JSON_BODY_BYTES = 64 * 1024;
 export const MAX_LIST_LIMIT = 500;
@@ -29,6 +30,11 @@ export interface HttpServerOptions {
   readonly port?: number;
   /** Required bearer token for owner API routes (/status, /api/players/...). */
   readonly ownerToken?: string;
+  /**
+   * Hand the owner token to same-machine browsers via GET /api/local-session, so local use
+   * needs no login. Only for servers that listen on loopback.
+   */
+  readonly localAutoLogin?: boolean;
   /** Maximum JSON request body size in bytes (default: 64 KiB). */
   readonly maxBodyBytes?: number;
   /** Mount the read-only nemesis Git smart-HTTP handler (default: true). */
@@ -231,7 +237,21 @@ export function createBankHttpHandler(
         return;
       }
 
+      if ((method === "GET" || method === "HEAD") && path === "/favicon.ico") {
+        res.writeHead(204).end();
+        return;
+      }
+
       if (method === "GET" && await serveDrillWeb(path, res)) return;
+
+      if (method === "GET" && path === "/api/local-session") {
+        if (options.localAutoLogin && expectedOwnerToken && isSameMachineRequest(req)) {
+          sendJson(res, 200, { player: defaultPlayerId, token: expectedOwnerToken });
+        } else {
+          sendJson(res, 404, { error: "Not found" });
+        }
+        return;
+      }
 
       // P1-9: Authenticate ALL owner API routes BEFORE any actor lookup or creation!
       if (!expectedOwnerToken) {
@@ -469,7 +489,14 @@ export function createBankHttpHandler(
       if (method === "GET" && rest === "progress") {
         const games = parseBoundedIntParam("games", url.searchParams.get("games"), 1, MAX_PROGRESS_GAMES);
         const weeks = parseBoundedIntParam("weeks", url.searchParams.get("weeks"), 1, MAX_PROGRESS_WEEKS);
+        const selection = url.searchParams.get("selection");
+        if (selection !== null && selection !== "rapid" && selection !== "blitz" && selection !== "daily" &&
+          selection !== "bullet" && selection !== "rematch") {
+          sendJson(res, 400, { error: "Unknown game selection" });
+          return;
+        }
         const progress = await client.mistakeBank.getOrCreate([playerId]).getProgress({
+          ...(selection && { selection }),
           ...(games !== undefined ? { games } : {}),
           ...(weeks !== undefined ? { weeks } : {}),
         });
@@ -477,6 +504,11 @@ export function createBankHttpHandler(
         return;
       }
 
+      if (rest.startsWith("analysis/") && await handleAnalysisRoute({
+        client, playerId, method, sub: rest.slice("analysis/".length), url, req, res,
+        sendJson: (status, body) => sendJson(res, status, body, { "cache-control": "no-store" }),
+        body: () => readBoundedJsonBody(req, maxBodyBytes),
+      })) return;
       if (await handleMatchRoute(client, req, res, playerId, rest, maxBodyBytes)) return;
       sendJson(res, 404, { error: "Not found", path });
     } catch (err) {
@@ -492,6 +524,23 @@ export function createBankHttpHandler(
       if (!res.destroyed) sendJson(res, 500, { error: "Internal server error" });
     }
   };
+}
+
+const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+/** Loopback socket and a loopback Host header (so a rebound DNS name cannot read the token). */
+function isSameMachineRequest(req: IncomingMessage): boolean {
+  if (!LOOPBACK_ADDRESSES.has(req.socket.remoteAddress ?? "")) return false;
+  let hostname: string;
+  try {
+    hostname = new URL(`http://${req.headers.host ?? ""}`).hostname;
+  } catch {
+    return false;
+  }
+  if (!LOOPBACK_HOSTNAMES.has(hostname)) return false;
+  const site = req.headers["sec-fetch-site"];
+  return site === undefined || site === "same-origin" || site === "none";
 }
 
 export async function startHttpServer(

@@ -12,6 +12,8 @@ export interface GameContext {
   opponent: string;
   moveNumber: number;
   playedSan: string;
+  /** Game moves leading to the position (`start` is the position before the first one). */
+  leadIn?: { start: string; moves: LineStep[] } | undefined;
 }
 
 export interface OwnAssignment {
@@ -38,7 +40,6 @@ export interface CatalogAssignment {
 export interface DailyQueue {
   practice?: { gameId: string | null };
   due: number;
-  nextDueAt: number | null;
   assignment: OwnAssignment | CatalogAssignment | null;
   catalog: CatalogStatus;
   day: string;

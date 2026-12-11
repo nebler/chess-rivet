@@ -9,7 +9,6 @@ import { expect, it, vi } from "vitest";
 import { DrillStore, migrateDrills } from "../../src/actors/bank/drills.ts";
 import { migrateBankSchema } from "../../src/actors/bank/schema.ts";
 import { judgeMove, type DrillPosition } from "../../src/drill/judge.ts";
-import { DAY_MS, nextDue } from "../../src/drill/schedule.ts";
 import { createEngineService } from "../../src/engines/index.ts";
 
 it("returns the same receipt under concurrent retries and after reopening SQLite", async () => {
@@ -17,7 +16,8 @@ it("returns the same receipt under concurrent retries and after reopening SQLite
   const file = join(directory, "bank.sqlite");
   let sql = open(file);
   try {
-    await migrateBankSchema(sql);
+    // Set up the file-backed schema atomically instead of syncing every DDL statement.
+    await sql.transaction(tx => migrateBankSchema(tx));
     await sql.execute("INSERT INTO drills VALUES ('moment', 'rev', 0, 0, 0)");
     await sql.execute(`INSERT INTO drill_assignments VALUES ('assignment', 'moment', 'rev', 0, '{"pgn":"*"}', 100, NULL)`);
     const input = { assignmentId: "assignment", attemptId: "attempt", move: "e2e4", square: null };
@@ -32,10 +32,11 @@ it("returns the same receipt under concurrent retries and after reopening SQLite
       store.submit(input, () => 1, judge),
       store.submit(input, () => 1, judge),
     ]);
-    expect(results[0]).toMatchObject({ status: "graded", dueAt: DAY_MS + 1 });
+    expect(results[0]).toMatchObject({ status: "graded", clean: true });
+    expect(results[0]).not.toHaveProperty("dueAt");
     expect(results[1]).toEqual(results[0]);
     expect(await sql.execute("SELECT streak, generation, due_at FROM drills"))
-      .toEqual([{ streak: 1, generation: 1, due_at: DAY_MS + 1 }]);
+      .toEqual([{ streak: 0, generation: 1, due_at: 1 }]);
     expect(await sql.execute("SELECT id FROM drill_attempts")).toEqual([{ id: "attempt" }]);
     await sql.close();
     sql = open(file);
@@ -85,16 +86,6 @@ it("resolves the assigned PGN by revision and expires the assignment if the sour
   } finally {
     await sql.close();
   }
-});
-
-it("advances through 1, 3, 7 and 14 days and resets a miss", () => {
-  let state = { streak: 0, dueAt: Date.UTC(2026, 11, 1, 18) };
-  for (const days of [1, 3, 7, 14, 14]) {
-    const next = nextDue(state.streak, true, state.dueAt);
-    expect(next.dueAt - state.dueAt).toBe(days * DAY_MS);
-    state = next;
-  }
-  expect(nextDue(state.streak, false, state.dueAt)).toEqual({ streak: 0, dueAt: state.dueAt + DAY_MS });
 });
 
 it("grades a legal winning move and cites the forced line through real Stockfish", async () => {
@@ -199,6 +190,48 @@ it("stores one versioned conversion outcome across a repeated zero-moment review
       .toEqual([{ game_id: "game", version: 1, entry_ply: 0, result: "win", termination: "flag" }]);
     await sql.transaction((tx) => saveConversionEntry(tx, { ...review, pgnHash: "other-revision" }, null));
     expect(await sql.execute("SELECT pgn_hash FROM conversion_entries")).toEqual([{ pgn_hash: review.pgnHash }]);
+  } finally {
+    await sql.close();
+  }
+});
+
+it("serves a position with its game lead-in and lets it be practised again right away", async () => {
+  const sql = open(":memory:");
+  const board = new Chess();
+  board.move("e4");
+  board.move("e5");
+  for (const move of ["Nf3", "Nf6", "Ng1", "Ng8"]) board.move(move);
+  const fen = board.fen();
+  board.move("Nh3");
+  try {
+    await migrateBankSchema(sql);
+    await sql.execute(`INSERT INTO games
+      (game_id, provider, external_id, pgn_hash, pgn, played_at, color, result, termination,
+       rated, time_control, my_rating, opponent_rating, opponent, opening, url, imported_at)
+      VALUES ('game', 'chesscom', 'game', 'v1', ?, 1, 'white', 'loss', 'resigned', 1, '600',
+        1000, 1000, 'rival', 'Unknown', '', 1)`, board.pgn());
+    await sql.execute(`INSERT INTO moments
+      (moment_id, revision_id, game_id, pgn_hash, profile_id, ply, move_number, kind, tags, pattern_key,
+       before_win, after_win, drop_points, fen, played_uci, played_san, best_uci, best_san, evidence_json,
+       motif, phase, side)
+      VALUES ('moment', 'rev', 'game', 'v1', 'profile', 6, 4, 'missed-tactic', '[]', 'hangingPiece',
+        70, 30, 40, ?, 'g1h3', 'Nh3', 'g1f3', 'Nf3', ?, '["hangingPiece"]', 'opening', 'attack')`,
+      fen, JSON.stringify({ bestLine: [{ uci: "g1f3", san: "Nf3", from: "g1", to: "f3" }], explanation: ["Play Nf3."] }));
+    const store = new DrillStore(sql);
+    const queue = await store.forMoment(1, "profile", "moment");
+    const assignment = queue.assignment!;
+    expect(assignment.source === "own" && assignment.context.leadIn?.moves.map((move) => move.san)).toEqual(["e4", "e5", "Nf3", "Nf6", "Ng1", "Ng8"]);
+    const judge = vi.fn(async () => ({
+      status: "graded" as const, movePassed: true, squarePassed: null, threatenedSquare: null,
+      drop: 0, candidateLine: [], bestLine: [], punishLine: [],
+    }));
+    const input = { assignmentId: assignment.id, attemptId: "practice", move: "g1f3", square: null };
+    expect(await store.submit(input, () => 2, judge)).toMatchObject({ status: "graded", clean: true });
+    // due_at only records when it was last practised.
+    expect(await sql.execute("SELECT generation, due_at FROM drills")).toEqual([{ generation: 1, due_at: 2 }]);
+    // Try again: a fresh assignment for the same position.
+    const again = (await store.forMoment(3, "profile", "moment")).assignment!;
+    expect(again.id).not.toBe(assignment.id);
   } finally {
     await sql.close();
   }

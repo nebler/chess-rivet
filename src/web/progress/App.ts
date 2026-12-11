@@ -1,5 +1,6 @@
 import { motifLabel } from "../../domain/motifs.ts";
 import type { PlayerProgress } from "../../progress/query.ts";
+import { symbolFor, symbolNode } from "../symbols.ts";
 import "./progress.css";
 
 type Credentials = { player: string; token: string };
@@ -42,15 +43,26 @@ function table(headers: string[], rows: string[][]) {
   );
 }
 
+/** Draw a bar behind one numeric column: `share` is 0..1 per row. */
+function meter(table: HTMLTableElement, column: number, shares: number[], tone: "accent" | "win" = "accent") {
+  table.querySelectorAll("tbody tr").forEach((row, index) => {
+    const cell = row.children[column] as HTMLElement | undefined;
+    if (!cell) return;
+    cell.classList.add("meter", `meter-${tone}`);
+    cell.style.setProperty("--share", String(Math.round(100 * Math.max(0, Math.min(1, shares[index] ?? 0))) / 100));
+  });
+  return table;
+}
+
 function card(...children: Array<Node | string>) {
   const section = el("section", ...children);
   section.className = "drill-card";
   return section;
 }
 
-function puzzleLink(text = "Open puzzles") {
+function puzzleLink(text = "Open puzzles", moment?: string) {
   const link = el("a", text);
-  link.href = "/drills";
+  link.href = moment ? `/drills?moment=${encodeURIComponent(moment)}` : "/drills";
   return link;
 }
 
@@ -62,7 +74,7 @@ function trend(data: PlayerProgress) {
       option.value = value!;
       return option;
     }));
-  const caption = el("p", "Bars count mistakes by week. A solid mark at the baseline means zero mistakes. A dashed mark means no reviewed games.");
+  const caption = el("p", "Bars show mistakes per reviewed game each week. A solid mark at the baseline means zero mistakes. A dashed mark means no reviewed games.");
   caption.className = "drill-meta";
   const chart = el("div");
   function draw() {
@@ -77,8 +89,8 @@ function trend(data: PlayerProgress) {
       monday.setUTCDate(monday.getUTCDate() + 7);
       return { date, games: stats?.gamesReviewed ?? 0, count: key ? stats?.byMotif[key] ?? 0 : stats?.moments ?? 0 };
     });
-    const maximum = Math.max(3, ...weeks.map(({ count }) => count));
-    const axisMax = Math.ceil(maximum / 3) * 3;
+    const maximum = Math.max(0.3, ...weeks.map(({ count, games }) => count / Math.max(1, games)));
+    const axisMax = Math.ceil(maximum / 0.3) * 0.3;
     const axis = el("div", ...[axisMax, axisMax * 2 / 3, axisMax / 3, 0].map((n) => el("span", number.format(n))));
     axis.className = "trend-axis";
     const columns = el("div", ...weeks.map(({ date, games, count }) => {
@@ -88,7 +100,7 @@ function trend(data: PlayerProgress) {
         : `${date} · No reviewed games`;
       if (!games) bar.className = "trend-no-games";
       else if (!count) bar.className = "trend-zero";
-      else bar.style.setProperty("--bar", `${100 * count / axisMax}%`);
+      else bar.style.setProperty("--bar", `${100 * count / games / axisMax}%`);
       return bar;
     }));
     columns.className = "trend-bars";
@@ -118,11 +130,20 @@ function trend(data: PlayerProgress) {
   draw();
   const selectLabel = el("label", el("span", "Motif"), select);
   selectLabel.className = "progress-filter";
-  return card(el("h2", "Mistakes over time"), caption, selectLabel, chart);
+  const section = card(el("h2", "Mistakes over time"), caption, selectLabel, chart);
+  section.classList.add("trend-card");
+  return section;
 }
 
 export async function openProgress(mount: HTMLElement, credentials: Credentials) {
   let games = 30;
+  const selection = el("select");
+  for (const type of ["rapid", "blitz", "bullet", "daily", "rematch"]) {
+    selection.add(new Option(type === "rematch" ? "Nemesis practice" : `Rated ${type}`, type));
+  }
+  const filter = el("label", "Games ", selection);
+  filter.className = "progress-selection";
+  selection.onchange = () => void load(true);
   let pending: AbortController | undefined;
   const windowSize = el("select", ...[10, 30, 50, 100, 500].map((size) => {
     const option = el("option", String(size));
@@ -131,6 +152,7 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
   }));
   windowSize.value = String(games);
   const recent = card(el("h2", "Recent games"), el("label", "Games to count", windowSize));
+  recent.classList.add("table-card");
   recent.querySelector("label")!.className = "progress-filter";
   const recentBody = el("div");
   recent.append(recentBody);
@@ -147,7 +169,7 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
     pending = controller;
     setStatus(first ? mount : recentBody, "status", first ? "Loading training progress…" : "Loading recent games…");
     try {
-      const response = await fetch(`/api/players/${encodeURIComponent(credentials.player)}/progress?games=${games}&weeks=12`, {
+      const response = await fetch(`/api/players/${encodeURIComponent(credentials.player)}/progress?games=${games}&weeks=12&selection=${selection.value}`, {
         headers: { authorization: `Bearer ${credentials.token}` },
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
       });
@@ -155,45 +177,66 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
       const data: PlayerProgress = await response.json();
       if (controller.signal.aborted) return;
       const stats = data.lastGames;
+      const previous = data.previous?.gamesReviewed === games ? data.previous : undefined;
       const kinds = Object.entries(kindLabels);
       if (stats.byKind.mistake !== undefined) kinds.push(["mistake", "Mistakes (legacy)"]);
       const counts = kinds.map(([kind, name]) => {
         const count = stats.byKind[kind as keyof Counts["byKind"]] ?? 0;
-        return [name, number.format(count), rate(count, stats.gamesReviewed)];
+        return [name, number.format(count), rate(count, stats.gamesReviewed),
+          ...(previous ? [rate(previous.byKind[kind as keyof Counts["byKind"]] ?? 0, previous.gamesReviewed)] : [])];
       });
       const summary = el("p", stats.gamesReviewed
         ? `${number.format(stats.gamesReviewed)} reviewed · ${number.format(stats.moments)} mistakes · ${rate(stats.moments, stats.gamesReviewed)} per game`
         : "No reviewed games yet.");
       summary.className = "progress-summary";
-      recentBody.replaceChildren(summary, ...(stats.gamesReviewed ? [table(["Mistake type", "Count", "Per game"], counts)] : []));
-      if (!first) return;
+      if (previous) summary.append(` · previous ${games} games averaged ${rate(previous.moments, games)}`);
+      else if (stats.gamesReviewed) summary.append(` · ${games * 2} reviews needed for two equal groups`);
+      const peak = Math.max(1, ...counts.map(([, count]) => Number(count!.replace(/\D/g, "")) || 0));
+      recentBody.replaceChildren(summary, ...(stats.gamesReviewed ? [meter(table(["Mistake type", "Count", "Per game", ...(previous ? ["Prior rate"] : [])], counts), 1,
+        kinds.map(([kind]) => (stats.byKind[kind as keyof Counts["byKind"]] ?? 0) / peak))] : []));
+
       const practice = data.practiceByTheme;
-      const practiceCard = card(el("h2", "Puzzle results by theme"),
-        practice.length ? table(["Theme", "Attempts", "Clean"], [...practice]
-          .sort((a, b) => b.attempts - a.attempts || a.theme.localeCompare(b.theme))
+      const sortedPractice = [...practice].sort((a, b) => b.attempts - a.attempts || a.theme.localeCompare(b.theme));
+      const practiceCard = card(el("h2", "All puzzle results by theme"),
+        practice.length ? meter(table(["Theme", "Attempts", "Clean"], sortedPractice
           .map(({ theme, attempts, clean }) =>
             [label(theme), number.format(attempts), attempts ? `${Math.round(100 * clean / attempts)}%` : "—"]),
-        ) : el("p", "Finish a puzzle to see how often you solve each theme without help."),
+        ), 2, sortedPractice.map(({ attempts, clean }) => attempts ? clean / attempts : 0), "win")
+          : el("p", "Finish a puzzle to see how often you solve each theme without help."),
         ...(practice.length ? [] : [puzzleLink()]),
       );
+      practiceCard.classList.add("table-card");
       const grid = el("div", recent, practiceCard);
       grid.className = "progress-grid";
       const totals = data.totals;
       const intro = totals.gamesReviewed === 0
-        ? "Once Chess Rivet reviews a finished game, its mistakes will appear here."
+        ? "Once Chess Rivet reviews a finished game in this group, its mistakes will appear here."
         : `${number.format(totals.gamesReviewed)} games reviewed · ${number.format(totals.moments)} mistakes · ${rate(totals.moments, totals.gamesReviewed)} per game`;
       const summaryLine = el("p", intro);
       summaryLine.className = "progress-intro";
+      const figure = el("div");
+      figure.className = "progress-figure";
+      if (totals.gamesReviewed) {
+        const value = el("strong", rate(stats.moments, stats.gamesReviewed));
+        value.className = "progress-number";
+        figure.append(el("p", `Mistakes per game · latest ${stats.gamesReviewed}`), value);
+        if (previous) figure.append(el("p", `Previous ${games} · ${rate(previous.moments, games)} per game`));
+      }
+      figure.append(summaryLine);
+      const hero = el("section", figure);
+      hero.className = "progress-hero hero";
+      hero.setAttribute("aria-label", "Summary");
       const leading = Object.entries(totals.byMotif).filter(([theme, count]) => theme !== "untagged" && count > 0)
         .sort(([a, aCount], [b, bCount]) => bCount - aCount || a.localeCompare(b))[0];
       if (leading) {
         const [theme, count] = leading;
-        const link = el("p", "Most frequent theme · ", puzzleLink(label(theme)), ` · ${number.format(count)} recorded`);
-        link.className = "progress-intro";
-        mount.replaceChildren(summaryLine, link, trend(data), grid);
-      } else {
-        mount.replaceChildren(summaryLine, trend(data), grid);
+        const target = data.practiceTargets?.[theme];
+        const focus = el("p", el("span", "Most frequent theme"), el("span", symbolNode(symbolFor(theme)), target ? puzzleLink(label(theme), target) : label(theme)),
+          el("span", `${number.format(count)} recorded`));
+        focus.className = "progress-intro progress-focus";
+        hero.append(focus);
       }
+      mount.replaceChildren(filter, hero, trend(data), grid);
     } catch (error) {
       if (controller.signal.aborted) return;
       const target = first ? mount : recentBody;

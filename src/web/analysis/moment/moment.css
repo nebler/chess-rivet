@@ -1,0 +1,34 @@
+/* === The moment: the film is shared; this is only the game line beneath it. === */
+.an-moment > .an-film { transition: opacity var(--dur-ui) ease; }
+.an-moment.is-swapping > .an-film { opacity: .45; }
+.an-moment-game { margin-top: 48px; max-width: 944px; display: grid; gap: 14px; }
+.an-moment-line { position: relative; height: 56px; margin: 0 6px; }
+.an-moment-line svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.an-moment-line polyline { fill: none; stroke: var(--ink-2); stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.an-moment-line .mid { stroke: var(--hair); stroke-width: 1; stroke-dasharray: 2 4; vector-effect: non-scaling-stroke; }
+/* A 12px dot with a 32px hit area. */
+.an-moment-dot { all: unset; position: absolute; width: 32px; height: 32px; margin: -16px 0 0 -16px; cursor: pointer; display: grid; place-items: center; }
+.an-moment-dot::after {
+  content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--page); box-shadow: inset 0 0 0 2px var(--mistake);
+  transition: scale var(--dur-press) var(--ease-out), background-color var(--dur-ui) ease;
+}
+.an-moment-dot.is-on::after { background: var(--mistake); scale: 1.3; }
+.an-moment-dot:active::after { scale: .9; }
+.an-moment-dot:focus-visible { outline: 2px solid var(--focus); outline-offset: -6px; border-radius: 50%; }
+@media (hover: hover) and (pointer: fine) { .an-moment-dot:not(.is-on):hover::after { background: color-mix(in srgb, var(--mistake) 40%, var(--page)); } }
+@media (max-width: 860px) { .an-moment-game { margin-top: 28px; } }
+
+.an-moment > .an-head { max-width: 38ch; margin-bottom: 16px; font-size: clamp(24px, 2.8vw, 36px); }
+.an-moment-picker { display: none; }
+@media (max-width: 860px) {
+  .an-moment-placeholder .an-loading { order: -1; min-height: calc(4.5rem + 3.9 * 17px); align-content: start; }
+  .an-moment-timeline .an-moment-dot { display: none; }
+  .an-moment-picker {
+    display: block; width: 100%; margin-top: 12px; min-height: 44px; padding: 8px;
+    font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--hair); border-radius: var(--r);
+  }
+}
+@media (max-width: 860px) {
+  .an-moment > .an-head { min-height: 2lh; }
+  .an-moment-placeholder .an-loading { min-height: calc(60.4px + 3.9 * 17px + 10px); }
+}

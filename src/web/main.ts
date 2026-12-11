@@ -3,27 +3,32 @@ import { openGameReport } from "./games/Report.ts";
 import { ownerJson, type Credentials, type ImportProgress } from "./games/api.ts";
 import { errorText } from "./games/dom.ts";
 import { openProgress } from "./progress/App.ts";
+import { openAnalysis } from "./analysis/App.ts";
 import { rematchApp } from "./rematch/App.ts";
 import { puzzlesApp } from "./puzzles/App.ts";
+import { mountThemeSwitch, themeFrame, withTheme } from "./theme.ts";
 import { BrowserHost } from "@effect/ui/html";
 import { Effect, Layer } from "effect";
 
 const sessionKey = "chess-rivet:owner";
+
+mountThemeSwitch(document.querySelector<HTMLFieldSetElement>("#theme-switch")!);
 
 const login = document.querySelector<HTMLFormElement>("#login")!;
 const mount = document.querySelector<HTMLElement>("#app")!;
 const routes = {
   "/games": { title: "About your games", action: "Import games" },
   "/drills": { title: "Puzzles from your mistakes", action: "Open puzzles" },
-  "/rematch": { title: "Play your nemesis", action: "Open rematch" },
+  "/rematch": { title: "Your nemesis", action: "Open nemesis" },
   "/progress": { title: "Training progress", action: "Open progress" },
   "/nemesis": { title: "How your nemesis changed", action: "Open nemesis" },
   "/timeline": { title: "Game review", action: "Open game review" },
+  "/analysis": { title: "Your losses, analysed", action: "Open analysis" },
 };
 const pathname = location.pathname.replace(/\/+$/, "");
 const path = (Object.hasOwn(routes, pathname) ? pathname : "/games") as keyof typeof routes;
 const route = routes[path];
-const nav = path === "/timeline" ? "/games" : path;
+const nav = path === "/timeline" ? "/games" : path === "/nemesis" ? "/rematch" : path;
 document.querySelector(`.app-nav a[href="${nav}"]`)?.setAttribute("aria-current", "page");
 document.title = `${route.title} · Chess Rivet`;
 document.querySelector("h1")!.textContent = route.title;
@@ -34,15 +39,20 @@ const tokenInput = login.querySelector<HTMLInputElement>("[name=token]")!;
 submit.textContent = route.action;
 document.querySelector<HTMLElement>("#login-intro")!.hidden = path !== "/games";
 const switchAccount = document.querySelector<HTMLButtonElement>("#switch-account")!;
+/** Set by "Change account" so the local machine's automatic sign-in doesn't log straight back in. */
+const signedOutKey = "chess-rivet:signed-out";
 switchAccount.addEventListener("click", () => {
-  sessionStorage.removeItem(sessionKey);
+  try {
+    sessionStorage.removeItem(sessionKey);
+    sessionStorage.setItem(signedOutKey, "1");
+  } catch { /* Storage blocked: the form below still shows. */ }
   location.reload();
 });
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) location.reload();
 });
 
-async function openNemesis(credentials: Credentials) {
+async function openNemesis(credentials: Credentials, mount: HTMLElement) {
   mount.replaceChildren();
   const status = document.createElement("p");
   status.setAttribute("role", "status");
@@ -55,19 +65,22 @@ async function openNemesis(credentials: Credentials) {
     });
     if (!response.ok) throw new Error(response.status === 401 ? "Check your owner token." : "Could not load the view.");
     const frame = document.createElement("iframe");
-    frame.title = route.title;
+    frame.title = "Nemesis profile";
     frame.className = "owner-frame";
     // Scripts stay disabled. The parent can measure this view so it scrolls
     // with the page when the profile or a disclosure grows.
-    frame.setAttribute("sandbox", "allow-same-origin");
+    frame.setAttribute("sandbox", "allow-same-origin allow-top-navigation-by-user-activation");
     frame.addEventListener("load", () => {
+      themeFrame(frame);
       const body = frame.contentDocument?.querySelector("main");
       if (!body) return;
       const fit = () => { frame.style.height = `${Math.ceil(body.getBoundingClientRect().height) + 2}px`; };
       fit();
       new ResizeObserver(fit).observe(body);
     });
-    frame.srcdoc = await response.text();
+    const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+    for (const script of doc.querySelectorAll("script")) script.remove();
+    frame.srcdoc = withTheme(`<!doctype html>${doc.documentElement.outerHTML}`);
     mount.replaceChildren(frame);
   } catch (error) {
     status.setAttribute("role", "alert");
@@ -75,19 +88,33 @@ async function openNemesis(credentials: Credentials) {
     const retry = document.createElement("button");
     retry.className = "control";
     retry.textContent = "Try again";
-    retry.addEventListener("click", () => { void openNemesis(credentials); });
+    retry.addEventListener("click", () => { void openNemesis(credentials, mount); });
     mount.append(retry);
   }
+}
+
+/** Nemesis: the practice game first, then what the nemesis has learned about you, on one page. */
+function openRematch(credentials: Credentials) {
+  const game = document.createElement("div");
+  const profile = document.createElement("section");
+  profile.className = "nemesis-profile";
+  profile.id = "profile";
+  profile.setAttribute("aria-label", "Nemesis profile");
+  mount.replaceChildren(game, profile);
+  Layer.launch(BrowserHost.mount(rematchApp(credentials), {}, game)).pipe(Effect.runFork);
+  void openNemesis(credentials, profile);
 }
 
 function openApp(credentials: Credentials, initial?: ImportProgress) {
   login.hidden = true;
   switchAccount.hidden = false;
+  try { sessionStorage.removeItem(signedOutKey); } catch { /* ignore */ }
   if (path === "/games") void openGames(mount, credentials, initial);
-  else if (path === "/rematch") Layer.launch(BrowserHost.mount(rematchApp(credentials), {}, mount)).pipe(Effect.runFork);
+  else if (path === "/rematch") openRematch(credentials);
   else if (path === "/progress") void openProgress(mount, credentials);
+  else if (path === "/analysis") void openAnalysis(mount, credentials);
   else if (path === "/timeline") void openGameReport(mount, credentials);
-  else if (path === "/nemesis") void openNemesis(credentials);
+  else if (path === "/nemesis") void openNemesis(credentials, mount);
   else Layer.launch(BrowserHost.mount(puzzlesApp(credentials), {}, mount)).pipe(Effect.runFork);
 }
 
@@ -138,5 +165,26 @@ if (saved) {
   if (typeof credentials?.player === "string" && credentials.player &&
       typeof credentials?.token === "string" && credentials.token) {
     openApp(credentials);
+  }
+} else if (!signedOut()) {
+  void localSignIn();
+}
+
+function signedOut() {
+  try { return sessionStorage.getItem(signedOutKey) === "1"; } catch { return false; }
+}
+
+/** On the owner's own machine the server hands over the session, so there is nothing to type. */
+async function localSignIn() {
+  try {
+    const response = await fetch("/api/local-session", { signal: AbortSignal.timeout(5000) });
+    if (!response.ok) return;
+    const session = await response.json() as Partial<Credentials>;
+    if (typeof session.player !== "string" || typeof session.token !== "string") return;
+    playerInput.value = session.player;
+    tokenInput.value = session.token;
+    await connect();
+  } catch {
+    // Keep the login form.
   }
 }

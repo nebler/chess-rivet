@@ -77,10 +77,9 @@ try {
     assert(placement.fits && (width === 390 ? placement.above : placement.beside));
     await page.screenshot({ path: join(output, `prompt-${width}.png`), fullPage: true });
 
+    const pending = page.waitForResponse((response) => response.url().endsWith("/drills/attempts"));
     await page.locator(`[data-square="${move.slice(0, 2)}"]`).click();
     await page.locator(`[data-square="${move.slice(2, 4)}"]`).click();
-    const pending = page.waitForResponse((response) => response.url().endsWith("/drills/attempts"));
-    await page.locator(`::-p-xpath(//button[normalize-space(.)=${JSON.stringify(`Play ${san}`)}])`).click();
     const receipt = await (await pending).json();
     assert.equal(receipt.status, "graded");
     assert.equal(receipt.movePassed, passed);

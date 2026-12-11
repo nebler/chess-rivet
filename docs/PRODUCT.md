@@ -27,10 +27,8 @@ Every product reads from the same two building blocks.
     the capture the engine actually plays);
   - `thrown-win`: a clearly winning, simplified position (≥90% win chance) that was not converted;
   - other kinds kept but not trained first.
-- **Drill scheduling**: spaced repetition per moment (due dates via actor schedules), plus fresh *unseen variants* of
-  the same pattern, mixing safe and unsafe positions so the player learns to recognise danger, not to refuse everything.
-- **Transfer measurement**: per 30-game batch, threats missed per game and thrown wins per game in REAL games;
-  shows whether training changes play.
+- **Practice** mixes personal mistakes with unfamiliar puzzles. The daily set rotates toward positions you have practised least recently. Individual positions are available at any time.
+- **Progress** compares mistakes per game across two adjacent groups of rated games in one time class. Nemesis games have a separate filter.
 - Storage: the actor's own SQLite (games, moments, attempts, schedule, stats).
 
 ### 2. Engine pool
@@ -51,8 +49,8 @@ rating screens, Effect HttpApi + Effect UI. That code is not on Rivet yet.
 Train one moment at a time.
 - "Find their move first": before choosing a move, the player marks the opponent's threat (the square/piece/move).
   Then they find their own best move. Judged by Stockfish.
-- Due drills come back on schedule; unseen variants of the same pattern are mixed in.
-- Uses: mistake bank (moments, schedule, attempts). Rivet: actor state, `schedule.at` for due drills, events for UI.
+- The daily set mixes personal mistakes and unfamiliar positions testing related themes.
+- Uses: mistake bank (moments, daily sets, attempts). Rivet: actor state, transactional receipts and durable assignments.
 
 ### B. Challenge (shareable)
 Play one moment forward.
@@ -97,7 +95,7 @@ binaries over UCI. Optional later: one bounded piece in Rust (engine pool superv
 ## Hand-written core (the author writes these by hand)
 - the threat checker (a capture that is merely legal vs one that really punishes),
 - mistake classification (`missed-threat`, `thrown-win`),
-- drill scheduler (spaced repetition + unseen variants) and the "an attempt counts exactly once" rule,
+- daily puzzle selection and the "an attempt counts exactly once" rule,
 - the explanation invariant: every square an explanation names appears in the engine line it cites.
 
 ## Launch plan (stages) — revised 2026-12-01: launch 1 is "your nemesis learns you" (see MVP.md)

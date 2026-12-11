@@ -1,9 +1,12 @@
-import type { GameRecord } from "../../domain/types.ts";
+import type { GameRecord, MomentRecord } from "../../domain/types.ts";
 import { motifLabel } from "../../domain/motifs.ts";
 import type { PlayerProgress } from "../../progress/query.ts";
 import { ownerJson, type Credentials, type GameReview, type ImportProgress } from "./api.ts";
-import { formatCount, gameDate, insightLabel, reportUrl, resultLabel, reviewReady } from "./copy.ts";
-import { button, el, errorText, link, message } from "./dom.ts";
+import { formatCount, gameDate, insightLabel, momentLabel, reportUrl, resultLabel, reviewReady } from "./copy.ts";
+import { isTrainableMoment } from "../../puzzles/eligibility.ts";
+import { symbolFor, symbolLabel, symbolNode } from "../symbols.ts";
+import { annotatedMove, annotation, button, el, errorText, link, message, moveNumberText, winTrace } from "./dom.ts";
+import { position } from "./Report.ts";
 import "./games.css";
 
 const pageSize = 12;
@@ -66,70 +69,195 @@ function summary(data: ImportProgress) {
   return section;
 }
 
-function themes(data: PlayerProgress) {
-  const { lastGames } = data;
-  const section = el("section", el("h2", "Common patterns"));
-  section.className = "drill-card game-patterns";
-  if (lastGames.gamesReviewed) {
-    const sample = el("p", `Last ${formatCount(lastGames.gamesReviewed)} reviewed ${lastGames.gamesReviewed === 1 ? "game" : "games"}`);
-    sample.className = "drill-meta";
-    section.append(sample);
-  }
-  const leading = Object.entries(lastGames.byMotif).filter(([key, count]) => key !== "untagged" && count > 0)
-    .sort(([a, aCount], [b, bCount]) => bCount - aCount || a.localeCompare(b)).slice(0, 5);
+const symbolTitle = (key: string) => symbolLabel[symbolFor(key)];
+
+/** "What keeps happening": one row per pattern, one square per time it happened, recent ones marked. */
+function patterns(data: PlayerProgress) {
+  const { totals, lastGames } = data;
+  const head = el("div", el("h2", "What keeps happening"));
+  head.className = "ledger-head";
+  const section = el("section", head);
+  section.className = "ledger game-patterns";
+  const leading = Object.entries(totals.byMotif).filter(([key, count]) => key !== "untagged" && (count ?? 0) > 0)
+    .sort(([a, aCount], [b, bCount]) => (bCount ?? 0) - (aCount ?? 0) || a.localeCompare(b)).slice(0, 5) as Array<[string, number]>;
   if (!leading.length) {
-    section.append(el("p", lastGames.gamesReviewed ? "No recurring motifs recorded in this window." : "Patterns appear after your first reviews."));
-  } else {
-    const rows = el("ol", ...leading.map(([motif, count]) => {
-      const row = el("li", el("span", motifLabel(motif).replace(/^./, (letter) => letter.toUpperCase())), el("strong", formatCount(count)));
-      row.style.setProperty("--frequency", `${100 * count / leading[0]![1]}%`);
-      return row;
-    }));
-    rows.className = "pattern-ranks";
-    section.append(rows, link("See training progress", "/progress", "review-link"));
+    const empty = el("p", totals.gamesReviewed ? "No recurring motifs recorded yet." : "Patterns appear after your first reviews.");
+    empty.className = "lede";
+    section.append(empty);
+    return section;
   }
+  const unit = Math.max(1, Math.ceil(Math.max(...leading.map(([, count]) => count)) / 40));
+  const recentWord = el("span", "Coloured");
+  recentWord.className = "recent-word";
+  const lede = el("p", `${formatCount(totals.moments)} turning points in ${formatCount(totals.gamesReviewed)} reviewed ${totals.gamesReviewed === 1 ? "game" : "games"}. Each square represents ${unit === 1 ? "one occurrence" : `up to ${unit} occurrences`}. `,
+    recentWord, ` squares are from your last ${formatCount(lastGames.gamesReviewed)} ${lastGames.gamesReviewed === 1 ? "game" : "games"}.`);
+  lede.className = "lede";
+  const rows = el("ol", ...leading.map(([motif, count], index) => {
+    const recent = Math.min(count, lastGames.byMotif[motif as keyof typeof lastGames.byMotif] ?? 0);
+    const shown = Math.ceil(count / unit);
+    const cells = el("span", ...Array.from({ length: shown }, (_, i) => {
+      const cell = el("i");
+      if (i >= shown - Math.ceil(recent / unit)) cell.className = "recent";
+      cell.style.setProperty("--i", String(i));
+      return cell;
+    }));
+    cells.className = "cells";
+    cells.setAttribute("aria-hidden", "true");
+    const name = el("span", motifLabel(motif).replace(/^./, (letter) => letter.toUpperCase()));
+    name.className = "name";
+    const total = el("strong", formatCount(count));
+    total.className = "count";
+    total.setAttribute("aria-label", `${formatCount(count)} times`);
+    const recentLine = el("span", ...(recent ? [el("b", formatCount(recent)), ` in your last ${formatCount(lastGames.gamesReviewed)} games`]
+      : [`None in your last ${formatCount(lastGames.gamesReviewed)} games`]));
+    recentLine.className = "recent-line";
+    const row = el("li", symbolNode(symbolFor(motif)), name, total, cells, recentLine);
+    if (index === 0) row.className = "lead";
+    return row;
+  }));
+  rows.className = "pattern-ranks";
+  section.append(lede, rows, link("See training progress", "/progress", "review-link"));
   return section;
 }
 
+/** The turning point of the latest reviewed game, set on the hero panel. */
 function takeaway(review: GameReview) {
+  const { game } = review;
   const insight = review.insights?.[0];
-  const example = review.moments[0];
+  const example = (insight?.ply !== undefined ? review.moments.find((moment) => moment.ply === insight.ply) : undefined)
+    ?? [...review.moments].sort((a, b) => b.drop - a.drop)[0];
   const detail = insight?.explanation ?? example?.evidence.explanation?.[0];
-  const section = el("section", el("h2", "Latest reviewed game"));
-  section.className = "drill-card latest-review";
-  const date = el("p", `vs ${review.game.opponent || "unknown opponent"} · ${gameDate(review.game)}`);
-  date.className = "drill-meta";
-  section.append(date);
-  if (detail) section.append(el("p", ...(insight ? [el("strong", insightLabel[insight.kind] ?? "Takeaway"), " · "] : []), detail));
-  section.append(link("Read the game review", reportUrl(review.game.gameId), "review-link"));
+  const section = el("article");
+  section.className = "latest-review hero";
+  const copy = el("div");
+  copy.className = "latest-copy";
+  const opponent = `${game.opponent || "unknown opponent"}${game.opponentRating > 0 ? ` ${game.opponentRating}` : ""}`;
+  const context = el("p", ["Turning point", gameDate(game), `against ${opponent}`,
+    game.color ? `you had ${game.color === "black" ? "Black" : "White"}` : "", resultLabel[game.result].toLowerCase()].filter(Boolean).join(" · "));
+  context.className = "context latest-context";
+  copy.append(context);
+  if (example) {
+    copy.append(annotatedMove(example.moveNumber, game.color, example.playedSan, annotation(example.kind)));
+    const reply = example.evidence.punishLine?.[0]?.san;
+    const statement = el("h2", reply && reply !== example.playedSan ? `You played ${example.playedSan} and allowed ${reply}.` : `You played ${example.playedSan}.`);
+    statement.className = "statement";
+    copy.append(statement);
+    const key = symbolFor(example.motif?.[0] ?? example.kind);
+    const kindKey = symbolFor(example.kind);
+    const tag = el("p", symbolNode(kindKey), el("b", momentLabel(example.kind)),
+      ...(key !== kindKey ? [` · ${symbolTitle(example.motif![0]!).toLowerCase()}`] : []));
+    tag.className = "tag";
+    copy.append(tag);
+    const points = review.moments.map((moment) => ({ ply: moment.ply, before: moment.beforeWin, after: moment.afterWin }));
+    const plies = Math.max(...review.moments.map((moment) => moment.ply)) + 1;
+    const mover = moveNumberText(example.moveNumber, game.color) + example.playedSan;
+    const trace = winTrace(points, example.ply, plies, { before: `before ${mover}`, after: `after ${mover}`, end: resultLabel[game.result].toLowerCase() });
+    trace.setAttribute("aria-label", `Your win chance across the game: ${Math.round(example.beforeWin)}% before ${mover}, ${Math.round(example.afterWin)}% after.`);
+    trace.setAttribute("role", "img");
+    copy.append(trace);
+  } else if (insight) {
+    const statement = el("h2", insightLabel[insight.kind] ?? "Takeaway");
+    statement.className = "statement";
+    copy.append(statement);
+  }
+  if (detail) {
+    const lead = el("p", detail);
+    lead.className = "why latest-lead";
+    copy.append(lead);
+  }
+  const actions = el("div");
+  actions.className = "actions";
+  if (example && isTrainableMoment(example)) {
+    actions.append(link("Practice this position", `/drills?${new URLSearchParams({ moment: example.momentId })}`, "button-primary"),
+      link("Read the game review", reportUrl(game.gameId), "review-link"));
+  } else {
+    actions.append(link("Read the game review", reportUrl(game.gameId), "button-primary review-link"));
+  }
+  copy.append(actions);
+  if (example) {
+    const board = position(example, game.color);
+    board.classList.add("latest-board");
+    section.append(board);
+  } else {
+    section.classList.add("no-board");
+  }
+  section.append(copy);
   return section;
 }
 
-function gameRow(game: GameRecord) {
-  const meta = el("span", [gameDate(game), game.color ? `Played ${game.color}` : "",
-    game.myRating > 0 ? `${formatCount(game.myRating)} rating` : ""].filter(Boolean).join(" · "));
-  meta.className = "drill-meta";
-  const match = el("span", el("strong", `vs ${game.opponent || "unknown opponent"}`), meta);
-  const state = reviewReady(game.reviewPhase) ? `${formatCount(game.momentCount)} ${game.momentCount === 1 ? "moment" : "moments"}`
-    : game.reviewPhase === "failed" ? "Review failed" : "Review pending";
-  const description = el("span", el("strong", resultLabel[game.result]), el("span", state));
-  description.className = "game-row-result";
-  const row = link("", reportUrl(game.gameId), "game-row");
+/** "Where it turned" for one game: its biggest drop, or a clean game. */
+const turns = new Map<string, MomentRecord | null>();
+function turnCell(game: GameRecord) {
+  const cell = el("span");
+  cell.className = "game-row-turn";
+  const fill = (moment: MomentRecord | null | undefined) => {
+    if (!reviewReady(game.reviewPhase)) {
+      cell.replaceChildren(game.reviewPhase === "failed" ? "Review failed" : "Review pending");
+      cell.classList.add("clean");
+    } else if (game.momentCount === 0 || moment === null) {
+      cell.replaceChildren("Clean game");
+      cell.classList.add("clean");
+    } else if (moment) {
+      const no = el("span", moveNumberText(moment.moveNumber, game.color));
+      no.className = "no";
+      const ann = el("span", annotation(moment.kind));
+      ann.className = "ann bad";
+      cell.replaceChildren(no, moment.playedSan, ann);
+      cell.classList.remove("clean");
+    } else {
+      cell.replaceChildren(`${formatCount(game.momentCount)} ${game.momentCount === 1 ? "moment" : "moments"}`);
+    }
+  };
+  fill(turns.get(game.gameId));
+  return { cell, fill };
+}
+
+function gameRow(game: GameRecord, selected: boolean) {
+  const date = el("span", gameDate(game).replace(/,? \d{4}$/, ""));
+  date.className = "game-row-date";
+  const side = el("i");
+  side.className = `side ${game.color === "black" ? "b" : "w"}`;
+  side.setAttribute("aria-label", game.color === "black" ? "You had Black" : "You had White");
+  const name = el("strong", game.opponent || "unknown opponent");
+  const rating = el("span", game.opponentRating > 0 ? ` ${formatCount(game.opponentRating)}` : "");
+  rating.className = "rating";
+  const match = el("span", side, el("span", el("span", "vs "), name, rating));
+  match.className = "game-row-opponent";
   const opening = el("span", game.opening && !/^unknown(?: opening)?$/i.test(game.opening) ? game.opening : "—");
   opening.className = "game-row-opening";
-  row.append(match, opening, description);
-  return el("li", row);
+  const description = el("span", el("strong", resultLabel[game.result]));
+  description.className = "game-row-result";
+  const { cell, fill } = turnCell(game);
+  const row = link("", reportUrl(game.gameId), "game-row");
+  row.dataset.result = game.result;
+  if (reviewReady(game.reviewPhase) && game.momentCount > 0) row.dataset.moments = String(game.momentCount);
+  row.append(date, match, opening, description, cell);
+  const item = el("li", row);
+  if (selected) item.className = "selected";
+  return { item, fill };
 }
 
 export async function openGames(mount: HTMLElement, credentials: Credentials, initial?: ImportProgress) {
   const banner = el("div", message("Checking import progress…"));
+  banner.className = "games-banner";
   const learning = el("div");
   learning.className = "games-learning";
-  const list = el("section", el("h2", "Game history"));
-  list.className = "game-history";
+  const patternSlot = el("div");
+  patternSlot.className = "games-patterns-slot";
+  const form = el("p");
+  form.className = "form-strip";
+  const historyHead = el("div", el("h2", "Recent games"), form);
+  historyHead.className = "history-head ledger-head";
+  const list = el("section", historyHead);
+  list.className = "game-history ledger";
   const entries = el("div", message("Loading games…"));
   list.append(entries);
-  mount.replaceChildren(banner, learning, list);
+  const lower = el("div", patternSlot, list);
+  lower.className = "games-lower";
+  mount.replaceChildren(banner, learning, lower);
+  const lede = document.createElement("p");
+  lede.className = "page-lede";
+  document.querySelector(".page-heading")?.append(lede);
 
   let offset = 0;
   let latest: string | undefined;
@@ -141,6 +269,22 @@ export async function openGames(mount: HTMLElement, credentials: Credentials, in
     startImport.disabled = true;
     void update(false, true);
   });
+
+  /** Fill "Where it turned" a few games at a time; each review is fetched once. */
+  async function fillTurns(rows: Array<{ game: GameRecord; fill: (moment: MomentRecord | null | undefined) => void }>, attempt: number) {
+    const queue = rows.filter(({ game }) => reviewReady(game.reviewPhase) && game.momentCount > 0 && !turns.has(game.gameId));
+    const worker = async () => {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        try {
+          const review = await ownerJson<GameReview>(credentials, `review?${new URLSearchParams({ gameId: next.game.gameId })}`);
+          const turn = [...review.moments].sort((a, b) => b.drop - a.drop)[0] ?? null;
+          turns.set(next.game.gameId, turn);
+          if (attempt === version) next.fill(turn);
+        } catch { /* The count stays in place of the move. */ }
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+  }
 
   async function update(jump = false, start = false) {
     const attempt = ++version;
@@ -157,23 +301,35 @@ export async function openGames(mount: HTMLElement, credentials: Credentials, in
       if (progress.discoveryStatus === "index_error" || progress.discoveryStatus === "empty") section.append(refresh());
       banner.replaceChildren(section);
       const [overview, history] = await Promise.all([
-        ownerJson<PlayerProgress>(credentials, "progress?games=30&weeks=1"),
+        ownerJson<PlayerProgress>(credentials, "progress?games=10&weeks=1"),
         ownerJson<{ games: GameRecord[] }>(credentials, `games?limit=${pageSize + 1}&offset=${offset}`),
       ]);
       if (attempt !== version) return;
+      lede.textContent = overview.totals.gamesReviewed
+        ? `${formatCount(overview.totals.gamesReviewed)} ${overview.totals.gamesReviewed === 1 ? "game" : "games"} reviewed. Here’s your latest reviewed game.`
+        : "";
       const games = history.games.slice(0, pageSize);
       const reviewed = offset === 0 ? games.find((game) => reviewReady(game.reviewPhase)) : undefined;
       if (reviewed && reviewed.gameId !== latest) {
         const review = await ownerJson<GameReview>(credentials, `review?${new URLSearchParams({ gameId: reviewed.gameId })}`);
         if (attempt !== version) return;
-        learning.replaceChildren(takeaway(review), themes(overview));
+        turns.set(reviewed.gameId, [...review.moments].sort((a, b) => b.drop - a.drop)[0] ?? null);
+        learning.replaceChildren(takeaway(review));
         latest = reviewed.gameId;
-      } else if (!latest) {
-        learning.replaceChildren(themes(overview));
-      } else {
-        learning.lastElementChild?.replaceWith(themes(overview));
       }
-      const rows = el("ul", ...games.map(gameRow));
+      patternSlot.replaceChildren(patterns(overview));
+      const tally = { win: 0, loss: 0, draw: 0 };
+      for (const game of games) tally[game.result] = (tally[game.result] ?? 0) + 1;
+      form.replaceChildren(...(games.length ? [
+        el("b", formatCount(tally.win)), " won · ", el("b", formatCount(tally.loss)), " lost",
+        ...(tally.draw ? [" · ", el("b", formatCount(tally.draw)), " drawn"] : []), ` in these ${formatCount(games.length)}`,
+      ] : []));
+      form.setAttribute("aria-label", `Results on this page, newest first: ${tally.win} won, ${tally.loss} lost, ${tally.draw} drawn`);
+      const header = el("li", ...["Date", "Opponent", "Opening", "Result", "Where it turned"].map((label) => el("span", label)));
+      header.className = "game-rows-head";
+      header.setAttribute("aria-hidden", "true");
+      const built = games.map((game) => ({ game, ...gameRow(game, game.gameId === latest) }));
+      const rows = el("ul", header, ...built.map(({ item }) => item));
       rows.className = "game-rows";
       const movePage = (position: number) => {
         offset = position;
@@ -188,6 +344,7 @@ export async function openGames(mount: HTMLElement, credentials: Credentials, in
       pagination.className = "game-pagination";
       entries.replaceChildren(...(games.length ? [rows, pagination] : [message(progress.discoveryStatus === "empty"
         ? "No completed Chess.com games to show." : "Games will appear here as they’re imported.")]));
+      void fillTurns(built, attempt);
       if (jump) {
         list.tabIndex = -1;
         list.focus({ preventScroll: true });
@@ -196,7 +353,7 @@ export async function openGames(mount: HTMLElement, credentials: Credentials, in
     } catch (error) {
       if (attempt !== version) return;
       const block = el("div", message(errorText(error), "alert"), start && !progressLoaded ? startImport : refresh());
-      block.className = "drill-card game-error";
+      block.className = "game-error";
       (progressLoaded ? entries : banner).replaceChildren(block);
     } finally {
       if (start) startImport.disabled = false;

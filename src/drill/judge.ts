@@ -153,6 +153,5 @@ export type Judgment = Exclude<JudgeResult, { status: "graded" }> |
   (Omit<Extract<JudgeResult, { status: "graded" }>, "explanation"> & { explanation?: readonly string[] });
 export type Receipt = Extract<Judgment, { status: "graded" }> & {
   attemptId: string;
-  dueAt: number;
   clean?: boolean;
 };

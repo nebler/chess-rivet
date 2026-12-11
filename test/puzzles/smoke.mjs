@@ -46,11 +46,11 @@ try {
 
   const button = (label) => page.locator(`::-p-xpath(//button[normalize-space(.)=${JSON.stringify(label)}])`);
   const cell = (square) => `[data-square="${square}"]`;
-  const play = async (from, to, san) => {
+  // A finished move submits by itself; there is no confirm button.
+  const play = async (from, to) => {
+    const pending = page.waitForResponse((response) => response.url().endsWith("/drills/attempts"));
     await page.locator(cell(from)).click();
     await page.locator(cell(to)).click();
-    const pending = page.waitForResponse((response) => response.url().endsWith("/drills/attempts"));
-    await button(`Play ${san}`).click();
     return pending;
   };
   const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);

@@ -58,16 +58,22 @@ try {
   } else {
     stop.signal.throwIfAborted();
     stop.signal.addEventListener("abort", () => { void browser?.close().catch(() => undefined); }, { once: true });
-    const captures = [390, 1280].flatMap((width) => ["light", "dark"].map((theme) => ({ width, theme })));
-    const jobs = captures.map(async ({ width, theme }, captureIndex) => {
+    // THEME=light (or a comma-separated list) limits the run; by default every theme is captured.
+    const themes = (process.env.THEME ?? "light,dark").split(",").map((name) => name.trim()).filter(Boolean);
+    const captures = themes.flatMap((theme) => [390, 1280].map((width) => ({ width, theme })));
+    // Four seeded games carry the practice position, so at most four browsers grade it at once.
+    const slots = 4;
+    const job = async ({ width, theme }: { width: number; theme: string }, captureIndex: number) => {
       const context = await browser!.createBrowserContext();
       const page = await context.newPage();
       page.setDefaultTimeout(10_000);
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(String(error)));
       await page.setViewport({ width, height: width === 390 ? 844 : 900 });
-      await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: theme },
-        { name: "prefers-reduced-motion", value: "reduce" }]);
+      await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
+      await page.evaluateOnNewDocument((name) => {
+        try { localStorage.setItem("chess-rivet:theme", name); } catch { /* Storage is optional. */ }
+      }, theme);
       const click = async (selector: string, label: string) => {
         const clicked = await page.$$eval(selector, (items, text) => {
           const item = items.find((element) => element.textContent?.trim() === text);
@@ -82,7 +88,7 @@ try {
         assert.equal(response?.status(), 200, path);
       };
       const captureFor = async (player: string) => {
-        const target = join(directory, "shots", player, `${width}-${theme}`);
+        const target = join(directory, "shots", theme, player, String(width));
         await mkdir(target, { recursive: true });
         return async (name: string) => {
           assert(await page.evaluate(async () => {
@@ -141,8 +147,8 @@ try {
           await capture("game-review-without-moment");
 
           // Each viewport grades a different copy of the position, preserving
-          // the real spacing writes while the browser contexts run in parallel.
-          const index = [0, 6, 18, 24][captureIndex]!;
+          // the real attempt writes while the browser contexts run in parallel.
+          const index = [0, 6, 18, 24][captureIndex % slots]!;
           await open(`/timeline?gameId=chesscom%3Alive%2F${190000000000 + index}`);
           await page.waitForSelector(".report-moment a");
           await click(".report-moment a", "Practice this position");
@@ -154,11 +160,11 @@ try {
           await page.waitForSelector(".puzzle-explanation");
           assert(await page.evaluate(() => {
             const explanation = document.querySelector(".puzzle-explanation");
-            const board = document.querySelector(".puzzle-board");
+            const replay = document.querySelector(".puzzle-replay");
             return Boolean(explanation?.firstElementChild?.matches(".puzzle-candidate") &&
               explanation.firstElementChild.textContent?.startsWith("g6 blocks the route to f7, preventing Qxf7#") &&
-              explanation.querySelector(".puzzle-game-move")?.textContent?.startsWith("In the game you played Nf6") && board &&
-              explanation.getBoundingClientRect().bottom <= board.getBoundingClientRect().top);
+              explanation.querySelector(".puzzle-game-move")?.textContent?.startsWith("In the game you played Nf6") && replay &&
+              explanation.getBoundingClientRect().bottom <= replay.getBoundingClientRect().top);
           }));
           await capture("puzzle-review");
 
@@ -205,9 +211,11 @@ try {
       } finally {
         await context.close();
       }
-    });
-    const results = await Promise.allSettled(jobs);
-    for (const result of results) if (result.status === "rejected") throw result.reason;
+    };
+    for (let start = 0; start < captures.length; start += slots) {
+      const results = await Promise.allSettled(captures.slice(start, start + slots).map((capture, i) => job(capture, start + i)));
+      for (const result of results) if (result.status === "rejected") throw result.reason;
+    }
   }
 } finally {
   const closing = await Promise.allSettled([browser?.close(), http?.close()]);

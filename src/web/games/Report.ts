@@ -4,10 +4,11 @@ import { motifLabel } from "../../domain/motifs.ts";
 import { isTrainableMoment } from "../../puzzles/eligibility.ts";
 import { ownerJson, type Credentials, type GameReview } from "./api.ts";
 import { formatCount, gameDate, insightLabel, momentLabel, reportUrl, resultLabel, reviewReady } from "./copy.ts";
-import { button, el, errorText, link, message } from "./dom.ts";
+import { symbolFor, symbolNode } from "../symbols.ts";
+import { annotation, button, el, errorText, link, message, resultMark, swing } from "./dom.ts";
 import "./games.css";
 
-function position(moment: MomentRecord, color: GameRecord["color"]) {
+export function position(moment: MomentRecord, color: GameRecord["color"]) {
   let ranks: ReturnType<Chess["board"]>;
   try { ranks = new Chess(moment.fen).board(); }
   catch {
@@ -44,16 +45,16 @@ function position(moment: MomentRecord, color: GameRecord["color"]) {
 }
 
 function momentCard(moment: MomentRecord, game: GameRecord, index: number, takeaways: ReadonlySet<string>) {
-  const move = `Move ${moment.moveNumber}`;
-  const category = el("p", [move, momentLabel(moment.kind)].join(" · "));
-  category.className = "drill-meta";
-  const heading = el("h3", `You played ${moment.playedSan}`);
-  const motifs = el("p", (moment.motif ?? []).map(motifLabel).join(" · "));
+  const category = el("p", symbolNode(symbolFor(moment.kind)), el("b", momentLabel(moment.kind)), ` · Move ${moment.moveNumber}`);
+  category.className = "tag";
+  const mark = el("span", annotation(moment.kind));
+  mark.className = "ann";
+  const heading = el("h3", `You played ${moment.playedSan}`, mark);
+  const motifs = el("p", ...(moment.motif ?? []).map((motif) => el("span", symbolNode(symbolFor(motif)), motifLabel(motif))));
   motifs.className = "moment-themes";
   const explanation = (moment.evidence.explanation ?? [])
     .filter((sentence) => !takeaways.has(sentence)).map((sentence) => el("p", sentence));
-  const scores = el("p", `Estimated win chance ${Math.round(moment.beforeWin)}% → ${Math.round(moment.afterWin)}%`);
-  scores.className = "drill-meta";
+  const scores = swing(moment.beforeWin, moment.afterWin);
   const header = el("header", category, heading);
   header.className = "moment-heading";
   const details = el("div");
@@ -62,13 +63,13 @@ function momentCard(moment: MomentRecord, game: GameRecord, index: number, takea
   details.append(...explanation, scores);
   if (isTrainableMoment(moment)) {
     const query = new URLSearchParams({ moment: moment.momentId });
-    details.append(link("Practice this position", `/drills?${query}`, "review-link"));
+    details.append(link("Practice this position", `/drills?${query}`, "button-primary review-link"));
   } else if (moment.bestSan && moment.bestSan !== moment.playedSan) {
     details.append(el("p", `Engine’s choice: ${moment.bestSan}`));
   }
   const card = el("article", header, position(moment, game.color), details);
   card.id = `moment-${index + 1}`;
-  card.className = "drill-card report-moment";
+  card.className = "report-moment";
   return card;
 }
 
@@ -83,18 +84,20 @@ function showReview(data: GameReview) {
   const hero = el("section", el("h2", `vs ${game.opponent || "unknown opponent"}`),
     el("p", [gameDate(game), game.color ? `Played ${game.color}` : "",
       game.myRating > 0 ? `${formatCount(game.myRating)} rating` : ""].filter(Boolean).join(" · ")));
-  hero.className = "report-header";
+  hero.className = "report-header hero";
   const outcome = resultLabel[game.result];
-  const result = el("p", [outcome, game.opening && !/^unknown(?: opening)?$/i.test(game.opening) && game.opening]
-    .filter(Boolean).join(" · "));
+  const result = el("p", resultMark(game.result), el("span", [outcome, game.opening && !/^unknown(?: opening)?$/i.test(game.opening) && game.opening]
+    .filter(Boolean).join(" · ")));
   result.className = "game-outcome";
   hero.append(result);
   if (/^https:\/\/(?:www\.)?chess\.com\/game\//i.test(game.url)) {
     hero.append(link("View on Chess.com", game.url, "review-link"));
   }
 
-  const summary = el("section", el("h2", "Takeaways"));
-  summary.className = "drill-card review-insights";
+  const takeawaysHead = el("div", el("h2", "Takeaways"));
+  takeawaysHead.className = "ledger-head";
+  const summary = el("section", takeawaysHead);
+  summary.className = "review-insights";
   if (insights?.length) {
     const items = el("ul", ...insights.map((insight) => {
       const index = insight.ply === undefined ? -1 : moments.findIndex((moment) => moment.ply === insight.ply);
@@ -112,7 +115,9 @@ function showReview(data: GameReview) {
   }
 
   const takeaways = new Set((insights ?? []).map(({ explanation }) => explanation));
-  const turningPoints = el("section", el("h2", "Turning points"),
+  const pointsHead = el("div", el("h2", "Turning points"));
+  pointsHead.className = "ledger-head";
+  const turningPoints = el("section", pointsHead,
     ...moments.map((moment, index) => momentCard(moment, game, index, takeaways)));
   turningPoints.className = "game-turning-points";
   const events = el("details", el("summary", "Import and review timeline"));

@@ -1,0 +1,128 @@
+@import "./motion.css";
+
+/*
+ * The chessboard. Each theme brings its own board (--board-light, --board-dark, --board-frame,
+ * --board-last); the board sits on a frame edge with the page's 2px radius.
+ */
+.board.bd {
+  --sq-last: color-mix(in srgb, var(--board-last) 62%, transparent);
+  --sq-sel: color-mix(in srgb, var(--board-last) 88%, transparent);
+  --sq-dot: color-mix(in srgb, var(--board-frame) 42%, transparent);
+  container-type: inline-size;
+  border-radius: var(--r);
+  -webkit-tap-highlight-color: transparent;
+  overflow: visible;
+  box-shadow: 0 4px 0 var(--board-frame);
+}
+.board.bd > div:first-child { border-radius: var(--r); overflow: hidden; }
+.bd-light { background: var(--board-light); }
+.bd-dark { background: var(--board-dark); }
+
+/* Last move and selection: the theme's last-move wash. */
+.bd-last { background: var(--sq-last); }
+.bd-sel { background: var(--sq-sel); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--board-frame) 50%, transparent); }
+
+/* Coordinates scale with the board, not the window. */
+.bd-coord { font-size: clamp(9px, 2.3cqi, 12px); font-weight: 650; }
+.bd-rank { left: 6%; top: 5%; }
+.bd-file { right: 7%; bottom: 5%; }
+.bd-light .bd-coord { color: #102033; }
+.bd-dark .bd-coord { color: #102033; }
+
+/* Pieces. Motion uses the individual translate/scale properties so drag, press and slide compose. */
+.bd-piece {
+  padding: 4%;
+  filter: drop-shadow(0 1px 1px color-mix(in srgb, var(--board-frame) 45%, transparent));
+  transition: translate 180ms var(--m-out), scale var(--m-press) var(--m-out);
+}
+.bd-own[data-pressed] .bd-piece { scale: 1.07; }
+@media (hover: hover) and (pointer: fine) {
+  .bd.playable:not(.is-dragging) .bd-own:hover .bd-piece:not(.bd-slide) { scale: 1.045; }
+}
+.bd .bd-sq .bd-piece.bd-lifted {
+  z-index: 40;
+  scale: 1.16;
+  transition: scale 140ms var(--m-out);
+  filter: drop-shadow(0 10px 10px color-mix(in srgb, var(--shade) 40%, transparent));
+}
+
+/* A move arriving: from its origin square to here. --dx/--dy are in squares. */
+@keyframes bd-slide {
+  from { translate: calc(var(--dx) * 100%) calc(var(--dy) * 100%); }
+  to { translate: 0 0; }
+}
+.bd .bd-slide { z-index: 10; animation: bd-slide var(--m-move) var(--m-travel) both; }
+.bd .bd-reappear { animation: m-fade-in 160ms ease-out 90ms both; }
+.bd .bd-ghost { opacity: 0.3; filter: none; transition: none; }
+
+/* Legal destinations. */
+.bd-dot { inset: 35.5%; border-radius: 50%; background: var(--sq-dot); animation: m-pop 140ms var(--m-out) both; transition: scale var(--m-press) var(--m-out); }
+.bd-ring { background: radial-gradient(circle, transparent 0 78%, var(--sq-dot) 79%); animation: m-fade-in 140ms ease-out both; }
+.bd-sq[data-pressed] .bd-dot, .bd.is-dragging .bd-sq[data-over] .bd-dot { scale: 1.3; }
+@media (hover: hover) and (pointer: fine) {
+  .bd.playable:not(.is-dragging) .is-target:hover .bd-dot { scale: 1.3; }
+  .bd.playable:not(.is-dragging) .is-target:hover .bd-ring { background: var(--sq-last); }
+}
+.bd.is-dragging .bd-sq[data-over]::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  box-shadow: inset 0 0 0 3px var(--board-frame);
+}
+
+/* Check: the square takes the mistake colour from the centre out. */
+.bd-check { background: radial-gradient(circle, var(--mistake) 0%, color-mix(in srgb, var(--mistake) 55%, transparent) 34%, transparent 74%); animation: m-fade-in 180ms ease-out both; }
+.bd-mated { background: radial-gradient(circle, var(--mistake) 0%, color-mix(in srgb, var(--mistake) 70%, transparent) 50%, color-mix(in srgb, var(--mistake) 25%, transparent) 90%); animation: m-fade-in 220ms ease-out both; }
+
+.bd-hint { z-index: 3; box-shadow: inset 0 0 0 3px var(--good); animation: m-pop 220ms var(--m-out) both; }
+
+.bd-badge { box-shadow: 0 0 0 2px var(--board-light); animation: m-pop 300ms var(--m-out) both; }
+
+/* Arrows draw from tail to tip, after any piece motion has landed. */
+.bd-arrow { opacity: 0.86; }
+@keyframes bd-draw { to { stroke-dashoffset: 0; } }
+/* A mask stroke: white means "show", it is never painted. */
+.bd-arrow-draw { fill: none; stroke: white; stroke-width: 0.52; stroke-dasharray: 1 1; stroke-dashoffset: 1; animation: bd-draw 420ms var(--m-out) both; }
+
+/* The player's own marks (right-click): the same green as the engine's arrows, a touch lighter. */
+.bd-user-arrow { fill: var(--good); opacity: 0.8; }
+.bd-user-ring { fill: none; stroke: var(--good); stroke-width: 0.09; opacity: 0.8; }
+.bd-user.is-live { opacity: 0.55; }
+
+/* A verdict: the frame takes the colour for a moment. Wrong answers also shake once. */
+@keyframes bd-glow { 0% { opacity: 0; } 18% { opacity: 1; } 100% { opacity: 0; } }
+.bd-verdict { border-radius: inherit; animation: bd-glow 900ms ease-out both; }
+.bd-verdict-good { box-shadow: inset 0 0 0 4px var(--good); }
+.bd-verdict-bad { box-shadow: inset 0 0 0 4px var(--mistake); }
+@keyframes bd-shake { 0% { translate: 0; } 25% { translate: -5px 0; } 50% { translate: 4px 0; } 75% { translate: -2px 0; } 100% { translate: 0; } }
+.bd.bd-shake { animation: bd-shake 340ms var(--m-out); }
+
+/* Checkmate / stalemate pill. */
+@keyframes bd-pill-in { from { opacity: 0; translate: 0 8px; } }
+.bd-pill { background: var(--page); box-shadow: 0 0 0 1px var(--rule); border-radius: var(--r); animation: bd-pill-in 260ms var(--m-out) 120ms both; }
+.bd-pill-score { background: var(--surface); }
+
+/* Loading: the empty board holds the layout and breathes. */
+@keyframes bd-breathe { 0%, 100% { opacity: 0.1; } 50% { opacity: 0.32; } }
+.bd-loading::before { content: ""; position: absolute; inset: 0; z-index: 5; background: var(--page); animation: bd-breathe 2.4s ease-in-out infinite; }
+
+.square:focus-visible { outline: 3px solid var(--board-frame); outline-offset: -3px; z-index: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .bd .bd-slide, .bd.bd-shake { animation: none; }
+  .bd-piece, .bd-dot, .bd .bd-sq .bd-piece.bd-lifted { transition: none; }
+  .bd-dot, .bd-ring, .bd-hint, .bd-badge, .bd .bd-reappear { animation: none; }
+  .bd-verdict { animation: none; opacity: 0; }
+  .bd-arrow-draw { animation: none; stroke-dashoffset: 0; }
+  .bd-pill { animation: m-fade-in 200ms ease-out both; }
+  .bd-loading::before { animation: none; opacity: 0.2; }
+}
+
+.bd-arrow-reveal {
+  animation: bd-arrow-reveal var(--dur-ui, 300ms) var(--ease-out) both;
+}
+@keyframes bd-arrow-reveal {
+  from { clip-path: var(--arrow-start) view-box; }
+  to { clip-path: var(--arrow-end) view-box; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bd-arrow-reveal { animation: none; }
+}

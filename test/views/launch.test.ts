@@ -9,7 +9,6 @@ describe("owner launch views", () => {
     const readFile = vi.fn(async () => "<script>unsafe</script>");
     const get = vi.fn(() => ({
       log: async () => [{ oid: "123456789", parents: ["parent"], message: "one\nbody" }],
-      diff: async () => [{ path: "weaknesses.json", status: "modified" }],
       readFile,
     }));
     const server = await startHttpServer({ nemesis: { get } } as unknown as Client<ChessRegistry>,
@@ -22,12 +21,10 @@ describe("owner launch views", () => {
       expect(response.status).toBe(200);
       expect(response.headers.get("cache-control")).toBe("no-store");
       expect(get).toHaveBeenCalledWith(["player"]);
-      expect(readFile).toHaveBeenCalledWith("README.md", "123456789");
-      expect(readFile).toHaveBeenCalledWith("weaknesses.json", "parent");
+      expect(readFile).toHaveBeenCalledWith("style.json", "123456789");
+      expect(readFile).toHaveBeenCalledWith("weaknesses.json", "123456789");
       const html = await response.text();
-      expect(html).toContain("12345678 one");
-      expect(html).toContain("Latest diff");
-      expect(html).toContain("&lt;script&gt;unsafe&lt;/script&gt;");
+      expect(html).toContain("Your nemesis is learning how you play.");
       expect(html).not.toContain("<script>");
     } finally {
       await server.close();
@@ -43,34 +40,43 @@ describe("owner launch views", () => {
       const response = await fetch(`${server.url}/api/players/player/views/nemesis`,
         { headers: { Authorization: "Bearer test-owner" } });
       expect(response.status).toBe(200);
-      expect(await response.text()).toContain("No profile commits yet.");
+      expect(await response.text()).toContain("After your first game review");
     } finally {
       await server.close();
     }
   });
 
-  it.each([
-    ["uses the commit trailer", "Review\n\nNemesis-Game: imported-late\n", "played-later", "Move 18, Re2"],
-    ["uses the pinned profile for a legacy commit", "Review", "imported-late", "Move 18, Re2"],
-    ["omits examples from other games", "Review\n\nNemesis-Game: missing-example\n", "played-later", null],
-  ])("%s in Latest game", async (_, message, lastGameId, expected) => {
-    const client = { nemesis: { get: () => ({
-      log: async () => [{ oid: "tip", parents: ["parent"], message }],
-      diff: async () => [{ path: "weaknesses.json", status: "modified" }],
-      readFile: async (path: string, commit: string) => path === "weaknesses.json" ? JSON.stringify({
-        gamesAnalyzed: commit === "tip" ? 2 : 1,
-        lastGameId,
-        patterns: { fork: { patternKey: "missed-threat:fork", count: commit === "tip" ? 2 : 1, recent: [
-          { gameId: "played-later", moveNumber: 7, playedSan: "Nd3" },
-          { gameId: "imported-late", moveNumber: 18, playedSan: "Re2" },
-        ] } },
-      }) : null,
-    }) } } as unknown as Client<ChessRegistry>;
-    const latest = (await renderNemesis(client, "player")).split("<section><h2>Latest game</h2>")[1]!.split("</section>")[0];
-    expect(latest).toContain("2 recorded (+1)");
-    expect(latest).not.toContain("Move 7, Nd3");
-    if (expected) expect(latest).toContain(expected);
-    else expect(latest).not.toContain(" · Move ");
+  it("links a verified missed capture from a stored review and keeps unsupported plan examples off the board", async () => {
+    const gameId = "chesscom:live/123";
+    const getReview = vi.fn(async () => ({
+      game: { gameId, pgnHash: "revision", color: "white", opponent: "Opponent <3", playedAt: 1700000000 },
+      moments: [{
+        kind: "missed-threat", side: "attack", patternKey: "missed-threat:hangingPiece",
+        moveNumber: 18, ply: 34, fen: "4k3/8/8/3r4/8/8/8/3QK3 w - - 0 18", bestUci: "d1d5",
+      }],
+    }));
+    const client = {
+      nemesis: { get: () => ({
+        log: async () => [{ oid: "tip", message: `Review\n\nNemesis-Game: ${gameId}` }],
+        readFile: async (path: string) => JSON.stringify(path === "style.json" ? {
+          generation: 99,
+          targetPatterns: [{ exploit: "missed-capture" }, { exploit: "rookEndgame" }],
+        } : {
+          gamesAnalyzed: 5,
+          recentGames: [{ gameId, exploits: [["missed-capture", "missed-threat", 1]] }],
+        }),
+      }) },
+      mistakeBank: { get: () => ({ getReview, listGames: async () => ({ games: [{ gameId, result: "loss" }] }) }) },
+    } as unknown as Client<ChessRegistry>;
+    const html = await renderNemesis(client, "player");
+    expect(html).toContain("Learned from 5 of your games");
+    expect(html).toContain("It leaves pieces you could take, betting you won’t see them.");
+    expect(html).toContain('href="/analysis?game=chesscom%3Alive%2F123&amp;view=moment&amp;ply=34&amp;hash=revision" target="_top"');
+    expect(html).toContain("arrow from d1 to d5");
+    expect(html).toContain("Opponent &lt;3");
+    expect(html).toContain("You missed a capture you could make.");
+    expect(html.match(/class="nem-board"/g)).toHaveLength(1);
+    expect(getReview).toHaveBeenCalledTimes(1);
   });
 
   it("shows the latest game's stored events and move, pairing the account poll by import time", async () => {

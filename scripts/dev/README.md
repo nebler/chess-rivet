@@ -5,7 +5,7 @@ Run `pnpm dev:shots` from the repository root with Node 24, pnpm and Chrome inst
 
 The command builds the frontend, seeds 30- and 1,000-game SQLite banks and
 separate import states, starts the HTTP router on a free loopback port, captures
-both color schemes at 390 and 1,280 pixels, and closes Chrome and the server. It prints the screenshot
+every colour theme at 390 and 1,280 pixels, and closes Chrome and the server. It prints the screenshot
 directory and elapsed time. Each run has its own output under `.data/dev/`.
 Set `CHESS_DEV_OUTPUT` to choose another output directory.
 
@@ -19,3 +19,6 @@ Fixtures use synthetic rated rapid games and legal positions around a 1,000
 rating. This harness exercises the production UI, HTTP routes, game store and
 drill store. It uses local fixtures for actor transport, the nemesis history and
 move grading. It needs no Chess.com access, Rivet engine or Stockfish.
+
+Set `THEME` to one theme id (`light`, `dark`) or a comma-separated list
+to capture only those. Screenshots land in `shots/<theme>/<player>/<width>/`.

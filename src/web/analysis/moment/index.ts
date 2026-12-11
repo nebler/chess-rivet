@@ -1,0 +1,192 @@
+import { isTrainableMoment } from "../../../puzzles/eligibility.ts";
+import { Chess } from "chess.js";
+import { Stage } from "../shared/stage.ts";
+import type { MomentDetail, ScanMove, ScanState } from "../../../server/analysis/moment.ts";
+import { film, type TryResult } from "../shared/film.ts";
+import type { AnalysisContext, AnalysisView } from "../types.ts";
+import "./moment.css";
+
+/**
+ * "The moment": the move that cost the game, played on the board. The page is a headline,
+ * the film, the game as one line you can click, and one rule.
+ */
+
+function node<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text) el.textContent = text;
+  return el;
+}
+
+export function loading(text: string, done = 0, total = 0) {
+  const el = node("div", "an-loading");
+  const bar = node("span");
+  const fill = node("i");
+  fill.style.transform = `scaleX(${total ? Math.max(0.03, done / total) : 0.03})`;
+  bar.append(fill);
+  el.append(node("p", "an-note", total ? `${text} ${done} of ${total}` : text), bar);
+  el.setAttribute("role", "status");
+  return el;
+}
+
+export function tryMove(ctx: AnalysisContext, owner: "white" | "black") {
+  return (fen: string, uci: string) => ctx.api<TryResult>("moment/try", { method: "POST", body: { fen, uci, owner } });
+}
+
+export function loadDetail(ctx: AnalysisContext, ply: number) {
+  return ctx.api<MomentDetail>(`moment/at?${new URLSearchParams({ game: ctx.game.gameId, ply: String(ply) })}`);
+}
+
+/** The game as one fine line of the owner's win chance; the costly moves are dots you can open. */
+function gameLine(moves: readonly ScanMove[], selected: number, choose: (ply: number) => void) {
+  const el = node("div", "an-moment-line");
+  if (moves.length < 3) return el;
+  const x = (i: number) => (moves.length === 1 ? 50 : (i / (moves.length - 1)) * 100);
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 100 100");
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("aria-hidden", "true");
+  const mid = document.createElementNS(ns, "line");
+  mid.setAttribute("x1", "0"); mid.setAttribute("x2", "100"); mid.setAttribute("y1", "50"); mid.setAttribute("y2", "50");
+  mid.setAttribute("class", "mid");
+  const path = document.createElementNS(ns, "polyline");
+  path.setAttribute("points", moves.map((m, i) => `${x(i)},${100 - m.after}`).join(" "));
+  svg.append(mid, path);
+  el.append(svg);
+  const picker = node("select", "an-moment-picker");
+  picker.setAttribute("aria-label", "Costly move");
+  picker.addEventListener("change", () => choose(Number(picker.value)));
+  moves.forEach((m, i) => {
+    const costly = m.drop >= 10;
+    if (!costly && m.ply !== selected) return;
+    const dot = node("button", `an-moment-dot${m.ply === selected ? " is-on" : ""}`);
+    dot.type = "button";
+    dot.style.left = `${x(i)}%`;
+    dot.style.top = `${100 - m.after}%`;
+    dot.title = `Move ${m.moveNumber}: ${m.san}, ${m.before}% → ${m.after}%`;
+    dot.setAttribute("aria-label", dot.title);
+    const option = node("option", "", dot.title);
+    option.value = String(m.ply);
+    option.selected = m.ply === selected;
+    picker.append(option);
+    dot.addEventListener("click", () => choose(m.ply));
+    el.append(dot);
+  });
+  const wrap = node("div", "an-moment-timeline");
+  wrap.append(el, picker);
+  return wrap;
+}
+
+export const view: AnalysisView = {
+  id: "moment",
+  label: "The moment",
+  open(mount, ctx) {
+    let alive = true;
+    let timer: number | undefined;
+    let playing: ReturnType<typeof film> | null = null;
+    let request = 0;
+    let scan: Extract<ScanState, { state: "done" }> | null = null;
+    const root = node("div", "an-moment");
+    mount.replaceChildren(root);
+    const placeholder = node("div", "an-film an-moment-placeholder");
+    const board = node("div", "an-film-board");
+    const stage = new Stage(ctx.game.color, { coords: true });
+    const chess = new Chess();
+    try { chess.loadPgn(ctx.game.pgn); } catch { chess.reset(); }
+    stage.set(chess.fen());
+    board.append(stage.el);
+    const status = node("div", "an-film-side");
+    placeholder.append(board, status);
+
+    function showLoading(label: string, done = 0, total = 0) {
+      status.replaceChildren(loading(label, done, total));
+      if (!placeholder.isConnected) root.replaceChildren(node("h2", "an-head", "The moment"), placeholder);
+    }
+
+    const fail = (text: string, retry: () => void) => {
+      root.classList.remove("is-swapping");
+      const again = node("button", "control", "Try again");
+      again.type = "button";
+      again.addEventListener("click", retry);
+      const actions = node("div", "an-actions");
+      actions.append(again);
+      root.replaceChildren(node("p", "an-note", text), actions);
+    };
+
+    async function show(ply: number) {
+      if (!scan) return;
+      const mine = ++request;
+      const first = !playing;
+      if (first) showLoading("Setting up the position…");
+      else root.classList.add("is-swapping");
+      let detail: MomentDetail;
+      try { detail = await loadDetail(ctx, ply); }
+      catch { if (alive && mine === request) fail("The engine couldn't look at this move.", () => void show(ply)); return; }
+      if (!alive || mine !== request) return;
+      playing?.stop();
+      playing = film(detail, { tryMove: tryMove(ctx, detail.owner) });
+
+      const head = node("h2", "an-head", detail.finding.headline);
+      const lineWrap = node("div", "an-moment-game");
+      lineWrap.append(node("p", "an-note", "Estimated win chance after each of your moves. Select a dot to explore."), gameLine(scan.moves, ply, (p) => {
+        if (p === ply) return;
+        const url = new URL(location.href);
+        url.searchParams.set("ply", String(p));
+        url.searchParams.set("hash", ctx.game.pgnHash);
+        history.pushState(null, "", url);
+        void show(p);
+      }));
+      const rule = node("p", "an-rule");
+      rule.append(node("small", "", "Over the board"), detail.finding.rule);
+      const index = ctx.losses.findIndex((g) => g.gameId === ctx.game.gameId);
+      const next = ctx.losses[index + 1];
+      const actions = node("div", "an-actions");
+      const lesson = ctx.review.moments.find(m => m.ply === ply && m.fen === detail.fenBefore && isTrainableMoment(m));
+      if (lesson) {
+        const practice = node("a", "button-primary", "Practise this position");
+        practice.href = `/drills?moment=${encodeURIComponent(lesson.momentId)}`;
+        actions.append(practice);
+      }
+      if (next) {
+        const button = node("button", "button-primary", `Next loss: ${next.opponent}`);
+        button.type = "button";
+        button.addEventListener("click", () => ctx.select(next.gameId));
+        actions.append(button);
+      }
+      root.classList.remove("is-swapping");
+      root.replaceChildren(...(detail.source === "preview" ? [node("p", "an-kicker", "Preview · saved review unavailable")] : []),
+        head, playing.el, ...(scan.moves.length >= 3 ? [lineWrap] : []), rule, actions);
+    }
+
+    let misses = 0;
+    async function poll(retry = false) {
+      let state: ScanState;
+      try { state = await ctx.api<ScanState>(`moment/scan?${new URLSearchParams({ game: ctx.game.gameId, ...(retry ? { retry: "1" } : {}) })}`); }
+      catch {
+        if (!alive) return;
+        if (++misses < 3) timer = window.setTimeout(() => void poll(), 1500);
+        else fail("Couldn’t load the analysis.", () => { misses = 0; showLoading("Reconnecting…"); void poll(true); });
+        return;
+      }
+      misses = 0;
+      if (!alive) return;
+      if (state.state === "running") {
+        showLoading("Checking every move", state.done, state.total);
+        timer = window.setTimeout(() => void poll(), 500);
+      } else if (state.state === "error") fail(state.message, () => void poll(true));
+      else if (!state.moves.length) root.replaceChildren(node("p", "an-note", "This game has no moves of yours to look at."));
+      else {
+        scan = state;
+        const requested = new URLSearchParams(location.search).get("ply");
+        if (requested === null) void show(state.decisivePly ?? state.moves[0]!.ply);
+        else if (/^\d+$/.test(requested) && state.moves.some(m => m.ply === Number(requested))) void show(Number(requested));
+        else root.replaceChildren(node("p", "an-note", "This move is unavailable in the current game."));
+      }
+    }
+
+    showLoading("Checking every move…");
+    void poll();
+    return () => { alive = false; window.clearTimeout(timer); playing?.stop(); };
+  },
+};

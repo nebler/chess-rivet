@@ -423,3 +423,25 @@ it("uses index order to claim the newest game and find the next review deadline"
     await sql.close();
   }
 });
+
+it("compares adjacent windows in one rated time class and targets eligible positions only", async () => {
+  const sql = openDatabase();
+  try {
+    await migrateBankSchema(sql);
+    const store = new BankStore(sql);
+    for (const [i, type] of ["rapid", "rapid", "blitz", "rematch", "unrated"].entries()) {
+      const fixture = game(String(i), `2026-11-${20 + i}T12:00:00Z`);
+      const record: ImportedGame = type === "rematch" ? fixture : { ...fixture,
+        provider: "chesscom", rated: type !== "unrated", timeClass: type === "blitz" ? "blitz" : "rapid" };
+      const sample = moment(record, profileId, { kind: "blunder", motif: ["fork"] });
+      await commit(store, record, profileId, i === 0 ? [] : [{ ...sample, evidence: { ...sample.evidence,
+        bestLine: [{ uci: "d2d4", san: "d4", from: "d2", to: "d4", fen: "fixture" }], tacticalLesson: true } }]);
+    }
+    const result = await getPlayerProgress(sql, { ...settings, selection: "rapid", games: 1 });
+    expect(result.totals.gamesReviewed).toBe(2);
+    expect(result.lastGames).toMatchObject({ gamesReviewed: 1, moments: 1 });
+    expect(result.previous).toMatchObject({ gamesReviewed: 1, moments: 0 });
+    expect(result.practiceTargets).toEqual({ fork: "rematch:1:ply:0" });
+    expect((await getPlayerProgress(sql, { ...settings, selection: "rematch" })).totals.gamesReviewed).toBe(1);
+  } finally { await sql.close(); }
+});

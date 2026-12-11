@@ -47,11 +47,11 @@ try {
     while (assignment?.source === "lichess") {
       const current = assignment;
       const move = new Chess(current.fen).move(current.hints.answer);
+      // A finished move submits by itself; there is no confirm button.
+      const pending = page.waitForResponse((response) => response.url().endsWith("/drills/attempts"));
       await page.click(`[data-square="${move.from}"]`);
       await page.click(`[data-square="${move.to}"]`);
       if (move.promotion) await clickButton({ q: "Queen", r: "Rook", b: "Bishop", n: "Knight" }[move.promotion]);
-      const pending = page.waitForResponse((response) => response.url().endsWith("/drills/attempts"));
-      await clickButton(`Play ${move.san}`);
       const result = await (await pending).json();
       if (result.status === "continue") {
         await page.waitForFunction((san) => document.querySelector(".puzzle-panel")?.textContent.includes(`Opponent played ${san}.`),
@@ -74,6 +74,7 @@ try {
 
     const cell = (square) => `[data-square="${square}"]`;
     if (assignment.needsSquare) await page.click(cell(moment.evidence.threat.square));
+    const pending = page.waitForResponse((response) => response.url().endsWith("/drills/attempts"), { timeout: 50_000 });
     const from = cell(moment.bestUci.slice(0, 2));
     const to = cell(moment.bestUci.slice(2, 4));
     if (index % 2) {
@@ -89,8 +90,6 @@ try {
     }
     const promotion = { q: "Queen", r: "Rook", b: "Bishop", n: "Knight" }[moment.bestUci[4]];
     if (promotion) await clickButton(promotion);
-    const pending = page.waitForResponse((response) => response.url().endsWith("/drills/attempts"), { timeout: 50_000 });
-    await clickButton(`Play ${moment.bestSan}`);
     const response = await pending;
     const receipt = await response.json();
     assert.equal(receipt.status, "graded", JSON.stringify(receipt));
@@ -106,7 +105,7 @@ try {
     });
     assert.deepEqual(await retry.json(), receipt);
     console.log(JSON.stringify({ gameId: moment.gameId, ply: moment.ply, move: moment.bestUci,
-      flipped, receipt: receipt.attemptId, dueAt: new Date(receipt.dueAt).toISOString() }));
+      flipped, receipt: receipt.attemptId }));
     if (index + 1 < count) await clickButton("Next puzzle");
   }
   assert.deepEqual(errors, []);

@@ -1,9 +1,13 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { createClient } from "rivetkit/client";
+import { analysisEngine } from "./analysis/engine.ts";
 import { createEngineService } from "../engines/index.ts";
 import { stopChessEngineProcesses } from "../engines/processes.ts";
 import { createChessComImporter } from "../import/chesscom.ts";
@@ -126,12 +130,14 @@ export async function startProductionServer(
     options.ownerToken?.trim() ||
     process.env.CHESS_OWNER_TOKEN?.trim() ||
     process.env.NEMESIS_OWNER_TOKEN?.trim() ||
-    "";
+    (isLoopbackHost(httpHost) ? localOwnerToken() : "");
   if (!ownerToken) {
     throw new Error(
-      "CHESS_OWNER_TOKEN (or NEMESIS_OWNER_TOKEN) must be set before starting the server",
+      "CHESS_OWNER_TOKEN (or NEMESIS_OWNER_TOKEN) must be set when the server listens beyond this machine",
     );
   }
+  // On this machine the browser signs in by itself; set CHESS_REQUIRE_LOGIN=1 to keep the login form.
+  const localAutoLogin = isLoopbackHost(httpHost) && process.env.CHESS_REQUIRE_LOGIN !== "1";
 
   const internalToken =
     options.internalToken?.trim() ||
@@ -207,6 +213,7 @@ export async function startProductionServer(
     port: httpPort,
     defaultPlayerId: defaultPlayer,
     ownerToken,
+    localAutoLogin,
     enableNemesisGit: true,
   });
 
@@ -225,6 +232,7 @@ export async function startProductionServer(
       try {
         await registry.shutdown();
       } finally {
+        await analysisEngine.close().catch(() => {});
         await engine.close().catch(() => {});
         try {
           if (startLocalEngine) {
@@ -287,4 +295,25 @@ if (isEntrypoint) {
     console.error("chess-rivet server failed:", err);
     process.exit(1);
   });
+}
+
+function isLoopbackHost(host: string): boolean {
+  return host === "127.0.0.1" || host === "localhost" || host === "::1";
+}
+
+/**
+ * A stable owner token for local use, kept in a private file so the nemesis actor
+ * (which stores the token it was created with) keeps accepting it across restarts.
+ */
+function localOwnerToken(): string {
+  const file = process.env.CHESS_OWNER_TOKEN_FILE ?? join(homedir(), ".local/share/chess-rivet/owner-token");
+  if (existsSync(file)) {
+    const stored = readFileSync(file, "utf8").trim();
+    if (stored) return stored;
+  }
+  const token = randomBytes(32).toString("hex");
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${token}\n`, { mode: 0o600 });
+  chmodSync(file, 0o600);
+  return token;
 }

@@ -1,0 +1,93 @@
+/*
+ * Chess Rivet colour themes: light and dark. Every colour in the app comes from these tokens;
+ * nothing else names a hex value. Merged from the five picks the owner liked in design/moodboard/colours.html:
+ *   - light: the Ice board look (card 3): a light page and header, a pale blue-grey hero panel,
+ *     navy ink, with forest green for "good" (Dove grey & forest, card 37)
+ *   - dark: Harbour navy (card 5) all the way through, with navy panels
+ *   - buttons: forest green in light (Dove grey & forest, card 37), Ice blue in dark (Ice board, card 3)
+ *   - both: the blue-grey board and red mistakes
+ * Red is only ever a mistake (squares, ??, the cliff); a button is never red.
+ * Each block also applies to a switcher swatch carrying the same data-theme.
+ * The server-rendered nemesis view inlines this file, so both stay in step.
+ */
+
+/* Light · Ice board: no coloured blocks, a pale blue-grey hero panel, navy ink. The header is the page with a rule. */
+:root,
+:root[data-theme="light"],
+[data-theme-swatch="light"] {
+  color-scheme: light;
+  --page: #f7f9fb;
+  --surface: #edf0f3;
+  --raised: #e3e7eb;
+  --band: #f7f9fb;
+  --band-ink: #18213a;
+  --band-ink-2: #4f5866;
+  --band-rule: #394055;
+  --band-accent: #18213a;
+  --panel: #e8eef3;
+  --panel-ink: #18213a;
+  --panel-ink-2: #4b5462;
+  --panel-rule: #c3cad2;
+  --ink: #18213a;
+  --ink-2: #494f61;
+  --ink-3: #5a606f;
+  --rule: #394055;
+  --hair: #d8dce1;
+  --action: #24432f;
+  --action-ink: #ffffff;
+  --action-text: #24432f;
+  --mistake: #c23b2a;
+  --mistake-on-panel: #b8382a;
+  --good: #2b5b3c;
+  --board-light: #e5e9ec;
+  --board-dark: #8a9fae;
+  --board-frame: #6f8794;
+  --board-last: #e2c66d;
+  --s-on: #ffffff;
+  --s-tactic: #2b5b3c;
+  --s-mate: #18213a;
+  --s-mistake: #d5752f;
+  --s-phase: #667888;
+  --s-mate-on-panel: var(--s-mate);
+  --shade: #18213a;
+}
+
+/* Dark · Harbour navy: a navy night page, deeper navy header, navy hero panel, an Ice-blue action and red mistakes. */
+:root[data-theme="dark"],
+[data-theme-swatch="dark"] {
+  color-scheme: dark;
+  --page: #111b2e;
+  --surface: #18243a;
+  --raised: #213049;
+  --band: #0b1424;
+  --band-ink: #e7ecf4;
+  --band-ink-2: #a9b1c0;
+  --band-rule: #2c3954;
+  --band-accent: #7fb0e6;
+  --panel: #172744;
+  --panel-ink: #f0f3f8;
+  --panel-ink-2: #b8bec9;
+  --panel-rule: #3c4a66;
+  --ink: #e7ecf4;
+  --ink-2: #b8bec9;
+  --ink-3: #939cad;
+  --rule: #7c879c;
+  --hair: #26334c;
+  --action: #2f6fb0;
+  --action-ink: #ffffff;
+  --action-text: #8dbbec;
+  --mistake: #ff7a66;
+  --mistake-on-panel: #ff8370;
+  --good: #6fbf8f;
+  --board-light: #d3dbe1;
+  --board-dark: #7f95a5;
+  --board-frame: #0b1424;
+  --board-last: #d9bd62;
+  --s-on: #111b2e;
+  --s-tactic: #6fbf8f;
+  --s-mate: #8f99ab;
+  --s-mistake: #ee964b;
+  --s-phase: #7f95a5;
+  --s-mate-on-panel: color-mix(in srgb, var(--panel) 50%, var(--panel-ink));
+  --shade: #0b1424;
+}

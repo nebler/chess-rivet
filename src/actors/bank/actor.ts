@@ -24,7 +24,7 @@ import {
   DEFAULT_PROGRESS_WEEKS,
   MAX_PROGRESS_GAMES,
   MAX_PROGRESS_WEEKS,
-  getPlayerProgress,
+  getPlayerProgress, type ProgressSelection,
 } from "../../progress/query.ts";
 import { getImportProgress } from "../../progress/import.ts";
 import { migrateBankSchema } from "./schema.ts";
@@ -807,9 +807,10 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         };
       },
 
-      getProgress: async (c, opts?: { games?: number; weeks?: number }) => {
+      getProgress: async (c, opts?: { games?: number; weeks?: number; selection?: ProgressSelection }) => {
         const cfg = await ensurePlayerConfig(c);
         return getPlayerProgress(c.db, {
+          ...(opts?.selection && { selection: opts.selection }),
           playerId: playerIdOf(c.key),
           profileId: cfg.profileId,
           games: Math.max(1, Math.min(MAX_PROGRESS_GAMES, num(opts?.games, DEFAULT_PROGRESS_GAMES))),
@@ -851,7 +852,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         };
       },
 
-      getReview: async (c, input: { gameId: string; profileId?: string }) => {
+      getReview: async (c, input: { gameId: string; profileId?: string; includeScan?: boolean }) => {
         const cfg = await ensurePlayerConfig(c);
         const store = storeOf(c);
         const game = await store.getGame(input.gameId);
@@ -870,9 +871,15 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
           : 0;
         const timeline = await store.listTimeline({ gameId: input.gameId, limit: 50 });
 
+        // The owner Analysis routes reuse committed work, including during publication retries.
+        const scan = input.includeScan && review && review.pgnHash === game.pgnHash &&
+          (review.phase === "completed" || review.phase === "nemesis_pending")
+          ? Object.fromEntries(await store.getEvaluations(game.gameId, game.pgnHash, review.profileId, "scan"))
+          : undefined;
         return {
           game,
           review,
+          ...(scan && { scan }),
           moments,
           insights,
           evaluationCount,

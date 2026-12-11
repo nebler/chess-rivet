@@ -2,31 +2,44 @@
 
 A self-hosted chess mistake bank and learning nemesis built on **RivetKit** (`3.1.2-rc.9`), **grove** (Git-backed SQLite repository inside a Rivet actor), and supervised **Stockfish**.
 
-Each player has two durable Rivet actors, each with its own SQLite database:
+Each player has two durable Rivet actors and each rematch has its own actor. Each actor has a separate SQLite database.
 
 1. **`mistakeBank[playerId]`** — polls Chess.com monthly archives on a durable schedule (default every 5 minutes), deduplicates games by canonical external ID + PGN hash, reviews new games in resumable fenced slices using Stockfish, and publishes moment summaries to the player's nemesis actor.
 2. **`nemesis[playerId]`** — embeds `grove-store` (`new Repository(sql)`) in its own SQLite database, commits one Git commit per reviewed game (`weaknesses.json`, `openings.json`, `style.json`, `README.md`, plus durable per-revision receipts under `receipts/`), and serves read-only `git clone` over smart HTTP behind an owner token.
+3. **`match[matchId]`** pins a Nemesis profile, stores moves and the bot’s choice of plan, and resumes unfinished turns after a restart. Finished games flow back into the bank for review.
 
 ## Requirements
 
-- Node.js 24+
-- `pnpm` 11+
+- Node.js 24.x
+- `pnpm` 10.x (tested with 10.27)
 - Stockfish 19 binary on `PATH` (or pinned via `STOCKFISH_PATH`)
-- Local `grove` checkout linked via `package.json` (`../ai/grove/packages/store` and `../ai/grove/crates/format-napi`, with `grove-format.node` built)
+- A local Grove checkout at `../ai/grove` with Rust and Cargo available. This project links its `packages/git`, `packages/store` and `crates/format-napi` directories. The linked checkout used for testing was at `c77c3d37397c34eaba7fe5549b4b4f83d8abdbbb`. Build the native addon on your machine before installing Chess Rivet.
+
+```bash
+pnpm --dir ../ai/grove install --frozen-lockfile
+pnpm --dir ../ai/grove/crates/format-napi run build
+```
 
 ## Running Self-Hosted
 
 Install dependencies and start the self-hosted server (embedded local Rivet engine + HTTP API + read-only Nemesis Git smart-HTTP):
 
 ```bash
-pnpm install
-CHESS_OWNER_TOKEN=replace-with-a-strong-secret pnpm dev
+pnpm install --frozen-lockfile
+pnpm build:web
+pnpm dev
 ```
+
+Open http://localhost:3001. On your own machine you are signed in automatically: the server keeps a private
+owner token in `~/.local/share/chess-rivet/owner-token` (override with `CHESS_OWNER_TOKEN` or
+`CHESS_OWNER_TOKEN_FILE`) and hands it only to browsers on this machine. Set `CHESS_REQUIRE_LOGIN=1` to keep the
+login form. A server that listens beyond this machine (`HOST=0.0.0.0`) requires `CHESS_OWNER_TOKEN` and never
+signs anyone in automatically.
 
 Or run once without watch mode:
 
 ```bash
-CHESS_OWNER_TOKEN=replace-with-a-strong-secret npx tsx src/server/main.ts
+npx tsx src/server/main.ts
 ```
 
 On `SIGINT` or `SIGTERM`, the server gracefully closes the HTTP listener, shuts down the Rivet registry, stops Stockfish worker children, and stops the embedded `rivet-engine` process.
@@ -49,7 +62,7 @@ The Rivet Engine actor endpoint itself binds strictly to loopback (`127.0.0.1`) 
 
 | Variable | Default | Description |
 |---|---|---|
-| `CHESS_OWNER_TOKEN` | *(required)* | Bearer token for owner HTTP routes and Basic/Bearer password for read-only `git clone` of `/nemesis/:id.git`. Falls back to `NEMESIS_OWNER_TOKEN`. |
+| `CHESS_OWNER_TOKEN` | *(auto-generated on loopback)* | Bearer token for owner HTTP routes and Basic/Bearer password for read-only `git clone` of `/nemesis/:id.git`. Falls back to `NEMESIS_OWNER_TOKEN`. |
 | `NEMESIS_OWNER_TOKEN` | — | Fallback owner token if `CHESS_OWNER_TOKEN` is unset. |
 | `NEMESIS_INTERNAL_TOKEN` | *(auto-generated per process)* | Shared internal token used by `mistakeBank` to authenticate `nemesis.applyGame`. |
 | `CHESS_PLAYER` | `nebleroni` | Default Chess.com username configured on startup. |
@@ -71,7 +84,7 @@ pnpm test    # Full Vitest suite (unit, engine, grove/nemesis, HTTP/lifecycle, c
 pnpm test:browser
 ```
 
-`pnpm test:browser` builds the web app and runs the Rematch, Games onboarding, catalog puzzle, and drill feedback browser checks with local fixtures. Drill feedback uses Stockfish. Set `CHROME_PATH` to your Chrome executable if Chrome is outside the standard macOS location.
+`pnpm test:browser` builds the web app and runs the Rematch, Games onboarding, Analysis, Progress, catalog puzzle, and drill feedback browser checks with local fixtures. Drill feedback uses Stockfish. Set `CHROME_PATH` to your Chrome executable if Chrome is outside the standard macOS location.
 
 ### Run the live browser checks
 
@@ -95,21 +108,22 @@ REMATCH_SMOKE_URL=http://127.0.0.1:3001 node test/web/rematch-smoke.mjs
 
 Once the bank has a reviewed game with a due mistake, run `DRILL_SMOKE_URL=http://127.0.0.1:3001 pnpm test:drill:browser` against the same server. Press Ctrl+C in the server terminal when the checks finish.
 
-## Hand-Written Core Modules
+## From a loss to practice
 
-See [`docs/HANDWRITTEN.md`](docs/HANDWRITTEN.md). The following files contain minimal Build 1 placeholder implementations intended to be rewritten by hand while keeping their tests:
+1. Import a Chess.com account in **Games**. Open a reviewed game to see its moments and timeline.
+2. Open **Analysis** to compare recent rated losses or replay a single move. “In your game” follows the PGN. “Best reply” shows a Stockfish variation. Previews are marked while a saved review is unavailable.
+3. Try another move on the board. Free exploration leaves your score alone. **Practise this position** opens a graded puzzle when the bank has a supported lesson.
+4. Play **Nemesis** to test a defense against the plan saved at the start of the match. **Progress** compares reviewed games in one time class or Nemesis practice. Puzzle results include all training sessions.
 
-- `src/domain/game-identity.ts` — canonical external ID, stable game ID, PGN hashing, duplicate vs revised-PGN classification.
-- `src/domain/classify.ts` — placeholder win-chance-drop moment classifier.
-- `src/actors/nemesis/update.ts` — pure nemesis profile update rule.
+## Verify recovery locally
 
-## Known Build 1 Limits
+Run `pnpm exec vitest run test/match/match.test.ts test/bank/bank-poll.test.ts test/nemesis/hardening.test.ts` with temporary test storage managed by the tests. The match test interrupts the process mid-turn, restores the match from disk and checks that one bot reply and its recorded reason survive a repeated request. The bank tests exercise interrupted polling. The Nemesis tests check how a durable receipt prevents duplicate profile updates.
 
-- **Chess.com only**: Lichess import is intentionally deferred (`docs/BUILD-1.md`).
-- **No notifications / outbox**: Telegram notifications are deferred; actor timeline rows (`poll`, `reviewCommitted`, `nemesisCommit`) are persisted in SQLite.
-- **No drill UI yet**: Build 1 covers Steps 1–3 (walking skeleton, grove nemesis, engine service + resumable review).
-- **Additive placeholder nemesis rule**: Until `src/actors/nemesis/update.ts` is rewritten to aggregate from per-game contributions, revised PGNs for an already-applied `(gameId, profileVersion)` are recorded via a durable skip receipt in grove without re-aggregating `weaknesses.json` / `openings.json`.
-- **Single-process self-hosted mode**: Embedded Rivet Engine + local Stockfish pool; Rivet Cloud and distributed multi-host worker pools are out of Build 1 scope.
+## Current limits
+
+- Chess.com is the external game source. Lichess positions are available separately in the puzzle catalog.
+- The self-hosted setup uses one local server and Stockfish workers. Analysis previews use a local cache in `.data/analysis-cache`. The bank owns the durable review and practice records.
+- Win chances are engine estimates. Changes in mistake rates describe the selected games and cannot establish how much training helped.
 
 ## Load puzzles for daily practice
 
