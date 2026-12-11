@@ -1,7 +1,7 @@
 import { isTrainableMoment } from "../../../puzzles/eligibility.ts";
 import { Chess } from "chess.js";
 import { Stage } from "../shared/stage.ts";
-import type { MomentDetail, ScanMove, ScanState } from "../../../server/analysis/moment.ts";
+import type { MomentReplay, ScanMove, ScanState } from "../../../server/analysis/moment.ts";
 import { film, type TryResult } from "../shared/film.ts";
 import type { AnalysisContext, AnalysisView } from "../types.ts";
 import "./moment.css";
@@ -34,7 +34,7 @@ export function tryMove(ctx: AnalysisContext, owner: "white" | "black") {
 }
 
 export function loadDetail(ctx: AnalysisContext, ply: number) {
-  return ctx.api<MomentDetail>(`moment/at?${new URLSearchParams({ game: ctx.game.gameId, ply: String(ply) })}`);
+  return ctx.api<MomentReplay>(`moment/at?${new URLSearchParams({ game: ctx.game.gameId, ply: String(ply), replay: "1" })}`);
 }
 
 /** The game as one fine line of the owner's win chance; the costly moves are dots you can open. */
@@ -120,7 +120,7 @@ export const view: AnalysisView = {
       const first = !playing;
       if (first) showLoading("Setting up the position…");
       else root.classList.add("is-swapping");
-      let detail: MomentDetail;
+      let detail: MomentReplay;
       try { detail = await loadDetail(ctx, ply); }
       catch { if (alive && mine === request) fail("The engine couldn't look at this move.", () => void show(ply)); return; }
       if (!alive || mine !== request) return;

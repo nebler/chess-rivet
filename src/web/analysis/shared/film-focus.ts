@@ -1,10 +1,10 @@
 import { Chess, type Square } from "chess.js";
-import type { MomentDetail } from "../../../server/analysis/moment.ts";
+import type { MomentReplay } from "../../../server/analysis/moment.ts";
 import type { Cost, Focus } from "../../../server/analysis/story.ts";
 
 export const PIECE = { p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king" };
 
-export function fallback(d: MomentDetail): { focus: Focus; cost: Cost } {
+export function fallback(d: MomentReplay): { focus: Focus; cost: Cost } {
   const owner = d.owner === "white" ? "w" : "b";
   const opponent = owner === "w" ? "b" : "w";
   const after = new Chess(d.fenAfter);

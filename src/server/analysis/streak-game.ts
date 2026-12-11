@@ -12,7 +12,7 @@ import type { ScanMove } from "./moment.ts";
 import type { Story } from "./story.ts";
 
 /** Bump when the analysis or classification changes, so cached results are recomputed. */
-export const STREAK_VERSION = "story-v4";
+export const STREAK_VERSION = "story-v5";
 
 export interface AnalysisGame extends GameRecord {
   readonly bank?: {
@@ -80,7 +80,9 @@ export interface GameAnalysis {
   readonly streak: StreakGameResult;
   readonly decided: DecidedResult;
   readonly moves: readonly ScanMove[];
-  readonly punishment: readonly Line[];
+  /** Short lines already computed by the scan, indexed by zero-based owner ply. */
+  readonly replays: Record<number, { best: string | null; reply: readonly string[]; mateIn: number | null }>;
+  readonly source: Story["source"];
   readonly finding: Finding | null;
 }
 
@@ -141,12 +143,18 @@ export async function analyseGame(
     before: win(ply), after: win(ply + 1), drop: Math.max(0, win(ply) - win(ply + 1)),
     confirmed: bank ? confirmed.some(m => m.ply === ply) : candidates.some(candidate => candidate.ply === ply),
   }));
+  const source = bank ? "review" : "preview";
+  const replays = Object.fromEntries(ownerPlies.map(ply => {
+    const best = evaluations.get(fens[ply]!)!.lines[0]?.move || null;
+    const line = evaluations.get(fens[ply + 1]!)!.lines[0];
+    return [ply, { best, reply: line?.pv.slice(0, 5) ?? [], mateIn: line?.mate && line.mate > 0 ? line.mate : null }];
+  }));
   const selected = confirmed[0]?.ply ?? (ownerPlies.length >= 3 ? top?.ply ?? null : null);
   const decided = await analyseDecided(game.gameId, game.pgn, game.color, game.termination,
     async (fen) => evaluations.get(fen)!.lines, winChance, { decisivePly: selected === null ? null : selected + 1, curve: fens.map((_, i) => win(i)) });
   if (selected === null) return {
     streak: { ...base, status: "short", decisive: null, trace: [], story: null },
-    decided: { ...decided, story: null }, moves, punishment: [], finding: null,
+    decided: { ...decided, story: null }, moves, source, replays, finding: null,
   };
   const best = { ply: selected, before: evaluations.get(fens[selected]!)!, after: evaluations.get(fens[selected + 1]!)! };
   const { ply } = best;
@@ -184,7 +192,7 @@ export async function analyseGame(
     punish, actual: history.slice(ply + 1).map(m => m.lan), mateIn, before, after, threat: threatOf(prev?.before ?? null, prev?.lan ?? null, move.before) });
   const { focus, cost } = focusAndCost(move.before, move.after, playMomentLine(move.after, punish), finding, before, after, mateIn);
   const lesson = confirmed[0];
-  const story: Story = { source: bank ? "review" : "preview",
+  const story: Story = { source,
     ...(lesson && isTrainableMoment(lesson) ? { practiceId: lesson.momentId } : {}),
     ply, moveNumber, san: move.san, before, after, kind: finding.kind,
     headline: finding.headline, rule: finding.rule, focus, cost };
@@ -226,6 +234,6 @@ export async function analyseGame(
   }, decided: { ...decided, story, causes: causes
     ? [causes[1], ...decidedCauses]
     : decidedCauses.length ? decidedCauses : ["move"] },
-  moves, punishment: best.after.lines,
+  moves, source, replays,
   finding: finding.kind === "mate" ? { ...finding, because: cost.text } : finding };
 }

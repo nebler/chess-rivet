@@ -1,5 +1,5 @@
 import { Chess } from "chess.js";
-import type { MomentDetail } from "../../../server/analysis/moment.ts";
+import type { MomentReplay } from "../../../server/analysis/moment.ts";
 import { describe, fallback, PIECE } from "./film-focus.ts";
 import { Stage, pieceImage, wait, type MoveRef } from "./stage.ts";
 
@@ -11,6 +11,7 @@ import { Stage, pieceImage, wait, type MoveRef } from "./stage.ts";
 export interface TryResult {
   readonly reply: { readonly san: string; readonly from: string; readonly to: string } | null;
   readonly win: number;
+  readonly ended?: boolean;
 }
 
 export interface FilmOptions {
@@ -44,7 +45,7 @@ export function lineText(moveNumber: number, whiteFirst: boolean, sans: readonly
   }).join(" ");
 }
 
-export function film(d: MomentDetail, options: FilmOptions) {
+export function film(d: MomentReplay, options: FilmOptions) {
   const ownerWhite = d.owner === "white";
   const stage = new Stage(d.owner, { coords: true });
   const el = node("div", "an-film");
@@ -306,7 +307,7 @@ export function film(d: MomentDetail, options: FilmOptions) {
       ? "That holds. " : "Try another defense. ";
     say(feedback + (result.reply ? `${words}. Engine reply · ${result.reply.san}.` : `${words}. The game ends.`));
     stage.cue(result.reply?.to ?? move.to);
-    if (result.reply) stage.playable({ color: ownerWhite ? "w" : "b", onMove: (next) => void attempt(next) });
+    if (result.reply && !result.ended) stage.playable({ color: ownerWhite ? "w" : "b", onMove: (next) => void attempt(next) });
   }
 
   /** The film: beats one to three, in order, once. */

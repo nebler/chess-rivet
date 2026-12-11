@@ -5,7 +5,7 @@ import { findingFor, playLine, threatOf, uciMove, type Finding, type LineStep, t
 import type { GameRecord } from "../../domain/types.ts";
 import { cacheKey, gameJob, loadAnalysisGame, readCached, storeCached } from "./game-cache.ts";
 import { focusAndCost } from "./focus.ts";
-import type { AnalysisGame, GameAnalysis } from "./streak-game.ts";
+import type { GameAnalysis } from "./streak-game.ts";
 import type { Cost, Focus } from "./story.ts";
 
 /**
@@ -19,7 +19,6 @@ import type { Cost, Focus } from "./story.ts";
  */
 
 const COARSE_NODES = 40_000;
-const DEEP_NODES = 200_000;
 const ALL_MOVES_NODES = 200_000;
 const TRY_NODES = 120_000;
 
@@ -43,7 +42,7 @@ export type ScanState =
 
 export interface MoveScore { readonly uci: string; readonly san: string; readonly from: string; readonly to: string; readonly win: number; readonly band: "held" | "slipped" | "lost" }
 
-export interface MomentDetail {
+export interface MomentReplay {
   readonly ply: number;
   readonly moveNumber: number;
   readonly owner: "white" | "black";
@@ -57,9 +56,7 @@ export interface MomentDetail {
   readonly actual: readonly LineStep[];
   readonly source: "review" | "preview";
   readonly threat: Threat;
-  readonly punish: { readonly line: readonly LineStep[]; readonly mateIn: number | null; readonly end: number };
-  readonly moves: readonly MoveScore[];
-  readonly held: number;
+  readonly punish: { readonly line: readonly LineStep[]; readonly mateIn: number | null };
   readonly best: MoveScore | null;
   readonly finding: Finding;
   /** The attack that decided the game, and what it cost. See story.ts. */
@@ -67,9 +64,15 @@ export interface MomentDetail {
   readonly cost?: Cost;
 }
 
+export interface MomentDetail extends MomentReplay {
+  readonly moves: readonly MoveScore[];
+  readonly held: number;
+  readonly punish: MomentReplay["punish"] & { readonly end: number };
+}
+
 const details = new Map<string, Promise<MomentDetail>>();
 
-function parseGame(game: GameRecord): Parsed {
+export function parseGame(game: GameRecord): Parsed {
   const chess = new Chess();
   chess.loadPgn(game.pgn);
   const history = chess.history({ verbose: true });
@@ -120,9 +123,10 @@ async function scoreAll(fen: string, owner: Color): Promise<{ win: number; uci: 
   return legal.map((uci) => ({ uci, win: out.get(uci)! }));
 }
 
-async function buildDetail(game: Parsed, ply: number, analysis: GameAnalysis, bank: AnalysisGame["bank"]): Promise<MomentDetail> {
+/** Build the replay from exactly the same scores and moves as the timeline. */
+export function buildReplay(game: Parsed, ply: number, analysis: GameAnalysis): MomentReplay {
   const { fens, moves, owner } = game;
-  const story = analysis?.streak.story;
+  const story = analysis.streak.story;
   const shared = story?.ply === ply ? story : null;
   const fenBefore = fens[ply]!;
   const fenAfter = fens[ply + 1]!;
@@ -130,52 +134,43 @@ async function buildDetail(game: Parsed, ply: number, analysis: GameAnalysis, ba
   const prevUci = ply > 0 ? moves[ply - 1]!.uci : null;
   const threat = threatOf(ply > 0 ? fens[ply - 1]! : null, prevUci, fenBefore);
 
-  const saved = analysis?.moves.find(m => m.ply === ply && m.confirmed);
-  const confirmed = story?.source === "review" && saved ? bank?.moments.find(m => m.ply === ply && m.fen === fenBefore && m.playedUci === playedStep.uci) : undefined;
-  const before = shared?.before ?? saved?.before ?? await evalOwner(fenBefore, owner, DEEP_NODES);
-  const afterChess = new Chess(fenAfter);
-  let punishLines: readonly Line[] = [];
-  if (shared) punishLines = analysis!.punishment;
-  else if (confirmed) {
-    const e = confirmed.evidence;
-    const pv = e.punishLine.map(step => step.uci);
-    punishLines = [{ move: pv[0] ?? "", cp: -e.cpAfter, mate: e.mateAfter == null ? null : -e.mateAfter, pv }];
-  } else if (!afterChess.isGameOver()) punishLines = await analysisEngine.analyse(fenAfter, { nodes: DEEP_NODES });
-  const after = shared?.after ?? saved?.after ?? ownerWin(fenAfter, punishLines, owner);
-  const pv = punishLines[0]?.pv.slice(0, 5) ?? [];
+  const { before, after } = analysis.moves.find(m => m.ply === ply)!;
+  const { reply: pv, mateIn, best } = analysis.replays[ply]!;
   const line = playLine(fenAfter, pv);
-  const mateIn = punishLines[0]?.mate != null && punishLines[0].mate > 0 ? punishLines[0].mate : null;
-  const end = line.length ? await evalOwner(line.at(-1)!.fen, owner, COARSE_NODES) : after;
-
-  const scores = await scoreAll(fenBefore, owner);
-  const chess = new Chess(fenBefore);
-  const sanOf = new Map(chess.moves({ verbose: true }).map((m) => [m.lan, m]));
   const playedUci = playedStep.uci;
-  const preferred = confirmed?.bestUci ?? (shared ? analysis.streak.decisive?.bestUci : null);
-  const raw = scores.map((s) => ({ ...s, win: s.uci === playedUci ? after : s.uci === preferred ? before : s.win }));
-  const best = Math.max(...raw.map((s) => s.win));
-  const list: MoveScore[] = raw
-    .map((s) => { const m = sanOf.get(s.uci)!; return { uci: s.uci, san: m.san, from: m.from, to: m.to, win: s.win, band: band(s.win, best) }; })
-    .sort((a, b) => b.win - a.win);
-
-  const solution = list.find(m => m.uci === preferred) ?? list[0] ?? null;
+  const choice = best ? playLine(fenBefore, [best])[0] : null;
+  const solution: MoveScore | null = choice ? { ...choice, win: before, band: "held" } : null;
   const moveNumber = moveNumberOf(fenBefore);
   const actual = moves.slice(ply + 1, ply + 6);
-  const finding = (shared ? analysis!.finding : null) ?? findingFor({
+  const finding = (shared ? analysis.finding : null) ?? findingFor({
     fenBefore, moveNumber, played: { uci: playedUci, san: playedStep.san }, punish: pv, actual: actual.map(m => m.uci), mateIn, before, after, threat, best: solution,
   });
   const { focus, cost } = shared ?? focusAndCost(fenBefore, fenAfter, line, finding, before, after, mateIn);
   return {
-    focus, cost, actual, source: story?.source ?? "preview",
+    focus, cost, actual, source: analysis.source,
     ply, moveNumber, owner: owner === "w" ? "white" : "black", fenPrev: ply > 0 ? fens[ply - 1]! : null, fenBefore, fenAfter,
     played: { uci: playedUci, san: playedStep.san, from: playedStep.from, to: playedStep.to },
     before, after, threat,
-    punish: { line, mateIn, end },
-    moves: list,
-    held: list.filter((m) => m.band === "held").length,
+    punish: { line, mateIn },
     best: solution,
     finding: finding.kind === "mate" ? { ...finding, because: cost.text } : finding,
   };
+}
+
+/** The full API includes scores for every legal move. The board only needs the replay. */
+async function buildDetail(game: Parsed, replay: MomentReplay): Promise<MomentDetail> {
+  const { fenBefore, played, before, after, punish } = replay;
+  const end = punish.line.length ? await evalOwner(punish.line.at(-1)!.fen, game.owner, COARSE_NODES) : after;
+  const scores = await scoreAll(fenBefore, game.owner);
+  const sanOf = new Map(new Chess(fenBefore).moves({ verbose: true }).map(m => [m.lan, m]));
+  const raw = scores.map(s => ({ ...s, win: s.uci === played.uci ? after : s.uci === replay.best?.uci ? before : s.win }));
+  const best = Math.max(...raw.map(s => s.win));
+  const moves = raw.map(({ uci, win }) => {
+    const { san, from, to } = sanOf.get(uci)!;
+    return { uci, san, from, to, win, band: band(win, best) };
+  }).sort((a, b) => b.win - a.win);
+  return { ...replay, punish: { ...punish, end }, moves, held: moves.filter(m => m.band === "held").length,
+    best: moves.find(m => m.uci === replay.best?.uci) ?? moves[0] ?? null };
 }
 
 export const route: AnalysisRoute = async (request) => {
@@ -195,7 +190,8 @@ export const route: AnalysisRoute = async (request) => {
   }
   if (sub === "moment/at" && method === "GET") {
     const gameId = url.searchParams.get("game") ?? "";
-    const ply = Number(url.searchParams.get("ply"));
+    const rawPly = url.searchParams.get("ply") ?? "";
+    const ply = /^\d+$/.test(rawPly) ? Number(rawPly) : NaN;
     if (!gameId || !Number.isInteger(ply) || ply < 0) { sendJson(400, { error: "game and ply required" }); return true; }
     const game = await loadAnalysisGame(request, gameId);
     if (!game) { sendJson(404, { error: "Game not found" }); return true; }
@@ -204,13 +200,18 @@ export const route: AnalysisRoute = async (request) => {
       sendJson(400, { error: "Choose one of your moves." });
       return true;
     }
+    if (url.searchParams.get("replay") === "1") {
+      try { sendJson(200, buildReplay(parsed, ply, await gameJob(game).promise)); }
+      catch { sendJson(500, { error: "Couldn’t load the replay." }); }
+      return true;
+    }
     const key = `${cacheKey(game)}-ply-${ply}`;
     let job = details.get(key);
     if (!job) {
       job = readCached<MomentDetail>(key).then(async (cached) => {
         if (cached) return cached;
         const analysis = await gameJob(game).promise;
-        return storeCached(key, await buildDetail(parsed, ply, analysis, game.bank));
+        return storeCached(key, await buildDetail(parsed, buildReplay(parsed, ply, analysis)));
       });
       details.set(key, job);
       void job.then(() => details.delete(key), () => details.delete(key));
@@ -226,6 +227,7 @@ export const route: AnalysisRoute = async (request) => {
     let chess: Chess;
     try {
       chess = new Chess(fen);
+      if (chess.turn() !== owner || chess.isGameOver()) throw new Error("Not the player's turn");
       chess.move(uciMove(uci));
     } catch { sendJson(400, { error: "illegal move" }); return true; }
     const afterOwner = chess.fen();
@@ -233,9 +235,11 @@ export const route: AnalysisRoute = async (request) => {
     try {
       const lines = await analysisEngine.analyse(afterOwner, { nodes: TRY_NODES });
       const replyUci = lines[0]?.move;
-      if (!replyUci) { sendJson(200, { reply: null, fen: afterOwner, win: ownerWin(afterOwner, lines, owner) }); return true; }
+      if (!replyUci) throw new Error("No engine reply");
       const step = playLine(afterOwner, [replyUci])[0]!;
-      sendJson(200, { reply: step, fen: step.fen, win: ownerWin(afterOwner, lines, owner) });
+      const final = new Chess(step.fen);
+      const ended = final.isGameOver();
+      sendJson(200, { reply: step, fen: step.fen, ended, win: ended ? ownerWin(step.fen, [], owner) : ownerWin(afterOwner, lines, owner) });
     } catch { sendJson(500, { error: "The engine didn't answer." }); }
     return true;
   }

@@ -4,6 +4,7 @@ import type { GameRecord } from "../../src/domain/types.ts";
 import { analysisEngine } from "../../src/server/analysis/engine.ts";
 import { focusAndCost } from "../../src/server/analysis/focus.ts";
 import { findingFor, playLine, threatOf } from "../../src/server/analysis/moment-story.ts";
+import { buildReplay, parseGame } from "../../src/server/analysis/moment.ts";
 import { selectStreak } from "../../src/server/analysis/streak.ts";
 import { analyseGame } from "../../src/server/analysis/streak-game.ts";
 
@@ -78,6 +79,11 @@ it("uses the bank's confirmed move and owner scores without running a new scan",
     kind: "blunder", bestUci: "g7g6", evidence: { tacticalLesson: true, cpBefore: 200, cpAfter: -9999, mateBefore: null,
       mateAfter: -1, classifierVersion: "test", bestLine: playLine(fens[5]!, ["g7g6"]), punishLine: playLine(fens[6]!, ["h5f7"]) },
   }] } }, () => {});
+  const parsed = parseGame(record);
+  const replay = buildReplay(parsed, 5, result);
+  expect(replay).toMatchObject({ before: 68, after: 0, best: { san: "g6" }, source: "review",
+    punish: { line: [{ san: "Qxf7#" }], mateIn: 1 }, actual: [{ san: "Qxf7#" }] });
+  expect(buildReplay(parsed, 1, result)).toMatchObject({ before: 50, after: 50, best: null });
   expect(engine).not.toHaveBeenCalled();
   expect(result.streak.story).toMatchObject({ source: "review", practiceId: "test:ply:5", ply: 5, before: 68, after: 0, kind: "mate" });
   expect(result.decided.decisive).toMatchObject({ winBefore: 68, winAfter: 0 });
