@@ -40,6 +40,7 @@ export async function openAnalysis(mount: HTMLElement, credentials: Credentials)
   const chrome = document.createElement("div");
   chrome.className = "an-chrome";
   const heading = mount.parentElement?.querySelector(":scope > .page-heading");
+  heading?.classList.add("sr");
   chrome.append(...(heading ? [heading] : []), tabs, picker);
   shell.append(chrome, body);
   mount.replaceChildren(shell);
@@ -74,7 +75,7 @@ export async function openAnalysis(mount: HTMLElement, credentials: Credentials)
     button.id = "analysis-" + view.id;
     button.setAttribute("role", "tab");
     button.setAttribute("aria-controls", body.id);
-    button.onclick = () => openIn(gameId, view.id);
+    button.onclick = () => { if (view.id !== viewId) openIn(gameId, view.id); };
     button.onkeydown = event => {
       const next = { ArrowLeft: (i + views.length - 1) % views.length, ArrowRight: (i + 1) % views.length,
         Home: 0, End: views.length - 1 }[event.key];
@@ -88,13 +89,18 @@ export async function openAnalysis(mount: HTMLElement, credentials: Credentials)
   });
   const select = (id: string) => openIn(id, viewId);
   picker.onchange = () => select(picker.value);
-  const openIn: AnalysisContext["open"] = (id, view) => {
+  const openIn: AnalysisContext["open"] = (id, view, at) => {
     const url = new URL(location.href);
     url.searchParams.set("game", id);
     url.searchParams.set("view", view);
     url.searchParams.delete("ply");
     url.searchParams.delete("hash");
+    if (at) {
+      url.searchParams.set("ply", String(at.ply));
+      url.searchParams.set("hash", at.hash);
+    }
     if (url.href !== location.href) history.pushState(null, "", url);
+    window.scrollTo({ top: 0, behavior: "instant" });
     void open();
   };
 
@@ -113,6 +119,10 @@ export async function openAnalysis(mount: HTMLElement, credentials: Credentials)
     });
     try { cleanup?.(); } catch { /* ignore */ }
     cleanup = undefined;
+    if (viewId === "streak") {
+      cleanup = await streak.open(body, { api, open: openIn });
+      return;
+    }
     body.replaceChildren(status("Loading the game…"));
     try {
       const review = await ownerJson<GameReview>(credentials, `review?${new URLSearchParams({ gameId })}`);

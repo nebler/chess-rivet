@@ -67,6 +67,10 @@ function momentCard(moment: MomentRecord, game: GameRecord, index: number, takea
   } else if (moment.bestSan && moment.bestSan !== moment.playedSan) {
     details.append(el("p", `Engine’s choice: ${moment.bestSan}`));
   }
+  if (game.result === "loss") {
+    const query = new URLSearchParams({ view: "moment", game: game.gameId, ply: String(moment.ply), hash: game.pgnHash });
+    details.append(link(`Replay move ${moment.moveNumber}`, `/analysis?${query}`, "review-link"));
+  }
   const card = el("article", header, position(moment, game.color), details);
   card.id = `moment-${index + 1}`;
   card.className = "report-moment";

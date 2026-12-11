@@ -127,6 +127,12 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
     backfillPending: false, discoveryStatus: "complete", indexFailure: null, etaSeconds: 0,
   });
   if (path === "/games") return send(res, 200, await ownerFixture.mistakeBank.get().listGames());
+  if (path === "/analysis/streak/set") return send(res, 200, {
+    selection: { rule: "last" }, losses: [demoGame], results: { demo: {
+      pgnHash: demoGame.pgnHash,
+      decisive: { ply: 0, moveNumber: 14, uci: played.lan, fen: forkFen, before: 90, after: 37, classification: { cause: "other" } },
+    } },
+  });
   if (path === "/analysis/decided/game") return send(res, 200, { status: "done", result: {
     causes: ["move"], clock: { has: true, lostOnTime: false }, termination: "resigned", plies: [],
     decisive: { ply: 1, clockLeft: 128 }, story: { ply: 0, headline: "A knight fork was possible.", rule: "Check for forks." },
@@ -458,8 +464,18 @@ try {
       await page.evaluate(() => {
         for (const key of Object.keys(localStorage)) if (key.startsWith("chess-rivet:decided:v2:")) localStorage.removeItem(key);
       });
+      await page.goto(origin + "/analysis?view=streak&game=unavailable");
+      await page.waitForSelector(".an-mini");
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.click(".an-mini");
+      await page.waitForSelector(".an-beats");
+      assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), {
+        view: "moment", game: "demo", ply: "0", hash: "fork-revision",
+      });
       await page.goto(url);
       await page.waitForSelector(".an-beats");
+      await page.click('.an-tabs [aria-selected="true"]');
+      assert.equal(page.url(), url);
       await page.click(".an-beats li:nth-child(3) button");
       assert.match(await page.$eval(".an-film-cap", n => n.textContent), /Nd6/);
       await page.click(".an-choices button:last-child");
@@ -505,6 +521,10 @@ try {
     if (mock) {
       assert.equal(await page.$eval(".report-header h2", (node) => node.textContent), `vs ${longName}`);
       assert.match(await page.$eval(".report-moment", (node) => node.textContent), /You played h1=N/);
+      const replay = new URL(await page.$eval('.report-moment a[href^="/analysis"]', a => a.href));
+      assert.deepEqual(Object.fromEntries(replay.searchParams), {
+        view: "moment", game: "demo", ply: "0", hash: "fork-revision",
+      });
     }
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await screenshot("timeline");

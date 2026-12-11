@@ -1,43 +1,38 @@
-/* === Your streak: one small board per loss, grouped by what decided it. === */
-.an-streak .an-head { max-width: 24ch; margin-bottom: 48px; }
-/* Groups sit side by side where they fit, so nine boards read as one picture. */
-.an-streak .an-actions { margin: 16px 0 32px; }
-.an-streak-groups { display: flex; flex-wrap: wrap; gap: 48px 64px; }
-.an-streak-group { min-width: 0; }
-.an-streak-cause { display: flex; align-items: baseline; gap: 12px; margin: 0 0 16px; font-size: 17px; font-weight: 600; }
-.an-streak-cause b { font-size: 32px; line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.an-streak-group:first-of-type .an-streak-cause b { color: var(--mistake); }
-.an-streak-row { display: flex; flex-wrap: wrap; gap: 28px 24px; }
-
+.an-streak-intro { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; }
+.an-streak-summary { flex: 1 1 440px; }
+.an-streak .an-head { max-width: 32ch; margin-bottom: 8px; font-size: clamp(26px, 3.2vw, 36px); }
+.an-streak .an-actions { margin: 0; }
+.an-streak .an-actions:empty { display: none; }
+.an-streak .an-actions > * { max-width: 100%; overflow-wrap: anywhere; }
+.an-streak .an-note { color: var(--ink-2); }
+.an-streak .an-streak-guide { margin: 24px 0 16px; padding-top: 16px; border-top: 1px solid var(--hair); }
+.an-streak-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; }
+.an-streak-group.is-wide { grid-column: 1 / -1; }
+.an-streak-cause { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-size: 18px; font-weight: 600; }
+.an-streak-cause b { color: var(--ink-2); font-size: 23px; line-height: 1; font-variant-numeric: tabular-nums; }
+.an-streak-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 16px; align-items: start; }
+.is-wide .an-streak-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .an-mini {
-  all: unset; box-sizing: border-box; cursor: pointer; display: grid; gap: 14px; min-width: 0; width: 208px;
+  all: unset; box-sizing: border-box; cursor: pointer; display: grid; gap: 10px; min-width: 0;
   transition: opacity 320ms ease, scale 320ms var(--ease-out), translate var(--dur-ui) var(--ease-out);
   transition-delay: calc(var(--i, 0) * 60ms);
 }
-/* Boards arrive one after another, once. */
 .an-mini:not(.is-in) { @starting-style { opacity: 0; scale: .97; } }
 .an-mini.is-in { transition-delay: 0ms; }
 .an-mini:active { scale: .98; }
-.an-mini:focus-visible { outline: 2px solid var(--focus); outline-offset: 6px; }
-.an-mini-label { display: grid; gap: 2px; font-size: 14px; }
-.an-mini-label b { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.an-mini-label span { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.an-mini:focus-visible { outline: 2px solid var(--focus); outline-offset: 5px; }
+.an-mini-label { display: grid; gap: 2px; font-size: 14px; min-width: 0; }
+.an-mini-label b { font-weight: 650; }
+.an-mini-label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.an-streak-practice, .an-streak .an-loading { margin-top: 20px; }
 @media (hover: hover) and (pointer: fine) { .an-mini:hover { translate: 0 -2px; } }
-.an-streak-foot { margin-top: 16px; }
-
-@media (max-width: 560px) {
-  .an-streak-groups { gap: 36px; }
-  .an-streak-group { width: 100%; }
-  .an-streak-row { gap: 24px 14px; }
-  .an-mini { width: calc(50% - 7px); }
-  .an-streak .an-head { margin-bottom: 32px; }
+@media (max-width: 740px) {
+  .an-streak-groups { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .is-wide .an-streak-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .an-streak .an-streak-guide { margin: 16px 0; padding-top: 12px; }
+  .an-streak .button-primary { min-height: 44px; padding-inline: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .an-mini { transition: opacity 200ms ease; }
+  .an-mini { transition: none; }
   .an-mini:not(.is-in) { @starting-style { scale: 1; } }
 }
-.an-streak-pattern { margin: -24px 0 28px; }
-.an-streak-practice { display: inline-block; margin-top: 18px; color: var(--ink-2); }
-.an-mini-label b { white-space: normal; }
-@media (max-width: 560px) { .an-streak-pattern { margin-top: -16px; } }
-.an-streak-row { align-items: start; }

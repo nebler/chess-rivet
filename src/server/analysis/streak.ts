@@ -97,7 +97,8 @@ export const route: AnalysisRoute = async (request) => {
       const results: Record<string, StreakGameResult> = {};
       const pending: AnalysisGame[] = [];
       for (const loss of losses) {
-        const game = await loadAnalysisGame(request, loss.gameId);
+        // The individual game route can retry a missing review without hiding the other boards.
+        const game = await loadAnalysisGame(request, loss.gameId).catch(() => null);
         if (!game) continue;
         const cached = await readCached<GameAnalysis>(cacheKey(game));
         if (cached) results[game.gameId] = cached.streak;
