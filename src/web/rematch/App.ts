@@ -194,7 +194,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
             ply: match.history.length, uci: move.lan, clientMoveId: crypto.randomUUID(),
           }));
         const own = to && chess.get(to as Square)?.color === chess.turn();
-        return $.evolve({ drag: null, selected: input._tag === "Tap" && own ? to : null });
+        return $.evolve({ drag: null, selected: input._tag === "Tap" && own && from !== to ? to : null });
       },
       Promote: ($, { piece }) => {
         const match = $.model.match as MatchState | null;

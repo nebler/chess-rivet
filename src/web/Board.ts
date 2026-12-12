@@ -42,7 +42,7 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
           const rank = flipped ? row + 1 : 8 - row
           return FILES[file]! + String(rank)
         }
-        let press: { id: number; x: number; y: number; square: string; own: boolean; lifted: boolean; box: DOMRect; cell: HTMLElement } | null = null
+        let press: { id: number; x: number; y: number; square: string; own: boolean; wasSelected: boolean; lifted: boolean; box: DOMRect; cell: HTMLElement } | null = null
         // The square under a dragged piece gets a ring. Pointer capture pins :hover to the board, so it is set here.
         let over: string | null = null
         const markOver = (square: string | null) => {
@@ -66,9 +66,12 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
           cell?.focus({ preventScroll: true, focusVisible: false } as FocusOptions)
           // Press feedback lands on pointer-down, straight in the DOM, before any model round trip.
           cell?.setAttribute("data-pressed", "")
-          press = { id: e.pointerId, x: e.clientX, y: e.clientY, square, own, lifted: false, box: node.getBoundingClientRect(), cell }
+          const wasSelected = cell.getAttribute("aria-pressed") === "true"
+          press = { id: e.pointerId, x: e.clientX, y: e.clientY, square, own, wasSelected, lifted: false, box: node.getBoundingClientRect(), cell }
           node.setPointerCapture(e.pointerId)
           e.preventDefault()
+          // Show legal moves on contact. Only a destination or square answer waits for release.
+          if (own && !wasSelected) Queue.offerUnsafe(queue, { _tag: "Tap", square })
         }
         const move = (e: PointerEvent) => {
           if (!press || e.pointerId !== press.id || !press.own) return
@@ -89,11 +92,12 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
           press = null
           release()
           if (p.lifted) Queue.offerUnsafe(queue, { _tag: "Drop", from: p.square, to: squareAt(e.clientX, e.clientY) })
-          else Queue.offerUnsafe(queue, { _tag: "Tap", square: p.square })
+          else if (!p.own) Queue.offerUnsafe(queue, { _tag: "Tap", square: p.square })
+          else if (p.wasSelected) Queue.offerUnsafe(queue, { _tag: "Deselect" })
         }
         const cancel = (e: PointerEvent) => {
           if (!press || e.pointerId !== press.id) return
-          if (press.lifted) Queue.offerUnsafe(queue, { _tag: "Drop", from: press.square, to: null })
+          if (press.own) Queue.offerUnsafe(queue, { _tag: "Deselect" })
           press = null
           release()
         }
@@ -350,6 +354,8 @@ export const Board = <M>(h: Html.H<M>, o: {
   readonly hint?: string | null
   /** Keep square focus while waiting for the server or showing a result. */
   readonly readOnly?: boolean
+  /** A tap names a square or exits replay, without picking up a piece. */
+  readonly squareOnly?: boolean
   readonly input: BoardInput<M> | null
   /** A move played just before `lastMove` that this render also shows arriving; the last move then waits a beat. */
   readonly before?: Move | null
@@ -459,7 +465,7 @@ export const Board = <M>(h: Html.H<M>, o: {
         const lifted = o.drag !== null && o.drag.from === name
         const ghost = pending !== null && pending.from === name && !lifted
         const label = real ? `${name}, ${real === real.toUpperCase() ? "white" : "black"} ${PIECE_NAME[real.toLowerCase()]}` : name
-        const own = !!real && (real === real.toUpperCase() ? "w" : "b") === toMove
+        const own = !o.squareOnly && !!real && (real === real.toUpperCase() ? "w" : "b") === toMove
         const isChecked = status.kind === "normal" && status.checkedKing === name
         const isMated = status.kind === "checkmate" && status.loserKing === name
         const isWinnerKing = status.kind === "checkmate" && status.winnerKing === name
@@ -527,7 +533,7 @@ export const Board = <M>(h: Html.H<M>, o: {
               : null,
             isTarget
               ? piece
-                ? h.span.key("ring").attr("aria-hidden", "true").class("bd-ring pointer-events-none absolute inset-0")
+                ? h.span.key("ring").attr("aria-hidden", "true").class("bd-ring pointer-events-none absolute")
                 : h.span.key("dot").attr("aria-hidden", "true").class("bd-dot pointer-events-none absolute")
               : null,
             ghost && piece

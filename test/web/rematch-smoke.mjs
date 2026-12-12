@@ -172,13 +172,13 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
   if (path === "/drills/blitz") return send(res, 200, Array.from({ length: 10 }, (_, i) => i % 2
     ? { fen: "2r3k1/8/8/8/8/8/5PPP/6K1 b - - 0 1", solution: "c8c1", source: "lichess", rating: 1020,
       ...(i === 9 ? {} : { match: { theme: "fork", games: 3, group: "rapid" } }) }
-    : { fen: "6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", solution: "a1a8",
+    : { fen: "6k1/5ppp/8/8/8/8/8/Rn4K1 w - - 0 1", solution: "a1a8",
       ...(i === 8 ? { source: "lichess", rating: 990 } : { source: "own", played: "Ra3", moveNumber: 14, opponent: "Rival", pressure: true,
         gameId: "game/" + i, pgnHash: "pgn+" + i, ply: 26, momentId: "moment/" + i }) }));
   if (path === "/drills/next") return send(res, 200, {
     due: 1, catalog: "ready", total: 6, completed: 0, clean: 0, streak: 0,
-    assignment: { source: "own", id: "smoke", fen: checkmateFen, kind: "missed-threat",
-      context: { opponent: longName, moveNumber: 14, playedSan: "Rd1" }, needsSquare: false,
+    assignment: { source: "own", id: "smoke", fen: "7k/p4Q2/6K1/8/8/8/8/8 w - - 0 1", kind: "missed-threat",
+      context: { opponent: longName, moveNumber: 14, playedSan: "Rd1" }, needsSquare: true,
       hints: { threat: "Look at the black king.", square: "f7", answer: "Qg7#" } },
   });
   if (path === "/review") {
@@ -378,6 +378,21 @@ try {
     const button = (label) => page.locator(`::-p-xpath(//button[normalize-space(.)=${JSON.stringify(label)}])`);
     const status = (label) => page.waitForFunction((text) => document.querySelector(".rematch-score h2")?.textContent === text, {}, label);
     const cell = (square) => `[data-square="${square}"]`;
+    // A target in the accessibility tree can still be invisible against the board.
+    const assertMarkers = async (stage) => {
+      const styles = await page.evaluate((stage) => {
+        const marker = (ring) => {
+          const el = document.querySelector(stage ? ring ? ".an-dest.cap" : ".an-dest:not(.cap)" : ring ? ".bd-ring" : ".bd-dot");
+          const style = getComputedStyle(el, stage ? "::after" : null);
+          return { width: parseFloat(style.width), color: style.backgroundColor, ring: style.boxShadow };
+        };
+        return [marker(false), marker(true)];
+      }, stage);
+      const [dot, capture] = styles;
+      assert(dot.width >= 10 && capture.width > dot.width);
+      assert.equal(dot.color, "rgb(16, 32, 51)");
+      assert(capture.ring.includes(dot.color) && capture.ring.includes("inset"));
+    };
     const assertDeselect = async () => {
       await page.focus(cell("f7"));
       await page.keyboard.press("Enter");
@@ -404,6 +419,7 @@ try {
         const to = await center("e5");
         const scroll = await page.evaluate(() => scrollY);
         const touch = await page.touchscreen.touchStart(from.x, from.y);
+        await page.waitForSelector(`${cell("e5")} .bd-dot`);
         await touch.move(from.x, (from.y + to.y) / 2);
         await touch.move(to.x, to.y);
         await page.waitForSelector(`${cell("e7")} .bd-lifted`);
@@ -415,6 +431,7 @@ try {
         const to = await (await page.$(cell("e4"))).boundingBox();
         await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
         await page.mouse.down();
+        await page.waitForSelector(`${cell("e4")} .bd-dot`);
         await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 8 });
         await page.mouse.up();
       }
@@ -759,11 +776,22 @@ try {
       [], "Puzzles should load without an alert");
     await screenshot("puzzles");
     if (mock) {
+      // The first tap answers the square question, even when it lands on our own piece.
+      await page.click(cell("f7"));
+      await page.waitForSelector(`${cell("f7")} .bd-hint`);
+      assert.equal(await page.$(".bd .is-target"), null);
       await assertDeselect();
       await centerBoard();
       const f7 = await center("f7");
       const g7 = await center("g7");
+      await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
       await page.mouse.move(f7.x, f7.y);
+      await page.mouse.down();
+      await page.waitForSelector(`${cell("a7")} .bd-ring`);
+      await assertMarkers(false);
+      await page.mouse.up();
+      await page.click(cell("f7"));
+      await page.waitForSelector(".bd .is-target", { hidden: true });
       await page.mouse.down({ button: "right" });
       await page.mouse.move(g7.x, g7.y, { steps: 4 });
       await page.mouse.up({ button: "right" });
@@ -814,10 +842,19 @@ try {
       if (width === 390) {
         const box = await page.$eval(".blitz .an-stage", board => board.getBoundingClientRect().toJSON());
         const drag = await page.touchscreen.touchStart(box.x + box.width / 16, box.y + box.height * 15 / 16);
+        await assertMarkers(true);
         await drag.move(box.x + box.width / 16, box.y + box.height / 16);
         await drag.end();
       } else {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x, y - box.height / 8);
+        await assertMarkers(true);
+        await page.keyboard.press("Escape");
+        await page.mouse.up();
+        assert.equal(await page.$(".blitz .an-dest, .blitz .is-dragged"), null);
         await choose("a1");
+        await assertMarkers(true);
         await choose("a8");
       }
       await page.waitForSelector('.blitz[data-state="correct"] .an-arrow');

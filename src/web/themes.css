@@ -11,6 +11,9 @@
  * The server-rendered nemesis view inlines this file, so both stay in step.
  */
 
+/* The board stays light in both themes. Its markings need the same dark ink on both. */
+:root { --board-ink: #102033; }
+
 /* Light · Ice board: no coloured blocks, a pale blue-grey hero panel, navy ink. The header is the page with a rule. */
 :root,
 :root[data-theme="light"],

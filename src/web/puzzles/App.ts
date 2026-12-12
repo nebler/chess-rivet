@@ -298,7 +298,7 @@ const App = Def.make({
         return submission ? next.run(Request.make({ submission })) : next;
       }
       const own = to && board.get(to as Square)?.color === board.turn();
-      return $.evolve({ ...settled, drag: null, selected: input._tag === "Tap" && own ? to : null });
+      return $.evolve({ ...settled, drag: null, selected: input._tag === "Tap" && own && from !== to ? to : null });
     },
   },
   view: (h, model) => {
@@ -379,7 +379,7 @@ const App = Def.make({
       ? { square: step.to, kind: badgeKind } as const : null;
     const heading = ownResult ? ownResult.movePassed ? "Good move" : "Review this mistake"
       : catalogResult ? catalogResult.solved ? "Puzzle solved" : "Review the solution"
-      : naming ? "Name the threatened square"
+      : naming ? "Select the threatened square first"
       : assignment.kind === "thrown-win" ? "Keep the win"
       : assignment.kind === "missed-tactic" ? "Find the tactic"
       : assignment.kind === "missed-threat" || assignment.kind === "defend" ? "Find a defense"
@@ -442,7 +442,7 @@ const App = Def.make({
         hint: ownResult?.threatenedSquare ?? (model.hint >= 2 ? assignment.hints.square : model.square),
         arrows: receipt && arrow ? [{ ...arrow, tone }] : [],
         drag: model.drag as { from: string } | null,
-        badge, readOnly: model.busy || Boolean(receipt),
+        badge, readOnly: model.busy || Boolean(receipt), squareOnly: naming || previewing >= 0,
         input: {
           pointer: (event) => Message.Changed({ event }),
           key: (square) => Message.Changed({ event: { _tag: "Tap", square } }),

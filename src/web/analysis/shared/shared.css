@@ -4,7 +4,7 @@
 /* ---------- The board ---------- */
 .an-stage {
   position: relative; aspect-ratio: 1; width: 100%; container-type: inline-size; user-select: none;
-  --board-ink: #102033; border-radius: var(--r);
+  border-radius: var(--r);
   background: conic-gradient(var(--board-dark) 90deg, var(--board-light) 0 180deg, var(--board-dark) 0 270deg, var(--board-light) 0) 0 0 / 25% 25%;
 }
 .an-stage.is-playable { touch-action: none; cursor: pointer; }
@@ -26,8 +26,6 @@
 
 .an-wash { background: color-mix(in srgb, var(--board-last) 62%, transparent); }
 .an-sel { background: color-mix(in srgb, var(--board-last) 88%, transparent); }
-.an-dest::after { content: ""; position: absolute; inset: 36%; border-radius: 50%; background: color-mix(in srgb, var(--board-frame) 70%, transparent); }
-.an-dest.cap::after { inset: 4%; background: none; box-shadow: inset 0 0 0 .7cqw color-mix(in srgb, var(--board-frame) 70%, transparent); }
 .an-ring {
   box-shadow: inset 0 0 0 .8cqw var(--tone);
   transition: opacity 200ms ease, scale 240ms var(--ease-out);

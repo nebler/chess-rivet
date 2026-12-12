@@ -54,7 +54,11 @@ export class Stage {
     this.el.addEventListener("pointerdown", (e) => this.#down(e));
     this.el.addEventListener("pointermove", (e) => this.#move(e));
     this.el.addEventListener("pointerup", (e) => this.#up(e));
-    const cancel = (e: PointerEvent) => { if (this.#drag?.pointer === e.pointerId) this.#endDrag(true); };
+    const cancel = (e: PointerEvent) => {
+      if (this.#drag?.pointer !== e.pointerId) return;
+      this.#endDrag(true);
+      this.#select(null);
+    };
     this.el.addEventListener("pointercancel", cancel);
     this.el.addEventListener("lostpointercapture", cancel);
   }
@@ -214,7 +218,7 @@ export class Stage {
       button.setAttribute("aria-label", button.dataset.label);
       this.#place(button, square);
       button.onkeydown = e => {
-        if (e.key === "Escape") { this.#select(null); return; }
+        if (e.key === "Escape") { this.#endDrag(true); this.#select(null); return; }
         const offset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -8, ArrowDown: 8 }[e.key];
         if (!offset) return;
         e.preventDefault();
@@ -307,6 +311,13 @@ export class Stage {
     if (!piece || !img || piece.color !== this.#play.color || chess.turn() !== this.#play.color) { this.#select(null); return; }
     e.preventDefault();
     const wasSelected = this.#selected === square;
+    // Keep keyboard navigation and Escape on the piece that was picked up.
+    const key = this.el.querySelector<HTMLButtonElement>(`.an-key[data-square="${square}"]`);
+    if (key) {
+      this.el.querySelector<HTMLButtonElement>('.an-key[tabindex="0"]')?.setAttribute("tabindex", "-1");
+      key.tabIndex = 0;
+      key.focus({ preventScroll: true });
+    }
     this.#select(square);
     this.el.setPointerCapture(e.pointerId);
     this.#drag = { box: this.el.getBoundingClientRect(), from: square, img, x: e.clientX, y: e.clientY, moved: false, pointer: e.pointerId, wasSelected };
@@ -321,7 +332,8 @@ export class Stage {
       drag.img.classList.add("is-dragged");
     }
     const box = drag.box;
-    const square = this.#squareAt(e.clientX, e.clientY, box);
+    const over = this.#squareAt(e.clientX, e.clientY, box);
+    const square = over && this.#targets.has(over) ? over : null;
     if ((this.#hover?.dataset.hover ?? null) !== square) {
       this.#hover?.remove();
       this.#hover = square ? this.#cell("an-hover", square) : null;
