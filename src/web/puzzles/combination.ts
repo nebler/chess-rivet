@@ -6,7 +6,7 @@ import { PIECE } from "../moveCaption.ts";
 const attack = (from: Square, to: Square) => ({ from, to, tone: "good" as const });
 
 /** Look behind the king only when the recorded line actually reaches that piece. */
-export function checkingIdea(board: Chess, move: Move, reply?: LineStep, finish?: LineStep) {
+export function checkingIdea(board: Chess, move: Move, reply?: LineStep, finish?: LineStep, hideFork = false) {
   if (!board.isCheck() || board.isCheckmate()) return null;
   const king = board.board().flat().find(p => p?.type === "k" && p.color === board.turn())!.square;
   const checkers = board.attackers(king, move.color);
@@ -16,7 +16,7 @@ export function checkingIdea(board: Chess, move: Move, reply?: LineStep, finish?
   const captures = target && victim && victim.color !== move.color && reply?.from === king &&
     finish?.from === move.to && finish.san.includes("x");
   if (checkers.length > 1) {
-    const rays = captures && board.attackers(target, move.color).includes(move.to)
+    const rays = !hideFork && captures && board.attackers(target, move.color).includes(move.to)
       ? [{ from: move.to, to: target }] : [];
     const pair = checkers.map(square => PIECE[board.get(square)!.type]).join(" and ");
     const text = rays.length && victim
@@ -67,7 +67,7 @@ export function captureIdea(check: LineStep | undefined, reply: LineStep | undef
   }
   if (!board.attackers(move.to, move.color).includes(move.from)) return null;
   const other = checkers.find(s => s !== move.from);
-  if (other) return { title: "Double check and a fork", skewer: false, replay: "See both checks",
+  if (other) return { title: "Double check and a fork", skewer: false, replay: "Replay fork",
     text: `You took the ${victim} on ${move.to}. Your ${piece} forked king and ${victim}. The ${PIECE[board.get(other)!.type]} also gave check.` };
   return { title: "The fork pays off", skewer: false, replay: "See fork",
     text: `From ${move.from}, your ${piece} attacked both king and ${victim}. When the king moved, you took the ${victim} on ${move.to}.` };

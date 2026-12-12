@@ -494,8 +494,11 @@ const App = Def.make({
     const cue = active && shown && !stale
       ? immediate(active, shown, root.turn()) : null;
     const mate = active && mateDiagram(active);
+    // A replay from the payoff revisits both threats. Leave the second target
+    // for the player to find on their first pass through a double check.
+    const revisiting = model.stepFrom > model.index;
     const idea = active && shown && !mate && tone === "good" && shown.color === root.turn()
-      ? checkingIdea(active, shown, arrow, line[model.index + 1]) : null;
+      ? checkingIdea(active, shown, arrow, line[model.index + 1], !revisiting && !catalogResult && passed === true) : null;
     const loss = tone === "bad" && model.index > 0 && model.index <= 2 && !mate && !stale
       ? lostGuard(root, line[0], line[1]) : null;
     const duplicateSolution = ownResult?.movePassed &&
@@ -583,10 +586,10 @@ const App = Def.make({
         slide, back: stepBack, previousFen: slide ? before : undefined,
         pending: !receipt && chosen && previewing < 0 ? { from: chosen.from, to: chosen.to, after: chosen.after, slide: model.tapped } : null,
         verdict: passed === null ? null : passed ? "good" : "bad",
-        hint: exercise ? guided ? exercise.to : clue ? (combination?.skewer ? step!.from : exercise.from) : null
+        hint: exercise ? guided ? exercise.to : clue && !combination?.skewer ? exercise.from : null
           : previewing >= 0 ? null : ownResult?.threatenedSquare ?? (model.hint >= 2 ? assignment.hints.square : model.square),
         formerGuard: loss && model.index === 1 ? loss.guard : null,
-        rays: showClue && combination?.skewer && step ? [{ from: exercise.from, to: guided ? exercise.to : step.from, through: !guided }]
+        rays: showClue && combination && step && (combination.skewer || guided && !"np".includes(exercise.piece)) ? [{ from: exercise.from, to: guided ? exercise.to : step.from, through: !guided }]
           : loss && model.index === 1 ? [loss] : stale?.rays ?? mate?.rays ?? idea?.rays ?? [],
         marked: mate?.marked ?? idea?.rays.map(ray => ray.to) ?? [],
         arrows: mate ? mate.checkers.map(from => ({from, to: mate.king, tone: active!.turn() === root.turn() ? "bad" : "good"}))

@@ -88,7 +88,8 @@ try {
         if (!i && name === "double") {
           assert.match(heading, /Double check/);
           assert.equal((await page.$$(".bd-arrow")).length, 2);
-          assert(await page.$('[data-square="a6"] .bd-covered'));
+          assert.equal(await page.$('[data-square="a6"] .bd-covered'), null);
+          assert.doesNotMatch(caption, /queen|a6/);
         }
         if (!i && name === "skewer") {
           assert.match(heading, /skewer/i);
@@ -112,11 +113,11 @@ try {
           const controlTop = () => page.$eval(".puzzle-steps", el => el.getBoundingClientRect().top);
           const controls = await controlTop();
           await click(".follow-hint");
-          await page.waitForSelector(".bd-hint");
+          await page.waitForSelector(name === "skewer" ? ".bd-through" : ".bd-hint");
           if (name === "skewer") {
             assert(await page.$(".bd-guard"));
             assert.equal(await page.$(".bd-arrow"), null);
-            assert(await page.$('[data-square="d2"] .bd-hint'));
+            assert.equal(await page.$(".bd-hint"), null);
             assert(await page.$(".bd-through"));
             assert.equal(await page.$('[data-square="e1"] .bd-hint'), null);
           }
@@ -125,7 +126,7 @@ try {
           await page.screenshot({path:join(output,name+"-hint-"+width+".png"),fullPage:true});
           await click(".follow-hint");
           await page.waitForSelector('[data-square="'+candidate[2].to+'"] .bd-hint');
-          if (name === "skewer") assert(await page.$(".bd-guard"));
+          assert(await page.$(".bd-guard"));
           await wait(300);
           await page.screenshot({path:join(output,name+"-target-"+width+".png"),fullPage:true});
           assert(await page.$(".follow-reveal"));
@@ -139,6 +140,12 @@ try {
         await click(".tactic-replay");
         await page.waitForFunction(title => document.querySelector(".puzzle-heading").textContent === title,
           {}, flipped ? "A skewer" : "Double check");
+        if (!flipped) {
+          await page.waitForSelector('[data-square="a6"] .bd-covered');
+          assert.equal((await page.$$(".bd-arrow")).length, 2);
+          await wait(430);
+          await page.screenshot({path:join(output,"replay-"+width+".png"),fullPage:true});
+        }
       }
       assert.deepEqual(sent,[sequence[0]]);
       assert.deepEqual(errors,[]);
