@@ -123,7 +123,9 @@ try {
           if (name === "skewer") assert(await page.$(".bd-guard"));
           await wait(300);
           await page.screenshot({path:join(output,name+"-target-"+width+".png"),fullPage:true});
-          await click(".follow-hint");
+          assert(await page.$(".follow-reveal"));
+          assert(Math.abs(controls - await controlTop()) < 1, "Showing the target shifted controls");
+          await click(".follow-hide");
           await page.waitForSelector(".bd-hint",{hidden:true});
         }
       }

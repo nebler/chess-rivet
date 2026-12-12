@@ -582,9 +582,9 @@ const App = Def.make({
           : loss && model.index === 1 ? [loss] : stale?.rays ?? mate?.rays ?? idea?.rays ?? [],
         marked: mate?.marked ?? idea?.rays.map(ray => ray.to) ?? [],
         arrows: mate ? mate.checkers.map(from => ({from, to: mate.king, tone: active!.turn() === root.turn() ? "bad" : "good"}))
-          : loss && model.index === 1 && step ? [{from: step.from, to: step.to, tone: "threat"}, loss.arrow]
-          : loss ? [loss.arrow] : idea ? idea.arrows : cue?.from && cue.targets.length ? cue.targets.map(to => ({ from: cue.from!, to, tone: cue.tone === "good" ? "good" : "threat" }))
+          : loss ? [loss.arrow] : idea ? idea.arrows
           : showClue ? [] : exercise && step ? [{ from: step.from, to: step.to, tone: "threat" }]
+          : cue?.from && cue.targets.length ? cue.targets.map(to => ({ from: cue.from!, to, tone: cue.tone === "good" ? "good" : "threat" }))
           : step && !arrow && shown?.captured ? [{ from: step.from, to: step.to, tone }]
           : receipt && arrow && !followup ? [{ ...arrow, tone }] : played ? [{ from: played.from, to: played.to, tone: "bad" }] : [],
         drag: model.drag as { from: string } | null,
@@ -595,15 +595,16 @@ const App = Def.make({
         },
       })),
       !exercise && tracks.length > 1 ? h.div.class("puzzle-actions puzzle-lines line-picker").attr("role", "group").attr("aria-label", "Choose a line").children(
-            ...tracks.map(({name, label}) => h.button.attr("type", "button")
-              .attr("aria-pressed", model.line === name ? "true" : "false")
-              .on("click", () => Message.Line({ name })).children(label)),
-          ) : null,
+        ...tracks.map(({name, label}) => h.button.attr("type", "button")
+          .attr("aria-pressed", model.line === name ? "true" : "false")
+          .on("click", () => Message.Line({ name })).children(label)),
+      ) : null,
       replay.length && (!receipt || replay.length > 1) ? h.div.class("puzzle-steps").attr("role", "group")
         .attr("aria-label", receipt ? "Review the line" : "Replay your game").children(
           button("Previous move", Message.Step({ delta: -1 }), "control", replayIndex === 0),
           h.span.class("puzzle-meta").children(`Move ${replayIndex}/${replay.length}`),
-          exercise ? button(guided ? "Hide hint" : clue ? "Show target" : "Show hint", Message.FollowHint(), "control follow-hint")
+          exercise && guided ? button("Play for me", Message.Step({ delta: 1 }), "control follow-reveal")
+          : exercise ? button(clue ? "Show target" : "Show hint", Message.FollowHint(), "control follow-hint")
           : payoff && replayIndex === replay.length ? button(payoff.replay, Message.Replay({ index: replayIndex - 2 }), "control")
           : receipt && replayIndex === replay.length ? button("Replay", Message.Replay({ index: 0 }), "control")
           : button(seeReply ? "See their reply" : "Next move", Message.Step({ delta: 1 }),
@@ -645,7 +646,7 @@ const App = Def.make({
             h.div.key(label).children(h.dt.children(label), h.dd.children(text))),
         ) : null,
         receipt ? h.div.class("puzzle-review").children(
-          exercise ? button("Reveal capture", Message.Step({ delta: 1 }), "puzzle-next follow-reveal") : null,
+          exercise && guided ? button("Hide hint", Message.FollowHint(), "puzzle-next follow-hide") : null,
           retryMoment ? h.a.class(loss && model.index === 1 ? "control puzzle-retry" : "button-primary puzzle-retry")
             .attr("href", "/drills?" + new URLSearchParams({ moment: retryMoment })).children("Try again") : null,
           exercise ? null : continueLine ? button("Skip to end", Message.Replay({ index: replay.length }), "puzzle-next")

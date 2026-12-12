@@ -1,0 +1,48 @@
+import { Chess } from "chess.js";
+import { expect, it } from "vitest";
+import { captureIdea, checkingIdea, lostGuard } from "../../src/web/puzzles/combination.ts";
+import { playLine } from "../../src/domain/threats.ts";
+
+const white = "4k3/5ppp/q7/8/8/8/4BPPP/4R1K1 w - - 0 1";
+const black = "5bk1/5ppp/8/8/8/8/3K1PPP/4Q3 b - - 0 1";
+
+it("keeps the fork target separate from the two actual checks", () => {
+  const pos = new Chess(white);
+  const { steps } = playLine(new Chess(white), ["e2b5", "e8d8", "b5a6"]);
+  const move = pos.move("Bb5+");
+  const idea = checkingIdea(pos, move, steps[1], steps[2]);
+  expect(idea?.arrows.map(a => a.from).sort()).toEqual(["b5", "e1"]);
+  expect(idea?.rays).toEqual([{ from: "b5", to: "a6" }]);
+  expect(checkingIdea(pos, move)?.rays).toEqual([]);
+  pos.move("Kd8");
+  expect(captureIdea(steps[0], steps[1], pos.move("Bxa6"))?.title).toBe("Double check and a fork");
+});
+
+it("requires a real payoff beyond the king for a skewer", () => {
+  const pos = new Chess(black);
+  const { steps } = playLine(new Chess(black), ["f8b4", "d2c2", "b4e1"]);
+  const move = pos.move("Bb4+");
+  expect(checkingIdea(pos, move, steps[1])).toBeNull();
+  expect(checkingIdea(pos, move, steps[1], steps[2])?.rays).toEqual([{ from: "d2", to: "e1" }]);
+  pos.move("Kc2");
+  expect(captureIdea(steps[0], steps[1], pos.move("Bxe1"))?.skewer).toBe(true);
+});
+
+it("does not call a captured blocking piece a skewer or a fork", () => {
+  const fen = black.replace("4Q3", "2R1Q3");
+  const pos = new Chess(fen);
+  const { steps } = playLine(new Chess(fen), ["f8b4", "c1c3", "b4c3"]);
+  const move = pos.move("Bb4+");
+  expect(checkingIdea(pos, move, steps[1], steps[2])).toBeNull();
+  pos.move("Rc3");
+  expect(captureIdea(steps[0], steps[1], pos.move("Bxc3+"))).toBeNull();
+});
+
+it("only shows a vanished guard when the other side can take without a recapture", () => {
+  for (const [fen, guarded] of [[white, false], [white.replace("4R1K1", "3QR1K1"), true]] as const) {
+    const { steps } = playLine(new Chess(fen), ["e1f1", "a6e2"]);
+    const guard = lostGuard(new Chess(fen), steps[0], steps[1]);
+    if (guarded) expect(guard).toBeNull();
+    else expect(guard).toMatchObject({ guard: { square: "e1", piece: "R" }, to: "e2" });
+  }
+});
