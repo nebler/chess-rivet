@@ -52,6 +52,7 @@ main > .page-heading:has(.puzzle-modes) { padding-block: 18px 24px; }
   gap: 6px 12px; align-items: center; margin: 12px auto 0; max-width: 420px; text-align: center;
 }
 .puzzle-steps .control { padding-inline: 8px; }
+.puzzle-steps:has(.follow-hint, .follow-reveal) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .puzzle-steps p { grid-column: 1 / -1; line-height: 1.4; }
 
 /* A replay reads as a line of moves; the one on the board is marked. */
@@ -194,13 +195,13 @@ a.puzzle-retry { justify-content: center; }
 .tactic-steps b { font-size: 16px; font-weight: 600; }
 .tactic-steps button:hover { background: var(--hair); }
 .tactic-steps button[aria-pressed=true] {
-  background: var(--action); color: var(--action-ink); border-color: var(--action);
+  background: color-mix(in srgb, var(--action) 28%, var(--page)); border-color: var(--action);
   box-shadow: inset 0 -3px currentColor;
 }
 .tactic-steps button[aria-pressed=true] span { color: inherit; }
 .tactic-steps .tactic-forward b::after {
   content: ""; display: inline-block; vertical-align: 2px; margin-left: 9px;
-  width: 6px; height: 6px; border: solid currentColor; border-width: 2px 2px 0 0;
+  width: 8px; height: 8px; border: solid currentColor; border-width: 2px 2px 0 0;
   transform: rotate(45deg);
 }
 
@@ -228,6 +229,7 @@ body:has(.puzzle-modes) .theme-switch::before {
   inset: 7%; border-radius: 50%; background: var(--board-light);
   box-shadow: inset 0 0 0 3px var(--s-mistake), 0 0 0 1px var(--board-ink);
 }
+.tactic-target .bd-arrow:last-child { opacity: 1; stroke-width: .035; }
 .tactic-target .bd-guard { stroke-width: .085; stroke-dasharray: .13 .13; }
 
 .tactic-capture .bd-covered { inset: 6%; box-shadow: inset 0 0 0 3px var(--good), 0 0 0 1px var(--board-ink); }

@@ -180,6 +180,8 @@ try {
           await page.keyboard.press("ArrowRight");
           await page.waitForSelector(".tactic-steps button:last-child[aria-pressed=true]");
         }
+        const replayTop = () => page.$eval(".tactic-steps", el => el.getBoundingClientRect().top);
+        const captureTop = await replayTop();
         await click(".tactic-steps button:first-child");
         await page.waitForFunction(title => document.querySelector(".puzzle-heading").textContent === title,
           {}, flipped ? "A skewer" : "Double check and a fork");
@@ -192,12 +194,14 @@ try {
           await page.screenshot({path:join(output,"replay-"+width+".png"),fullPage:true});
         }
         assert.equal(await page.$(".puzzle-review .puzzle-primary"), null);
+        assert(Math.abs(await replayTop() - captureTop) < 1, "The replay controls shifted on the check");
         await click(".tactic-forward");
         await page.waitForSelector(".tactic-steps button:nth-child(2)[aria-pressed=true]");
         assert.equal(await page.$(".board.playable"), null);
         assert.match(await page.$eval(".puzzle-candidate", n => n.textContent), /king moved.*queen/);
         assert(await page.$('[data-square="' + candidate[2].to + '"] .bd-covered'));
         await wait(430);
+        assert(Math.abs(await replayTop() - captureTop) < 1, "The replay controls shifted on the reply");
         await page.screenshot({path:join(output,name+"-reply-"+width+".png"),fullPage:true});
         await click(".tactic-forward");
         await page.waitForSelector(".tactic-steps button:last-child[aria-pressed=true]");

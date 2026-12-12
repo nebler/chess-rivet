@@ -539,7 +539,7 @@ const App = Def.make({
     const clue = model.followHint === 1;
     const guided = model.followHint === 2 || model.followMiss;
     const followup = exercise && (model.followMiss ? `Try again. Look for the marked capture with your ${PIECE[exercise.piece]}.`
-      : clue && combination?.skewer ? `Play your ${PIECE[exercise.piece]} along the line through ${step!.from}. What can you take?`
+      : clue && combination?.skewer ? `Look past ${step!.from}. Play the capture with your ${PIECE[exercise.piece]}.`
       : clue ? `Look at the pieces your ${PIECE[exercise.piece]} can attack from ${exercise.from}.`
       : guided ? `Look for the marked capture with your ${PIECE[exercise.piece]}.`
       : combination?.skewer ? "What did the king leave exposed? Play the capture."
@@ -650,7 +650,7 @@ const App = Def.make({
       !finishedLine && replay.length && (!receipt || replay.length > 1) ? h.div.class("puzzle-steps").attr("role", "group")
         .attr("aria-label", receipt ? "Review the line" : "Replay your game").children(
           pendingReply && retry ? retry : button(replayIndex === 1 ? "Start position" : "Previous move", Message.Step({ delta: -1 }), "control", replayIndex === 0),
-          h.span.class("puzzle-meta").children(exercise ? "Your turn" : `Move ${replayIndex}/${replay.length}`),
+          exercise ? null : h.span.class("puzzle-meta").children(`Move ${replayIndex}/${replay.length}`),
           exercise && guided ? button("Play for me", Message.Step({ delta: 1 }), "control follow-reveal")
           : exercise ? button(clue ? "Show target" : "Show hint", Message.FollowHint(), "control follow-hint")
           : receipt && replayIndex === replay.length ? button("Replay", Message.Replay({ index: 0 }), "control")

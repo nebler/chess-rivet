@@ -638,8 +638,8 @@ export const Board = <M>(h: Html.H<M>, o: {
               ]
             }
             if (through) {
-              // Stop at the king's old square. Only the next hint marks the target.
-              const path = `M${point(.43)} L${point(length)}`
+              // Continue just past the center without pointing to the piece behind it.
+              const path = `M${point(.43)} L${point(length + .18)}`
               return [
                 h.path.key(from + to + "-guide").class("bd-guide").attr("d", path),
                 h.path.key(from + to).class("bd-guard bd-through").attr("d", path),
@@ -654,7 +654,8 @@ export const Board = <M>(h: Html.H<M>, o: {
             const vacated = !board[(8 - Number(a.from[1])) * 8 + FILES.indexOf(a.from[0]!)]
             const ring = o.marked?.includes(a.to)
             const inset = ring ? .52 : occupied ? (arrows.length > 1 ? .44 : .36) : undefined
-            const geom = buildArrow(from, to, Boolean(o.arrowReveal), inset, vacated ? 0 : undefined)
+            const adjacentDiagonal = ring && Math.abs(from.x - to.x) === 1 && Math.abs(from.y - to.y) === 1
+            const geom = buildArrow(from, to, Boolean(o.arrowReveal), inset, vacated ? 0 : adjacentDiagonal ? .22 : undefined)
             if (!geom) return []
             if (o.arrowReveal) {
               const length = Math.hypot(to.x - from.x, to.y - from.y)
