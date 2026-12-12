@@ -164,3 +164,4 @@ main > .page-heading:has(.puzzle-modes) { padding-block: 18px 24px; }
 .bd-former-guard { opacity: .38; padding: 11%; }
 .puzzle-board:has(.bd-former-guard) .bd-guard { stroke-width: .075; stroke-dasharray: .09 .12; }
 .puzzle-board .bd-covered { inset: 5%; border-radius: 50%; }
+.puzzle-layout:has(.follow-hint) .puzzle-explanation { min-height: 2lh; }

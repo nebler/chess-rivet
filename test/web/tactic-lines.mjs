@@ -106,14 +106,22 @@ try {
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await page.screenshot({path:join(output,name+"-"+(i+1)+"-"+width+".png"),fullPage:true});
         if (i===1 && passed) {
+          const controlTop = () => page.$eval(".puzzle-steps", el => el.getBoundingClientRect().top);
+          const controls = await controlTop();
           await click(".follow-hint");
           await page.waitForSelector(".bd-hint");
           if (name === "skewer") assert(await page.$(".bd-guard"));
           await wait(300);
+          assert(Math.abs(controls - await controlTop()) < 1, "Hint shifted controls");
           await page.screenshot({path:join(output,name+"-hint-"+width+".png"),fullPage:true});
           await click(".follow-hint");
           await page.waitForSelector(".bd-hint",{hidden:true});
         }
+      }
+      if (passed) {
+        await click(".puzzle-steps button:last-child");
+        await page.waitForFunction(title => document.querySelector(".puzzle-heading").textContent === title,
+          {}, flipped ? "A skewer" : "Double check");
       }
       assert.deepEqual(sent,[sequence[0]]);
       assert.deepEqual(errors,[]);

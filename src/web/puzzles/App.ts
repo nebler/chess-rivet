@@ -589,7 +589,8 @@ const App = Def.make({
         .attr("aria-label", receipt ? "Review the line" : "Replay your game").children(
           button("Previous move", Message.Step({ delta: -1 }), "control", replayIndex === 0),
           h.span.class("puzzle-meta").children(`Move ${replayIndex}/${replay.length}`),
-          receipt && replayIndex === replay.length ? button("Replay", Message.Replay({ index: 0 }), "control")
+          payoff && replayIndex === replay.length ? button(payoff.replay, Message.Replay({ index: replayIndex - 2 }), "control")
+          : receipt && replayIndex === replay.length ? button("Replay", Message.Replay({ index: 0 }), "control")
           : button(exercise ? "Reveal capture" : loss && model.index === 1 ? "See their reply" : continueLine && active?.turn() !== root.turn() ? "See their reply" : "Next move", Message.Step({ delta: 1 }), exercise ? "control" : continueLine || (loss && model.index === 1) ? "control step-primary" : "control", replayIndex === replay.length),
           receipt ? null : h.p.attr("role", "status").children(caption),
         ) : null,
