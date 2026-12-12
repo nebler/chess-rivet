@@ -350,6 +350,21 @@ export function createBankHttpHandler(
         return;
       }
 
+      if (method === "POST" && rest === "drills/blitz/check") {
+        const { fen, solution, move } = await readBoundedJsonBody(req, maxBodyBytes);
+        if (typeof fen !== "string" || fen.length > 128 || typeof solution !== "string" || typeof move !== "string") {
+          throw new HttpRequestError(400, "Invalid puzzle");
+        }
+        try {
+          const board = new Chess(fen);
+          const legal = new Set(board.moves({ verbose: true }).map(m => m.lan));
+          if (!legal.has(solution) || !legal.has(move)) throw Error();
+        } catch { throw new HttpRequestError(400, "Invalid puzzle move"); }
+        const result = await client.mistakeBank.getOrCreate([playerId]).checkBlitzMove({ fen, solution, move });
+        sendJson(res, 200, result, { "cache-control": "no-store" });
+        return;
+      }
+
       if (method === "GET" && rest === "drills/next") {
         const momentId = parseBoundedString("momentId", url.searchParams.get("momentId"), MAX_GAME_ID_LENGTH + 24);
         const bank = client.mistakeBank.getOrCreate([playerId]);

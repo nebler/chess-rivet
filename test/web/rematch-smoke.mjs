@@ -760,10 +760,26 @@ try {
     await screenshot("puzzles");
     if (mock) {
       await assertDeselect();
+      await centerBoard();
+      const f7 = await center("f7");
+      const g7 = await center("g7");
+      await page.mouse.move(f7.x, f7.y);
+      await page.mouse.down({ button: "right" });
+      await page.mouse.move(g7.x, g7.y, { steps: 4 });
+      await page.mouse.up({ button: "right" });
+      await page.waitForSelector(".board .bd-user-arrow");
+      await page.keyboard.press("Escape");
+      assert.equal(await page.$(".board .bd-user-arrow"), null);
       await Promise.all([page.waitForNavigation(), page.click('.puzzle-modes a[href="/drills?mode=blitz"]')]);
       const next = ".blitz-panel button";
       await page.waitForSelector(next);
       assert.match(await page.$eval(".blitz-status", n => n.textContent), /4 from your Blitz losses · 4 on recurring themes · 2 random tactics/);
+      await page.select(".blitz-duration select", "12");
+      assert.equal(await page.$eval(".blitz-clock strong", n => n.textContent), "12.0");
+      await page.reload();
+      await page.waitForSelector(".blitz-duration select");
+      assert.equal(await page.$eval(".blitz-duration select", n => n.value), "12");
+      await page.select(".blitz-duration select", "5");
       await screenshot("blitz-start");
       assert.equal(await page.$eval(".blitz-clock strong", n => n.textContent), "5.0");
       assert.equal(await page.$(".blitz .an-key"), null);
@@ -771,19 +787,41 @@ try {
       await page.waitForSelector('.blitz[data-state="playing"] .an-key');
       assert.equal(await page.$eval(".blitz-source", n => n.textContent), "");
       await screenshot("blitz");
+      const box = await page.$eval(".blitz .an-stage", board => board.getBoundingClientRect().toJSON());
+      const x = box.x + box.width / 16;
+      const y = box.y + box.height * 15 / 16;
+      if (width === 390) {
+        await page.click(".board-tools button:first-child");
+        const bounds = await page.$eval(".blitz .an-stage", board => board.getBoundingClientRect().toJSON());
+        const stroke = await page.touchscreen.touchStart(x, bounds.y + bounds.height * .8);
+        await stroke.move(x, bounds.y + bounds.height * .25);
+        await stroke.end();
+        await page.waitForSelector(".blitz .bd-user-arrow");
+        await page.click(".board-tools button:first-child");
+      } else {
+        await page.mouse.click(x, y, { button: "right" });
+        await page.waitForSelector(".blitz .bd-user-ring");
+        await page.mouse.move(x, y);
+        await page.mouse.down({ button: "right" });
+        await page.mouse.move(x, box.y + box.height / 16, { steps: 6 });
+        await page.mouse.up({ button: "right" });
+        await page.waitForSelector(".blitz .bd-user-arrow");
+      }
       const choose = async (square) => {
         await page.focus(`.blitz .an-key[data-square="${square}"]`);
         await page.keyboard.press("Enter");
       };
       if (width === 390) {
         const box = await page.$eval(".blitz .an-stage", board => board.getBoundingClientRect().toJSON());
-        await page.touchscreen.tap(box.x + box.width / 16, box.y + box.height * 15 / 16);
-        await page.touchscreen.tap(box.x + box.width / 16, box.y + box.height / 16);
+        const drag = await page.touchscreen.touchStart(box.x + box.width / 16, box.y + box.height * 15 / 16);
+        await drag.move(box.x + box.width / 16, box.y + box.height / 16);
+        await drag.end();
       } else {
         await choose("a1");
         await choose("a8");
       }
       await page.waitForSelector('.blitz[data-state="correct"] .an-arrow');
+      assert.equal(await page.$(".blitz .bd-user"), null);
       assert.match(await page.$eval(".blitz-progress", n => n.textContent), /1 correct/);
       assert.match(await page.$eval(".blitz-source", n => n.textContent), /Blitz loss vs Rival.*Ra3.*under time pressure/);
       assert.equal(await page.$(".blitz-source a"), null);

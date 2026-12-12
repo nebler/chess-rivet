@@ -6,6 +6,7 @@ import type { Submission } from "../../drill/judge.ts";
 import { lineTactics } from "../../domain/motifs.ts";
 import type { LineStep } from "../../domain/types.ts";
 import type { AttemptReceipt, DailyQueue, Deferral } from "../../puzzles/types.ts";
+import { moveSound, playSound } from "../boardTools.ts";
 import { puzzleUnavailable } from "../games/api.ts";
 import { reportUrl } from "../games/copy.ts";
 import { symbolFor, symbolLabel } from "../symbols.ts";
@@ -196,11 +197,13 @@ const App = Def.make({
       }
       if (reply.receipt.status === "continue") {
         const { assignment, move } = reply.receipt;
+        moveSound(assignment.lastMove.san);
         return $.evolve({ ...fresh, queue: { ...queue, assignment }, busy: false, intro: true,
           feedback: `${move.san} is right. Opponent played ${assignment.lastMove.san}.` });
       }
       const passed = reply.receipt.status === "graded" ? reply.receipt.movePassed
         : reply.receipt.status === "puzzle-complete" && reply.receipt.solved;
+      playSound(passed ? "correct" : "miss");
       // A right answer stays on the board where the user put it (the played move is step 1 of their line);
       // a wrong one is taken back so the best line can start from the puzzle.
       const index = reply.receipt.status === "puzzle-complete" && reply.receipt.solved ? reply.receipt.line.length
@@ -236,6 +239,8 @@ const App = Def.make({
     Promote: ($, { piece }) => {
       if (!$.model.promotion || $.model.busy) return $.model;
       const move = $.model.promotion + piece;
+      const assignment = ($.model.queue as DailyQueue).assignment!;
+      moveSound(new Chess(assignment.fen).move(move).san);
       const attemptId = crypto.randomUUID();
       const submission = submissionFor($.model, move, attemptId);
       return submission ? $.evolve({ move, attemptId, promotion: null, busy: true, error: "" })
@@ -274,21 +279,18 @@ const App = Def.make({
       if (assignment.source === "own" && assignment.needsSquare && !$.model.square) {
         return input._tag === "Tap" ? $.evolve({ ...settled, square: input.square }) : $.model;
       }
-      if (input._tag === "Lift") return $.evolve({ ...settled, drag: { from: input.from, dx: 0, dy: 0 } });
-      if (input._tag === "Drag") {
-        const drag = $.model.drag as { from: string } | null;
-        return drag ? $.evolve({ drag: { ...drag, dx: input.dx, dy: input.dy } }) : $.model;
-      }
+      if (input._tag === "Lift") return $.evolve({ ...settled, selected: input.from, drag: { from: input.from } });
       const from = input._tag === "Drop" ? input.from : $.model.selected;
       const to = input._tag === "Drop" ? input.to : input.square;
       const board = new Chess(assignment.fen);
-      const legal = from && to ? board.moves({ verbose: true }).filter((move) => move.from === from && move.to === to) : [];
+      const legal = from && to ? board.moves({ square: from as Square, verbose: true }).filter((move) => move.from === from && move.to === to) : [];
       if (legal.length > 1) return $.evolve({
         ...settled, promotion: from! + to!, move: null, drag: null, selected: null, tapped: input._tag === "Tap",
       });
       if (legal[0]) {
         // Playing a move is the answer: it goes to the engine straight away, no confirm step.
         const move = legal[0].lan;
+        moveSound(legal[0].san);
         const attemptId = move === $.model.move && $.model.attemptId ? $.model.attemptId : crypto.randomUUID();
         const submission = submissionFor($.model, move, attemptId);
         const next = $.evolve({ ...settled, move, attemptId, promotion: null, drag: null, selected: null,
@@ -372,7 +374,7 @@ const App = Def.make({
       : catalogResult?.clean;
     const passed = ownResult ? ownResult.movePassed : catalogResult ? catalogResult.solved : null;
     // The answer's own square gets Game Review's badge once it lands.
-    const badgeKind = ownResult ? ownResult.bestLine[0]?.uci === ownResult.candidateLine[0]?.uci ? "best" : "good" : "best";
+    const badgeKind = ownResult ? ownResult.bestLine[0]?.uci === ownResult.candidateLine[0]?.uci ? "best" : "good" : catalogResult?.alternative ? "good" : "best";
     const badge = passed && step && (ownResult ? model.line === "candidateLine" && model.index === 1 : model.index === line.length)
       ? { square: step.to, kind: badgeKind } as const : null;
     const heading = ownResult ? ownResult.movePassed ? "Good move" : "Review this mistake"
@@ -391,7 +393,8 @@ const App = Def.make({
     const progress = queue.completed + (receipt ? 1 : 0);
     const context = assignment.source === "own" ? assignment.context : null;
     const explanations = ownResult?.explanation ?? catalogResult?.explanation ?? [];
-    const solvedReason = ownResult?.movePassed ? whyMoveWorks(root, ownResult, assignment.kind) : null;
+    const solvedReason = catalogResult?.alternative ? `Your move works too. The puzzle line used ${catalogResult.alternative}.`
+      : ownResult?.movePassed ? whyMoveWorks(root, ownResult, assignment.kind) : null;
     const gameNotes = ownResult && context ? gameFeedback(context.playedSan, explanations) : [];
     const answer = ownResult && !ownResult.movePassed ? ownResult.bestLine[0]
       : catalogResult && !catalogResult.solved ? catalogResult.line[assignment.source === "lichess" ? assignment.step : 0] : null;
@@ -438,7 +441,7 @@ const App = Def.make({
         verdict: passed === null ? null : passed ? "good" : "bad",
         hint: ownResult?.threatenedSquare ?? (model.hint >= 2 ? assignment.hints.square : model.square),
         arrows: receipt && arrow ? [{ ...arrow, tone }] : [],
-        drag: model.drag as { from: string; dx: number; dy: number } | null,
+        drag: model.drag as { from: string } | null,
         badge, readOnly: model.busy || Boolean(receipt),
         input: {
           pointer: (event) => Message.Changed({ event }),

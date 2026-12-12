@@ -1,3 +1,4 @@
+import { moveSound } from "../../boardTools.ts";
 import { Chess } from "chess.js";
 import type { MomentReplay } from "../../../server/analysis/moment.ts";
 import { describe, fallback } from "./film-focus.ts";
@@ -311,7 +312,10 @@ export function film(d: MomentReplay, options: FilmOptions) {
       return;
     }
     if (mine !== token) return;
-    if (result.reply) await stage.play(result.reply);
+    if (result.reply) {
+      moveSound(result.reply.san);
+      await stage.play(result.reply);
+    }
     if (mine !== token) return;
     const ended = !result.reply || result.ended;
     setMeter(result.win, true, san);

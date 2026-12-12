@@ -45,7 +45,8 @@
   z-index: 40;
   scale: 1.16;
   transition: scale 140ms var(--m-out);
-  filter: drop-shadow(0 10px 10px color-mix(in srgb, var(--shade) 40%, transparent));
+  will-change: translate;
+  filter: drop-shadow(0 4px 3px color-mix(in srgb, var(--shade) 36%, transparent));
 }
 
 /* A move arriving: from its origin square to here. --dx/--dy are in squares. */
@@ -127,4 +128,28 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .bd-arrow-reveal { animation: none; }
+}
+
+.board-tools { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.board-tools button {
+  display: inline-flex; gap: 6px; align-items: center; justify-content: center;
+  font: 550 14px/1 var(--font); background: transparent; color: var(--ink-2);
+  padding: 0 10px; height: 44px; cursor: pointer; border: 0; border-radius: var(--r);
+}
+.board-tools button:hover { background: var(--hair); }
+.board-tools svg { width: 18px; height: 18px; }
+.board-tools [aria-pressed=true] .mute, .board-tools [aria-pressed=false] .waves { display: none; }
+.board-tools button:first-child[aria-pressed=true] { color: var(--action-ink); background: var(--action); }
+[data-drawing] :is(.bd, .bd .bd-sq, .an-stage) { cursor: crosshair; touch-action: none; }
+[data-drawing] :is(.bd, .an-stage) { outline: 2px solid var(--action); outline-offset: 3px; }
+.an-stage .bd-user-marks { pointer-events: none; position: absolute; inset: 0; width: 100%; height: 100%; z-index: 4; }
+.an-stage .an-promote { z-index: 5; }
+.an-stage .an-hover { box-shadow: inset 0 0 0 3px var(--board-ink); }
+@media (max-width: 760px) {
+  .page-heading:has(.board-tools) { display: flex; align-items: center; gap: 6px; padding-block: 14px; }
+  .page-heading:has(.board-tools) h1 { width: 100%; }
+  .board-tools { gap: 0; }
+  .board-tools button { padding: 0 7px; }
+  .page-heading .puzzle-modes a { padding-inline: 8px; }
+  .page-heading:has(.puzzle-modes) .board-tools button { font-size: 0; padding: 0; gap: 0; width: 40px; }
 }

@@ -12,6 +12,10 @@
   grid-template-rows: auto 1fr auto; gap: 28px clamp(36px, 6vw, 88px); scroll-margin: 12px;
 }
 .blitz-board { grid-area: board; align-self: start; }
+@media (prefers-reduced-motion: no-preference) {
+  .blitz-board .an-piece.is-moving { transition: translate 120ms var(--m-out); }
+  .blitz-board .an-piece.is-taken { transition: opacity 90ms ease-out; }
+}
 .blitz:not([data-state]) .an-stage-pieces { opacity: .58; }
 .blitz-clock { grid-area: clock; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 10px; }
 .blitz-clock strong { font-size: clamp(72px, 9vw, 124px); letter-spacing: -.06em; line-height: 1; font-weight: 300; }
@@ -47,3 +51,9 @@
   .blitz[data-state="playing"] .blitz-panel { display: none; }
   .blitz-progress { gap: 4px; }
 }
+.blitz-clock strong { font-variant-numeric: tabular-nums; }
+.blitz-clock > span:empty { display: none; }
+.blitz-duration { display: inline-flex; gap: 10px; align-items: center; color: var(--ink-2); font-size: 15px; }
+.blitz-duration select { min-height: 44px; padding: 0 8px; border: 1px solid var(--rule); border-radius: var(--r); font: inherit; color: var(--ink); background: var(--surface); }
+.blitz[data-state="checking"] .blitz-track { opacity: .45; }
+.blitz-panel button[hidden] { display: none; }

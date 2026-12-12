@@ -71,6 +71,7 @@ export type CatalogReceipt = {
   rootFen: string;
   line: LineStep[];
   candidate: LineStep;
+  alternative?: string;
   explanation?: readonly string[];
 };
 

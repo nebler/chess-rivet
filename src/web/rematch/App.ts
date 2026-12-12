@@ -4,6 +4,7 @@ import { Chess, type Square } from "chess.js";
 import { Effect, Queue, Schema, Stream, SubscriptionRef } from "effect";
 import type { ProfilePreview } from "../nemesis.ts";
 import type { MatchState } from "../../domain/types.ts";
+import { moveSound } from "../boardTools.ts";
 import { Board, type BoardEvent } from "../Board.ts";
 import { matchCopy } from "./planCopy.ts";
 import { plainPlan, planHit } from "./plan.ts";
@@ -16,7 +17,7 @@ import "./rematch.css";
 
 type Credentials = { player: string; token: string };
 type Operation = "start" | "restore" | "move" | "resign" | "get" | "review" | "open";
-type Drag = { from: string; dx: number; dy: number };
+type Drag = { from: string };
 /** A move shown before the server confirms it. `slide` is off for a piece the user dropped in place. */
 type Optimistic = { fen: string; uci: string; san: string; slide: boolean };
 const Message = UiSchema.TaggedEnum({
@@ -148,6 +149,10 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
   const previewUpdates = Subscription.make("profile", [], () =>
     SubscriptionRef.changes(preview).pipe(Stream.map(value => Message.Profile(value))));
   let lastEvidence: { key: string; hit: ReturnType<typeof planHit> } | undefined;
+  const soundReply = (match: MatchState, previous: MatchState | null) => {
+    const reply = match.history.at(-1);
+    if (reply?.by === "bot" && (!previous || previous.matchId !== match.matchId || previous.history.length < match.history.length)) moveSound(reply.san);
+  };
   return Html.component({ name: "Rematch", model: Model, message: Message }).make({
     init: ($) => {
       const state = $.set({ ...initial, restoreId, busy: Boolean(restoreId) });
@@ -176,17 +181,14 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
         if (!match || !canPlay(match, $.model) || $.model.promotion) return $.model;
         const input = event as BoardEvent;
         if (input._tag === "Deselect") return $.evolve({ selected: null, drag: null });
-        if (input._tag === "Lift") return $.evolve({ selected: input.from, drag: { from: input.from, dx: 0, dy: 0 } });
-        if (input._tag === "Drag") {
-          const drag = $.model.drag as Drag | null;
-          return drag ? $.evolve({ drag: { ...drag, dx: input.dx, dy: input.dy } }) : $.model;
-        }
+        if (input._tag === "Lift") return $.evolve({ selected: input.from, drag: { from: input.from } });
         const from = input._tag === "Drop" ? input.from : $.model.selected;
         const to = input._tag === "Drop" ? input.to : input.square;
         const chess = new Chess(match.fen);
         const legal = from && to ? chess.moves({ square: from as Square, verbose: true }).filter((move) => move.to === to) : [];
         if (legal.length > 1) return $.evolve({ ...clearInput, promotion: from! + to! });
         const move = legal[0];
+        if (move) moveSound(move.san);
         if (move) return $.evolve({ ...clearInput, busy: true, polling: false, revision: $.model.revision + 1, error: "", optimistic: optimisticMove(match, move.lan, input._tag !== "Drop") })
           .run(request("move", matchPath(match) + "/moves", {
             ply: match.history.length, uci: move.lan, clientMoveId: crypto.randomUUID(),
@@ -198,6 +200,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
         const match = $.model.match as MatchState | null;
         if (!match || !$.model.promotion || !Object.hasOwn(promotions, piece) || !canPlay(match, $.model)) return $.model;
         const uci = $.model.promotion + piece;
+        moveSound(new Chess(match.fen).move(uci).san);
         return $.evolve({ ...clearInput, busy: true, polling: false, revision: $.model.revision + 1, error: "", optimistic: optimisticMove(match, uci, true) })
           .run(request("move", matchPath(match) + "/moves", {
             ply: match.history.length, uci, clientMoveId: crypto.randomUUID(),
@@ -208,6 +211,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
         const match = value as MatchState;
         if ($.model.busy || revision !== $.model.revision || !current || !following(current) ||
           match.matchId !== current.matchId || olderSnapshot(match, current)) return $.model;
+        soundReply(match, current);
         const next = $.evolve({ ...(match.fen !== current.fen || match.status !== current.status ? clearInput : {}),
           match, syncError: "", reconcile: false });
         return readyForReview(match) ? next.run(refresh(match, revision)) : next;
@@ -248,6 +252,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
           if (error) return $.evolve({ syncError: "Connection interrupted. Retrying…" }).run(refresh(current, $.model.revision));
           const match = value as MatchState;
           if (olderSnapshot(match, current)) return $.evolve({}).run(refresh(current, revision));
+          soundReply(match, current);
           const next = $.evolve({ ...(match.fen !== current.fen || match.status !== current.status ? clearInput : {}),
             match, syncError: "", reconcile: false });
           return following(match) || readyForReview(match) ? next.run(refresh(match, revision)) : next;
@@ -257,6 +262,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
           return current ? next.run(request("get", matchPath(current), null, false, $.model.revision)) : next;
         }
         const match = value as MatchState;
+        if (operation !== "restore") soundReply(match, current);
         const next = $.evolve({ match, optimistic: null, busy: false, error: "", syncError: "", reconcile: false, restoreId: null });
         return readyForReview(match) ? next.run(refresh(match, $.model.revision)) : next;
       },

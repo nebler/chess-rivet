@@ -1,3 +1,5 @@
+import { boardTools } from "./boardTools.ts";
+import { moveSeconds } from "../puzzles/blitz-clock.ts";
 import { openGames } from "./games/Overview.ts";
 import { openGameReport } from "./games/Report.ts";
 import { ownerJson, type Credentials, type ImportProgress } from "./games/api.ts";
@@ -97,7 +99,7 @@ function openApp(credentials: Credentials, initial?: ImportProgress) {
     const modes = document.createElement("nav");
     modes.className = "puzzle-modes";
     modes.setAttribute("aria-label", "Puzzle mode");
-    for (const [name, href, active] of [["Daily", "/drills", !blitz], ["Blitz · 5s", "/drills?mode=blitz", blitz]] as const) {
+    for (const [name, href, active] of [["Daily", "/drills", !blitz], [`Blitz · ${moveSeconds(credentials.player)}s`, "/drills?mode=blitz", blitz]] as const) {
       const link = document.createElement("a");
       link.textContent = name;
       link.href = href;
@@ -107,6 +109,9 @@ function openApp(credentials: Credentials, initial?: ImportProgress) {
     document.querySelector(".page-heading")!.append(modes);
     if (blitz) void openBlitz(mount, credentials);
     else Layer.launch(BrowserHost.mount(puzzlesApp(credentials), {}, mount)).pipe(Effect.runFork);
+  }
+  if (path === "/drills" || path === "/rematch" || path === "/analysis") {
+    document.querySelector(".page-heading")!.append(boardTools());
   }
 }
 

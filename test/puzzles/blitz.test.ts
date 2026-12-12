@@ -118,3 +118,10 @@ it("adjusts catalog difficulty only outside the middle score band", () => {
   expect(nextLevel(600, 0)).toBe(600);
   expect(nextLevel(2000, 10)).toBe(2000);
 });
+
+it("locks a custom time per move to the original deadline", () => {
+  const turn = blitzTurn(puzzle, 200, 12_000);
+  expect(turn.remaining(5_200)).toBe(7_000);
+  expect(turn.submit(12_199, "c2b2")?.result).toBe("correct");
+  expect(blitzTurn(puzzle, 200, 1_000).submit(1_200, "c2b2")?.result).toBe("timeout");
+});

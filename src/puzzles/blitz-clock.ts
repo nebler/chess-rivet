@@ -3,8 +3,16 @@ import type { BlitzPuzzle } from "./blitz.ts";
 
 export const MOVE_MS = 5000;
 
-export function blitzTurn(puzzle: BlitzPuzzle, start: number) {
-  const end = start + MOVE_MS;
+export function moveSeconds(player: string) {
+  try {
+    const value = Number(localStorage.getItem("chess-rivet:blitz:seconds:" + encodeURIComponent(player)));
+    if (Number.isInteger(value) && value >= 1 && value <= 60) return value;
+  } catch { /* Local storage is optional. */ }
+  return MOVE_MS / 1000;
+}
+
+export function blitzTurn(puzzle: BlitzPuzzle, start: number, durationMs = MOVE_MS) {
+  const end = start + durationMs;
   let closed = false;
   return {
     remaining: (now: number) => Math.max(0, end - now),

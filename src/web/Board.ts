@@ -1,3 +1,4 @@
+import { attachMarks, buildArrow, pos } from "./marks.ts"
 import { Component, Mount } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { Chess } from "chess.js"
@@ -12,7 +13,6 @@ export type BoardEvent =
   | { readonly _tag: "Deselect" }
   | { readonly _tag: "Tap"; readonly square: string }
   | { readonly _tag: "Lift"; readonly from: string }
-  | { readonly _tag: "Drag"; readonly dx: number; readonly dy: number }
   | { readonly _tag: "Drop"; readonly from: string; readonly to: string | null }
 
 export interface BoardInput<M> {
@@ -33,8 +33,7 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
   Stream.callback<BoardEvent>((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {
-        const squareAt = (x: number, y: number) => {
-          const r = node.getBoundingClientRect()
+        const squareAt = (x: number, y: number, r = node.getBoundingClientRect()) => {
           const col = Math.floor(((x - r.left) / r.width) * 8)
           const row = Math.floor(((y - r.top) / r.height) * 8)
           if (col < 0 || col > 7 || row < 0 || row > 7) return null
@@ -43,7 +42,7 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
           const rank = flipped ? row + 1 : 8 - row
           return FILES[file]! + String(rank)
         }
-        let press: { id: number; x: number; y: number; square: string; own: boolean; lifted: boolean } | null = null
+        let press: { id: number; x: number; y: number; square: string; own: boolean; lifted: boolean; box: DOMRect; cell: HTMLElement } | null = null
         // The square under a dragged piece gets a ring. Pointer capture pins :hover to the board, so it is set here.
         let over: string | null = null
         const markOver = (square: string | null) => {
@@ -61,12 +60,13 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
           const square = squareAt(e.clientX, e.clientY)
           if (!square) return
           const cell = node.querySelector<HTMLButtonElement>(`[data-square="${square}"]`)
-          const own = cell?.getAttribute("data-own") === "true"
+          if (!cell) return
+          const own = cell.getAttribute("data-own") === "true"
           // Keep the roving tab stop on the touched square without painting the keyboard focus ring.
           cell?.focus({ preventScroll: true, focusVisible: false } as FocusOptions)
           // Press feedback lands on pointer-down, straight in the DOM, before any model round trip.
           cell?.setAttribute("data-pressed", "")
-          press = { id: e.pointerId, x: e.clientX, y: e.clientY, square, own, lifted: false }
+          press = { id: e.pointerId, x: e.clientX, y: e.clientY, square, own, lifted: false, box: node.getBoundingClientRect(), cell }
           node.setPointerCapture(e.pointerId)
           e.preventDefault()
         }
@@ -79,8 +79,9 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
             press.lifted = true
             Queue.offerUnsafe(queue, { _tag: "Lift", from: press.square })
           }
-          Queue.offerUnsafe(queue, { _tag: "Drag", dx, dy })
-          markOver(squareAt(e.clientX, e.clientY))
+          // Lift and drop change chess state. Pointer motion only moves one sprite.
+          press.cell.style.setProperty("--drag-offset", `${dx}px ${dy}px`)
+          markOver(squareAt(e.clientX, e.clientY, press.box))
         }
         const up = (e: PointerEvent) => {
           if (!press || e.pointerId !== press.id) return
@@ -163,13 +164,6 @@ const cells = (fen: string): Array<string | null> =>
 const pieceSrc = (p: string) => `/drills/pieces/${p === p.toUpperCase() ? "w" : "b"}${p.toUpperCase()}.svg`
 const PIECE_NAME: Record<string, string> = { k: "king", q: "queen", r: "rook", b: "bishop", n: "knight", p: "pawn" }
 
-/** Grid position (0..7, top-left origin) of a square as drawn. */
-const pos = (square: string, flipped: boolean) => {
-  const file = FILES.indexOf(square[0]!)
-  const rank = Number(square[1])
-  return flipped ? { x: 7 - file, y: rank - 1 } : { x: file, y: 8 - rank }
-}
-
 // Arrow colours after Chess.com's Game Review: green = better move, red = problem, orange = threat/idea.
 const TONE_COLOR: Record<Tone, string> = { good: "var(--good)", bad: "var(--mistake)", threat: "var(--s-mistake)" }
 
@@ -233,77 +227,6 @@ const inspectPosition = (fen: string): PositionStatus => {
   }
 }
 
-// Arrow geometry in board square units (viewBox 0 0 8 8; 1 square = 1.0).
-// Shaft ~12.5% of a square, bold Chess.com-proportioned head, unified polygon silhouette.
-const SHAFT_HW = 0.0625
-const HEAD_HW = 0.185
-const HEAD_LEN = 0.30
-const TAIL_OFFSET = 0.22
-const TIP_OFFSET = 0.05
-
-const fmt = (n: number) => Number(n.toFixed(4))
-
-/** Build a single closed SVG path for either a straight arrow or a knight L-arrow. */
-const buildArrow = (from: { x: number; y: number }, to: { x: number; y: number }, straight = false) => {
-  const dx = to.x - from.x
-  const dy = to.y - from.y
-  const start0 = { x: from.x + 0.5, y: from.y + 0.5 }
-  const end = { x: to.x + 0.5, y: to.y + 0.5 }
-  const isKnight = (Math.abs(dx) === 1 && Math.abs(dy) === 2) || (Math.abs(dx) === 2 && Math.abs(dy) === 1)
-
-  if (isKnight && !straight) {
-    const corner = Math.abs(dy) === 2 ? { x: start0.x, y: end.y } : { x: end.x, y: start0.y }
-    const u1 = { x: Math.sign(corner.x - start0.x), y: Math.sign(corner.y - start0.y) }
-    const u2 = { x: Math.sign(end.x - corner.x), y: Math.sign(end.y - corner.y) }
-    const n1 = { x: -u1.y, y: u1.x }
-    const n2 = { x: -u2.y, y: u2.x }
-    const tail = { x: start0.x + u1.x * TAIL_OFFSET, y: start0.y + u1.y * TAIL_OFFSET }
-    const tip = { x: end.x - u2.x * TIP_OFFSET, y: end.y - u2.y * TIP_OFFSET }
-    const base = { x: tip.x - u2.x * HEAD_LEN, y: tip.y - u2.y * HEAD_LEN }
-    const cLeft = { x: corner.x + SHAFT_HW * (n1.x + n2.x), y: corner.y + SHAFT_HW * (n1.y + n2.y) }
-    const cRight = { x: corner.x - SHAFT_HW * (n1.x + n2.x), y: corner.y - SHAFT_HW * (n1.y + n2.y) }
-
-    const pts = [
-      { x: tail.x + SHAFT_HW * n1.x, y: tail.y + SHAFT_HW * n1.y },
-      cLeft,
-      { x: base.x + SHAFT_HW * n2.x, y: base.y + SHAFT_HW * n2.y },
-      { x: base.x + HEAD_HW * n2.x, y: base.y + HEAD_HW * n2.y },
-      tip,
-      { x: base.x - HEAD_HW * n2.x, y: base.y - HEAD_HW * n2.y },
-      { x: base.x - SHAFT_HW * n2.x, y: base.y - SHAFT_HW * n2.y },
-      cRight,
-      { x: tail.x - SHAFT_HW * n1.x, y: tail.y - SHAFT_HW * n1.y }
-    ]
-    const d = `M${pts.map((p) => `${fmt(p.x)} ${fmt(p.y)}`).join("L")}Z`
-    // The centreline the draw-in mask strokes along, tail to tip.
-    const spine = `M${fmt(tail.x)} ${fmt(tail.y)}L${fmt(corner.x)} ${fmt(corner.y)}L${fmt(tip.x)} ${fmt(tip.y)}`
-    return { d, spine }
-  }
-
-  const len = Math.hypot(dx, dy)
-  if (len < 0.01) return null
-  const ux = dx / len
-  const uy = dy / len
-  const nx = -uy
-  const ny = ux
-  const tail = { x: start0.x + ux * TAIL_OFFSET, y: start0.y + uy * TAIL_OFFSET }
-  const tip = { x: end.x - ux * TIP_OFFSET, y: end.y - uy * TIP_OFFSET }
-  const base = { x: tip.x - ux * HEAD_LEN, y: tip.y - uy * HEAD_LEN }
-
-  const pts = [
-    { x: tail.x + SHAFT_HW * nx, y: tail.y + SHAFT_HW * ny },
-    { x: base.x + SHAFT_HW * nx, y: base.y + SHAFT_HW * ny },
-    { x: base.x + HEAD_HW * nx, y: base.y + HEAD_HW * ny },
-    tip,
-    { x: base.x - HEAD_HW * nx, y: base.y - HEAD_HW * ny },
-    { x: base.x - SHAFT_HW * nx, y: base.y - SHAFT_HW * ny },
-    { x: tail.x - SHAFT_HW * nx, y: tail.y - SHAFT_HW * ny }
-  ]
-  const d = `M${pts.map((p) => `${fmt(p.x)} ${fmt(p.y)}`).join("L")}Z`
-  const spine = `M${fmt(tail.x)} ${fmt(tail.y)}L${fmt(tip.x)} ${fmt(tip.y)}`
-  return { d, spine }
-}
-
 /** Sweep a band along the arrow, with enough width to cover its head. */
 const revealBand = (from: ReturnType<typeof pos>, to: ReturnType<typeof pos>, length: number) => {
   const angle = Math.atan2(to.y - from.y, to.x - from.x)
@@ -321,92 +244,24 @@ const UserMarks = Mount.make("BoardUserMarks", { args: { fen: Schema.String, fli
   (node: SVGSVGElement, args, changes) => {
     let flipped = args.flipped
     let fen = args.fen
-    const marks = new Map<string, { from: string; to: string }>()
-    let press: { id: number; from: string; to: string } | null = null
-    const board = () => node.parentElement
-    const squareAt = (x: number, y: number) => {
-      const el = board()
-      if (!el) return null
-      const r = el.getBoundingClientRect()
-      const col = Math.floor(((x - r.left) / r.width) * 8)
-      const row = Math.floor(((y - r.top) / r.height) * 8)
-      if (col < 0 || col > 7 || row < 0 || row > 7) return null
-      return FILES[flipped ? 7 - col : col]! + String(flipped ? row + 1 : 8 - row)
-    }
-    const shape = (m: { from: string; to: string }, live = false) => {
-      const cls = `bd-user${live ? " is-live" : ""}`
-      if (m.from === m.to) {
-        const { x, y } = pos(m.from, flipped)
-        return `<circle class="${cls} bd-user-ring" cx="${x + 0.5}" cy="${y + 0.5}" r="0.45"/>`
-      }
-      const geom = buildArrow(pos(m.from, flipped), pos(m.to, flipped))
-      return geom ? `<path class="${cls} bd-user-arrow" d="${geom.d}"/>` : ""
-    }
-    const draw = () => {
-      const live = press && press.from !== press.to && !marks.has(`${press.from}${press.to}`) ? shape(press, true) : ""
-      node.innerHTML = [...marks.values()].map((m) => shape(m)).join("") + live
-    }
-    const down = (e: PointerEvent) => {
-      if (e.button === 0) {
-        if (marks.size) { marks.clear(); draw() }
-        return
-      }
-      if (e.button !== 2 || e.pointerType === "touch") return
-      const square = squareAt(e.clientX, e.clientY)
-      if (!square) return
-      press = { id: e.pointerId, from: square, to: square }
-      board()?.setPointerCapture(e.pointerId)
-      e.preventDefault()
-    }
-    const move = (e: PointerEvent) => {
-      if (!press || e.pointerId !== press.id) return
-      const square = squareAt(e.clientX, e.clientY) ?? press.to
-      if (square === press.to) return
-      press.to = square
-      draw()
-    }
-    const up = (e: PointerEvent) => {
-      if (!press || e.pointerId !== press.id || e.button !== 2) return
-      const key = `${press.from}${press.to}`
-      if (marks.has(key)) marks.delete(key)
-      else marks.set(key, { from: press.from, to: press.to })
-      press = null
-      draw()
-    }
-    const cancel = (e: PointerEvent) => {
-      if (!press || e.pointerId !== press.id) return
-      press = null
-      draw()
-    }
-    const menu = (e: Event) => e.preventDefault()
-    let attached: HTMLElement | null = null
+    let marks: ReturnType<typeof attachMarks> | undefined
     const attach = () => {
-      const el = board()
-      if (!el || attached) return
-      attached = el
-      el.addEventListener("pointerdown", down)
-      el.addEventListener("pointermove", move)
-      el.addEventListener("pointerup", up)
-      el.addEventListener("pointercancel", cancel)
-      el.addEventListener("contextmenu", menu)
+      if (!marks && node.parentElement) marks = attachMarks(node, flipped)
     }
     attach()
-    const frame = attached ? 0 : requestAnimationFrame(attach)
+    const frame = marks ? 0 : requestAnimationFrame(attach)
     return changes.pipe(
       Stream.runForEach((next) => Effect.sync(() => {
-        attach()
-        if (next.fen !== fen) { fen = next.fen; marks.clear(); press = null }
+        if (next.fen !== fen || flipped !== next.flipped) marks?.clear()
+        if (next.flipped !== flipped) {
+          marks?.dispose()
+          marks = undefined
+        }
         flipped = next.flipped
-        draw()
+        fen = next.fen
+        attach()
       })),
-      Effect.ensuring(Effect.sync(() => {
-        cancelAnimationFrame(frame)
-        attached?.removeEventListener("pointerdown", down)
-        attached?.removeEventListener("pointermove", move)
-        attached?.removeEventListener("pointerup", up)
-        attached?.removeEventListener("pointercancel", cancel)
-        attached?.removeEventListener("contextmenu", menu)
-      })),
+      Effect.ensuring(Effect.sync(() => { cancelAnimationFrame(frame); marks?.dispose() })),
       Effect.as(Component.noop)
     )
   })
@@ -460,9 +315,9 @@ type Move = { readonly from: string; readonly to: string }
 type Motion = { readonly dx: number; readonly dy: number; readonly delay: number; readonly duration: number }
 
 /** Longer trips take a little longer, so a rook across the board doesn't outrun a pawn push. */
-const travel = (dx: number, dy: number) => Math.round(Math.min(260, 150 + 38 * Math.sqrt(Math.hypot(dx, dy))))
+const travel = (dx: number, dy: number) => Math.round(Math.min(165, 82 + 28 * Math.sqrt(Math.hypot(dx, dy))))
 /** The pause between a move and the reply that arrived with it. Matches --m-beat. */
-const BEAT = 300
+const BEAT = 195
 
 const isCastle = (fen: Array<string | null>, move: Move) => {
   const fromFile = FILES.indexOf(move.from[0]!)
@@ -486,7 +341,7 @@ export const Board = <M>(h: Html.H<M>, o: {
   readonly lastMove: Move | null
   readonly arrows: ReadonlyArray<Arrow>
   readonly arrowReveal?: string
-  readonly drag: { readonly from: string; readonly dx: number; readonly dy: number } | null
+  readonly drag: { readonly from: string } | null
   /** Animate the last move's piece sliding in (off for a piece the user just dropped there) */
   readonly slide: boolean
   /** A move-quality badge on a square, as Game Review shows on the destination square */
@@ -697,7 +552,7 @@ export const Board = <M>(h: Html.H<M>, o: {
                 .attr(
                   "style",
                   lifted
-                    ? `translate:${o.drag!.dx}px ${o.drag!.dy}px`
+                    ? "translate:var(--drag-offset, 0 0)"
                     : motion
                     ? `--dx:${motion.dx};--dy:${motion.dy};animation-delay:${motion.delay}ms;animation-duration:${motion.duration}ms`
                     : ""

@@ -150,9 +150,17 @@ The [recorded run](docs/experiments/rook-fork.json) starts one king-and-rook ver
 
 This experiment tests a small search engine between commands. Stockfish and Maia still run on the host. Forking either engine during an active search remains untested.
 
-## Five-second Blitz puzzles
+## Board controls
 
-Open **Puzzles → Blitz · 5s** (`/drills?mode=blitz`). Each round has ten positions. Play one move before the timer expires, then review the solution and advance when ready. Scoring accepts the recorded first move or any immediate checkmate.
+Drag a piece or select it and then its destination. Right-drag to draw an arrow or right-click to circle a square. On touchscreens, toggle **Draw**, drag or tap, then toggle it off to play. Repeat a mark to remove it. **Clear** or Escape removes all drawings. **Sound** toggles move, capture and puzzle feedback sounds and remembers the setting in this browser.
+
+## Timed Blitz puzzles
+
+Open **Puzzles → Blitz** (`/drills?mode=blitz`). Choose 1–60 seconds per move before the round. The default is five seconds. Each of the ten positions gets a fresh clock. Your time preference and personal best for each duration are stored locally per player.
+
+Blitz and daily catalog puzzles accept the recorded move or any immediate mate. If the recorded move mates in one, another solution must also mate immediately. Otherwise Stockfish checks alternatives at 100,000 nodes per search. It accepts a forced win by mate or a move within four estimated win percentage points of the best move that also stays within 40 centipawns or retains at least a +3.5 advantage. A forced mate must stay a forced mate. These are engine estimates. A successful alternative completes a catalog puzzle with the move you actually played.
+
+The Blitz clock stops on submission. If Stockfish cannot verify a move, **Retry check** checks that same answer without using more time.
 
 The round starts with a breakdown of the positions. Each answer reveals where the puzzle came from. After a miss, the board shows your move and the solution. When the round ends, you can practise missed positions from your own games without the timer or open the original move in Analysis.
 

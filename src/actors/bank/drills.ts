@@ -1,3 +1,4 @@
+import { checkAlternative } from "../../puzzles/alternatives.ts";
 import { eligible } from "../../puzzles/eligible-sql.ts";
 import { randomUUID } from "node:crypto";
 import { Chess } from "chess.js";
@@ -10,7 +11,7 @@ import type { CatalogEntry, OwnEntry } from "../../puzzles/daily.ts";
 import { momentFocus } from "../../puzzles/match.ts";
 import type { AttemptReceipt, CatalogReceipt, CatalogTurn, DailyQueue, Deferral } from "../../puzzles/types.ts";
 import type { RawAccess } from "rivetkit/db";
-import type { LineStep, MomentKind, MomentRecord, MomentRuleTags } from "../../domain/types.ts";
+import type { EngineService, LineStep, MomentKind, MomentRecord, MomentRuleTags } from "../../domain/types.ts";
 import type { DrillPosition, Judgment, Receipt, Submission } from "../../drill/judge.ts";
 
 export async function migrateDrills(sql: RawAccess) {
@@ -96,7 +97,7 @@ function focusFor(row: Row) {
 }
 
 export class DrillStore {
-  constructor(private readonly sql: RawAccess) {}
+  constructor(private readonly sql: RawAccess, private readonly engine?: EngineService) {}
 
   /**
    * There is no review schedule: every position can be practised at any time, so no drill alarm
@@ -312,6 +313,20 @@ export class DrillStore {
   }
 
   private async submitCatalog(input: Submission, now: () => number) {
+    // Check an off-line move before locking SQLite. Validate the assignment
+    // and cursor again below, in case another tab advanced during the search.
+    const [snapshot] = await this.sql.execute(`SELECT cursor, position FROM puzzle_daily_items
+      WHERE assignment_id=? AND source='lichess' AND day=? AND clean IS NULL`, input.assignmentId, utcDay(now()));
+    let accepted: boolean | null = false;
+    if (snapshot && input.step !== undefined && input.step === Number(snapshot.cursor)) {
+      const entry = JSON.parse(String(snapshot.position)) as CatalogEntry;
+      const fen = entry.line[input.step - 1]?.fen ?? entry.fen;
+      const solution = entry.line[input.step]!.uci;
+      if (solution !== input.move) {
+        try { accepted = await checkAlternative(this.engine, fen, solution, input.move); }
+        catch { return { status: "illegal" } as const; }
+      }
+    }
     return this.sql.transaction(async (tx) => {
       const committed = await this.receipt(input, tx);
       if (committed) return committed;
@@ -332,7 +347,8 @@ export class DrillStore {
       }
       const candidate = asStep(played);
       const expected = entry.line[cursor]!;
-      const solved = candidate.uci === expected.uci || board.isCheckmate();
+      if (!snapshot || snapshot.position !== item.position || accepted === null) return { status: "indeterminate" } as const;
+      const solved = candidate.uci === expected.uci || accepted;
       const hinted = Boolean(item.hinted || input.hinted);
       const next = entry.line[cursor + 1];
       let result: CatalogTurn | CatalogReceipt;
@@ -346,6 +362,7 @@ export class DrillStore {
         const line = solved ? [...entry.line.slice(0, cursor), candidate] : entry.line;
         result = { status: "puzzle-complete", attemptId: input.attemptId, solved, clean, line,
           candidate, puzzleId: entry.puzzleId, rootFen: entry.fen,
+          ...(accepted && { alternative: expected.san }),
           ...(!solved && { explanation: explainPuzzleMove(played, moveUci(new Chess(played.before), expected.uci)) }),
         };
         await tx.execute("UPDATE puzzle_daily_items SET clean=? WHERE id=?", Number(clean), String(item.id));

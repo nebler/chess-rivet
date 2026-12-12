@@ -223,6 +223,7 @@ describe("P1-9 HTTP hardening & production server lifecycle", () => {
         getOrCreate() {
           lookups++;
           return {
+            checkBlitzMove: async () => ({ accepted: true }),
             submitAttempt: async (input: unknown) => {
               submissions.push(input);
               return { status: "expired" };
@@ -237,6 +238,12 @@ describe("P1-9 HTTP hardening & production server lifecycle", () => {
         headers: { authorization: "Bearer test-owner" },
       });
       expect(badLevel.status).toBe(400);
+      const check = (move: string) => fetch(`${server.url}/api/players/owner/drills/blitz/check`, {
+        method: "POST",
+        headers: { authorization: "Bearer test-owner", "content-type": "application/json" },
+        body: JSON.stringify({ fen: "7k/5Q2/6K1/8/8/8/8/8 w - - 0 1", solution: "f7g7", move }),
+      });
+      expect((await check("a2a3")).status).toBe(400);
       expect(lookups).toBe(0);
       const body = { assignmentId: "assignment", attemptId: "attempt", move: "e2e4", square: null };
       const post = (body: object) => fetch(`${server.url}/api/players/owner/drills/attempts`, {
@@ -254,6 +261,7 @@ describe("P1-9 HTTP hardening & production server lifecycle", () => {
       expect((await post(deferral)).status).toBe(200);
       expect((await post({ ...body, step: 0, hinted: false })).status).toBe(200);
       expect(submissions).toEqual([deferral, { ...body, step: 0, hinted: false }]);
+      expect(await (await check("f7f8")).json()).toEqual({ accepted: true });
     } finally {
       await server.close();
     }

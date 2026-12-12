@@ -1,4 +1,5 @@
 import { blitzProfile } from "./blitz.ts";
+import { checkAlternative } from "../../puzzles/alternatives.ts";
 import { blitzRound } from "../../puzzles/blitz.ts";
 import { readCatalog } from "../../puzzles/catalog.ts";
 import { DrillStore } from "./drills.ts";
@@ -420,6 +421,10 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         await reconcileAllFromSqlite(c, { clearRecovery: true });
       },
 
+      checkBlitzMove: async (_c, input: { fen: string; solution: string; move: string }) => ({
+        accepted: await checkAlternative(deps.engine, input.fen, input.solution, input.move),
+      }),
+
       nextBlitzRound: async (c, level: number) => {
         const cfg = await ensurePlayerConfig(c);
         const [history, catalog] = await Promise.all([blitzProfile(c.db, cfg.profileId), readCatalog()]);
@@ -437,7 +442,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         if (!input || typeof input.assignmentId !== "string" || !/^[\w-]{1,128}$/.test(input.assignmentId)) {
           return { status: "invalid" } as const;
         }
-        const drills = new DrillStore(c.db);
+        const drills = new DrillStore(c.db, deps.engine);
         if ("defer" in input) {
           if (input.defer !== true || typeof input.day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(input.day)) {
             return { status: "invalid" } as const;
