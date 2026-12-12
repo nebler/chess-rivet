@@ -81,6 +81,19 @@ try {
         await page.screenshot({path:join(output,"menu-390.png"),fullPage:true});
         await page.keyboard.press("Escape");
         await page.waitForSelector("#puzzle-menu", {hidden:true});
+        const draw = ".board-tools button:first-child";
+        const clear = ".board-tools button:nth-child(2)";
+        const drawLeft = () => page.$eval(draw, el => el.getBoundingClientRect().left);
+        const left = await drawLeft();
+        await page.waitForSelector(clear, {hidden:true});
+        await click(draw);
+        await click('[data-square="b3"]');
+        await page.waitForSelector(".bd-user-ring");
+        await page.waitForSelector(clear, {visible:true});
+        assert.equal(await drawLeft(), left);
+        await click(clear);
+        await page.waitForSelector(".bd-user-ring", {hidden:true});
+        await page.waitForSelector(clear, {hidden:true});
         assert.equal(await top(), initial);
       }
       await play(candidate[0]);

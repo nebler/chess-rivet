@@ -4,7 +4,13 @@
   display: grid; place-items: center; min-height: 44px; padding: 0 16px; border-radius: var(--r);
   font-size: 15px; font-weight: 600; color: var(--ink-2); text-decoration: none;
 }
-.puzzle-modes a[aria-current] { background: var(--ink); color: var(--page); }
+.puzzle-modes a[aria-current] {
+  background: color-mix(in srgb, var(--action) 18%, var(--page)); color: var(--ink);
+  box-shadow: inset 0 -2px var(--action);
+}
+/* Put Clear on the inside so adding a mark never shifts Draw or Sound. */
+.page-heading:has(.puzzle-modes) .board-tools button:nth-child(2) { order: -1; }
+main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nth-child(2) { display: none; }
 .puzzle-modes a:not([aria-current]):hover { background: var(--hair); }
 .blitz {
   display: grid; grid-template-columns: minmax(0, min(600px, max(380px, 100dvh - 190px))) minmax(260px, 380px);

@@ -194,10 +194,15 @@ a.puzzle-retry { justify-content: center; }
 .tactic-steps b { font-size: 16px; font-weight: 600; }
 .tactic-steps button:hover { background: var(--hair); }
 .tactic-steps button[aria-pressed=true] {
-  border-color: currentColor; box-shadow: inset 0 -3px currentColor;
-  background: color-mix(in srgb, var(--action) 22%, var(--page));
+  background: var(--action); color: var(--action-ink); border-color: var(--action);
+  box-shadow: inset 0 -3px currentColor;
 }
 .tactic-steps button[aria-pressed=true] span { color: inherit; }
+.tactic-steps .tactic-forward b::after {
+  content: ""; display: inline-block; vertical-align: 2px; margin-left: 9px;
+  width: 6px; height: 6px; border: solid currentColor; border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
+}
 
 .compact-origin { display: none; }
 body:has(.puzzle-modes) .theme-switch::before {
@@ -253,8 +258,4 @@ body:has(.puzzle-modes) .theme-switch::before {
 }
 .puzzle-steps:has(.follow-hint, .follow-reveal) .puzzle-meta { color: var(--ink); font-weight: 600; }
 
-.tactic-steps button.tactic-forward {
-  background: var(--action); color: var(--action-ink); border-color: var(--action);
-}
-.tactic-steps .tactic-forward span { color: inherit; }
 .puzzle-explanation:has(.tactic-steps) .puzzle-candidate { min-height: 2lh; }
