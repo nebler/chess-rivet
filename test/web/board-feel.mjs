@@ -121,9 +121,13 @@ try {
     await page.waitForSelector(".bd-lifted",{hidden:true});
     await wait(170);
     assert(await page.$('[data-square="c4"] .bd-piece'));
+    const captureSquare = '[data-square="d6"]';
+    const captureColor = () => page.$eval(captureSquare, n => getComputedStyle(n).backgroundColor);
+    const idleColor = await captureColor();
     const drop = await drag("c4","d6");
     await page.waitForSelector('.bd-lifted');
     await page.waitForSelector('[data-square="d6"] .bd-ring', { visible: true });
+    assert.notEqual(await captureColor(), idleColor, "Highlight the drop square under the pointer");
     await shot("drag");
     await watch();
     await drop();

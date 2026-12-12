@@ -66,6 +66,7 @@
   .bd.playable:not(.is-dragging) .is-target:hover .bd-ring { background: var(--sq-last); }
 }
 .bd.is-dragging .is-target[data-over] .bd-dot { visibility: hidden; }
+.bd.is-dragging .is-target[data-over]:has(.bd-ring) { background: var(--sq-sel); }
 .bd.is-dragging .is-target[data-over]:has(.bd-dot)::after {
   content: ""; position: absolute; inset: 0; pointer-events: none;
   background: color-mix(in srgb, var(--board-last) 18%, transparent);
