@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Mate or exit · Chess Rivet</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 var(--font-sans,system-ui);color:var(--foreground,#17253d)}
+main{display:grid;grid-template-columns:1.04fr 1fr;align-items:center;gap:clamp(16px,4vw,36px);max-width:740px;margin:auto}
+#board{position:relative;isolation:isolate;aspect-ratio:1;border-radius:4px;overflow:hidden;background:conic-gradient(#8097a7 90deg,#d4dde3 0 180deg,#8097a7 0 270deg,#d4dde3 0) 0 0/25% 25%;color:#0d1929}
+#board span,#board img{position:absolute;width:12.5%;height:12.5%;left:0;top:0;transform:translate(calc(100% * var(--x)),calc(100% * var(--y)))}
+#board img{padding:.45%;z-index:2;transition:transform .24s cubic-bezier(.22,.75,.22,1)}#board span{font:bold 10px/1.2 system-ui;padding:1px 2px}
+#board b{position:absolute;bottom:1px;right:2px}.goal{box-shadow:inset 0 0 0 3px #1f536f}.moved{background:#ffdf7b7a}.glow{background:radial-gradient(#ff8278 20%,#ef655969 58%,transparent 72%)}.exit{box-shadow:inset 0 0 0 3px #187747;background:#81f1c891}
+svg{position:absolute;inset:0;width:100%;pointer-events:none;z-index:3}
+header,footer,.answers{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header{color:var(--muted-foreground,#526174);font-size:13px;font-weight:600}
+h2{font-size:clamp(21px,3vw,25px);line-height:1.15;letter-spacing:-.03em;margin:10px 0}
+p{margin:0 0 16px;min-height:4.35em;text-wrap:pretty}
+button{color:inherit;background:transparent;cursor:pointer;font:inherit;font-size:14px;font-weight:600;min-height:44px;border:1px solid var(--border,#9dabb8);border-radius:6px;padding:8px 10px}
+button:focus-visible{outline:2px solid var(--ring,#3d87ba);outline-offset:2px}
+button:hover{background:var(--secondary,#e7eef6)}.answers button{flex:1}
+button.active{background:var(--primary,#143c63);color:var(--primary-foreground,white);border-color:transparent}
+footer{margin-top:12px}#again{padding-inline:0;color:var(--muted-foreground,#43536b);border:0;background:transparent;text-decoration:underline;text-underline-offset:4px}
+#swap{padding-inline:15px;background:var(--secondary,#e7eef6);border:0}
+@media(max-width:560px){main{grid-template-columns:1fr;max-width:350px;gap:15px}p{min-height:4.35em}h2{margin-block:7px}}
+@media(prefers-reduced-motion:reduce){#board img{transition:none}}
+</style>
+<main>
+<div id="board" role="img"></div>
+<section>
+<header><span>Mate or exit</span><span id="step"></span></header>
+<div role="status" aria-live="polite"><h2 id="title"></h2><p id="caption"></p></div>
+<div class="answers"><button id="mate">Checkmate</button><button id="escape">King escapes</button></div>
+<footer><button id="again">Reset position</button><button id="swap">Other position →</button></footer>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const board=$('board'), files='abcdefgh', squares={}, icons={};
+let second=false;
+function place(el,square){
+  el.style.setProperty('--x',files.indexOf(square[0]));
+  el.style.setProperty('--y',8-Number(square[1]));
+}
+for (const file of files) for (let rank=1;rank<=8;rank++){
+  const square=file+rank, cell=document.createElement('span');
+  place(cell,square);
+  if(file==='a')cell.textContent=rank;
+  if(rank===1){const label=document.createElement('b');label.textContent=file;cell.append(label);}
+  board.append(cell);squares[square]=cell;
+}
+for(const [id,type] of Object.entries({king:'bK',white:'wK',rook:'wR',b:'bP',f:'bP',g:'bP',h:'bP'})){
+  const img=document.createElement('img');img.src='../../src/web/public/pieces/'+type+'.svg';img.alt='';icons[id]=img;board.append(img);
+}
+const arrow=document.createElementNS('http://www.w3.org/2000/svg','svg');
+arrow.setAttribute('viewBox','0 0 8 8');board.append(arrow);
+function show(answer){
+  const done=!!answer;
+  for(const cell of Object.values(squares))cell.className='';
+  for(const id of ['mate','escape']){
+    $(id).classList.toggle('active',answer===id);
+    $(id).setAttribute('aria-pressed',String(answer===id));
+  }
+  place(icons.king,'g8');place(icons.white,'g1');place(icons.rook,done?'a8':'a1');
+  for(const file of 'bfgh')place(icons[file],file+(file===(second?'h':'b')?'6':'7'));
+  const last=second?'h':'b';
+  if(!done)squares.a8.className='goal';
+  if(!done) for(const rank of [6,7])squares[last+rank].className='moved';
+  $('step').textContent=(second?'2':'1')+' of 2  ·  …'+last+'6';
+  const correct=answer===(second?'escape':'mate');
+  $('title').textContent=!done?'What if the rook goes to a8?':(correct?'Yes. ':'')+(second?'The king can escape.':'It’s checkmate.');
+  $('caption').textContent=!done?'Black just pushed a pawn. White checks on the marked square. Can the king get out?':second?'The h-pawn left h7 empty. The king can step there, off the rook’s line.':'The rook covers the back rank. Black’s pawns occupy all three exits on f7, g7 and h7.';
+  if(done){
+    squares.g8.className='glow';
+    for(const file of 'fgh')squares[file+'7'].className=second&&file==='h'?'exit':'moved';
+  }
+  arrow.innerHTML=done?'<path fill="#b04239" d="M.89 .448H5.77V.33L6.09 .5 5.77 .67V.552H.89Z"/>'+(second?'<path fill="#175f43" d="M6.77 .84 7.13 1.2 7.01 1.32 7.48 1.46 7.34 1 7.22 1.11 6.86 .75Z"/>':''):'';
+  board.setAttribute('aria-label','White king on g1 and rook on '+(done?'a8':'a1')+'. Black king on g8. Black pawns on '+(second?'b7, f7, g7, h6.':'b6, f7, g7, h7.'));
+}
+$('mate').onclick=()=>show('mate');$('escape').onclick=()=>show('escape');
+$('again').onclick=()=>show();$('swap').onclick=()=>{second=!second;show()};show();
+</script></html>
