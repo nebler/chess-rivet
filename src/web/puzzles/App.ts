@@ -506,7 +506,7 @@ const App = Def.make({
     const nextCapture = opponentMoved && arrow && priorStep?.san.endsWith("+") && arrow.from === priorStep.to
       ? new Chess(step!.fen).move(arrow.uci) : null;
     const exercise = nextCapture?.captured && !nextCapture.promotion && !active?.isCheck() && continueLine ? nextCapture : null;
-    const followup = exercise && (model.followMiss ? "Try again. Look for the other piece you attacked."
+    const followup = exercise && (model.followMiss ? `Try again. Look for the marked capture with your ${PIECE[exercise.piece]}.`
       : `They had to answer the check. Try the capture with your ${PIECE[exercise.piece]}.`);
     const boardInput = (event: BoardEvent) => exercise
       ? Message.Follow({ event, from: exercise.from, to: exercise.to, san: exercise.san })

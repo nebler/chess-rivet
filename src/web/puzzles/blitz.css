@@ -97,6 +97,13 @@
     grid-template-areas: "progress" "board" "panel"; grid-template-rows: 60px auto auto;
   }
 }
+/* Lead a miss into the diagram while keeping the next puzzle one click away. */
+.blitz .blitz-status[data-verdict="miss"] + .blitz-compare button:last-child {
+  background: var(--action); color: var(--action-ink);
+}
+.blitz[data-state="miss"] .blitz-status[data-verdict="miss"] ~ .button-primary {
+  background: transparent; box-shadow: inset 0 0 0 1px var(--ink-3); color: var(--ink);
+}
 .blitz-status[data-verdict="correct"] h2 { color: var(--good); }
 .blitz-status[data-verdict="miss"] h2 { color: var(--mistake); }
 .blitz-panel:has(.blitz-compare:not(:empty)) .blitz-status p { min-height: 3lh; }

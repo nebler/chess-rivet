@@ -405,7 +405,7 @@ export const Board = <M>(h: Html.H<M>, o: {
   const input = o.input
   const playable = input !== null && !o.readOnly
   const toMove = o.fen.split(" ")[1]
-  const status = inspectPosition(o.fen)
+  const status = inspectPosition(submitted ?? o.fen)
 
   // Work out which pieces travel in this render, and when.
   const motions = new Map<string, Motion>()

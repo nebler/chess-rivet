@@ -58,7 +58,8 @@ const report = [];
 try {
   await Promise.all([390, 1440].map(async width => {
     const mobile = width === 390;
-    const page = await browser.newPage();
+    const context = await browser.createBrowserContext();
+    const page = await context.newPage();
     const errors = [];
     page.setDefaultTimeout(4500);
     page.on("pageerror", e => errors.push(e.message));
@@ -89,7 +90,7 @@ try {
       const samples = await page.evaluate(() => window.samples);
       report.push({name,width,samples});
       assert.equal(samples.at(-1)[2],3);
-      assert(Math.abs(samples[0][1] - samples.at(-1)[1]) <= 1, "Board moved during " + name);
+      assert(samples.every(sample => Math.abs(samples[0][1] - sample[1]) <= 1), "Board moved during " + name);
     };
     await page.goto(url);
     await page.waitForSelector(".board.playable");
@@ -122,7 +123,7 @@ try {
     assert(await page.$('[data-square="c4"] .bd-piece'));
     const drop = await drag("c4","d6");
     await page.waitForSelector('.bd-lifted');
-    await page.waitForSelector('[data-square="d6"] .bd-ring');
+    await page.waitForSelector('[data-square="d6"] .bd-ring', { visible: true });
     await shot("drag");
     await watch();
     await drop();
@@ -187,13 +188,26 @@ try {
     const actionTop = () => page.$eval(".blitz-panel .button-primary", n => n.getBoundingClientRect().top);
     const attemptTop = await actionTop();
     await shot("attempt");
+    assert.doesNotMatch(await page.$eval(".blitz-panel", n => n.textContent), /Ra8/);
+    assert.equal(await page.$eval(".blitz-compare button:last-child", el => el.textContent), "Show solution");
     assert.equal(await page.$eval(".blitz-compare button:first-child", el => el.ariaPressed), "true");
     await page.click(".blitz-compare button:last-child");
     await wait(470);
     await shot("miss");
     assert(Math.abs(await actionTop() - attemptTop) < 1, "Blitz button moved on solution");
+    await page.emulateMediaFeatures([{name:"prefers-reduced-motion", value:"reduce"}]);
+    await page.click(next);
+    const final = await rect();
+    await tap(final, "c4");
+    await tap(final, "d6");
+    await page.waitForSelector('[data-state=complete]');
+    assert.equal(await page.$(".an-stage :is(.is-moving,.is-taken)"), null);
+    await page.click('[aria-label="Retry puzzle 2 untimed"]');
+    await page.click(".blitz-retry button");
+    assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "Solution · Ra8#");
+    assert.equal(await page.$eval(".blitz-progress strong", n => n.textContent), "2 / 3");
     assert.deepEqual(errors,[]);
-    await page.close();
+    await context.close();
   }));
   assert.deepEqual(submitted,Array(4).fill("c4d6"));
   const text = report.map(({name,width,samples}) => {
