@@ -501,11 +501,13 @@ const App = Def.make({
     const duplicateSolution = ownResult?.movePassed &&
       ownResult.bestLine.length === ownResult.candidateLine.length &&
       ownResult.bestLine.every((m, i) => m.uci === ownResult.candidateLine[i]?.uci);
+    const duplicateGame = ownResult && ownResult.punishLine.length === ownResult.candidateLine.length &&
+      ownResult.punishLine.every((m, i) => m.uci === ownResult.candidateLine[i]?.uci);
     const tracks = [
       { name: "candidateLine", label: duplicateSolution ? "Puzzle line" : "Your line" },
       { name: "bestLine", label: "Solution" },
       { name: "punishLine", label: "Game line" },
-    ].filter(({name}) => reviewLine(receipt, name).length && !(duplicateSolution && name === "bestLine"));
+    ].filter(({name}) => reviewLine(receipt, name).length && !(duplicateSolution && name === "bestLine") && !(duplicateGame && name === "punishLine"));
     const opponentMoved = active && active.turn() === root.turn();
     const continueLine = passed && replayIndex < replay.length && model.line !== "punishLine";
     const priorStep = line[model.index - 2];
@@ -521,6 +523,8 @@ const App = Def.make({
       : guided ? `Look for the marked capture with your ${PIECE[exercise.piece]}.`
       : combination?.skewer ? "What did the king leave exposed? Play the capture."
       : `They had to answer the check. Try the capture with your ${PIECE[exercise.piece]}.`);
+    const seeReply = Boolean((loss && model.index === 1) || (continueLine && active && !opponentMoved));
+    const showClue = (guided || clue) && exercise && !model.selected;
     const boardInput = (event: BoardEvent) => exercise
       ? Message.Follow({ event, from: exercise.from, to: exercise.to, san: exercise.san })
       : Message.Changed({ event });
@@ -574,12 +578,13 @@ const App = Def.make({
         hint: exercise ? guided ? exercise.to : clue ? (combination?.skewer ? step!.from : exercise.from) : null
           : previewing >= 0 ? null : ownResult?.threatenedSquare ?? (model.hint >= 2 ? assignment.hints.square : model.square),
         formerGuard: loss && model.index === 1 ? loss.guard : null,
-        rays: guided && combination?.skewer && exercise && !model.selected ? [exercise] : loss && model.index === 1 ? [loss] : stale?.rays ?? mate?.rays ?? idea?.rays ?? [],
+        rays: showClue && combination?.skewer && step ? [{ from: exercise.from, to: guided ? exercise.to : step.from }]
+          : loss && model.index === 1 ? [loss] : stale?.rays ?? mate?.rays ?? idea?.rays ?? [],
         marked: mate?.marked ?? idea?.rays.map(ray => ray.to) ?? [],
         arrows: mate ? mate.checkers.map(from => ({from, to: mate.king, tone: active!.turn() === root.turn() ? "bad" : "good"}))
           : loss && model.index === 1 && step ? [{from: step.from, to: step.to, tone: "threat"}, loss.arrow]
           : loss ? [loss.arrow] : idea ? idea.arrows : cue?.from && cue.targets.length ? cue.targets.map(to => ({ from: cue.from!, to, tone: cue.tone === "good" ? "good" : "threat" }))
-          : exercise && step ? [{ from: step.from, to: step.to, tone: "threat" }]
+          : showClue ? [] : exercise && step ? [{ from: step.from, to: step.to, tone: "threat" }]
           : step && !arrow && shown?.captured ? [{ from: step.from, to: step.to, tone }]
           : receipt && arrow && !followup ? [{ ...arrow, tone }] : played ? [{ from: played.from, to: played.to, tone: "bad" }] : [],
         drag: model.drag as { from: string } | null,
@@ -589,13 +594,20 @@ const App = Def.make({
           key: (square) => boardInput({ _tag: "Tap", square }),
         },
       })),
+      !exercise && tracks.length > 1 ? h.div.class("puzzle-actions puzzle-lines line-picker").attr("role", "group").attr("aria-label", "Choose a line").children(
+            ...tracks.map(({name, label}) => h.button.attr("type", "button")
+              .attr("aria-pressed", model.line === name ? "true" : "false")
+              .on("click", () => Message.Line({ name })).children(label)),
+          ) : null,
       replay.length && (!receipt || replay.length > 1) ? h.div.class("puzzle-steps").attr("role", "group")
         .attr("aria-label", receipt ? "Review the line" : "Replay your game").children(
           button("Previous move", Message.Step({ delta: -1 }), "control", replayIndex === 0),
           h.span.class("puzzle-meta").children(`Move ${replayIndex}/${replay.length}`),
-          payoff && replayIndex === replay.length ? button(payoff.replay, Message.Replay({ index: replayIndex - 2 }), "control")
+          exercise ? button(guided ? "Hide hint" : clue ? "Show target" : "Show hint", Message.FollowHint(), "control follow-hint")
+          : payoff && replayIndex === replay.length ? button(payoff.replay, Message.Replay({ index: replayIndex - 2 }), "control")
           : receipt && replayIndex === replay.length ? button("Replay", Message.Replay({ index: 0 }), "control")
-          : button(exercise ? "Reveal capture" : loss && model.index === 1 ? "See their reply" : continueLine && active?.turn() !== root.turn() ? "See their reply" : "Next move", Message.Step({ delta: 1 }), exercise ? "control" : continueLine || (loss && model.index === 1) ? "control step-primary" : "control", replayIndex === replay.length),
+          : button(seeReply ? "See their reply" : "Next move", Message.Step({ delta: 1 }),
+              continueLine || seeReply ? "control step-primary" : "control", replayIndex === replay.length),
           receipt ? null : h.p.attr("role", "status").children(caption),
         ) : null,
       h.div.class("puzzle-panel").attr("aria-busy", model.busy ? "true" : "false").children(
@@ -633,12 +645,7 @@ const App = Def.make({
             h.div.key(label).children(h.dt.children(label), h.dd.children(text))),
         ) : null,
         receipt ? h.div.class("puzzle-review").children(
-          exercise ? button(guided ? "Hide hint" : clue ? "Show target" : "Show hint", Message.FollowHint(), "puzzle-next follow-hint") : null,
-          !exercise && tracks.length > 1 ? h.div.class("puzzle-actions puzzle-lines").attr("aria-label", "Choose a line").children(
-            ...tracks.map(({name, label}) => h.button.attr("type", "button")
-              .attr("aria-pressed", model.line === name ? "true" : "false")
-              .on("click", () => Message.Line({ name })).children(label)),
-          ) : null,
+          exercise ? button("Reveal capture", Message.Step({ delta: 1 }), "puzzle-next follow-reveal") : null,
           retryMoment ? h.a.class(loss && model.index === 1 ? "control puzzle-retry" : "button-primary puzzle-retry")
             .attr("href", "/drills?" + new URLSearchParams({ moment: retryMoment })).children("Try again") : null,
           exercise ? null : continueLine ? button("Skip to end", Message.Replay({ index: replay.length }), "puzzle-next")

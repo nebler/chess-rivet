@@ -5,8 +5,8 @@ main > .page-heading:has(.puzzle-modes) { padding-block: 18px 24px; }
 .puzzle-layout {
   display: grid; align-items: start; justify-content: center;
   grid-template-columns: minmax(0, min(612px, max(380px, 100dvh - 244px))) minmax(300px, 410px);
-  grid-template-areas: "board instruction" "board explanation" "board steps" "board panel";
-  grid-template-rows: auto auto auto 1fr; column-gap: clamp(32px, 5vw, 80px);
+  grid-template-areas: "board instruction" "board explanation" "board lines" "board steps" "board panel";
+  grid-template-rows: auto auto auto auto 1fr; column-gap: clamp(32px, 5vw, 80px);
 }
 .puzzle-board, .puzzle-board-loading { grid-area: board; min-width: 0; }
 .puzzle-instruction { grid-area: instruction; display: grid; gap: 6px; overflow-wrap: anywhere; }
@@ -107,7 +107,7 @@ main > .page-heading:has(.puzzle-modes) { padding-block: 18px 24px; }
 @media (max-width: 760px) {
   .puzzle-layout {
     grid-template-columns: minmax(0, min(530px, max(310px, 100dvh - 398px)));
-    grid-template-areas: "instruction" "board" "explanation" "steps" "panel"; grid-template-rows: auto;
+    grid-template-areas: "instruction" "board" "explanation" "lines" "steps" "panel"; grid-template-rows: auto;
   }
   .puzzle-instruction { gap: 3px; margin-bottom: 12px; }
   .puzzle-board, .puzzle-board-loading { margin: 0 0 4px; }
@@ -163,5 +163,11 @@ main > .page-heading:has(.puzzle-modes) { padding-block: 18px 24px; }
 
 .bd-former-guard { opacity: .38; padding: 11%; }
 .puzzle-board:has(.bd-former-guard) .bd-guard { stroke-width: .075; stroke-dasharray: .09 .12; }
-.puzzle-board .bd-covered { inset: 5%; border-radius: 50%; }
+.puzzle-board .bd-covered { inset: 8%; border-radius: 50%; }
 .puzzle-layout:has(.follow-hint) .puzzle-explanation { min-height: 2lh; }
+
+.line-picker { grid-area: lines; margin-top: 6px; }
+.puzzle-board:has(.bd-hint) .bd-guard { stroke-width: .065; }
+.puzzle-board .bd-hint { box-shadow: inset 0 0 0 2px var(--board-ink), inset 0 0 0 5px var(--good); }
+.puzzle-review:has(.puzzle-retry) { grid-template-columns: 1fr 1fr; }
+.puzzle-review:has(.puzzle-retry) > :is(.puzzle-notes, .puzzle-followup) { grid-column: 1 / -1; }

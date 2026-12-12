@@ -111,7 +111,8 @@ try {
           await click(".follow-hint");
           await page.waitForSelector(".bd-hint");
           if (name === "skewer") {
-            assert.equal(await page.$(".bd-guard"), null);
+            assert(await page.$(".bd-guard"));
+            assert.equal(await page.$(".bd-arrow"), null);
             assert(await page.$('[data-square="d2"] .bd-hint'));
           }
           await wait(300);

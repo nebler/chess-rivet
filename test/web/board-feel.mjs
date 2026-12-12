@@ -156,7 +156,7 @@ try {
     await shot("payoff");
     await page.click(".puzzle-steps button:first-child");
     await page.waitForSelector(".board.playable");
-    await page.click(".puzzle-steps button:last-child");
+    await page.click(".follow-reveal");
     await page.waitForSelector('[data-square="e8"] img[src$="/wN.svg"]');
     await page.reload();
     await page.waitForSelector(".board.playable");
