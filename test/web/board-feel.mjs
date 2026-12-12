@@ -104,6 +104,25 @@ try {
     await wait(490);
     await shot("original");
     await page.click(".puzzle-original");
+    const drawButton = ".board-tools button:first-child";
+    await page.click(drawButton);
+    await page.focus('[data-square="c4"]');
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".bd-user-ring.is-live");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".bd-user-arrow:not(.is-live)");
+    assert.equal(await page.$(".bd .bd-dot, .bd .bd-ring"), null, "Annotation must not select or play a piece");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.$(".bd-user"), null);
+    await page.mouse.move(...point(initial,"c4"));
+    await page.mouse.down({button:"right"});
+    await page.mouse.move(...point(initial,"d6"));
+    await page.mouse.move(initial.x - 5, initial.y + 20);
+    await page.mouse.up({button:"right"});
+    assert.equal(await page.$(".bd-user"), null, "Release outside cancels drawing");
     const drag = async (from,to) => {
       if (mobile) {
         // A finger rarely lands on the exact center of a piece.
@@ -265,6 +284,15 @@ try {
     assert(await page.$eval(next, el => el.hidden));
     assert(await page.$(".an-key:focus"));
     await shot("inline");
+    await page.click(drawButton);
+    await page.focus('.an-key[data-square="a1"]');
+    await page.keyboard.press("Space");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Space");
+    await page.waitForSelector(".an-stage .bd-user-arrow:not(.is-live)");
+    assert.equal(await page.$(".an-dest"), null);
+    await page.keyboard.press("Escape");
+    assert(await page.$("[data-practicing] .an-key"), "Drawing must leave the retry playable");
     await page.click(".retry-clue");
     await page.click(".retry-back");
     assert.equal(await page.$("[data-practicing]"),null);
@@ -303,6 +331,13 @@ try {
     assert.equal(await page.$eval(".blitz-marks [aria-pressed=true]", el => el.ariaLabel), "Review puzzle 2, Miss");
     if (mobile) assert(await page.$eval(next, el => el.getBoundingClientRect().bottom <= innerHeight));
     await shot('recap');
+    await page.focus(".blitz-marks [aria-pressed=true]");
+    await page.keyboard.press("End");
+    assert.equal(await page.$eval(".blitz-marks :focus", el => el.ariaPressed), "true");
+    assert(await page.$(".blitz-marks :last-child:focus"));
+    await page.keyboard.press("Home");
+    await page.keyboard.press("ArrowRight");
+    assert(await page.$(".blitz-marks :nth-child(2):focus[aria-pressed=true]"));
     await page.click('[aria-label="Retry puzzle 2 untimed"]');
     await page.waitForSelector("[data-practicing]");
     assert.equal(await page.$eval(".blitz-practice", el => el.offsetHeight), 0);

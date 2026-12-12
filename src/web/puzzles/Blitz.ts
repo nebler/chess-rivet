@@ -96,6 +96,8 @@ function showAnswer(stage: Stage, move: Move, solution: boolean) {
 }
 
 export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
+  // Replay and load retry replace the control that triggered them.
+  const restoreFocus = !!mount.querySelector("button:focus-visible");
   const levelKey = "chess-rivet:blitz:level:" + encodeURIComponent(credentials.player);
   let level = START_LEVEL;
   try {
@@ -116,6 +118,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     const retry = node("button", "control", "Retry");
     retry.onclick = () => void openBlitz(mount, credentials);
     mount.append(retry);
+    if (restoreFocus && document.activeElement === document.body) retry.focus();
     return;
   }
 
@@ -182,9 +185,11 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     if (tab) tab.textContent = `Blitz · ${duration}s`;
     showBest();
   };
-  panel.append(status, button, source, record);
+  const keys = node("p", "blitz-keys", "Arrow keys move the cursor. Enter selects. Esc cancels.");
+  panel.append(status, button, keys, source, record);
   root.append(clock, board, panel, progress);
   mount.replaceChildren(root);
+  if (restoreFocus && document.activeElement === document.body) select.focus();
 
   let index = 0;
   let solved = 0;
@@ -219,6 +224,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
         const { reply, take } = example;
         const moves = [shown, reply, take];
         const showStep = (at: number) => {
+          const keyboard = line.querySelector(":focus-visible") || stage.el.querySelector(":focus-visible");
           stage.playable(null);
           const step = moves[at]!;
           title.textContent = at === 0 ? (correct ? "Correct · " : "Solution · ") + shown.san
@@ -238,6 +244,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
               stage.ring(take.to, "good");
               hint.textContent = `Look for the ${PIECE[take.captured!]} on ${take.to}. Your score stays the same.`;
             }});
+            if (keyboard) focusBoard();
           } else {
             hint.textContent = `In this line your ${PIECE[take.piece]} takes the ${PIECE[take.captured!]} on ${take.to}.`;
             if (take.piece === "n") stage.knightArrow(take.from, take.to, "good");
@@ -245,10 +252,14 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
           }
           if (at !== 1) stage.el.setAttribute("aria-label", step.san + ". " + hint.textContent);
           line.querySelector("button:last-child b")!.textContent = at === 2 ? take.san : "Reveal";
-          [...line.children].forEach((el, i) => el.setAttribute("aria-pressed", String(i === at)));
+          [...line.children].forEach((el, i) => {
+            el.setAttribute("aria-pressed", String(i === at));
+            el.classList.toggle("tactic-forward", i === at + 1);
+          });
+          if (keyboard && at === 2) line.querySelector<HTMLButtonElement>("button:last-child")?.focus();
         };
         ["Fork", "King moves", "Capture"].forEach((label, i) => {
-          const part = node("button", "");
+          const part = node("button", i === 1 ? "tactic-forward" : "");
           part.append(node("span", "", label), node("b", "", i === 2 ? "Reveal" : moves[i]!.san));
           part.setAttribute("aria-pressed", String(!i));
           part.onclick = () => showStep(i);
@@ -282,10 +293,13 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   }
 
   const retry = node("button", "control", "Retry untimed");
+  function focusBoard() {
+    board.querySelector<HTMLElement>('.an-key[tabindex="0"]')?.focus({ preventScroll: true });
+  }
   function openPractice(i: number) {
     inspect(i, "practice");
     board.scrollIntoView({ block: "nearest" });
-    board.querySelector<HTMLElement>('.an-key[tabindex="0"]')?.focus({ preventScroll: true });
+    focusBoard();
   }
   function offerRetry(i: number) {
     retry.hidden = false;
@@ -316,14 +330,20 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     if (mode !== "practice") review(stage, item, mode === "solution");
     source.textContent = sourceNote(puzzle);
     if (complete) {
-      for (const [j, mark] of [...marks.children].entries()) mark.setAttribute("aria-pressed", String(i === j));
+      for (const [j, mark] of [...marks.children].entries()) {
+        mark.setAttribute("aria-pressed", String(i === j));
+        mark.setAttribute("tabindex", i === j ? "0" : "-1");
+      }
       for (const row of panel.querySelectorAll<HTMLElement>(".blitz-practice li")) {
         row.classList.toggle("current", row.dataset.puzzle === String(i));
       }
     }
     function resultTools() {
       offerRetry(i);
-      retry.hidden = complete && item.result !== "correct";
+      if (complete && item.result !== "correct") {
+        retry.hidden = !panel.classList.contains("many-misses");
+        retry.textContent = `Retry puzzle ${i + 1} untimed`;
+      }
       if (complete && puzzle.source === "own") {
         const practice = node("a", "review-link", "Daily drill");
         practice.href = "/drills?" + new URLSearchParams({ moment: puzzle.momentId });
@@ -333,8 +353,13 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     const practise = () => {
       const current = ++version;
       const expected = new Chess(puzzle.fen).move(puzzle.solution);
+      const returnToReview = (mode: "review" | "solution") => {
+        const keyboard = tools.querySelector(":focus-visible");
+        inspect(i, mode);
+        if (keyboard) focusResult();
+      };
       const back = node("button", "control retry-back", complete ? "Back to recap" : "Back to result");
-      back.onclick = () => inspect(i);
+      back.onclick = () => returnToReview("review");
       const clue = node("button", "control retry-clue", "Hint");
       clue.onclick = () => {
         const mate = mateDiagram(new Chess(expected.after));
@@ -368,8 +393,9 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       stage.el.setAttribute("aria-label", title.textContent);
       retry.hidden = false;
       retry.textContent = "Show solution";
-      retry.onclick = () => inspect(i, "solution");
+      retry.onclick = () => returnToReview("solution");
       stage.playable({ color, onMove: async move => {
+        const keyboard = stage.el.querySelector(":focus-visible");
         stage.playable(null);
         clue.disabled = true;
         stage.clear();
@@ -383,6 +409,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
             if (current !== version) return;
             practise();
             hint.textContent = "Couldn’t check that move. Try again or show the solution.";
+            if (keyboard) focusBoard();
             return;
           }
         }
@@ -391,10 +418,17 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
         resultTools();
         review(stage, { puzzle, played: made, result: accepted ? "correct" : "miss" });
         counter.textContent = `Practice · Puzzle ${i + 1}`;
+        if (keyboard) focusResult();
       }});
     };
     if (mode === "practice") practise();
     else resultTools();
+  }
+
+  function focusResult() {
+    const selected = compare.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
+    const current = marks.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+    (selected ?? current ?? button).focus();
   }
 
   function recap() {
@@ -403,8 +437,10 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     const rows = node("ul", "");
     list.setAttribute("aria-label", "Retry without the clock");
     list.append(rows);
-    panel.append(list);
+    root.prepend(progress);
     marks.removeAttribute("aria-hidden");
+    marks.setAttribute("role", "toolbar");
+    marks.setAttribute("aria-label", "Review puzzles");
     results.forEach(({ result, puzzle }, i) => {
       const mark = marks.children[i]!;
       const jump = node("button", result);
@@ -412,6 +448,16 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       const outcome = result === "timeout" ? "Time out" : result === "miss" ? "Miss" : "Correct";
       jump.setAttribute("aria-label", `Review puzzle ${i + 1}, ${outcome}`);
       jump.onclick = () => inspect(i);
+      jump.onkeydown = event => {
+        const last = results.length - 1;
+        const next = { ArrowLeft: Math.max(0, i - 1), ArrowRight: Math.min(last, i + 1), Home: 0, End: last }[event.key];
+        if (next === undefined || event.altKey || event.metaKey || event.ctrlKey) return;
+        event.preventDefault();
+        if (next !== i) {
+          inspect(next);
+          marks.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
+        }
+      };
       mark.replaceWith(jump);
       if (result === "correct") return;
       const row = node("li", "");
@@ -424,7 +470,11 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       row.append(again);
       rows.append(row);
     });
-    if (!rows.childElementCount) list.remove();
+    // Keep the selected retry and Play again ahead of long lists of other misses.
+    if (rows.childElementCount > 2) {
+      panel.classList.add("many-misses");
+      panel.append(list);
+    } else if (rows.childElementCount) panel.insertBefore(list, button);
     const first = results.findIndex(item => item.result !== "correct");
     inspect(first < 0 ? results.length - 1 : first);
   }
@@ -438,6 +488,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     document.querySelector<HTMLButtonElement>('.board-tools button:first-child[aria-pressed="true"]')?.click();
     button.disabled = true;
     settings.remove();
+    keys.remove();
     const puzzle = puzzles[index]!;
     const expected = new Chess(puzzle.fen).move(puzzle.solution);
     const color = new Chess(puzzle.fen).turn();
@@ -449,7 +500,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     counter.textContent = "Puzzle " + (index + 1) + " of " + puzzles.length;
     delete status.dataset.verdict;
     title.textContent = "Find the best move";
-    hint.textContent = "Play one move on the board.";
+    hint.textContent = keyboard ? keys.textContent : "Play one move on the board.";
     source.textContent = "";
     const pawn = pieceImage(color, "p");
     pawn.className = "blitz-pawn";
@@ -459,7 +510,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     root.dataset.state = "playing";
     board.replaceChildren(stage.el);
     stage.playable({ color, onMove: answer });
-    if (keyboard) stage.el.querySelector<HTMLElement>('.an-key[tabindex="0"]')?.focus({ preventScroll: true });
+    if (keyboard) focusBoard();
     root.scrollIntoView({ block: "nearest", behavior: "instant" });
     const durationMs = duration * 1000;
     const timer = blitzTurn(puzzle, performance.now(), durationMs);
@@ -492,6 +543,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       if (!outcome) return;
       cancelAnimationFrame(frame);
       draw(now);
+      const fromKeyboard = stage.el.querySelector(":focus-visible");
       stage.playable(null);
       const { played } = outcome;
       if (played) void stage.play(played);
@@ -513,6 +565,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
             button.onclick = check;
             button.hidden = false;
             button.disabled = false;
+            if (fromKeyboard) button.focus();
           }
         };
         void check();
@@ -547,6 +600,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
           counter.textContent = "Round complete";
           score.textContent = solved + " / " + index;
           record.textContent = `Best ${best}/${index}${adjustment}`;
+          record.prepend(node("span", "", "Review"));
           progress.insertBefore(record, marks);
           button.textContent = "Play again";
           recap();
@@ -557,7 +611,11 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
         }
         button.hidden = false;
         button.disabled = false;
-        if (keyboard) button.focus({ preventScroll: true });
+        if (fromKeyboard) {
+          const target = marks.querySelector<HTMLButtonElement>('[aria-pressed="true"]') ?? button;
+          target.focus({ preventScroll: true });
+          target.scrollIntoView({ block: "nearest" });
+        }
       }
     }
   }
