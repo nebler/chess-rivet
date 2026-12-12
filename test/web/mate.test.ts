@@ -22,7 +22,7 @@ it("distinguishes a stalemate from a queen supported by her king", () => {
   expect(mateDiagram(board)).toBeNull();
   board.undo();
   board.move("Qe8");
-  expect(mateDiagram(board)).toMatchObject({ king:"h8", checkers:["e8"], coveredRank:["g8"], marked:["g7","h7"] });
+  expect(mateDiagram(board)).toMatchObject({ king:"h8", checkers:["e8"], backRank:false, coveredRank:[], marked:["g7","h7"] });
 });
 
 it("shows guards only for escape squares they actually attack", () => {

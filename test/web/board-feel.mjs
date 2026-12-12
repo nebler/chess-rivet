@@ -226,13 +226,15 @@ try {
     await page.click(".blitz-retry button");
     await page.waitForSelector("[data-practicing] .an-key");
     assert(await page.$eval(next, el => el.hidden));
+    assert(await page.$(".an-key:focus"));
     await shot("inline");
     await page.click(".retry-clue");
     await page.click(".retry-back");
     assert.equal(await page.$("[data-practicing]"),null);
     assert.equal(await page.$eval(".blitz-progress strong", el => el.textContent), "1 correct");
     assert.doesNotMatch(await page.$eval(".blitz-panel", n => n.textContent), /Ra8/);
-    assert.match(await page.$eval(".blitz-status p", n => n.textContent), /boxed in.*mate in one/);
+    assert.match(await page.$eval(".blitz-status p", n => n.textContent), /gives no check/);
+    assert.equal(await page.$(".blitz-board .an-ring"), null, "Keep the pawn clue behind Hint");
     assert.equal(await page.$eval(".blitz-compare button:last-child", el => el.textContent), "Show solution");
     assert.equal(await page.$eval(".blitz-compare button:first-child", el => el.ariaPressed), "true");
     await page.click(".blitz-compare button:last-child");
@@ -261,6 +263,7 @@ try {
     assert.equal(await page.$(".an-stage :is(.is-moving,.is-taken)"), null);
     const recapTop = (await rect()).y;
     assert.equal(await page.$eval(".blitz-marks [aria-pressed=true]", el => el.ariaLabel), "Review puzzle 2, Miss");
+    if (mobile) assert(await page.$eval(next, el => el.getBoundingClientRect().bottom <= innerHeight));
     await shot('recap');
     await page.click('[aria-label="Retry puzzle 2 untimed"]');
     await page.waitForSelector("[data-practicing]");

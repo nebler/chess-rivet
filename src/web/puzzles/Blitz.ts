@@ -77,7 +77,7 @@ function showAnswer(stage: Stage, move: Move, solution: boolean) {
     for (const at of mate.marked) stage.ring(at, "played");
     for (const at of mate.coveredRank) stage.tag(at, "×", "played");
     if (!mate.backRank || !mate.coveredRank.length) return mate.text;
-    return `Back-rank mate. The ${mate.piece} covers ${mate.coveredRank.join(" and ")}. The pawns block escape.`;
+    return `Back-rank mate. The ${mate.piece} covers ${mate.coveredRank.join(" and ")}. Pawns block the rest.`;
   }
   if (board.isCheck()) {
     const king = board.board().flat().find(p => p?.color === board.turn() && p.type === "k");
@@ -266,13 +266,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
         const after = new Chess(played.after);
         const reason = after.isStalemate() ? "draws by stalemate"
           : after.isCheck() ? "gives check, but they can escape" : "gives no check";
-        const mate = mateDiagram(new Chess(expected.after));
-        const boxed = mate?.backRank && after.get(mate.king)?.type === "k"
-          && mate.marked.every(s => after.get(s)?.type === "p" && after.get(s)?.color === after.turn());
-        if (boxed && mate) for (const at of mate.marked) stage.ring(at, "played");
-        hint.textContent = boxed && !after.isCheck() && !after.isStalemate()
-          ? `${played.san} gives no check. The king is boxed in by its own pawns. There was a mate in one.`
-          : `${played.san} ${reason}. There was a mate in one.`;
+        hint.textContent = `${played.san} ${reason}. Look for a check they can’t answer.`;
       }
       stage.el.setAttribute("aria-label", result === "miss" && played
         ? `Your answer was ${played.san} from ${played.from} to ${played.to}.${own ? "" : " " + label}` : label);
@@ -287,10 +281,15 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   }
 
   const retry = node("button", "control", "Retry untimed");
+  function openPractice(i: number) {
+    inspect(i, "practice");
+    board.scrollIntoView({ block: "nearest" });
+    board.querySelector<HTMLElement>('.an-key[tabindex="0"]')?.focus({ preventScroll: true });
+  }
   function offerRetry(i: number) {
     retry.hidden = false;
     retry.textContent = "Retry untimed";
-    retry.onclick = () => inspect(i, "practice");
+    retry.onclick = () => openPractice(i);
     tools.replaceChildren(retry);
   }
   const tools = node("div", "blitz-retry");
@@ -317,6 +316,9 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     source.textContent = sourceNote(puzzle);
     if (complete) {
       for (const [j, mark] of [...marks.children].entries()) mark.setAttribute("aria-pressed", String(i === j));
+      for (const row of panel.querySelectorAll<HTMLElement>(".blitz-practice li")) {
+        row.classList.toggle("current", row.dataset.puzzle === String(i));
+      }
     }
     function resultTools() {
       offerRetry(i);
@@ -337,7 +339,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
         const mate = mateDiagram(new Chess(expected.after));
         if (mate?.backRank) {
           for (const at of mate.marked) stage.ring(at, "played");
-          hint.textContent = "The marked pawns box in the king. Can you check along the back rank?";
+          hint.textContent = "Look at the marked pawns. Which way can the king still move?";
           clue.textContent = "Show piece";
           clue.onclick = () => {
             stage.ring(expected.from, "good");
@@ -413,13 +415,10 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       const row = node("li", "");
       const label = puzzle.source === "own" ? " vs " + puzzle.opponent : "";
       const again = node("button", "quiet control");
+      row.dataset.puzzle = String(i);
       again.textContent = `Retry puzzle ${i + 1} untimed${label}`;
       again.setAttribute("aria-label", `Retry puzzle ${i + 1} untimed`);
-      again.onclick = () => {
-        inspect(i, "practice");
-        board.scrollIntoView({ block: "nearest" });
-        board.querySelector<HTMLElement>('.an-key[tabindex="0"]')?.focus({ preventScroll: true });
-      };
+      again.onclick = () => openPractice(i);
       row.append(again);
       rows.append(row);
     });
