@@ -312,6 +312,10 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
       const firstPly = (chess.moveNumber() - 1) * 2 + Number(chess.turn() === "b") - plies.length;
       const firstMove = Math.floor(firstPly / 2);
       const lead = firstPly % 2;
+      const moveCell = (side: "w" | "b", index: number) => {
+        const san = plies[index] ?? "";
+        return h.span.key(side + san).attr("aria-current", san && index === plies.length - 1 ? "step" : undefined).children(san);
+      };
       const choices = h.div.class("drill-controls side-choices").children(
         button("White", Message.Start({ color: "white" }), model.busy),
         button("Black", Message.Start({ color: "black" }), model.busy),
@@ -337,8 +341,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
         h.div.class("drill-layout").children(
           h.section.class("rematch-score").children(
             h.div.class("match-status").children(
-              h.h2.attr("role", "status").class("status").children(h.span.class("breath").attr("aria-hidden", "true"), statusText, waiting ? h.span.class("m-thinking").attr("aria-hidden", "true")
-                .children(h.i.children(), h.i.children(), h.i.children()) : null),
+              h.h2.attr("role", "status").class("status").children(h.span.class("breath").attr("aria-hidden", "true"), statusText),
               match ? h.p.class("drill-meta").children(`You play ${match.ownerColor}`)
                 : !model.restoreId && !study ? h.p.class("context").children(example ? "Start a new game from the opening." : "Nemesis learns from your game reviews.") : null,
               finished ? h.p.class("match-result").children(reason, h.strong.children(match.result === "1/2-1/2" ? "½–½" : (match.result ?? "").replace("-", "–"))) : null,
@@ -387,11 +390,11 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
               h.ol.attr("aria-labelledby", "move-list-heading").attr("tabindex", "0")
                 .onMount(FollowMoves({ count: plies.length }))
                 .children(...Array.from(
-                  { length: Math.ceil((plies.length + lead) / 2) },
+                  { length: plies.length ? Math.ceil((plies.length + lead) / 2) : 0 },
                   (_, index) => h.li.key(String(index)).children(
                     h.span.key("n").class("drill-meta").children(`${firstMove + index + 1}.`),
-                    h.span.key(`w${plies[index * 2 - lead] ?? ""}`).children(plies[index * 2 - lead] ?? ""),
-                    h.span.key(`b${plies[index * 2 + 1 - lead] ?? ""}`).children(plies[index * 2 + 1 - lead] ?? ""),
+                    moveCell("w", index * 2 - lead),
+                    moveCell("b", index * 2 + 1 - lead),
                   ),
                 ), ...(plies.length ? [] : [h.li.class("drill-meta").children("No moves yet")])),
             ) : null,
@@ -409,9 +412,10 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
                 ),
                 button("Cancel", Message.Cancel()),
               ) : null,
-            model.confirming ? h.div.class("drill-controls").children(
-              button("Confirm resignation", Message.ConfirmResign()), button("Cancel", Message.Cancel()),
-            ) : match?.status === "ongoing" ? button("Resign", Message.Resign(), model.busy || model.reconcile) : null,
+            match?.status === "ongoing" ? h.div.class("drill-controls resign-controls").children(
+              model.confirming ? button("Cancel", Message.Cancel()) : button("Resign", Message.Resign(), model.busy || model.reconcile),
+              model.confirming ? button("Confirm resignation", Message.ConfirmResign()) : null,
+            ) : null,
             finished && model.reviewed && !won && match.result !== "1/2-1/2" && history.some(m => m.by === "owner")
               ? h.a.attr("href", `/analysis?game=${encodeURIComponent("rematch:" + match.matchId)}&view=moment`).children("Replay this loss") : null,
             finished && match.importStatus?.state === "failed"

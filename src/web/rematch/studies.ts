@@ -20,14 +20,18 @@ async function api<T>(owner: Credentials, path: string, body?: unknown): Promise
 
 const href = (id: string, slot: number) => `/rematch?study=${id}&line=${slot}`;
 const letter = (slot: number) => "ABC"[slot]!;
-function action(text: string, run: () => Promise<void>) {
+function action(text: string, run: () => Promise<void>, blocked = () => false) {
   const error = message("", "alert");
   const control = button(text, async () => {
     control.disabled = true;
+    control.setAttribute("aria-busy", "true");
     error.textContent = "";
     try { await run(); }
     catch (e) { error.textContent = errorText(e); }
-    finally { control.disabled = false; }
+    finally {
+      control.removeAttribute("aria-busy");
+      control.disabled = blocked();
+    }
   });
   const wrap = el("div", control, error);
   wrap.className = "study-action";
@@ -69,41 +73,54 @@ function comparison(view: StudyView, active: number) {
   const count = el("strong");
   const section = el("section", el("h2", "Compare lines"), el("label", count, scrub), panels);
   section.className = "study-comparison";
-  const frames = new Map<string, { fen: string; from: string; to: string }[]>();
+  // Opening another line navigates to it. Keep these boards mounted while scrubbing.
+  const lines = [view, ...view.lines].flatMap((line, i) => {
+    if (!line) return [];
+    const stage = new Stage(view.color);
+    const result = el("span");
+    const moves = el("p");
+    const caption = el("figcaption", el("b", i ? "Line " + letter(i - 1) : "Original"), result);
+    const figure = el("figure", caption, stage.el, moves);
+    if (i === active + 1) figure.setAttribute("aria-current", "true");
+    panels.append(figure);
+    const frames: { fen: string; from: string; to: string }[] = [];
+    let shown = -1;
+    const history = () => "moves" in line ? line.moves : line.original;
+    const render = (step: number) => {
+      const outcome = "moves" in line ? line.result : { win: "Win", draw: "Draw", loss: "Loss" }[view.result];
+      result.textContent = outcome === "1/2-1/2" ? "½–½" : outcome ?? "In play";
+      const all = history();
+      const end = Math.min(step, all.length);
+      if (shown === end) return;
+      // Histories only append. Replay just the new half-moves once per line.
+      if (end > frames.length) {
+        const board = new Chess(frames.at(-1)?.fen ?? view.fen);
+        for (const san of all.slice(frames.length, end)) {
+          const { from, to, after } = board.move(san);
+          frames.push({ fen: after, from, to });
+        }
+      }
+      const last = frames[end - 1];
+      stage.set(last?.fen ?? view.fen);
+      if (last) stage.wash(last.from, last.to);
+      moves.textContent = all.slice(Math.max(0, end - 5), end).join(" ") || "Start";
+      moves.title = all.slice(0, end).join(" ");
+      shown = end;
+    };
+    return [{ history, render }];
+  });
   let follow = true;
   scrub.oninput = () => {
     follow = Number(scrub.value) === view.lines[active]?.moves.length;
     draw();
   };
   function draw() {
-    const lines = [{ name: "Original", moves: view.original, result: { win: "Win", draw: "Draw", loss: "Loss" }[view.result] }, ...view.lines.flatMap((line, i) =>
-      line ? [{ name: "Line " + letter(i), moves: line.moves, result: line.result ?? "In play" }] : [])];
-    scrub.max = String(Math.max(...lines.map(line => line.moves.length)));
+    scrub.max = String(Math.max(...lines.map(line => line.history().length)));
     if (follow) scrub.value = String(view.lines[active]?.moves.length || 0);
     const step = Number(scrub.value);
     count.textContent = step ? `${step} half-move${step === 1 ? "" : "s"} later` : "Starting position";
-    panels.replaceChildren(...lines.map(line => {
-      // Each timeline only appends moves. Replaying a long PGN on every
-      // slider input makes scrubbing expensive on a phone.
-      const saved = frames.get(line.name) ?? [];
-      const played = line.moves.slice(0, step);
-      if (played.length > saved.length) {
-        const board = new Chess(saved.at(-1)?.fen ?? view.fen);
-        for (const san of played.slice(saved.length)) {
-          const { from, to, after } = board.move(san);
-          saved.push({ fen: after, from, to });
-        }
-        frames.set(line.name, saved);
-      }
-      const last = saved[played.length - 1];
-      const stage = new Stage(view.color);
-      stage.set(last?.fen ?? view.fen);
-      if (last) stage.wash(last.from, last.to);
-      const caption = el("figcaption", el("b", line.name), el("span", line.result === "1/2-1/2" ? "½–½" : line.result));
-      const moves = el("p", played.slice(-5).join(" ") || "Start");
-      moves.title = played.join(" ");
-      return el("figure", caption, stage.el, moves);
-    }));
+    scrub.setAttribute("aria-valuetext", count.textContent);
+    for (const line of lines) line.render(step);
   }
   draw();
   return { section, draw };
@@ -160,11 +177,18 @@ export async function openStudy(owner: Credentials, mount: HTMLElement, id: stri
       el("small", `Line ${letter(entry.slot)} · ${entry.moves.slice(-6).join(" ") || "Starting position"}`),
       ...(entry.prompt ? [el("p", el("b", entry.prompt))] : []), el("p", entry.answer))));
   };
+  let waitingForReply = false;
   const analyse = action("Analyse this position", async () => {
-    const entries = await api<CoachingEntry[]>(owner, branch + "/coach", { note: input.value });
-    show(entries);
-    input.value = "";
-  });
+    const note = input.value;
+    analyseButton.textContent = "Analysing…";
+    try {
+      const entries = await api<CoachingEntry[]>(owner, branch + "/coach", { note });
+      show(entries);
+      notes.scrollTop = 0;
+      if (input.value === note) input.value = "";
+    } finally { analyseButton.textContent = "Analyse this position"; }
+  }, () => waitingForReply);
+  const analyseButton = analyse.querySelector("button")!;
   const plan = el("div");
   const coach = el("section", el("h2", `Line ${letter(slot)} · ${focusName[focus]}`), el("p", counters[focus]), input, analyse, notes, inherit, plan);
   coach.className = "study-coach";
@@ -194,7 +218,8 @@ export async function openStudy(owner: Credentials, mount: HTMLElement, id: stri
   play(game, line.matchId, match => {
     if (match.matchId !== line.matchId || match.history.length < line.moves.length ||
       (line.status !== "ongoing" && match.status === "ongoing")) return;
-    analyse.querySelector("button")!.disabled = match.botThinking;
+    waitingForReply = match.botThinking;
+    analyseButton.disabled = waitingForReply || analyseButton.hasAttribute("aria-busy");
     if (line.moves.length === match.history.length && line.status === match.status) return;
     const first = !line.moves.length && match.history.length;
     line.moves = match.history.map(m => m.san);
@@ -203,6 +228,11 @@ export async function openStudy(owner: Credentials, mount: HTMLElement, id: stri
     if (first) displayChoice();
     compare.draw();
   });
-  try { show(await history); }
-  catch (e) { notes.append(message(errorText(e), "alert")); }
+  // An analysis can finish before the initial history request returns.
+  try {
+    const entries = await history;
+    if (!notes.childElementCount) show(entries);
+  } catch (e) {
+    if (!notes.childElementCount) notes.append(message(errorText(e), "alert"));
+  }
 }

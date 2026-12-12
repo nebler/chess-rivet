@@ -35,6 +35,7 @@ export function openNemesis(credentials: Credentials, mount: HTMLElement, onPrev
   frame.className = "owner-frame";
   frame.setAttribute("sandbox", "allow-same-origin allow-top-navigation-by-user-activation");
   let observer: ResizeObserver | undefined;
+  let restoreSummary = false;
   frame.addEventListener("load", () => {
     themeFrame(frame);
     observer?.disconnect();
@@ -44,6 +45,10 @@ export function openNemesis(credentials: Credentials, mount: HTMLElement, onPrev
     fit();
     observer = new ResizeObserver(fit);
     observer.observe(body);
+    if (restoreSummary && document.activeElement === frame) {
+      body.querySelector<HTMLElement>(".nem-extra > summary")?.focus({ preventScroll: true });
+    }
+    restoreSummary = false;
   });
 
   let updating = false;
@@ -91,7 +96,17 @@ export function openNemesis(credentials: Credentials, mount: HTMLElement, onPrev
           play.setAttribute("href", location.pathname + location.search + "#app");
           play.textContent = "Back to board";
         }
-        if (frame.contentDocument?.querySelector(".nem-extra[open]")) doc.querySelector(".nem-extra")?.setAttribute("open", "");
+        const previous = frame.contentDocument;
+        restoreSummary = !!previous?.activeElement?.matches(".nem-extra > summary");
+        if (previous?.querySelector(".nem-extra[open]")) doc.querySelector(".nem-extra")?.setAttribute("open", "");
+        // Keep a deliberate reveal across a count update, never across a different puzzle.
+        for (const answer of doc.querySelectorAll<HTMLDetailsElement>(".nem-answer")) {
+          const board = answer.previousElementSibling;
+          answer.open = Array.from(previous?.querySelectorAll(".nem-answer[open]") ?? []).some(old =>
+            old.previousElementSibling?.getAttribute("href") === board?.getAttribute("href") &&
+            old.previousElementSibling?.getAttribute("data-fen") === board?.getAttribute("data-fen") &&
+            old.textContent === answer.textContent);
+        }
         frame.srcdoc = withTheme(`<!doctype html>${doc.documentElement.outerHTML}`);
         html = next;
       }
