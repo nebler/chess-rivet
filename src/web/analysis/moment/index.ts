@@ -45,33 +45,10 @@ export function loading(text: string, done = 0, total = 0) {
 
 /** Both review views compare the same estimates shown by the replay meter. */
 export function reviewFilm(ctx: AnalysisContext, detail: MomentReplay, lead?: HTMLElement) {
-  const replay = film(detail, {
+  return film(detail, {
     ...(lead ? { lead } : {}),
     tryMove: (fen, uci) => ctx.api<TryResult>("moment/try", { method: "POST", body: { fen, uci, owner: detail.owner } }),
   });
-  // The estimate belongs to the original decision, even several replies into a variation.
-  const tracks = replay.el.querySelector<HTMLElement>(".an-choices")!;
-  tracks.setAttribute("role", "group");
-  tracks.setAttribute("aria-label", `Replies after ${detail.played.san}`);
-  replay.el.querySelector(".an-meter-label")?.append(node("span", "an-after", ` after ${detail.played.san}`));
-  const pair = replay.el.querySelector<HTMLElement>(".an-pair")!;
-  if (pair.childElementCount) {
-    const label = "Estimated win chance";
-    pair.setAttribute("role", "group");
-    pair.setAttribute("aria-label", label);
-    pair.querySelectorAll("button").forEach((button, index) => {
-      const score = (index === 0 ? detail.after : detail.before) + "%";
-      button.append(node("span", "an-option-score", score));
-      button.setAttribute("aria-label", `${button.getAttribute("aria-label")}. ${label} ${score}`);
-    });
-    // Both entry buttons follow the choices in tab order. One also disappears on entry.
-    replay.el.addEventListener("click", event => {
-      if (!pair.hidden && event.detail === 0 && event.target instanceof Element && !pair.contains(event.target)) {
-        pair.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
-      }
-    });
-  }
-  return replay;
 }
 
 export function loadDetail(ctx: AnalysisContext, ply: number) {

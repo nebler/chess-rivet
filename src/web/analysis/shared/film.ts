@@ -1,5 +1,5 @@
 import { moveSound } from "../../boardTools.ts";
-import { Chess, type Move } from "chess.js";
+import { Chess, type Move, type Square } from "chess.js";
 import type { MomentReplay } from "../../../server/analysis/moment.ts";
 import { PIECE, plainMove } from "../../moveCaption.ts";
 import { lesson, type Frame } from "./lesson.ts";
@@ -46,7 +46,8 @@ export function film(d: MomentReplay, options: FilmOptions) {
   }
   const { game, engine, separate, better } = lesson(d);
   let index = 0;
-  let mode: "game" | "engine" | "compare" | "try" = "game";
+  let mode: "game" | "engine" | "compare" | "try" | "predict" = "game";
+  let fork: "game" | "engine" | null = null;
   let token = 0;
   let playing = false;
   let previous: { mode: "game" | "engine"; step: number } = { mode: "game", step: 0 };
@@ -65,26 +66,39 @@ export function film(d: MomentReplay, options: FilmOptions) {
   const bar = node("span", "an-meter-track");
   const fill = node("i");
   bar.append(fill);
-  meter.append(node("span", "an-meter-label", "Estimated win chance"), score, bar);
+  const estimate = "Estimated win chance";
+  const meterLabel = node("span", "an-meter-label", estimate);
+  meterLabel.append(node("span", "an-after", " after " + d.played.san));
+  meter.append(meterLabel, score, bar);
   const tracks = node("div", "an-choices");
   const recorded = action("In your game", () => show("game", Math.min(index, game.length - 1)));
   const possible = action("Engine line", () => show("engine", Math.min(index, engine.length - 1)));
+  tracks.setAttribute("role", "group");
+  tracks.setAttribute("aria-label", "Replies after " + d.played.san);
   tracks.append(recorded, possible);
   const nav = node("div", "an-beats");
   const back = action("Back", () => {
-    if (mode === "try" || mode === "compare") show(previous.mode, previous.step);
+    if (mode === "try" || mode === "compare" || mode === "predict") show(previous.mode, previous.step);
     else if (index > 0) show(mode, index - 1);
   });
   const next = action("", () => {
-    if (mode === "try") { show("try", 0); return; }
-    if (mode === "compare") { show("try", 0); return; }
+    if (fork) { show(fork, 2, "instant"); return; }
+    if (mode === "predict") { show(separate ? "engine" : "game", 2); return; }
+    if (mode === "compare" || mode === "try") { show("try", 0); return; }
     const line = mode === "game" ? game : engine;
     if (index + 1 < line.length) show(mode, index + 1);
     else if (mode === "game" && separate) show("engine", 2);
     else if (better) show("compare", 0);
     else show("try", 0);
   }, "button-primary");
-  nav.append(back, next);
+  const nudge = action("Hint", () => {
+    const reply = engine[2]!.move!;
+    stage.clear();
+    stage.ring(reply.from, "threat");
+    say("Look at the " + PIECE[reply.piece] + " on " + reply.from, "Where could it move?");
+    focusBoard();
+  }, "control an-nudge");
+  nav.append(back, nudge, next);
   const tools = node("div", "an-lesson-tools");
   const compare = action("Compare moves", () => show("compare", 0), "quiet control");
   const tryIt = action("Try it yourself", () => show("try", 0), "quiet control");
@@ -93,7 +107,8 @@ export function film(d: MomentReplay, options: FilmOptions) {
     if (playing) { playing = false; replay.textContent = "Replay"; }
     else void run();
   }, "quiet control");
-  tools.append(tryIt, compare, replay);
+  const predict = action("Play their side", () => show("predict", 1), "quiet control an-predict");
+  tools.append(tryIt, compare, predict, replay);
   let hinted = false;
   side.append(meta, caption, nav, tracks, hint, tools, meter);
   el.append(board, side);
@@ -110,39 +125,51 @@ export function film(d: MomentReplay, options: FilmOptions) {
     notation.textContent = san;
   }
 
+  function trace(from: Square, to: Square, tone: Frame["cue"]["tone"]) {
+    if (new Chess(stage.fen).get(from)?.type === "n") stage.knightArrow(from, to, tone);
+    else stage.arrow(from, to, tone);
+  }
+
   function point(frame: Frame) {
     const { from, targets, tone } = frame.cue;
     for (const to of targets) {
-      if (from && from !== to) stage.arrow(from, to, tone);
+      if (from && from !== to) trace(from, to, tone);
       stage.ring(to, tone);
     }
     stage.el.setAttribute("aria-label", [frame.title, frame.cue.text].filter(Boolean).join(". "));
   }
 
   // The two comparison buttons always start from the identical pre-move position.
-  function moveButton(frame: Frame, label: string, select: () => void) {
+  function moveButton(frame: Frame, label: string, win: number, select: () => void) {
     const move = frame.move!;
     const b = action("", select, "an-option");
     const icon = pieceImage(move.color, move.promotion ?? move.piece);
     icon.alt = "";
     b.append(icon, node("span", "", label), node("strong", "", move.san));
-    b.setAttribute("aria-label", label + ". " + frame.title);
+    b.append(node("span", "an-option-score", win + "%"));
+    b.setAttribute("aria-label", label + ". " + frame.title + ". " + estimate + " " + win + "%");
     return b;
   }
-  const original = moveButton(game[1]!, "Your move", () => show("compare", 1));
-  const alternative = better && moveButton(better, "Alternative", () => show("compare", 0));
+  const original = moveButton(game[1]!, "Your move", d.after, () => show("compare", 1));
+  const alternative = better && moveButton(better, "Alternative", d.before, () => show("compare", 0));
   const pair = node("div", "an-pair");
+  pair.setAttribute("role", "group");
+  pair.setAttribute("aria-label", estimate);
   if (alternative) pair.append(original, alternative);
   nav.before(pair);
 
-  function show(view: typeof mode, step: number, animate = true, autoplay = false) {
+  function show(view: typeof mode, step: number, playback: "step" | "instant" | "auto" | "gesture" = "step") {
+    const animate = playback !== "instant";
     if (mode === "game" || mode === "engine") previous = { mode, step: index };
-    playing = autoplay;
+    fork = null;
+    playing = playback === "auto";
     replay.textContent = playing ? "Pause" : "Replay";
     const mine = ++token;
     mode = view;
     index = step;
-    const trying = view === "try", comparing = view === "compare";
+    const trying = view === "try", comparing = view === "compare", predicting = view === "predict";
+    const reviewing = view === "game" || view === "engine";
+    const focusPair = comparing && pair.hidden && el.contains(document.activeElement) && document.activeElement?.matches(":focus-visible");
     const line = view === "engine" ? engine : game;
     const frame = comparing && !step ? better! : line[step]!;
     const choice = comparing ? step === 1 : step > 0;
@@ -151,19 +178,24 @@ export function film(d: MomentReplay, options: FilmOptions) {
     pair.hidden = !comparing;
     original.setAttribute("aria-pressed", String(step === 1));
     alternative?.setAttribute("aria-pressed", String(step === 0));
-    tracks.hidden = comparing || trying || !separate || step < 2;
+    tracks.hidden = !reviewing || !separate || step < 2;
     recorded.setAttribute("aria-pressed", String(view === "game"));
     possible.setAttribute("aria-pressed", String(view === "engine"));
+    if (focusPair) pair.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
+    meter.hidden = predicting;
+    nudge.hidden = !predicting;
+    next.className = predicting ? "control" : "button-primary";
     hint.hidden = !trying || !d.best;
     hinted = false;
     hint.textContent = "Hint";
-    tryIt.hidden = trying || comparing;
-    compare.hidden = !better || comparing;
-    replay.hidden = trying || comparing;
-    back.disabled = !trying && !comparing && step === 0;
-    back.textContent = trying || comparing ? "Review" : "Back";
+    tryIt.hidden = !reviewing;
+    compare.hidden = !better || comparing || predicting || (reviewing && step === 0);
+    predict.hidden = !reviewing || step !== 0 || !engine[2] || playing;
+    replay.hidden = !reviewing || !predict.hidden;
+    back.disabled = reviewing && step === 0;
+    back.textContent = reviewing ? "Back" : "Review";
     const last = step === line.length - 1;
-    next.textContent = trying ? "Reset position" : comparing ? "Try it yourself"
+    next.textContent = predicting ? "Show reply" : trying ? "Reset position" : comparing ? "Try it yourself"
       : step === 0 ? "See your move" : !last ? (step === 1 ? "See their reply" : "Next move")
       : view === "game" && separate ? "See engine reply" : better ? "Compare moves" : "Try it yourself";
     if (last && !comparing) {
@@ -172,12 +204,22 @@ export function film(d: MomentReplay, options: FilmOptions) {
     }
     setMeter(choice ? d.after : d.before, choice);
     const label = "Move " + d.moveNumber + " · ";
+    if (predicting) {
+      stage.set(d.fenAfter);
+      stage.wash(d.played.from, d.played.to);
+      source.textContent = label + "After your move";
+      const color = owner === "w" ? "b" : "w";
+      say("Play as " + (color === "w" ? "White" : "Black"), game[2] ? "Find their reply from the game or the engine." : "The game ended here. Find the engine’s reply.", d.played.san);
+      stage.playable({ color, onMove: predictReply });
+      focusBoard();
+      return;
+    }
     if (trying) {
       stage.set(d.fenBefore);
       source.textContent = label + "Practice";
       say((owner === "w" ? "White" : "Black") + " to move", "Try a move here without changing your score.");
       stage.playable({ color: owner, onMove: move => void attempt(move) });
-      stage.el.querySelector<HTMLButtonElement>('.an-key[tabindex="0"]')?.focus({ preventScroll: true });
+      focusBoard();
       return;
     }
     source.textContent = comparing ? label + "Same starting position"
@@ -193,14 +235,88 @@ export function film(d: MomentReplay, options: FilmOptions) {
       point(frame);
     } else {
       const move = frame.move;
+      if (!animate && stage.fen === frame.fen) {
+        stage.wash(move.from, move.to);
+        point(frame);
+        return;
+      }
       if (stage.fen !== move.before) {
         stage.set(move.before);
         // A newly placed piece needs a painted origin to slide from when changing lines.
         if (animate) stage.el.getBoundingClientRect();
       }
-      if (animate) moveSound(move.san);
+      if (animate && playback !== "gesture") moveSound(move.san);
       void stage.play(move, animate).then(() => { if (mine === token) point(frame); });
     }
+  }
+
+  function focusBoard() {
+    stage.el.querySelector<HTMLButtonElement>('.an-key[tabindex="0"]')?.focus({ preventScroll: true });
+  }
+
+  // This is recall, not an engine evaluation. A different legal answer may also work.
+  function predictReply(move: MoveRef) {
+    const made = new Chess(d.fenAfter).move(move);
+    const recorded = game[2]?.move?.lan === made.lan;
+    const analysed = engine[2]?.move?.lan === made.lan;
+    if (recorded || analysed) {
+      const keyboard = stage.el.querySelector(":focus-visible");
+      const track = recorded ? "game" : "engine";
+      const found = recorded && analysed ? "Game and engine agree" : recorded ? "You found the game reply" : "You found the engine reply";
+      const frame = (recorded ? game : engine)[2]!;
+      if (frame.cue.targets.length === 2 && frame.cue.from === made.to) {
+        findTargets(track, made, found);
+        return;
+      }
+      show(track, 2, "gesture");
+      source.textContent = found;
+      if (keyboard) next.focus({ preventScroll: true });
+      return;
+    }
+    // Restore the origin even after a drop, which has already moved the sprite.
+    show("predict", 1);
+    trace(made.from, made.to, "played");
+    say(made.san + " is legal", "The analysis shows a different reply. Try another move or reveal it.");
+  }
+
+  // Let the player reconstruct the fork one target at a time before drawing both arrows.
+  function findTargets(track: "game" | "engine", made: Move, found: string) {
+    fork = track;
+    stage.playable(null);
+    stage.clear();
+    void stage.play(made);
+    const board = new Chess(made.after);
+    const selected = new Set<Square>();
+    const targets = (track === "engine" ? engine : game)[2]!.cue.targets;
+    const question = "Which two pieces are under attack?";
+    source.textContent = found;
+    say(question, "Tap two of your pieces attacked by the " + PIECE[made.promotion ?? made.piece] + ".", made.san);
+    next.textContent = "Reveal targets";
+    nudge.hidden = true;
+    stage.pickSquare(question, square => {
+      if (selected.has(square)) return;
+      const piece = board.get(square);
+      if (piece?.color !== owner || !board.attackers(square, made.color).includes(made.to)) {
+        say(question, "Trace the attack from " + made.to + ". Try another square.", made.san);
+        return;
+      }
+      if (!targets.includes(square)) {
+        say("That " + PIECE[piece.type] + " is attacked too", "Look for a king, queen or rook.", made.san);
+        return;
+      }
+      selected.add(square);
+      trace(made.to, square, "threat");
+      stage.ring(square, "threat");
+      if (selected.size === 1) {
+        say("You found the " + PIECE[piece.type], "Find one more piece under attack.", made.san);
+        return;
+      }
+      const keyboard = stage.el.querySelector(":focus-visible");
+      show(track, 2, "instant");
+      source.textContent = track === "engine" ? "Fork found · Engine line" : "Fork found · In your game";
+      if (keyboard) next.focus({ preventScroll: true });
+    });
+    focusBoard();
   }
 
   function reveal() {
@@ -215,7 +331,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
       stage.arrow(move.from, move.to, "good");
       say(plainMove(move, owner), better?.cue.text ?? "", move.san);
       hint.hidden = true;
-      stage.el.querySelector<HTMLButtonElement>('.an-key[tabindex="0"]')?.focus({ preventScroll: true });
+      focusBoard();
     }
   }
 
@@ -266,13 +382,13 @@ export function film(d: MomentReplay, options: FilmOptions) {
     const track = mode === "engine" ? "engine" : "game";
     const length = (track === "engine" ? engine : game).length;
     for (let i = 0; i < length; i++) {
-      show(track, i, true, i < length - 1);
+      show(track, i, i < length - 1 ? "auto" : "step");
       const mine = token;
       await new Promise(resolve => setTimeout(resolve, 1500));
       if (mine !== token || !playing) return;
     }
   }
 
-  show("game", 0, false);
+  show("game", 0, "instant");
   return { el, stop: () => { token++; } };
 }

@@ -17,8 +17,7 @@
 
 /* At the starting position there is no earlier turn or played move to compare. */
 .an-view .an-beats:has(:disabled) { grid-template-columns: 1fr; }
-.an-view .an-beats :disabled,
-.an-view .an-beats:has(:disabled) ~ .an-lesson-tools button:nth-child(2) { display: none; }
+.an-view .an-beats :disabled { display: none; }
 
 /* Keep the move and its consequence together, with room for a two-line reply. */
 .an-view .an-notation { font-size: 1.12em; white-space: nowrap; }

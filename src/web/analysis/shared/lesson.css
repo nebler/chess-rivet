@@ -12,6 +12,7 @@
 .an-film-cap p:empty { display: none; }
 .an-beats, .an-choices, .an-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .an-beats { grid-template-columns: 1fr 2fr; }
+.an-beats:has(.an-nudge:not([hidden])) { grid-template-columns: 1fr 1fr 1.4fr; }
 .an-beats button, .an-choices button { min-height: 48px; padding-inline: 8px; }
 .an-lesson-tools .control { font-size: 15px; font-weight: 500; color: var(--ink-2); }
 .an-lesson-tools:not(:has(> button:not([hidden]))) { display: none; }

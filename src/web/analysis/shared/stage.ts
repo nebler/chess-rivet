@@ -242,7 +242,14 @@ export class Stage {
     this.#over.replaceChildren();
   }
 
-  /** Let the owner move their pieces by tap or drag; null turns it off. */
+  /** Square questions use the same keyboard grid, with no piece movement. */
+  pickSquare(prompt: string, pick: (square: Square) => void) {
+    this.playable(null);
+    this.el.setAttribute("role", "group");
+    this.el.setAttribute("aria-label", prompt);
+    this.#keys(null, pick);
+  }
+
   playable(options: PlayOptions | null) {
     this.#endDrag(true);
     this.#clear(".an-key, .an-promote");
@@ -255,6 +262,10 @@ export class Stage {
     this.el.classList.toggle("is-playable", !!options);
     if (!options) return;
     this.el.setAttribute("aria-label", `Chessboard, ${this.#black ? "Black" : "White"} at the bottom. Arrow keys move, Enter or Space selects, Escape cancels.`);
+    this.#keys(options.color);
+  }
+
+  #keys(color: "w" | "b" | null, pick?: (square: Square) => void) {
     const chess = new Chess(this.#fen);
     const names = { p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king" };
     const squares = chess.board().flat().map((_, i) => `${FILES[i % 8]}${8 - Math.floor(i / 8)}` as Square);
@@ -266,7 +277,8 @@ export class Stage {
       button.tabIndex = i === 56 ? 0 : -1;
       const piece = chess.get(square);
       button.dataset.square = square;
-      if (piece?.color === options.color) button.setAttribute("aria-pressed", "false");
+      if (piece?.color === color) button.setAttribute("aria-pressed", "false");
+      if (pick) button.classList.add("an-pick");
       button.dataset.label = square + (piece ? ` ${piece.color === "w" ? "white" : "black"} ${names[piece.type]}` : " empty");
       button.setAttribute("aria-label", button.dataset.label);
       this.#place(button, square);
@@ -280,10 +292,14 @@ export class Stage {
         navigateBoard(e, keys, button, !!this.#drag);
       };
       button.onclick = e => {
+        if (pick) {
+          if (!document.documentElement.hasAttribute("data-drawing")) pick(square);
+          return;
+        }
         // A pointer press already went through the board's capture handlers.
         if (e.detail !== 0) return;
         if (this.#selected && this.#targets.has(square)) this.#commit(this.#selected, square, "key");
-        else this.#select(piece?.color === options.color && this.#selected !== square ? square : null);
+        else this.#select(piece?.color === color && this.#selected !== square ? square : null);
       };
       this.el.append(button);
       return button;
