@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chess Rivet design studies</title>
+<style>
+  * { box-sizing: border-box }
+  html { color-scheme: light dark }
+  body { margin: 0; color: var(--foreground, CanvasText); font: 15px/1.45 var(--font-sans, system-ui) }
+  main { max-width: 1540px; margin-inline: auto }
+  [hidden] { display: none !important }
+  #grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 18px }
+  figure { position: relative; margin: 0; min-width: 0 }
+  iframe { border: 0; display: block; transform-origin: top left }
+  .mini { width: 100%; aspect-ratio: 1280/865; overflow: hidden; border-radius: var(--radius, 8px); background: var(--secondary, ButtonFace) }
+  .mini iframe { pointer-events: none; width: 1280px; height: 865px }
+  button, select, a { color: inherit; background: none; font: inherit; font-weight: 580; cursor: pointer; min-height: 44px; padding: 0 12px; border: 1px solid var(--border, ButtonBorder); border-radius: var(--radius, 8px) }
+  a { display: flex; align-items: center; text-decoration: none }
+  option { color: CanvasText; background: Canvas }
+  button:hover, a:hover, select:hover { background: var(--secondary, ButtonFace) }
+  :focus-visible { outline: 3px solid var(--ring, Highlight); outline-offset: 3px }
+  figcaption button { display: flex; align-items: center; width: 100%; justify-content: space-between; padding: 0; font-size: 1.15em; letter-spacing: -.025em; border: 0; font-weight: 670; outline: none }
+  figcaption button::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius, 8px) }
+  figcaption button:hover { background: transparent; text-decoration: underline; text-underline-offset: .2em }
+  figcaption button:focus-visible::after { outline: 3px solid var(--ring, Highlight); outline-offset: 3px }
+  figcaption { padding: 0 2px }
+  figcaption p { font-size: .94em; margin: -2px 0 0; color: color-mix(in srgb, currentColor 82%, transparent) }
+  svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; transition: transform 160ms ease-out }
+  @media(hover:hover) { figure:hover svg { transform: translateX(3px) } }
+  nav { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px }
+  #size { margin-left: auto }
+  #concept { min-width: 115px }
+  @media (max-width: 440px) { #open { margin-left: auto } }
+  #stage { overflow: hidden; border-radius: var(--radius, 8px); margin-inline: auto }
+  @media(max-width: 570px) { #grid { grid-template-columns: 1fr } nav { gap: 5px } nav > * { font-size: 14px; padding: 0 7px } }
+  @media(prefers-reduced-motion: reduce) { svg { transition: none } }
+</style>
+</head>
+<body>
+<main>
+<section id="grid" aria-label="Choose a design"></section>
+<section id="viewer" hidden>
+  <nav aria-label="Compare designs">
+    <button id="back">All four</button>
+    <select id="concept" aria-label="Design"></select>
+    <select id="size" aria-label="Screen size"><option value="fit">Fit</option><option value="phone">Phone</option><option value="desktop">Desktop</option></select>
+    <a id="open" target="_blank" rel="noopener">Open full size</a>
+  </nav>
+  <div id="stage"></div>
+</section>
+</main>
+<script>
+const studies = [
+  ["matchbook", "Matchbook", "A daily chess column built around a position from your games."],
+  ["nightshift", "Night Shift", "A live match against a rival who knows your habits."],
+  ["atlas", "Atlas", "Follow a trail through the tactics you keep missing."],
+  ["studio", "Studio", "Scrub through a loss and try a different ending."]
+];
+const sources = {};
+const byId = id => document.getElementById(id);
+const grid = byId("grid"), viewer = byId("viewer"), stage = byId("stage"), size = byId("size"), concept = byId("concept");
+const link = byId("open");
+// Give a compact comparison window the same two-column composition as the thumbnails.
+if (innerWidth > 570 && innerWidth < 1000) size.value = "desktop";
+function frame(id, title, thumbnail) {
+  const node = document.createElement("iframe");
+  node.title = title + " prototype";
+  node.loading = "eager";
+  node.inert = thumbnail;
+  if (sources[id]) {
+    node.setAttribute("sandbox", "allow-scripts");
+    node.srcdoc = sources[id];
+    link.hidden = true;
+  } else node.src = id + "/index.html";
+  return node;
+}
+const resize = new ResizeObserver(entries => {
+  for (const {target, contentRect} of entries) {
+    if (!contentRect.width) continue;
+    if (target === viewer) fit(contentRect.width);
+    else target.firstChild.style.transform = "scale(" + contentRect.width / 1280 + ")";
+  }
+});
+function fit(width) {
+  const el = stage.firstChild;
+  if (!el) return;
+  const w = size.value === "phone" ? Math.min(width, 390) : size.value === "desktop" ? 1280 : width;
+  const scale = Math.min(1, width / w);
+  const h = size.value === "desktop" ? 900 : 850;
+  stage.style.width = w * scale + "px";
+  stage.style.height = h * scale + "px";
+  el.style.cssText = "width:" + w + "px;height:" + h + "px;transform:scale(" + scale + ")";
+}
+function show() {
+  const [id, title] = studies[concept.selectedIndex];
+  link.href = id + "/index.html";
+  grid.hidden = true;
+  viewer.hidden = false;
+  stage.replaceChildren(frame(id, title, false));
+  fit(viewer.getBoundingClientRect().width);
+}
+for (const [id, title, description] of studies) {
+  concept.add(new Option(title, id));
+  const figure = document.createElement("figure");
+  figure.innerHTML = '<div class="mini" aria-hidden="true"></div><figcaption><button>' + title + '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></button><p>' + description + '</p></figcaption>';
+  const mini = figure.firstChild;
+  mini.append(frame(id, title, true));
+  resize.observe(mini);
+  figure.querySelector("button").onclick = () => {
+    concept.value = id;
+    show();
+    byId("back").focus();
+  };
+  grid.append(figure);
+}
+resize.observe(viewer);
+concept.onchange = show;
+size.onchange = () => fit(viewer.getBoundingClientRect().width);
+byId("back").onclick = () => {
+  stage.replaceChildren();
+  viewer.hidden = true;
+  grid.hidden = false;
+  grid.querySelectorAll("button")[concept.selectedIndex].focus();
+};
+</script>
+</body>
+</html>
