@@ -1,3 +1,4 @@
+import { boardGrip, dragging, gripOffsetY, type BoardGrip } from "../../boardGrip.ts";
 import { Chess, type Square } from "chess.js";
 import { attachMarks, buildArrow, pos } from "../../marks.ts";
 import { playSound } from "../../boardTools.ts";
@@ -19,7 +20,6 @@ export interface PlayOptions {
 const FILES = "abcdefgh";
 const MOVE_MS = 300;
 const TAP_MS = 120;
-const DRAG_SLOP = 4;
 type Gesture = "key" | "tap" | "drop";
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 export const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -37,8 +37,8 @@ export class Stage {
   #targets = new Set<string>();
   #hover: HTMLElement | null = null;
   #gesture: Gesture | null = null;
-  #drag: {
-    box: DOMRect; from: string; img: HTMLImageElement; x: number; y: number;
+  #drag: BoardGrip & {
+    box: DOMRect; from: string; img: HTMLImageElement; ghost?: HTMLImageElement;
     moved: boolean; pointer: number; wasSelected: boolean; destination: string | null;
   } | null = null;
 
@@ -359,7 +359,7 @@ export class Stage {
     e.preventDefault();
     this.el.setPointerCapture(e.pointerId);
     this.#drag = {
-      box, from, img, x: e.clientX, y: e.clientY, moved: false, pointer: e.pointerId,
+      box, from, img, ...boardGrip(e, box, ...this.#xy(from)), moved: false, pointer: e.pointerId,
       wasSelected: this.#selected === square, destination: square === from ? null : square,
     };
     if (from !== square) return;
@@ -376,13 +376,17 @@ export class Stage {
   #move(e: PointerEvent) {
     const drag = this.#drag;
     if (!drag || drag.pointer !== e.pointerId || drag.destination) return;
-    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (!drag.moved) {
-      if (Math.hypot(dx, dy) < DRAG_SLOP) return;
+      if (!dragging(drag, e)) return;
+      drag.ghost = drag.img.cloneNode(false) as HTMLImageElement;
+      drag.ghost.className = "an-piece an-origin";
+      drag.ghost.setAttribute("aria-hidden", "true");
+      this.#place(drag.ghost, drag.from);
+      this.#under.append(drag.ghost);
       drag.moved = true;
       drag.img.classList.remove("is-returning");
       drag.img.classList.add("is-dragged");
-      drag.img.classList.toggle("touch-lift", e.pointerType === "touch");
+      drag.img.classList.toggle("touch-lift", drag.touch);
     }
     const box = drag.box;
     const over = this.#squareAt(e.clientX, e.clientY, box);
@@ -395,7 +399,7 @@ export class Stage {
         this.#under.append(this.#hover);
       }
     }
-    // Keep the grab point fixed, including for off-centre presses on a flipped board.
+    const dx = e.clientX - drag.originX, dy = gripOffsetY(drag, e.clientY, box, drag.img);
     const [x, y] = this.#xy(drag.from);
     drag.img.style.translate = `${x * box.width / 8 + dx}px ${y * box.height / 8 + dy}px`;
   }
@@ -416,6 +420,8 @@ export class Stage {
     if (!drag) return;
     this.#hover?.remove();
     this.#hover = null;
+    drag.ghost?.remove();
+    drag.img.style.removeProperty("--lift-scale");
     drag.img.classList.remove("is-dragged", "touch-lift");
     if (back && drag.moved) {
       drag.img.classList.add("is-returning");

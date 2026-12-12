@@ -457,7 +457,13 @@ const App = Def.make({
       const retry = result?.status === "puzzle-complete" && !result.solved;
       const source = decision?.source === "own" ? `vs ${decision.context.opponent} · Move ${decision.context.moveNumber}` : "Lichess";
       return h.section.class(decision ? "puzzle-finish with-diagram" : "puzzle-finish hero").attr("aria-busy", model.busy ? "true" : "false").children(
-        h.h2.attr("role", "status").children(heading),
+        item ? h.div.class("puzzle-instruction").children(
+          h.p.class("puzzle-meta puzzle-eyebrow").children(
+            h.span.class("result-source").children(source),
+            history.length > 1 ? h.span.class("set-n").children(`Puzzle ${item.queue.completed + 1} of ${item.queue.total}`) : null,
+          ),
+          h.h2.attr("role", "status").children(heading),
+        ) : h.h2.attr("role", "status").children(heading),
         queue?.completed ? h.dl.class("puzzle-totals").children(
           h.div.children(h.dt.children("Practiced"), h.dd.children(String(queue.completed))),
           h.div.children(h.dt.children("Solved unaided"), h.dd.children(String(queue.clean))),
@@ -482,7 +488,7 @@ const App = Def.make({
         decision && item ? h.div.class("puzzle-completed").children(
           h.div.class("result-description").attr("aria-live", "polite").children(
             h.strong.children(played ? `You played ${played.san}` : "Your position"),
-            h.span.children(`${source} · ${solved(item) ? "Solved" : "Missed"}`),
+            h.span.class(solved(item) ? "result-hit" : "result-miss").children(solved(item) ? "Solved" : "Missed"),
           ),
           h.div.class("result-options").children(
             button(retry ? "Try again" : "Replay", Message.Review({ at, solution: false }), retry ? "button-primary missed-position" : "control"),

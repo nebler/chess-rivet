@@ -50,7 +50,7 @@
 /* A finished slide must yield translate to the next drag of this same sprite. */
 .bd .bd-slide { z-index: 10; animation: bd-slide var(--m-move) var(--m-travel) backwards; }
 .bd .bd-reappear { animation: m-fade-in 160ms ease-out 90ms both; }
-.bd .bd-ghost { opacity: 0.3; filter: none; transition: none; }
+.bd .bd-ghost, .an-stage .an-origin { opacity: 0.3; filter: none; transition: none; }
 
 /* Both boards show destinations immediately, including while a piece is held still. */
 .an-dest::after { content: ""; position: absolute; }
@@ -175,8 +175,12 @@
   .bd-taken { animation: none; display: none; }
 }
 /* Only the sprite lifts. The contact point stays on the intended square. */
-.bd .bd-piece.touch-lift { transform: translateY(-82%) scale(1.08); }
-.an-stage .an-piece.touch-lift { transform: translateY(-60%) scale(1.08); }
+.bd .bd-piece.touch-lift, .an-stage .an-piece.touch-lift { transform: scale(var(--lift-scale, 1.08)); }
+.bd:has(.touch-lift) .is-target[data-over]::after,
+.an-stage:has(.touch-lift) .an-hover::after {
+  content: ""; pointer-events: none; position: absolute; z-index: 4; top: 0; left: 34%; width: 32%; height: 23%;
+  background: var(--board-ink); clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
 .an-stage .an-hover {
   background: color-mix(in srgb, var(--board-last) 88%, transparent);
   border-radius: 0;

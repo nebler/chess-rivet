@@ -225,8 +225,23 @@ try {
     await shot("example");
     assert.doesNotMatch(await page.$eval(".blitz-panel", el => el.textContent),/Nxe8/);
     if (mobile) {
-      await tap(box, "d6");
-      await tap(box, "e8");
+      const [x,y] = point(box, "d6");
+      const touch = await page.touchscreen.touchStart(x + box.width/32, y + box.width/32);
+      const target = point(box, "e8");
+      await touch.move(...target);
+      await page.waitForSelector(".an-origin");
+      const center = await page.$eval(".an-piece.touch-lift", el => {
+        const rect = el.getBoundingClientRect();
+        return rect.left + rect.width / 2;
+      });
+      assert(Math.abs(center - target[0]) < 2, "Blitz touch lift stays centered over the target file");
+      assert(await page.evaluate(() => document.querySelector(".an-piece.touch-lift").getBoundingClientRect().top >=
+        document.querySelector(".blitz-marks").getBoundingClientRect().bottom), "Lift clears the score strip");
+      assert(await page.$eval(".an-piece.touch-lift", (el, y) => el.getBoundingClientRect().bottom < y, target[1]),
+        "Keep the rook visible on the final rank");
+      await shot("blitz-drag");
+      await touch.end();
+      await page.waitForSelector(".an-origin", {hidden:true});
     } else await page.click(".blitz-example-line button:last-child");
     await wait(400);
     assert.match(await page.$eval(".blitz-status p", p => p.textContent),/takes the rook/);

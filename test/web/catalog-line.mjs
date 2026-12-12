@@ -63,7 +63,7 @@ try {
     const shot = async name => {
       await wait(410);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),name);
-      if (name!=="finish") assert(Math.abs(await top()-start)<1,"Board moved at "+name);
+      assert(Math.abs(await top()-start)<1,"Board moved at "+name);
       await page.screenshot({path:join(output,name+"-"+width+".png"),fullPage:true});
     };
     await shot("start");
