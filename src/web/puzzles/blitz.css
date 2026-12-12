@@ -18,7 +18,12 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
   grid-template-rows: auto 1fr auto; gap: 28px clamp(36px, 6vw, 88px); scroll-margin: 12px;
 }
 .blitz-board { grid-area: board; align-self: start; }
-.blitz:not([data-state]) .an-stage-pieces { opacity: .58; }
+.blitz-board { position: relative; }
+.blitz-example {
+  position: absolute; bottom: 5%; left: 50%; transform: translateX(-50%);
+  background: var(--band); color: var(--band-ink); padding: 6px 12px;
+  font-size: 14px; white-space: nowrap; border-radius: var(--r); pointer-events: none;
+}
 .blitz-clock { grid-area: clock; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 10px; }
 .blitz-clock strong { font-size: clamp(72px, 9vw, 124px); letter-spacing: -.06em; line-height: 1; font-weight: 300; }
 .blitz-track { background: var(--hair); width: 100%; height: 6px; }
@@ -119,7 +124,7 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
 }
 .blitz .blitz-practice button.quiet.control { background:var(--action); color:var(--action-ink); }
 .blitz .blitz-practice button span:last-child { color:inherit; }
-.blitz-board .an-ring.t-played { border-radius:50%; scale:.9; box-shadow:inset 0 0 0 .65cqw var(--tone),0 0 0 1px var(--board-light); }
+.blitz-board .an-ring.t-played { border-radius:15%; scale:.89; box-shadow:inset 0 0 0 .65cqw var(--tone),0 0 0 1px var(--board-light); }
 .blitz[data-state="miss"] .blitz-status[data-verdict="miss"] ~ .button-primary {
   background: transparent; box-shadow: inset 0 0 0 1px var(--ink-3); color: var(--ink);
 }
@@ -146,3 +151,12 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
 .blitz[data-practicing] .blitz-retry button.control { flex: 1 1 auto; }
 .blitz[data-practicing] .blitz-retry button.retry-back { flex-basis:100%; box-shadow:none; text-decoration:underline; text-underline-offset:4px; }
 .blitz .blitz-practice button.quiet.control { justify-content:center; }
+
+.blitz:not([data-state]) :is(.blitz-progress,.blitz-track) { display:none; }
+.blitz:not([data-state]) .blitz-clock { align-items:center; }
+.blitz:not([data-state]) .blitz-clock strong::after { content: "s"; font-size: .55em; }
+.blitz[data-state]:not([data-state="complete"]) .blitz-panel > .drill-meta { display:none; }
+.blitz[data-practicing] .blitz-source { order: 2; }
+.blitz-board .an-arrow.t-threat { filter: drop-shadow(0 1px 1px #0e263d99); }
+
+.blitz:not([data-state]) :is(.an-arrow, .an-ring) { transition: none; }

@@ -5,7 +5,7 @@ import { playSound } from "../boardTools.ts";
 import { blitzTurn, moveSeconds } from "../../puzzles/blitz-clock.ts";
 import { ownerJson, puzzleUnavailable, type Credentials } from "../games/api.ts";
 import { Stage, pieceImage, type MoveRef } from "../analysis/shared/stage.ts";
-import { moveCaption } from "../moveCaption.ts";
+import { PIECE, moveCaption } from "../moveCaption.ts";
 import { immediate } from "../analysis/shared/lesson.ts";
 import { mateDiagram } from "./mate.ts";
 import { takeTurn } from "../rematch/studies.ts";
@@ -74,7 +74,7 @@ function showAnswer(stage: Stage, move: Move, solution: boolean) {
     stage.check(mate.king);
     for (const at of mate.checkers) stage.arrow(at, mate.king, tone, { stopShort: true });
     for (const at of mate.marked) stage.ring(at, "played");
-    return mate.backRank ? "Back-rank mate. The circled pawns block the king’s escape from the check." : mate.text;
+    return mate.backRank ? `Back-rank mate. The ${PIECE[board.get(mate.checkers[0]!)!.type]} covers the rank. The circled pawns block escape.` : mate.text;
   }
   if (board.isCheck()) {
     const king = board.board().flat().find(p => p?.color === board.turn() && p.type === "k");
@@ -119,8 +119,13 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   const root = node("section", "blitz");
   const board = node("div", "blitz-board");
   const preview = new Stage("white");
-  preview.set(new Chess().fen());
-  board.append(preview.el);
+  // A separate example keeps the first timed position hidden until the clock starts.
+  const example = new Chess("1k6/ppp5/8/8/8/8/5PP1/6KR w - - 0 1");
+  const demo = example.move("Rh8#");
+  preview.set(demo.after);
+  showAnswer(preview, demo, true);
+  preview.el.setAttribute("aria-label", "Example only. The rook gives back-rank mate.");
+  board.append(preview.el, node("span", "blitz-example", "Example · Back-rank mate"));
   const clock = node("div", "blitz-clock");
   let duration = moveSeconds(credentials.player);
   const seconds = node("strong", "", duration.toFixed(1));
@@ -138,7 +143,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   const panel = node("div", "blitz-panel");
   const status = node("div", "blitz-status");
   status.setAttribute("role", "status");
-  const title = node("h2", "", "Find the best move");
+  const title = node("h2", "", `${puzzles.length} puzzles · One move each`);
   const hint = node("p", "", roundMix(puzzles));
   status.append(title, hint);
   const button = node("button", "button-primary", "Start round");
@@ -156,7 +161,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   const adaptive = puzzles.some(p => p.source === "lichess");
   const source = node("p", "blitz-source");
   if (!puzzles.some(p => p.source === "own")) {
-    source.textContent = "Your Blitz positions appear once a rated loss has a playable lesson.";
+    source.textContent = "One point per correct move. Retry misses without the clock.";
   }
   const record = node("p", "drill-meta");
   function showBest() {
@@ -365,6 +370,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     const stage = new Stage(color === "w" ? "white" : "black", { coords: true });
     stage.set(puzzle.fen);
     const mark = marks.children[index]!;
+    marks.querySelector(".current")?.classList.remove("current");
     mark.className = "current";
     counter.textContent = "Puzzle " + (index + 1) + " of " + puzzles.length;
     delete status.dataset.verdict;
@@ -440,7 +446,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
         results.push(item);
         if (correct) solved++;
         if (result === "timeout") expired++;
-        mark.className = result;
+        mark.className = result + " current";
         mark.textContent = correct ? "✓" : result === "timeout" ? "◷" : "×";
         root.dataset.state = result;
         review(stage, item);
