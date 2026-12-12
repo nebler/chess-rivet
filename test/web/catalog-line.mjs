@@ -74,6 +74,7 @@ try {
     assert.match(await page.$eval(".puzzle-candidate", el => el.textContent), /bishop on b6/);
     await click(".puzzle-steps button:last-child");
     await shot("punish");
+    assert.match(await page.$eval(".puzzle-candidate", el => el.textContent), /bishop for a pawn/);
     assert(await page.$('[data-square=b6] img[src$="bP.svg"]'));
     await click(".catalog-retry");
     await shot("retry");
@@ -99,7 +100,15 @@ try {
     await click(".puzzle-steps button:last-child");
     await shot("gain");
     assert.match(await page.$eval(".puzzle-candidate", el => el.textContent), /win a rook/);
-    await click(".puzzle-primary");
+    await click(".puzzle-steps button:last-child");
+    await shot("replay");
+    assert(await page.$('[data-square=e1] img[src$="wB.svg"]'));
+    await click(".puzzle-steps .step-primary");
+    await shot("check");
+    assert.match(await page.$eval(".puzzle-candidate", el => el.textContent), /leaves e1/);
+    await click(".puzzle-steps .step-primary");
+    await shot("block");
+    await click(".puzzle-review .puzzle-next");
     await page.waitForSelector(".puzzle-completed");
     await shot("finish");
     assert.deepEqual(sent,["e1a5","a5b6"]);

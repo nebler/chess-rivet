@@ -1,6 +1,6 @@
 import { Chess } from "chess.js";
 import { expect, it } from "vitest";
-import { captureIdea, checkingIdea, forkExample, lostGuard } from "../../src/web/puzzles/combination.ts";
+import { captureIdea, checkingIdea, clearance, forkExample, lostGuard, tradeExample } from "../../src/web/puzzles/combination.ts";
 import { playLine } from "../../src/domain/threats.ts";
 
 const white = "4k3/5ppp/q7/8/8/8/4BPPP/4R1K1 w - - 0 1";
@@ -56,4 +56,14 @@ it("shows a legal fork example and skips immediate recaptures", () => {
   const defended = new Chess(position.replace("4r3", "4r2r"));
   expect(forkExample(defended.move("Nxd6+"))).toBeUndefined();
   expect(forkExample(new Chess().move("e4"))).toBeUndefined();
+});
+
+it("separates the checking clearance from an optional same-piece exchange", () => {
+  const pos = new Chess("3r4/ppk2pp1/2p1p3/4b3/P3n1P1/8/KPP2PN1/3rBR1R w - - 1 32");
+  const { steps } = playLine(pos, ["e1a5", "b7b6", "f1d1"]);
+  expect(clearance(...steps)).toMatchObject({ block: true, slider: "rook", mover: "bishop" });
+  expect(clearance(steps[0], steps[1])).toBeUndefined();
+  const exchange = tradeExample(steps[2]!, steps[1]!.fen);
+  expect([exchange?.reply.lan, exchange?.take.lan]).toEqual(["d8d1", "h1d1"]);
+  expect(tradeExample(steps[2]!, steps[1]!.fen.replace("3r1R1R", "3b1R1R"))).toBeUndefined();
 });

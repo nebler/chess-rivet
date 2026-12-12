@@ -121,3 +121,17 @@ export function tradeExample(last: LineStep, before: string) {
   if (end.isDraw() || end.moves({verbose:true}).some(m => m.captured && m.to === target)) return;
   return { reply, take };
 }
+
+/** A checking move vacates a square that a sliding piece crosses on the next capture. */
+export function clearance(check?: LineStep, reply?: LineStep, take?: LineStep) {
+  if (!check?.san.endsWith("+") || !reply || !take?.san.includes("x")
+    || !onRay(take.from as Square, check.from as Square, take.to as Square)) return;
+  const position = new Chess(check.fen);
+  const mover = position.get(check.to as Square);
+  const slider = position.get(take.from as Square);
+  if (!mover || !slider || mover.color !== slider.color || !"qrb".includes(slider.type)) return;
+  const king = position.board().flat().find(p => p?.type === "k" && p.color === position.turn());
+  const block = king && position.attackers(king.square, mover.color).includes(check.to as Square)
+    && onRay(check.to as Square, reply.to as Square, king.square);
+  return { check, reply, take, block, mover: PIECE[mover.type], slider: PIECE[slider.type] };
+}
