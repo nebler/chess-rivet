@@ -198,7 +198,7 @@ try {
     const attemptTop = await actionTop();
     await shot("attempt");
     assert.doesNotMatch(await page.$eval(".blitz-panel", n => n.textContent), /Ra8/);
-    assert.match(await page.$eval(".blitz-status p", n => n.textContent), /There was a mate in one/);
+    assert.match(await page.$eval(".blitz-status p", n => n.textContent), /boxed in.*mate in one/);
     assert.equal(await page.$eval(".blitz-compare button:last-child", el => el.textContent), "Show solution");
     assert.equal(await page.$eval(".blitz-compare button:first-child", el => el.ariaPressed), "true");
     await page.click(".blitz-compare button:last-child");
@@ -218,7 +218,12 @@ try {
     assert.equal(await page.$eval(".blitz-practice", el => el.offsetHeight), 0);
     assert(await page.$eval(next, el => el.hidden));
     await shot('retry');
-    await page.click(".blitz-retry button");
+    await page.click(".retry-clue");
+    assert.equal((await page.$$(".blitz-board .an-ring")).length,3);
+    await page.click(".retry-back");
+    assert.equal(await page.$("[data-practicing]"),null);
+    await page.click('[aria-label="Retry puzzle 2 untimed"]');
+    await page.click(".blitz-retry button:not(.retry-clue,.retry-back)");
     assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "Solution · Ra8#");
     assert.equal(await page.$eval(".blitz-progress strong", n => n.textContent), "2 / 3");
     assert.deepEqual(errors,[]);

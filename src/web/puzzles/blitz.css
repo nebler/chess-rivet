@@ -106,9 +106,20 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
   }
 }
 /* Lead a miss into the diagram while keeping the next puzzle one click away. */
-.blitz .blitz-status[data-verdict="miss"] + .blitz-compare button:last-child {
-  background: var(--action); color: var(--action-ink);
+.blitz .blitz-compare.puzzle-lines { gap: 6px; border: 0; }
+.blitz .blitz-compare.puzzle-lines button {
+  min-height: 46px; border-radius: var(--r); box-shadow: inset 0 0 0 1px var(--rule); color: var(--ink);
 }
+.blitz .blitz-compare.puzzle-lines button[aria-pressed=true] {
+  background: color-mix(in srgb, var(--action) 22%, var(--page)); box-shadow: inset 0 -3px currentColor;
+}
+.blitz-panel > .button-primary { width:100%; }
+.blitz[data-state="complete"]:has(.blitz-practice) .button-primary {
+  background:transparent; color:var(--ink); box-shadow: inset 0 0 0 1px var(--rule);
+}
+.blitz .blitz-practice button.quiet.control { background:var(--action); color:var(--action-ink); }
+.blitz .blitz-practice button span:last-child { color:inherit; }
+.blitz-board .an-ring.t-played { border-radius:50%; scale:.9; box-shadow:inset 0 0 0 .65cqw var(--tone),0 0 0 1px var(--board-light); }
 .blitz[data-state="miss"] .blitz-status[data-verdict="miss"] ~ .button-primary {
   background: transparent; box-shadow: inset 0 0 0 1px var(--ink-3); color: var(--ink);
 }
@@ -132,4 +143,6 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
 
 .blitz[data-practicing] :is(.blitz-practice,.drill-meta) { display:none; }
 .blitz[data-practicing] .blitz-retry { width:100%; }
-.blitz[data-practicing] .blitz-retry button.control { width:100%; }
+.blitz[data-practicing] .blitz-retry button.control { flex: 1 1 auto; }
+.blitz[data-practicing] .blitz-retry button.retry-back { flex-basis:100%; box-shadow:none; text-decoration:underline; text-underline-offset:4px; }
+.blitz .blitz-practice button.quiet.control { justify-content:center; }

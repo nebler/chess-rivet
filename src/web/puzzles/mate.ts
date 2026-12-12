@@ -28,7 +28,7 @@ export function mateDiagram(board: Chess) {
     : backRank ? `Back-rank mate. The ${piece} checks along the rank. The king’s own pawns block its escape.`
     : guarded.length ? `The ${piece} ${action}. The attacking king covers ${guarded.join(" and ")}.`
     : `The ${piece} on ${from} ${action}. No move can save the king.`;
-  return { king, checkers, marked: backRank ? front : guarded, rays: backRank ? [] : rays, text };
+  return { king, checkers, backRank, marked: backRank ? front : guarded, rays: backRank ? [] : rays, text };
 }
 
 function neighbours(king: Square) {
