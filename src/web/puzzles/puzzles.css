@@ -221,3 +221,9 @@ body:has(.puzzle-modes) .theme-switch::before {
 @media (max-width: 359px) {
   body:has(.puzzle-modes) .theme-switch::before { display: none; }
 }
+
+.tactic-target .bd-covered {
+  inset: 3%; border-radius: var(--r); background: color-mix(in srgb, var(--board-last) 65%, transparent);
+  box-shadow: inset 0 0 0 2px var(--board-ink);
+}
+.tactic-target .bd-guard { stroke-width: .085; stroke-dasharray: .13 .13; }

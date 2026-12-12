@@ -152,7 +152,7 @@ try {
         assert(await page.$eval(".puzzle-primary", n => n.getBoundingClientRect().bottom <= innerHeight));
         await click(".tactic-replay");
         await page.waitForFunction(title => document.querySelector(".puzzle-heading").textContent === title,
-          {}, flipped ? "A skewer" : "Double check");
+          {}, flipped ? "A skewer" : "Double check and a fork");
         assert(await page.$(".bd-guard"));
         if (!flipped) {
           await page.waitForSelector('[data-square="a6"] .bd-covered');
@@ -160,8 +160,8 @@ try {
           await wait(430);
           await page.screenshot({path:join(output,"replay-"+width+".png"),fullPage:true});
         }
-        assert.equal(await page.$eval(".puzzle-next", el => el.textContent), "Back to capture");
-        await click(".puzzle-next");
+        assert.equal(await page.$(".puzzle-review .puzzle-next"), null);
+        await click(".return-capture");
         await page.waitForSelector(".tactic-replay");
         assert(Math.abs(await top()-initial)<1);
       }

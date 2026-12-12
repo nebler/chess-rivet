@@ -20,9 +20,9 @@ export function checkingIdea(board: Chess, move: Move, reply?: LineStep, finish?
       ? [{ from: move.to, to: target }] : [];
     const pair = checkers.map(square => PIECE[board.get(square)!.type]).join(" and ");
     const text = rays.length && victim
-      ? `Your ${pair} force the king to move. The ${PIECE[victim.type]} on ${target} is next.`
+      ? `Your ${PIECE[move.promotion ?? move.piece]} attacks the king and the ${PIECE[victim.type]} on ${target}. The double check forces the king to move.`
       : `Your ${pair} both give check. Only the king can move.`;
-    return { title: "Double check", text, arrows, rays };
+    return { title: rays.length ? "Double check and a fork" : "Double check", text, arrows, rays };
   }
   if (captures && checkers.includes(move.to) && onRay(move.to, king, target)) {
     if (hideTarget) return { title: "A skewer",
