@@ -5,6 +5,7 @@ import { createChessRegistry } from "../../src/registry.ts";
 import { startHttpServer } from "../../src/server/http.ts";
 
 let retryAttempts = 0;
+let lostAcknowledgement = false;
 const registry = createChessRegistry({
   startEngine: true,
   startServices: false,
@@ -18,11 +19,15 @@ const registry = createChessRegistry({
   match: {
     importRematch: async (game, send) => {
       const id = game.externalId;
-      process.send?.({ event: "importAttempt", id, at: Date.now() });
+      process.send?.({ event: "importAttempt", id, at: Date.now(), pgnHash: game.pgnHash, nemesisCommit: game.nemesisCommit });
       if (id === "import-retry" && process.env.TEST_IMPORT_RECOVERED !== "1") {
         throw new Error("Private bank error");
       }
       await send(id === "import-invalid" ? { ...game, gameId: "invalid" } : game);
+      if (id === "import-lost-ack" && !lostAcknowledgement) {
+        lostAcknowledgement = true;
+        throw new Error("Response lost after bank commit");
+      }
       process.send?.({ event: "imported", id, at: Date.now() });
     },
     choose: async ({ fen, seed }) => {

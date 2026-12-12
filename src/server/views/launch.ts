@@ -347,9 +347,18 @@ export async function renderNemesis(client: Client<ChessRegistry>, player: strin
     `<li><h2>${escapeHtml(text)}</h2>${board}<p class="nem-counter">${escapeHtml(counter)}</p>
       ${practice ? `<div class="nem-actions">${practice}</div>` : ""}</li>`).join("")}</ul>`;
   const count = weaknesses?.gamesAnalyzed ?? 0;
-  const recent = weaknesses?.recentGames?.length ?? 0;
+  const recent = weaknesses?.recentGames ?? [];
   const evidence = firstKey ? style.targetPatterns.find(t => t.exploit === firstKey) : style.openingTargets?.[0];
-  const origin = planOrigin(evidence?.gamesSeen, firstKey ? patternSource : openingSource);
+  const source = firstKey ? patternSource : openingSource;
+  const seen = evidence?.gamesSeen;
+  const total = Number.isSafeInteger(count) && count > 0 ? `${count.toLocaleString("en")} ${count === 1 ? "game" : "games"} reviewed` : "";
+  // Only name a denominator when the recorded pattern can be verified in that window.
+  const comparable = firstKey && source === "commit" && seen && recent.length <= count &&
+    recent.every(game => game.exploits) &&
+    recent.filter(game => game.exploits?.some(([key]) => key === firstKey)).length === seen;
+  const summary = comparable
+    ? recent.length === count ? `Seen in ${seen} of ${count} reviewed games` : `${total} · Seen in ${seen} of the last ${recent.length}`
+    : [planOrigin(seen, source), total].filter(Boolean).join(" · ");
   return page(title, player, `
     ${focus ? `<span data-nemesis-focus data-symbol="${planSymbol(firstKey ?? "opening", focus)}" hidden>${escapeHtml(focus)}</span>` : ""}
     ${others.length ? list(others.slice(0, 2)) : ""}
@@ -361,8 +370,7 @@ export async function renderNemesis(client: Client<ChessRegistry>, player: strin
   `<header class="nem-head hero"><div><p class="context">Latest profile</p>
     <h1>${escapeHtml(first?.text ?? "Your nemesis is learning how you play.")}</h1>
     ${first ? `<p class="nem-counter">${escapeHtml(first.counter)}</p>` : ""}
-    ${count ? `<p class="context">Learned from ${count.toLocaleString("en")} of your games${recent && recent < count ? ` · latest ${recent} in focus` : ""}</p>` : ""}
-    ${origin ? `<p class="context">${origin}</p>` : ""}
+    ${summary ? `<p class="context nem-evidence">${escapeHtml(summary)}</p>` : ""}
     <div class="nem-actions">${playLink}${first?.practice ?? ""}</div></div>
     ${first?.board ?? ""}</header>`);
 }

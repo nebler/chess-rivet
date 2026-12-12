@@ -61,6 +61,11 @@ const demoGame = {
   result: "loss", myRating: 1500, opening: longName, reviewPhase: "completed", momentCount: 1,
 };
 let learnedGames = 500;
+let livePlan = "fork";
+function publishProfile() {
+  assert(profileStreams.size);
+  for (const stream of profileStreams) stream.write('event: profileUpdated\ndata: {"gameId":"demo","commitHash":"new"}\n\n');
+}
 const profileStreams = new Set();
 const ownerFixture = {
   nemesis: { get: () => ({
@@ -72,7 +77,7 @@ const ownerFixture = {
         patterns: { [weakness.patternKey]: { ...weakness, count: commit === "parent" ? 39 : 40 } },
         history: "long".repeat(55_000) }),
       "openings.json": JSON.stringify({ white: { [longName]: { ...stats, games: commit === "parent" ? 499 : 500 } } }),
-      "style.json": JSON.stringify({ generation: 4, targetPatterns: [{ ...weakness, exploit: "fork", behavior: behaviors.fork, gamesSeen: 38 }] }),
+      "style.json": JSON.stringify({ generation: 4, targetPatterns: [{ ...weakness, exploit: livePlan, behavior: behaviors[livePlan], gamesSeen: 38 }] }),
       "README.md": "# Nemesis",
     })[path],
   }) },
@@ -144,7 +149,8 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
   });
   if (path === "/games") return send(res, 200, await ownerFixture.mistakeBank.get().listGames());
   if (path === "/analysis/streak/set") return send(res, 200, {
-    selection: { rule: "last" }, losses: [demoGame], results: { demo: {
+    selection: { rule: "last" }, losses: [demoGame, { ...demoGame, gameId: "clear" }],
+    results: { clear: { status: "ok", decisive: null, story: null }, demo: {
       pgnHash: demoGame.pgnHash,
       decisive: { ply: 0, moveNumber: 14, uci: played.lan, fen: forkFen, before: 90, after: 37, classification: { cause: "other" } },
     } },
@@ -236,7 +242,16 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
     }
     play(input.uci, "owner");
     endIfTerminal(chess, state);
-    if (state.status !== "ongoing") return send(res, 200, state);
+    if (state.status !== "ongoing") {
+      // Stream a permanent failure followed by a late snapshot from before the failure.
+      state.importStatus = { state: "pending" };
+      const pending = snapshot();
+      setTimeout(() => {
+        state.importStatus = { state: "failed" };
+        for (const listener of listeners) listener.write(snapshot() + pending);
+      }, 350);
+      return send(res, 200, state);
+    }
     state.botThinking = true;
     if (state.ownerColor === "black") setTimeout(() => {
       if (!state.botThinking) return;
@@ -256,8 +271,9 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
     Object.assign(state, { status: "resigned", result: state.ownerColor === "white" ? "0-1" : "1-0", botThinking: false,
       importStatus: { state: "retrying", failures: 1, retryAt: Date.now() + 700 } });
     setTimeout(() => {
+      const retrying = snapshot();
       state.importStatus = { state: "imported" };
-      for (const listener of listeners) listener.write(snapshot());
+      for (const listener of listeners) listener.write(snapshot() + retrying);
     }, 700);
   }
   return send(res, 200, state);
@@ -350,6 +366,15 @@ try {
         await page.$eval("#profile iframe", f => f.contentDocument.querySelector(".nem-head h1").textContent));
     }
     await screenshot("rematch-start");
+    if (mock && width === 1280) {
+      const firstPlan = await page.$eval(".plan-v", n => n.textContent);
+      livePlan = "promotion";
+      publishProfile();
+      await page.waitForFunction(() => document.querySelector(".plan-v")?.textContent.includes("last rank"));
+      livePlan = "fork";
+      publishProfile();
+      await page.waitForFunction(text => document.querySelector(".plan-v")?.textContent === text, {}, firstPlan);
+    }
     const button = (label) => page.locator(`::-p-xpath(//button[normalize-space(.)=${JSON.stringify(label)}])`);
     const status = (label) => page.waitForFunction((text) => document.querySelector(".rematch-score h2")?.textContent === text, {}, label);
     const cell = (square) => `[data-square="${square}"]`;
@@ -444,6 +469,14 @@ try {
     }
     assert.equal(await moveListHeight(), initialMoveListHeight);
     await screenshot("rematch-playing");
+    if (mock && width === 1280) {
+      const pinned = await page.$eval(".plan-v", n => n.textContent);
+      livePlan = "promotion";
+      publishProfile();
+      await page.waitForFunction(() => document.querySelector("#profile iframe")?.contentDocument?.querySelector("h1")?.textContent.includes("last rank"));
+      assert.equal(await page.$eval(".plan-v", n => n.textContent), pinned);
+      livePlan = "fork";
+    }
     await assertPhoneLayout(".match-status", ".rematch-moves");
     if (mock) await assertPhoneLayout(".match-status", ".rematch-details a[href=\"#profile\"]");
 
@@ -496,6 +529,7 @@ try {
     assert.match(await page.$eval(".match-result", (node) => node.textContent), /You resigned/);
     const review = '.rematch a[href*="/views/timeline"]';
     await page.waitForSelector(review, { timeout: 90_000 });
+    assert.equal(await page.$(".import-status"), null);
     await screenshot("rematch-resigned");
     await page.click(review);
     const frame = await page.waitForSelector(".rematch-document iframe[srcdoc]");
@@ -517,6 +551,11 @@ try {
     await page.keyboard.press("Space");
     await status("You won");
     assert.match(await page.$eval(".match-result", (node) => node.textContent), /Checkmate/);
+    if (mock) {
+      await page.waitForFunction(() => document.querySelector('.rematch-details [role="alert"]')?.textContent.includes("couldn’t be added"));
+      assert.equal(await page.$(".import-status"), null);
+      assert.equal(await page.$(review), null);
+    }
     await screenshot("rematch-checkmate");
 
     initialFen = stalemateFen;
@@ -554,7 +593,7 @@ try {
     const profileFrame = await (await page.waitForSelector("iframe[srcdoc]")).contentFrame();
     await profileFrame.waitForSelector("h1");
     if (mock) {
-      assert.match(await profileFrame.$eval("main", (node) => node.textContent), /Learned from 500 of your games/);
+      assert.equal(await profileFrame.$eval(".nem-evidence", n => n.textContent), "From 38 of your games · 500 games reviewed");
       const example = await profileFrame.$eval('.nem-head a[href*="/analysis"]', (node) => node.textContent);
       assert.match(example, /Move 14/);
       assert.doesNotMatch(example, /Move 4\b/);
@@ -563,11 +602,10 @@ try {
       assert.equal(await profileFrame.$eval('.nem-actions a[href="/drills?moment=smoke"]', n => n.target), "_top");
       await profileFrame.click(".nem-extra > summary");
       learnedGames++;
-      assert(profileStreams.size);
-      for (const stream of profileStreams) stream.write('event: profileUpdated\ndata: {"gameId":"demo","commitHash":"new"}\n\n');
+      publishProfile();
       await page.waitForFunction(count => {
         const profile = document.querySelector(".owner-frame")?.contentDocument;
-        return profile?.querySelector(".nem-extra[open]") && profile.body.textContent.includes("Learned from " + count);
+        return profile?.querySelector(".nem-extra[open]") && profile.querySelector(".nem-evidence")?.textContent === `From 38 of your games · ${count} games reviewed`;
       }, {}, learnedGames);
       learnedGames = 500;
       assert(await profileFrame.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -582,6 +620,7 @@ try {
       });
       await page.goto(origin + "/analysis?view=streak&game=unavailable");
       await page.waitForSelector(".an-mini");
+      assert.match(await page.$eval(".an-streak-summary .an-head", n => n.textContent), /1 of your last 2 losses/);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await page.click(".an-mini");
       await page.waitForSelector(".an-beats");
@@ -755,7 +794,9 @@ try {
       await choose("a1");
       await choose("a2");
       await page.waitForSelector('.blitz[data-state="miss"]');
-      assert.equal(await page.$eval(".blitz .an-stage", n => n.ariaLabel), "You played Ra2 from a1 to a2. Solution Ra8# from a1 to a8");
+      assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "Your answer · Ra2");
+      assert.equal(await page.$eval(".blitz-source", n => n.textContent), "Your Blitz loss vs Rival · In that game you played Ra3 on move 14 under time pressure.");
+      assert.equal(await page.$eval(".blitz .an-stage", n => n.ariaLabel), "Your answer was Ra2 from a1 to a2. Solution Ra8# from a1 to a8");
       assert.deepEqual(await page.$$eval(".blitz .an-arrow", nodes => nodes.map(n => n.className)), ["an-arrow t-good", "an-arrow t-threat thin"]);
       assert.equal(await page.$eval(".blitz .an-arrow.thin", n => getComputedStyle(n).transitionDuration), "0s");
       assert.equal(await page.$(".blitz-panel a"), null);

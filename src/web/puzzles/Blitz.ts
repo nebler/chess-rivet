@@ -26,7 +26,7 @@ function roundMix(puzzles: BlitzPuzzle[]) {
 
 function sourceNote(puzzle: BlitzPuzzle) {
   if (puzzle.source === "own") {
-    return `Your Blitz loss vs ${puzzle.opponent} · You played ${puzzle.played} on move ${puzzle.moveNumber}${puzzle.pressure ? " under time pressure" : ""}.`;
+    return `Your Blitz loss vs ${puzzle.opponent} · In that game you played ${puzzle.played} on move ${puzzle.moveNumber}${puzzle.pressure ? " under time pressure" : ""}.`;
   }
   if (puzzle.source === "starter") return "Starter puzzle · Mate in one";
   const { match } = puzzle;
@@ -192,11 +192,11 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       let label = `Solution ${solution.san} from ${solution.from} to ${solution.to}`;
       if (result === "miss" && played) {
         stage.arrow(played.from, played.to, "threat", { thin: true });
-        label = `You played ${played.san} from ${played.from} to ${played.to}. ${label}`;
+        label = `Your answer was ${played.san} from ${played.from} to ${played.to}. ${label}`;
       }
       stage.el.setAttribute("aria-label", label);
       root.dataset.state = result;
-      title.textContent = correct ? "Correct · " + solution.san : played ? "You played " + played.san : "Time’s up";
+      title.textContent = correct ? "Correct · " + solution.san : played ? "Your answer · " + played.san : "Time’s up";
       hint.textContent = correct ? "Solved in " + ((MOVE_MS - timer.remaining(now)) / 1000).toFixed(2) + "s" : "Solution · " + solution.san;
       source.textContent = sourceNote(puzzle);
       if (!correct && puzzle.source === "own") missed.push(puzzle);

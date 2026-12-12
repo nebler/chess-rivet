@@ -58,6 +58,27 @@ describe("owner launch views", () => {
     expect(html).not.toContain("Practise this position");
   });
 
+  it.each([
+    [3, 2, "Seen in 2 of 3 reviewed games"],
+    [501, 2, "501 games reviewed · Seen in 2 of the last 3"],
+    [501, 38, "From 38 of your games · 501 games reviewed"],
+  ] as const)("summarises %i reviews with %i plan examples", async (gamesAnalyzed, gamesSeen, expected) => {
+    const recentGames = ["a", "b", "c"].map((gameId, i) => ({
+      gameId, exploits: i < 2 ? [["fork", "missed-threat", 1]] : [],
+    }));
+    const client = {
+      nemesis: { get: () => ({
+        log: async () => [{ oid: "tip", message: "Review" }],
+        readFile: async (path: string) => JSON.stringify(path === "style.json"
+          ? { generation: 1, targetPatterns: [{ exploit: "fork", gamesSeen }] }
+          : { gamesAnalyzed, recentGames }),
+      }) },
+      mistakeBank: { get: () => ({ listGames: async () => ({ games: [] }) }) },
+    } as unknown as Client<ChessRegistry>;
+    const html = await renderNemesis(client, "player");
+    expect(html).toContain(`<p class="context nem-evidence">${expected}</p>`);
+  });
+
   it.each([true, false])("links only the matching missed capture when trainable=%s, never the opening", async (trainable) => {
     const gameId = "chesscom:live/123";
     const opening = { name: "King’s Pawn", color: "white", moves: ["e2e4"], lost: true };
@@ -83,7 +104,7 @@ describe("owner launch views", () => {
       mistakeBank: { get: () => ({ getReview, listGames: async () => ({ games: [{ gameId, result: "loss" }] }) }) },
     } as unknown as Client<ChessRegistry>;
     const html = await renderNemesis(client, "player");
-    expect(html).toContain("Learned from 5 of your games");
+    expect(html).toContain("5 games reviewed");
     expect(html).toContain("It leaves pieces you could take, betting you won’t see them.");
     expect(html).toContain('href="/analysis?game=chesscom%3Alive%2F123&amp;view=moment&amp;ply=34&amp;hash=revision" target="_top"');
     expect(html).toContain("arrow from d1 to d5");

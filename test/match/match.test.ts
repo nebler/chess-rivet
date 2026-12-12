@@ -261,6 +261,30 @@ it("stops importing an invalid game without exposing bank errors", async () => {
   expect(harness.events.filter(event => event.event === "importAttempt" && event.id === matchId)).toHaveLength(1);
 }, 15_000);
 
+it("keeps one game and its pinned profile when the bank accepts an import but the acknowledgement is lost", async () => {
+  const matchId = "import-lost-ack";
+  const playerId = "lost-ack-owner";
+  const profile = client.nemesis.getOrCreate([playerId]);
+  const { commitHash } = await profile.applyGame("original", "v1", [], { authToken: "test-internal" });
+  const match = client.match.getOrCreate([matchId]);
+  await match.start({ playerId, ownerColor: "white", initialFen: "7k/5Q2/6K1/8/8/8/8/8 w - - 0 1" });
+  await match.move({ matchId, ply: 0, uci: "f7g7", clientMoveId: "mate" });
+  await expect.poll(async () => (await match.get({ matchId })).importStatus, { timeout: 5_000 })
+    .toMatchObject({ state: "retrying", failures: 1 });
+  const bank = client.mistakeBank.get([playerId]);
+  const first = (await bank.listGames()).games;
+  expect(first).toMatchObject([{ gameId: `rematch:${matchId}`, nemesisCommit: commitHash }]);
+  const { pgnHash, importedAt } = first[0]!;
+  await profile.applyGame("newer", "v1", [], { authToken: "test-internal" });
+  await harness.waitForEvent(event => event.event === "imported" && event.id === matchId, 10_000, "acknowledged retry");
+  await match.recover();
+  expect(await match.get({ matchId })).toMatchObject({ importStatus: { state: "imported" }, nemesisCommit: commitHash });
+  const receipt = { pgnHash, nemesisCommit: commitHash };
+  const attempts = harness.events.filter(event => event.event === "importAttempt" && event.id === matchId);
+  expect(attempts).toMatchObject([receipt, receipt]);
+  expect((await bank.listGames()).games).toMatchObject([{ ...receipt, importedAt, gameId: `rematch:${matchId}` }]);
+}, 20_000);
+
 it("backs off imports and publishes exactly once after a restart without client activity", async () => {
   const matchId = "import-retry";
   const playerId = "retry-import-owner";

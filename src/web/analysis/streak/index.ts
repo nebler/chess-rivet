@@ -133,6 +133,8 @@ export const view: AnalysisView<Pick<AnalysisContext, "open" | "api">> = {
       // When losing a piece in one move is the biggest family, its groups come first, side by side.
       const pieceLed = pieceLosses >= 2 && pieceLosses >= (byCount[0]?.[1].length ?? 0);
       const ranked = pieceLed ? [...byCount.filter(isPieceLoss), ...byCount.filter((entry) => !isPieceLoss(entry))] : byCount;
+      // Games with no confirmed turning point still belong in the denominator.
+      const analysed = [...done.values()].filter(Boolean).length;
       const finished = done.size === all.length;
       const top = ranked[0];
 
@@ -140,13 +142,19 @@ export const view: AnalysisView<Pick<AnalysisContext, "open" | "api">> = {
       const sample = s.rule === "peak" && s.peak
         ? `Latest ${all.length} rated ${s.peak.timeClass} losses since your ${s.peak.rating} peak on ${day(s.peak.playedAt)}${s.latestRating ? ` · now ${s.latestRating}` : ""}`
         : `Latest ${all.length} rated ${all.length === 1 ? "loss" : "losses"}`;
-      const head = node("h2", "an-head", top ? top[1][0]!.story
-        ? pieceLed
-          ? `A piece was at risk in ${pieceLosses} of ${found.length} losses.`
-          : top[1].length > 1
-          ? `${storyGroup[top[0] as Group]} in ${top[1].length} of ${found.length} losses`
-          : `Key moves in your ${found.length === 1 ? "first analysed loss" : `${found.length} analysed losses`}`
-        : headline(top[0] as StreakCause, top[1].length, found.length, finished) : finished ? all.length ? "No positions available for this sample." : "No rated losses in recent games." : "Checking your losses…");
+      function summaryTitle() {
+        if (!top) {
+          if (!finished) return "Checking your losses…";
+          if (!all.length) return "No rated losses in recent games.";
+          return analysed ? "No turning point was confirmed." : "Couldn’t load the analysis.";
+        }
+        const [cause, positions] = top;
+        if (!positions[0]!.story) return headline(cause as StreakCause, positions.length, analysed, analysed === all.length);
+        if (pieceLed) return `A piece was at risk in ${pieceLosses} of ${analysed} losses.`;
+        if (positions.length > 1) return `${storyGroup[cause as Group]} in ${positions.length} of ${analysed} losses`;
+        return found.length === 1 ? "One key move to replay" : `Key moves in ${found.length} losses`;
+      }
+      const head = node("h2", "an-head", summaryTitle());
 
       const replayMove = ({ loss, d, hash }: (typeof found)[number]) =>
         ctx.open(loss.gameId, "moment", { ply: d.ply, hash });
@@ -183,7 +191,9 @@ export const view: AnalysisView<Pick<AnalysisContext, "open" | "api">> = {
       const stories = found.flatMap(({ story }) => story ? [story] : []);
       const early = stories.filter((story) => story.kind !== "held" && story.moveNumber < 15).length;
       const summary = node("div", "an-streak-summary");
-      summary.append(head, node("p", "an-note", sample + (early ? ` · ${early} key moves before move 15` : "")));
+      const earlyNote = early ? ` · ${early} key ${early === 1 ? "move" : "moves"} before move 15` : "";
+      const coverage = finished && analysed < all.length ? ` · ${analysed} analysed` : "";
+      summary.append(head, node("p", "an-note", sample + coverage + earlyNote));
       const practice = node("a", "review-link an-streak-practice", "Practise against your Nemesis");
       practice.href = "/rematch";
       const groupsEl = node("div", "an-streak-groups");

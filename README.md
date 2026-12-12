@@ -113,15 +113,16 @@ Once the bank has a reviewed game with a due mistake, run `DRILL_SMOKE_URL=http:
 ## From a loss to practice
 
 1. Import a Chess.com account in **Games**. Open a reviewed game to see its moments and timeline.
-2. Open **Analysis** to compare recent rated losses or replay a single move. “In your game” follows the PGN. “Best reply” shows a Stockfish variation. Previews are marked while a saved review is unavailable.
+2. Open **Analysis** to compare recent rated losses or replay a single move. “In your game” follows the PGN. “Best reply” shows a Stockfish variation. Moves without a confirmed finding are marked as previews. If the review found no turning point, choose a move from the replay menu.
 3. Try another move on the board. Free exploration leaves your score alone. **Practise this position** opens a graded puzzle when the bank has a supported lesson.
-4. Play **Nemesis** to test a defense against the plan saved at the start of the match. **Progress** compares reviewed games in one time class or Nemesis practice. **After practice** compares equally many rated games immediately before and after the first graded puzzle for a theme. Each game counts at most once per theme, even if both flagged moments share it. The comparison uses game end times and excludes games ending in the same second as the attempt.
+4. Play **Nemesis** to test a defense against the plan saved at the start of the match. The profile below the board updates as reviews finish. A plan with a playable example links to the original position.
+5. In **Progress**, choose a time class or Nemesis practice. **After practice** compares equal numbers of rated games immediately before and after the first graded puzzle for a theme. Each game counts at most once per theme. The comparison uses game end times and excludes games ending in the same second as the attempt. With fewer than five games per group, it shows counts only.
 
 ## Five-second Blitz puzzles
 
 Open **Puzzles → Blitz · 5s** (`/drills?mode=blitz`). Each round has ten positions. Play one move before the timer expires, then review the solution and advance when ready. Scoring accepts the recorded first move or any immediate checkmate.
 
-The round starts with a breakdown of the positions. Each answer reveals where the puzzle came from.
+The round starts with a breakdown of the positions. Each answer reveals where the puzzle came from. After a miss, the board shows your move and the solution. When the round ends, you can practise missed positions from your own games without the timer or open the original move in Analysis.
 
 - Up to four positions come from your rated Blitz losses. Reviewed mistakes under time pressure get priority.
 - Up to four short Lichess puzzles target themes flagged in at least two distinct games. The app checks your latest 50 reviewed rated Blitz games, then uses your latest 50 reviewed rated Rapid games if needed.
@@ -142,6 +143,7 @@ Run `pnpm test:rivet` from the repository root. The tests start local Rivet runn
 | The match runner stops while the bot is thinking | The game keeps its original profile and records one reply, even after the player repeats the request. |
 | The bot fails twice | The match stores a retry deadline, ignores early retries and finishes the turn on its own. |
 | A finished match fails to import twice before a restart | The actor waits for its deadline, then imports the game once without an open browser. An invalid game stops retrying. |
+| The bank saves the game but its reply is lost | The retry keeps the original game, import time and pinned profile even if a new review has arrived. |
 
 To see the live profile in the app, keep **Nemesis** open while a new game finishes review. The profile updates in place. A game already in progress keeps the opponent it started with.
 
