@@ -6,7 +6,7 @@ import type { GameRecord } from "../../domain/types.ts";
 import { cacheKey, gameJob, loadAnalysisGame, readCached, storeCached } from "./game-cache.ts";
 import { focusAndCost } from "./focus.ts";
 import type { GameAnalysis } from "./streak-game.ts";
-import type { Cost, Focus } from "./story.ts";
+import type { Cost, Focus, Story } from "./story.ts";
 
 /**
  * "The moment": for one loss, find the owner's costliest move (a coarse pass over every position,
@@ -44,6 +44,7 @@ export type ScanState =
 export interface MoveScore { readonly uci: string; readonly san: string; readonly from: string; readonly to: string; readonly win: number; readonly band: "held" | "slipped" | "lost" }
 
 export interface MomentReplay {
+  readonly recovery?: Story["recovery"];
   readonly ply: number;
   readonly moveNumber: number;
   readonly owner: "white" | "black";
@@ -148,6 +149,7 @@ export function buildReplay(game: Parsed, ply: number, analysis: GameAnalysis): 
   });
   const { focus, cost } = shared ?? focusAndCost(fenBefore, fenAfter, line, finding, before, after, mateIn);
   return {
+    ...(shared?.recovery && { recovery: shared.recovery }),
     focus, cost, actual, source: analysis.source,
     ply, moveNumber, owner: owner === "w" ? "white" : "black", fenPrev: ply > 0 ? fens[ply - 1]! : null, fenBefore, fenAfter,
     played: { uci: playedUci, san: playedStep.san, from: playedStep.from, to: playedStep.to },

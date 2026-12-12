@@ -1,6 +1,6 @@
 import { Chess } from "chess.js";
 import type { Cause, DecidedResult, Guess } from "../../../server/analysis/decided-analyse.ts";
-import { loadDetail, loading, tryMove } from "../moment/index.ts";
+import { loadDetail, loading, recoveryNote, tryMove } from "../moment/index.ts";
 import { film } from "../shared/film.ts";
 import { scanDelay } from "../shared/scan.ts";
 import { Stage } from "../shared/stage.ts";
@@ -19,7 +19,7 @@ type Poll =
   | { status: "error"; error: string };
 
 function gradable(r: DecidedResult, guess: Guess) {
-  return !!r.decisive && guess !== "unsure" && r.causes.some(c => c !== "move") &&
+  return !!r.decisive && r.story?.source !== "preview" && guess !== "unsure" && guess !== "outplayed" && r.causes.some(c => c !== "move") &&
     (guess !== "clock" || r.decisive?.clockLeft != null || r.causes.includes("clock"));
 }
 
@@ -143,7 +143,7 @@ export const view: AnalysisView = {
         chips.append(chip);
       }
       const side = node("div", "an-decided-ask");
-      side.append(node("h2", "an-head", "What decided this one?"), node("p", "an-note", "Tap your guess. Then the engine answers."), chips);
+      side.append(node("h2", "an-head", "What did you miss?"), node("p", "an-note", "Pick your read on the key move."), chips);
       const grid = node("div", "an-decided-grid");
       grid.append(board, side);
       root.replaceChildren(grid);
@@ -172,20 +172,21 @@ export const view: AnalysisView = {
         clock.append(node("b", "", clockText(m.clockLeft)), " on your clock");
         facts.append(clock);
       }
-      if (first) writeStore(key + ":causes", game, gradable(r, first) ? r.causes : null);
-      const score = tally(readStore<Guess>(key), readStore<readonly Cause[]>(key + ":causes"));
+      if (first) writeStore(key + ":v3:causes", game, gradable(r, first) ? r.causes : null);
+      const score = tally(readStore<Guess>(key), readStore<readonly Cause[]>(key + ":v3:causes"));
       if (score) facts.append(node("span", "", score));
       if (story && guess !== "unsure") {
         facts.prepend(node("span", "", !gradable(r, guess)
-          ? guess === "clock" && m?.clockLeft == null ? "No clock data. Ungraded." : "No clear cause. Ungraded."
+          ? guess === "clock" && m?.clockLeft == null ? "No clock data. Ungraded." : "Ungraded. No confirmed answer."
           : guess === "clock" ? r.clock.lostOnTime && r.causes.includes("clock") ? "You ran out of time." : r.causes.includes("clock") ? "Time pressure likely played a part." : "No sign of time pressure on this move."
-          : r.causes.includes(guess) ? "Your guess matched." : "The evidence points elsewhere."));
+          : r.causes.includes(guess) ? "Your guess matched." : `The review supports “${guessLabel(r.causes.find(c => c !== "move")!)}”.`));
       }
 
       const lead = node("div", "an-decided-lead");
       lead.append(head, kicker, ...(grey ? [sub] : []), ...(facts.childNodes.length ? [facts] : []));
 
       const ruleLine = node("p", "an-rule");
+      if (story?.recovery) lead.append(recoveryNote(ctx, story.recovery));
       ruleLine.append(node("small", "", "Over the board"), story?.rule ?? rule(r));
       const actions = node("div", "an-actions");
       const index = ctx.losses.findIndex((g) => g.gameId === ctx.game.gameId);

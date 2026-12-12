@@ -19,6 +19,18 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", tex
   return el;
 }
 
+export function recoveryNote(ctx: AnalysisContext, recovery: NonNullable<MomentReplay["recovery"]>) {
+  const note = node("p", "an-note", `You recovered to an estimated ${recovery.win}% win chance by move ${recovery.moveNumber}. `);
+  const later = recovery.later;
+  if (later) {
+    const button = node("button", "control", `Review ${later.moveNumber}${ctx.game.color === "white" ? "." : "…"}${later.san}`);
+    button.type = "button";
+    button.onclick = () => ctx.open(ctx.game.gameId, "moment", { ply: later.ply, hash: ctx.game.pgnHash });
+    note.append(button);
+  }
+  return note;
+}
+
 export function loading(text: string, done = 0, total = 0) {
   const el = node("div", "an-loading");
   const bar = node("span");
@@ -160,6 +172,7 @@ export const view: AnalysisView = {
       }
       root.classList.remove("is-swapping");
       root.replaceChildren(head, ...(detail.source === "preview" ? [node("p", "an-note", "Preview · saved review unavailable")] : []),
+        ...(detail.recovery ? [recoveryNote(ctx, detail.recovery)] : []),
         playing.el, ...(scan.moves.length >= 3 ? [lineWrap] : []), rule, actions);
     }
 

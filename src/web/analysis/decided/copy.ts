@@ -4,11 +4,11 @@ import type { Cause, DecidedMoment, DecidedResult, Guess } from "../../../server
 /** The words for "What decided it?": pure, so they can be tested without a page. */
 
 export const GUESSES: ReadonlyArray<{ id: Guess; label: string }> = [
-  { id: "blunder", label: "I blundered a piece" },
+  { id: "blunder", label: "I lost material or allowed mate" },
   { id: "threat", label: "I missed their threat" },
   { id: "slip", label: "I was winning and let it slip" },
   { id: "clock", label: "The clock" },
-  { id: "outplayed", label: "They just played better" },
+  { id: "tactic", label: "I missed a tactic" },
   { id: "unsure", label: "Not sure" },
 ];
 
@@ -114,6 +114,8 @@ export function verdict(guess: Guess, r: DecidedResult): [string, string] {
     case "slip":
       if (has("slip")) return [`Yes, you were at ${r.peak.win}% on ${peakAt}.`, m ? `It turned on ${turned}: ${drop}.` : "Then it slipped."];
       return [`You were never clearly winning.`, `Your best was ${r.peak.win}%, on ${peakAt}.`];
+    case "tactic":
+      return [has("tactic") ? "You missed a tactic." : "No confirmed tactic.", m ? `Win chance ${drop}.` : ""];
     case "outplayed":
       if (has("outplayed")) return ["Yes, no single move lost it.", m ? `Your biggest drop was ${drop} on ${turned}.` : ""];
       return [`Not really. You were at ${m!.winBefore}% until ${turned}.`, `One move took you to ${m!.winAfter}%.`];
@@ -155,6 +157,7 @@ export function rule(r: DecidedResult) {
 }
 
 const NOUN: Record<Exclude<Guess, "unsure">, string> = {
+  tactic: "a missed tactic",
   blunder: "a blundered piece",
   threat: "a missed threat",
   slip: "letting a win slip",

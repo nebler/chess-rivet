@@ -99,3 +99,56 @@ it("limits a peak comparison to rated losses in the same time class", () => {
   expect(selection.selection).toMatchObject({ rule: "peak", gamesSincePeak: 5 });
   expect(selection.losses).toEqual(games.slice(1).reverse());
 });
+
+async function reviewedPosition(fen: string, moves: string[], kind: "blunder" | "missed-threat" | "missed-tactic", best: string, replies: string[]) {
+  const board = new Chess(fen);
+  for (const move of moves) board.move(move);
+  const history = board.history({ verbose: true });
+  const first = history[0]!;
+  const scan = Object.fromEntries([first.before, ...history.map(m => m.after)].map((fen, i) =>
+    ["ply:" + i, { fen, stepKey: "ply:" + i, evaluatedAt: 1, eval: { cp: 0, mate: false, pv: [] } }]));
+  const record = { color: "white", pgn: board.pgn(), gameId: "test", pgnHash: "test", termination: "resigned" } as GameRecord;
+  const beforeWin = kind === "missed-tactic" ? 71 : 59;
+  const afterWin = kind === "missed-tactic" ? 55 : 9;
+  return analyseGame({ ...record, bank: { revision: "r1", scan, moments: [{
+    revisionId: "test:r1", gameId: "test", pgnHash: "test", profileId: "r1", moveNumber: Number(fen.split(" ")[5]),
+    playedSan: first.san, bestSan: new Chess(fen).move(best).san, tags: [], patternKey: kind, ply: 0,
+    fen, playedUci: first.lan, beforeWin, afterWin, drop: beforeWin - afterWin, momentId: "test:ply:0",
+    kind, motif: ["hangingPiece"], bestUci: best, evidence: { tacticalLesson: true, cpBefore: 100, cpAfter: -250, mateBefore: null,
+      mateAfter: null, classifierVersion: "test", bestLine: playLine(fen, [best]), punishLine: playLine(first.after, replies) },
+  }] } }, () => {});
+}
+
+it("keeps a bishop taken on the final move visible despite a hypothetical trade", async () => {
+  const result = await reviewedPosition("r3k2r/p1pqppb1/1pn1b1pp/1Q1n4/3P1B2/3BPN2/PP1N1PPP/R4RK1 w kq - 0 12",
+    ["e4", "Nxf4"], "blunder", "f4g3", ["d5f4", "d4d5", "a7a6", "d5e6", "f7e6"]);
+  expect(result.decided.causes).toEqual(["blunder"]);
+  expect(result.streak.story).toMatchObject({ kind: "removed-guard", cost: { piece: { square: "f4", type: "b" } } });
+});
+
+it("accepts a confirmed threat even when the line also loses material", async () => {
+  const result = await reviewedPosition("r1bqkr2/pp5p/2pb1n2/3pB1p1/QP6/2PBP3/P4PPP/RN3RK1 w q - 0 14",
+    ["c4", "Bxe5", "cxd5", "Nxd5"], "missed-threat", "e5g3", ["d6e5", "b1a3", "e5a1", "f1a1"]);
+  expect(result.decided.causes).toEqual(["threat", "blunder"]);
+});
+
+it("identifies an unplayed tactic even for a small drop", async () => {
+  const result = await reviewedPosition("r5k1/pp3pp1/1q1r3p/3p1Q2/3P4/PP1pP3/5PPP/2R2RK1 w - - 0 22",
+    ["Rfd1"], "missed-tactic", "f5d3", ["b6b3", "f5d3", "b3d3", "d1d3"]);
+  expect(result.decided.causes).toEqual(["tactic"]);
+  expect(result.finding?.headline).toContain("Qxd3");
+});
+
+it("shows a recovery and links the next confirmed drop in the replay", async () => {
+  const board = new Chess();
+  for (const move of ["e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5"]) board.move(move);
+  const h = board.history({ verbose: true });
+  const scores = new Map([[h[0]!.after, 600], [h[2]!.before, 400]]);
+  vi.spyOn(analysisEngine, "analyse").mockImplementation(async fen =>
+    [{ move: "", pv: [], mate: null, cp: scores.get(fen) ?? 0 }]);
+  const game = { color: "white", pgn: board.pgn(), gameId: "test", pgnHash: "test", termination: "resigned" } as GameRecord;
+  const result = await analyseGame(game, () => {});
+  expect(result.decided.story?.recovery).toMatchObject({ moveNumber: 2, later: { ply: 2, san: "Nf3" } });
+  expect(buildReplay(parseGame(game), 0, result).recovery).toEqual(result.decided.story?.recovery);
+  expect(buildReplay(parseGame(game), 2, result).recovery).toBeUndefined();
+});

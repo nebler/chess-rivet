@@ -324,7 +324,7 @@ export function rematchApp(credentials: Credentials) {
                 h.p.class("plan-v").children(plainPlan(weakness || decision!.reason)),
                 h.div.class("plan-feedback").attr("role", "status").children(
                   hit ? h.p.key(evidenceKey).class("plan-hit").children(hit.caption) : decision
-                    ? h.p.class("plan-hit").children(`${history.at(-1)!.san} matched this plan · ${plainPlan(decision.reason)}`) : null,
+                    ? h.p.class("plan-hit").children(`${history.at(-1)!.san} · ${plainPlan(decision.reason)}`) : null,
                 )),
             ) : null,
           ),

@@ -5,14 +5,14 @@ import type { StoredEvaluation } from "../../actors/bank/store.ts";
 import type { GameRecord, MomentRecord } from "../../domain/types.ts";
 import { analysisEngine, winChance, type Line } from "./engine.ts";
 import { classify, playLine, type Classification } from "./streak-classify.ts";
-import { analyseDecided, type DecidedResult } from "./decided-analyse.ts";
+import { analyseDecided, type Cause, type DecidedResult } from "./decided-analyse.ts";
 import { findingFor, playLine as playMomentLine, threatOf, type Finding } from "./moment-story.ts";
 import { focusAndCost } from "./focus.ts";
 import type { ScanMove } from "./moment.ts";
 import type { Story } from "./story.ts";
 
 /** Bump when the analysis or classification changes, so cached results are recomputed. */
-export const STREAK_VERSION = "story-v5";
+export const STREAK_VERSION = "story-v6";
 
 export interface AnalysisGame extends GameRecord {
   readonly bank?: {
@@ -98,7 +98,7 @@ export async function analyseGame(
   const fens = [history[0]?.before ?? chess.fen(), ...history.map((m) => m.after)];
   const evaluations = new Map<string, Awaited<ReturnType<typeof evaluate>>>();
   const bank = fens.every((fen, i) => game.bank?.scan["ply:" + i]?.fen === fen) ? game.bank : undefined;
-  const confirmed = bank?.moments.filter(m => history[m.ply]?.before === m.fen && history[m.ply]?.lan === m.playedUci)
+  const confirmed = bank?.moments.filter(m => history[m.ply]?.color === owner && history[m.ply]?.before === m.fen && history[m.ply]?.lan === m.playedUci)
     .sort((a, b) => b.drop - a.drop) ?? [];
   const total = fens.length + (bank ? 0 : 2 * Math.min(CONFIRM_CANDIDATES, ownerPlies.length));
   let done = 0;
@@ -185,14 +185,32 @@ export async function analyseGame(
   const moveNumber = Number(move.before.split(" ")[5]);
   const before = best.before.win;
   const after = best.after.win;
-  const punish = replyPv.slice(0, 5);
+  const lesson = confirmed[0];
+  const reply = history[ply + 1];
+  // A resignation can end the game on the actual capture. Don't net it
+  // against hypothetical trades several moves beyond the end of the game.
+  const finalCapture = lesson?.motif?.includes("hangingPiece") && lesson.kind !== "missed-tactic"
+    && ply + 2 === history.length && reply?.lan === replyPv[0] && reply?.captured && reply.captured !== "p";
+  const punish = replyPv.slice(0, finalCapture ? 1 : 5);
   const mate = best.after.lines[0]?.mate ?? 0;
   const mateIn = mate > 0 ? mate : null;
-  const finding = findingFor({ fenBefore: move.before, moveNumber, played: { uci: move.lan, san: move.san },
+  let finding = findingFor({ fenBefore: move.before, moveNumber, played: { uci: move.lan, san: move.san },
     punish, actual: history.slice(ply + 1).map(m => m.lan), mateIn, before, after, threat: threatOf(prev?.before ?? null, prev?.lan ?? null, move.before) });
+  if (lesson?.kind === "missed-tactic" && finding.kind === "drop" && lesson.bestSan) {
+    finding = { ...finding,
+      headline: `On move ${moveNumber}, you missed ${lesson.bestSan}.`,
+      because: `${move.san} left you with ${after}% win chance. ${lesson.bestSan} kept ${before}%.`,
+      rule: "Look for your own checks, captures and threats before you commit.",
+    };
+  }
   const { focus, cost } = focusAndCost(move.before, move.after, playMomentLine(move.after, punish), finding, before, after, mateIn);
-  const lesson = confirmed[0];
+  const recovery = before - after >= 15 && after <= 60
+    ? moves.find(m => m.ply > ply && m.before >= Math.max(70, after + 25))
+    : undefined;
+  const later = recovery && moves.find(m => m.ply >= recovery.ply && m.confirmed && m.drop >= 15);
   const story: Story = { source,
+    ...(recovery && { recovery: { moveNumber: recovery.moveNumber, win: recovery.before,
+      ...(later && { later: { ply: later.ply, moveNumber: later.moveNumber, san: later.san } }) } }),
     ...(lesson && isTrainableMoment(lesson) ? { practiceId: lesson.momentId } : {}),
     ply, moveNumber, san: move.san, before, after, kind: finding.kind,
     headline: finding.headline, rule: finding.rule, focus, cost };
@@ -209,7 +227,16 @@ export async function analyseGame(
   } as const;
   const causes = tactical[story.kind];
   const positionalCause = ["mate", "threat", "hung"].includes(classification.cause) ? "other" : classification.cause;
-  const decidedCauses = decided.causes.filter((cause) => cause !== "blunder" && cause !== "threat");
+  // Grading is about this position. A threat can also cost a piece, and
+  // a peak elsewhere in the game says nothing about being ahead here.
+  const answers = new Set<Cause>();
+  if (lesson?.kind === "missed-threat" || lesson?.evidence.threat) answers.add("threat");
+  if (lesson?.kind === "missed-tactic" || lesson?.kind === "missed-mate") answers.add("tactic");
+  if (causes) answers.add(causes[1]);
+  if (cost.kind === "piece" && cost.piece?.type !== "p") answers.add("blunder");
+  if (lesson?.kind === "thrown-win" || (before >= 70 && after <= 60 && before - after >= 20)) answers.add("slip");
+  if (decided.causes.includes("clock")) answers.add("clock");
+  if (!answers.size) answers.add("move");
   return { streak: {
     ...base,
     story,
@@ -231,9 +258,7 @@ export async function analyseGame(
       reply: playLine(move.after, replyPv.slice(0, 4)).san,
       classification: { ...classification, cause: causes?.[0] ?? positionalCause },
     },
-  }, decided: { ...decided, story, causes: causes
-    ? [causes[1], ...decidedCauses]
-    : decidedCauses.length ? decidedCauses : ["move"] },
+  }, decided: { ...decided, story, causes: [...answers] },
   moves, source, replays,
   finding: finding.kind === "mate" ? { ...finding, because: cost.text } : finding };
 }

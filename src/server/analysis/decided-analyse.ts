@@ -9,7 +9,7 @@ import type { Story } from "./story.ts";
  * Pure apart from the injected `analyse`, so it can be tested with a fake engine.
  */
 
-export type Guess = "blunder" | "threat" | "slip" | "clock" | "outplayed" | "unsure";
+export type Guess = "tactic" | "blunder" | "threat" | "slip" | "clock" | "outplayed" | "unsure";
 /** What the evidence supports. "move" = one move lost a lot, but no piece and no running clock. */
 export type Cause = Exclude<Guess, "unsure"> | "move";
 

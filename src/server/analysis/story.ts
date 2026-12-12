@@ -42,6 +42,11 @@ export interface Cost {
 export interface Story {
   readonly source: "review" | "preview";
   readonly practiceId?: string;
+  readonly recovery?: {
+    moveNumber: number;
+    win: number;
+    later?: { ply: number; moveNumber: number; san: string };
+  };
   /** 0-based half-move index of the owner's decisive move. */
   readonly ply: number;
   readonly moveNumber: number;
