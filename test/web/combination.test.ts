@@ -43,6 +43,6 @@ it("only shows a vanished guard when the other side can take without a recapture
     const { steps } = playLine(new Chess(fen), ["e1f1", "a6e2"]);
     const guard = lostGuard(new Chess(fen), steps[0], steps[1]);
     if (guarded) expect(guard).toBeNull();
-    else expect(guard).toMatchObject({ guard: { square: "e1", piece: "R" }, to: "e2" });
+    else expect(guard).toMatchObject({ from: "e1", broken: true, to: "e2" });
   }
 });

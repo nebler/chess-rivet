@@ -161,8 +161,10 @@ a.puzzle-retry { justify-content: center; }
 .puzzle-actions .puzzle-original[aria-pressed=true], .original-move { color: var(--mistake); }
 .puzzle-actions:has(.puzzle-original) { column-gap: 8px; }
 
-.bd-former-guard { opacity: .38; padding: 11%; }
-.puzzle-board:has(.bd-former-guard) .bd-guard { stroke-width: .075; stroke-dasharray: .09 .12; }
+.puzzle-board .bd-broken { stroke-width: .055; stroke-dasharray: .08 .1; }
+.bd-break, .bd-break-edge { stroke-linecap: round; stroke-width: .075; stroke: var(--mistake); }
+.bd-break-edge { stroke-width: .13; stroke: var(--board-ink); }
+.puzzle-board .bd-verdict-bad { box-shadow: 0 0 0 3px var(--mistake); }
 .puzzle-board .bd-covered { inset: 8%; border-radius: 50%; }
 .puzzle-board .bd-guard { filter: drop-shadow(0 0 .025px var(--board-light)); }
 .puzzle-board .bd-coord { font-size: clamp(10px, 2.3cqi, 12px); }
@@ -179,7 +181,7 @@ a.puzzle-retry { justify-content: center; }
 .puzzle-review > button.tactic-replay:not(.puzzle-primary) { box-shadow: inset 0 0 0 1px var(--rule); padding-inline: 8px; }
 .puzzle-notes .line-picker { margin: 0 0 12px; }
 
-.puzzle-board .bd-through { stroke-dasharray: .13 .13; }
+.puzzle-board .bd-through { stroke-dasharray: .13 .13; stroke: var(--board-ink); filter: drop-shadow(0 0 .025px white); }
 
 .captured-piece {
   display: inline-block; vertical-align: middle; width: 1.45em; height: 1.45em;

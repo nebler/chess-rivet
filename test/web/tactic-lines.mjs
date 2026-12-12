@@ -106,8 +106,9 @@ try {
             assert.match(await page.$eval(".puzzle-steps .puzzle-retry", a => a.href), /moment=miss$/);
           }
           if (i) assert(await page.$(".line-picker"));
-          if (!i) assert(await page.$('[data-square="e1"] .bd-former-guard'));
-          if (i) assert.equal(await page.$(".bd-former-guard"), null);
+          assert.equal((await page.$$(".bd-break")).length, i ? 0 : 1);
+          assert.equal((await page.$$(".bd-arrow")).length, i ? 1 : 2);
+          assert.equal(await page.$('[data-square="e1"] img'), null);
           assert.match(caption, i ? /bishop.*take back/ : /rook.*bishop.*undefended/);
         }
         console.log(width,name,i+1,heading,caption);

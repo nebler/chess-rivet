@@ -513,7 +513,7 @@ const App = Def.make({
     ].filter(({name}) => reviewLine(receipt, name).length && !(duplicateSolution && name === "bestLine") && !(duplicateGame && name === "punishLine"));
     const opponentMoved = active && active.turn() === root.turn();
     const continueLine = passed && replayIndex < replay.length && model.line !== "punishLine";
-    const comparing = continueLine && model.stepFrom === replay.length && replayIndex === replay.length - 2;
+    const comparing = continueLine && model.stepFrom === replay.length && replayIndex === replay.length - 2 && line.at(-1)?.san.includes("x");
     const priorStep = line[model.index - 2];
     const nextCapture = opponentMoved && arrow && priorStep?.san.endsWith("+") && arrow.from === priorStep.to
       ? new Chess(step!.fen).move(arrow.uci) : null;
@@ -594,12 +594,11 @@ const App = Def.make({
         verdict: passed === null ? null : passed ? "good" : "bad",
         hint: exercise ? guided ? exercise.to : clue ? exercise.from : null
           : previewing >= 0 ? null : ownResult?.threatenedSquare ?? (model.hint >= 2 ? assignment.hints.square : model.square),
-        formerGuard: loss && model.index === 1 ? loss.guard : null,
         rays: showClue && combination && step && (combination.skewer || guided && !"np".includes(exercise.piece)) ? [{ from: exercise.from, to: guided ? exercise.to : step.from, through: !guided }]
           : loss && model.index === 1 ? [loss] : stale?.rays ?? mate?.rays ?? idea?.rays ?? [],
         marked: mate?.marked ?? idea?.rays.map(ray => ray.to) ?? [],
         arrows: mate ? mate.checkers.map(from => ({from, to: mate.king, tone: active!.turn() === root.turn() ? "bad" : "good"}))
-          : loss ? [loss.arrow] : idea ? idea.arrows
+          : loss ? model.index === 1 && step ? [{ from: step.from, to: step.to, tone: "bad" }, loss.arrow] : [loss.arrow] : idea ? idea.arrows
           : showClue ? [] : exercise && step ? [{ from: step.from, to: step.to, tone: "threat" }]
           : cue?.from && cue.targets.length ? cue.targets.map(to => ({ from: cue.from!, to, tone: cue.tone === "good" ? "good" : "threat" }))
           : step && !arrow && shown?.captured ? [{ from: step.from, to: step.to, tone }]

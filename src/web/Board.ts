@@ -359,7 +359,7 @@ export const Board = <M>(h: Html.H<M>, o: {
   readonly selected: string | null
   readonly targets: ReadonlyArray<string>
   readonly lastMove: Move | null
-  readonly rays?: ReadonlyArray<{ from: string; to: string; through?: boolean }>
+  readonly rays?: ReadonlyArray<{ from: string; to: string; through?: boolean; broken?: boolean }>
   readonly arrows: ReadonlyArray<Arrow>
   readonly arrowReveal?: string
   readonly drag: { readonly from: string } | null
@@ -368,7 +368,6 @@ export const Board = <M>(h: Html.H<M>, o: {
   /** A move-quality badge on a square, as Game Review shows on the destination square */
   readonly badge: { readonly square: string; readonly kind: Badge } | null
   /** A square to point out with a subtle ring, such as the piece a hint says to move */
-  readonly formerGuard?: { square: string; piece: string } | null
   readonly marked?: readonly string[]
   readonly hint?: string | null
   /** Keep square focus while waiting for the server or showing a result. */
@@ -572,11 +571,6 @@ export const Board = <M>(h: Html.H<M>, o: {
                 ? h.span.key("ring").attr("aria-hidden", "true").class("bd-ring pointer-events-none absolute")
                 : h.span.key("dot").attr("aria-hidden", "true").class("bd-dot pointer-events-none absolute")
               : null,
-            !piece && o.formerGuard?.square === name
-              ? h.img.key("former-guard").attr("src", pieceSrc(o.formerGuard.piece)).attr("alt", "")
-                .attr("aria-hidden", "true").attr("draggable", "false")
-                .class("bd-former-guard pointer-events-none absolute inset-0 w-full h-full")
-              : null,
             ghost && piece
               ? h.img
                 .key(`ghost-${piece}`)
@@ -627,14 +621,24 @@ export const Board = <M>(h: Html.H<M>, o: {
         .class("bd-arrows pointer-events-none absolute inset-0 z-20 h-full w-full")
         .attr("aria-hidden", "true")
         .children(
-          (o.rays ?? []).map(({ from, to, through }) => {
+          (o.rays ?? []).flatMap(({ from, to, through, broken }) => {
             const a = pos(from, o.flipped)
             const b = pos(to, o.flipped)
             const dx = b.x - a.x, dy = b.y - a.y
             const length = Math.hypot(dx, dy)
             const point = (t: number) => `${a.x + .5 + dx * t / length} ${a.y + .5 + dy * t / length}`
-            return h.path.key(from + to).class(through ? "bd-guard bd-through" : "bd-guard")
-              .attr("d", `M${point(.34)} L${point(length + (through ? .59 : -.17))}`)
+            if (broken) {
+              // Cross the abandoned line, leaving both squares free for the pieces.
+              const x = a.x + .5 + dx * .5 / length, y = a.y + .5 + dy * .5 / length
+              const cross = `M${x-.1} ${y-.1}l.2 .2 M${x+.1} ${y-.1}l-.2 .2`
+              return [
+                h.path.key(from + to).class("bd-guard bd-broken").attr("d", `M${point(.12)} L${point(length-.32)}`),
+                h.path.key(from + to + "-edge").class("bd-break-edge").attr("d", cross),
+                h.path.key(from + to + "-cross").class("bd-break").attr("d", cross),
+              ]
+            }
+            return [h.path.key(from + to).class(through ? "bd-guard bd-through" : "bd-guard")
+              .attr("d", `M${point(.34)} L${point(length + (through ? .59 : -.17))}`)]
           }),
           arrows.flatMap((a, i) => {
             const from = pos(a.from, o.flipped)

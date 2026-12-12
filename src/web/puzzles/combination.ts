@@ -47,7 +47,7 @@ export function lostGuard(root: Chess, played?: LineStep, reply?: LineStep) {
       position.moves({verbose:true}).some(m => m.to === to && m.captured)) return null;
   const piece = PIECE[victim.type], attacker = PIECE[capture.piece];
   return { from, to, piece,
-    guard: { square: from, piece: mover.color === "w" ? mover.type.toUpperCase() : mover.type },
+    broken: true,
     warning: `Moving your ${PIECE[mover.type]} from ${from} leaves the ${piece} on ${to} undefended. Their ${attacker} can take it.`,
     result: `Their ${attacker} took your ${piece} on ${to}. You can’t take back.`,
     arrow: { from: capture.from, to, tone: "bad" as const } };
@@ -70,7 +70,7 @@ export function captureIdea(check: LineStep | undefined, reply: LineStep | undef
   if (!board.attackers(move.to, move.color).includes(move.from)) return null;
   const other = checkers.find(s => s !== move.from);
   if (other) return { title: "Double check and a fork", skewer: false, replay: "Show threats",
-    text: `You took the ${victim} on ${move.to}. Your ${piece} forked king and ${victim}. The ${PIECE[board.get(other)!.type]} also gave check.` };
+    text: `From ${move.from}, your ${piece} forked king and ${victim}. The double check let you take the ${victim} on ${move.to}.` };
   return { title: "The fork pays off", skewer: false, replay: "See fork",
     text: `From ${move.from}, your ${piece} attacked both king and ${victim}. When the king moved, you took the ${victim} on ${move.to}.` };
 }
