@@ -228,7 +228,8 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     root.dataset.state = "complete";
     const list = node("section", "blitz-practice");
     const rows = node("ul", "");
-    list.append(node("h3", "", "Retry without the clock"), rows);
+    list.setAttribute("aria-label", "Retry without the clock");
+    list.append(rows);
     const retry = node("button", "control", "Retry untimed");
     const tools = node("div", "blitz-retry");
     panel.append(tools, list);
@@ -236,6 +237,14 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     function inspect(i: number, mode: "review" | "practice" | "solution" = "review") {
       const current = ++version;
       const item = results[i]!;
+      const tab = document.querySelector('.puzzle-modes a[aria-current]');
+      const showRecap = () => {
+        if (tab) tab.textContent = `Blitz · ${duration}s`;
+        delete root.dataset.practicing;
+        counter.textContent = "Round complete";
+        button.hidden = false;
+      };
+      showRecap();
       const { puzzle } = item;
       const color = new Chess(puzzle.fen).turn();
       const stage = new Stage(color === "w" ? "white" : "black", { coords: true });
@@ -252,11 +261,15 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
         tools.append(takeTurn(credentials, puzzle, "Play Nemesis"), practice, analysisLink(puzzle));
       }
       const practise = () => {
+        root.dataset.practicing = "true";
+        if (tab) tab.textContent = "Blitz";
+        counter.textContent = "Untimed · Puzzle " + (i + 1);
+        button.hidden = true;
         compare.replaceChildren();
         stage.set(puzzle.fen);
         delete status.dataset.verdict;
         title.textContent = color === "w" ? "White to move" : "Black to move";
-        hint.textContent = "Untimed · Your score stays the same";
+        hint.textContent = "Play one move. Your score stays the same.";
         stage.el.setAttribute("aria-label", title.textContent);
         retry.hidden = false;
         retry.textContent = "Show solution";
@@ -272,6 +285,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
             catch { if (current === version) title.textContent = "Couldn’t check your move"; return; }
           }
           if (current !== version) return;
+          showRecap();
           review(stage, { puzzle, played: made, result: accepted ? "correct" : "miss" });
           retry.textContent = "Retry untimed";
           retry.onclick = practise;
@@ -293,7 +307,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       const row = node("li", "");
       const label = puzzle.source === "own" ? "vs " + puzzle.opponent : puzzle.source === "lichess" ? "Lichess" : "Starter";
       const again = node("button", "quiet control");
-      again.append(node("span", "", `${i + 1} · ${outcome} · ${label}`), node("span", "", "Retry"));
+      again.append(node("span", "", `Retry puzzle ${i + 1} untimed`), node("span", "", `${outcome} · ${label}`));
       again.setAttribute("aria-label", `Retry puzzle ${i + 1} untimed`);
       again.onclick = () => {
         inspect(i, "practice");

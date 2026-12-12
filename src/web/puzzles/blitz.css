@@ -84,7 +84,9 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
 }
 .blitz .an-arrow.t-good { filter: drop-shadow(0 1px 1px #0e263d99); }
 .blitz-practice button.quiet { width: 100%; justify-content: space-between; text-decoration: none; }
-.blitz-practice button span:last-child { text-decoration: underline; text-underline-offset: 4px; }
+.blitz-practice button.quiet.control { min-height: 48px; gap: 8px; padding: 8px 12px; box-shadow: inset 0 0 0 1px var(--rule); }
+.blitz-practice button span:last-child { color:var(--ink-2); font-size:14px; text-align:right; }
+.blitz-practice li + li { margin-top: 6px; }
 .blitz-retry:not(:has(> :not([hidden]))) { display: none; }
 .blitz-marks button.timeout { color: var(--ink); background: var(--hair); }
 @media (min-width: 761px) {
@@ -112,7 +114,7 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
 }
 .blitz-status[data-verdict="correct"] h2 { color: var(--good); }
 .blitz-status[data-verdict="miss"] h2 { color: var(--mistake); }
-.blitz-panel:has(.blitz-compare:not(:empty)) .blitz-status p { min-height: 3lh; }
+.blitz-panel:has(.blitz-compare:not(:empty)) .blitz-status p { min-height: 2lh; }
 @media (max-width:760px) {
   .blitz:is([data-state="playing"], [data-state="checking"]) {
     grid-template-areas: "progress" "board" "panel"; grid-template-rows: 60px auto auto;
@@ -127,3 +129,7 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
   .blitz[data-state] .blitz-clock > span { grid-column: 1; grid-row: 1; align-self: end; font-size: 18px; font-weight: 600; }
   .blitz[data-state] .blitz-track { grid-column: 1 / -1; height: 5px; }
 }
+
+.blitz[data-practicing] :is(.blitz-practice,.drill-meta) { display:none; }
+.blitz[data-practicing] .blitz-retry { width:100%; }
+.blitz[data-practicing] .blitz-retry button.control { width:100%; }

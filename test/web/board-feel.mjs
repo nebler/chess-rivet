@@ -175,6 +175,7 @@ try {
     await page.goto(url+"?mode=blitz");
     const next = ".blitz-panel .button-primary";
     await page.waitForSelector(next);
+    await shot('start');
     await page.click(next);
     await page.waitForSelector(".an-key");
     const box = await rect();
@@ -211,7 +212,12 @@ try {
     await tap(final, "d6");
     await page.waitForSelector('[data-state=complete]');
     assert.equal(await page.$(".an-stage :is(.is-moving,.is-taken)"), null);
+    await shot('recap');
     await page.click('[aria-label="Retry puzzle 2 untimed"]');
+    await page.waitForSelector("[data-practicing]");
+    assert.equal(await page.$eval(".blitz-practice", el => el.offsetHeight), 0);
+    assert(await page.$eval(next, el => el.hidden));
+    await shot('retry');
     await page.click(".blitz-retry button");
     assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "Solution · Ra8#");
     assert.equal(await page.$eval(".blitz-progress strong", n => n.textContent), "2 / 3");
