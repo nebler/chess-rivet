@@ -46,6 +46,15 @@ it("attributes opening moves to a matching bank line, preserving explicit commit
   const reply = { planId: "opening", history: ["e2e4"], uci: "e7e5" } as const;
   expect(matchPlan(resolved, "white", reply)).toMatchObject({ id: "opening", source: "bank", gamesSeen: 2 });
   expect(matchPlan(resolved, "white", { ...reply, uci: "c7c5" })).toBeNull();
-  const committed = resolveMatchStyle({ style: resolved.style, weaknesses: null, bankGames });
+  const sampled = { ...weaknesses, recentGames: [{
+    gameId: "a", playedAt: 1, exploits: [], opening: {
+      name: game.opening, color: game.color, moves: ["e2e4", "e7e5", "g1f3", "b8c6"], lost: true, missedInOpening: false,
+    },
+  }] };
+  const fallback = resolveMatchStyle({ style, weaknesses: sampled, bankGames });
+  expect(matchPlan(fallback, "white", reply)).toMatchObject({ source: "bank", gamesSeen: 2 });
+  const retired = resolveMatchStyle({ style: { ...style, openingTargets: [] }, weaknesses: sampled, bankGames });
+  expect(matchPlan(retired, "white", reply)).toBeNull();
+  const committed = resolveMatchStyle({ style: resolved.style, weaknesses: sampled, bankGames });
   expect(matchPlan(committed, "white", reply)).toMatchObject({ source: "commit" });
 });

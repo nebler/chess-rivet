@@ -24,7 +24,8 @@ export function resolveMatchStyle({ style, weaknesses, bankGames }: {
     const exploit = targetId(target);
     return exploit ? [{ ...target, exploit }] : [];
   });
-  const useBank = !style?.openingTargets && !weaknesses?.recentGames?.some(game => game.opening);
+  // A recorded opening sample is evidence, not a committed opening plan.
+  const useBank = style?.openingTargets == null;
   const openingTargets = useBank
     ? deriveOpeningTargets(bankGames.slice(0, 60).filter(game => game.provider === "chesscom").slice(0, 12)
       .flatMap(({ pgn, opening, color, result }) => openingSample(pgn, opening, color, result) ?? []))

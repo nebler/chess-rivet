@@ -12,7 +12,7 @@ import type { ScanMove } from "./moment.ts";
 import type { Story } from "./story.ts";
 
 /** Bump when the analysis or classification changes, so cached results are recomputed. */
-export const STREAK_VERSION = "story-v7";
+export const STREAK_VERSION = "story-v8";
 
 export interface AnalysisGame extends GameRecord {
   readonly bank?: {
@@ -149,12 +149,16 @@ export async function analyseGame(
     const line = evaluations.get(fens[ply + 1]!)!.lines[0];
     return [ply, { best, reply: line?.pv.slice(0, 5) ?? [], mateIn: line?.mate && line.mate > 0 ? line.mate : null }];
   }));
-  const selected = confirmed[0]?.ply ?? (ownerPlies.length >= 3 ? top?.ply ?? null : null);
+  // Only a preview may nominate its own candidate. A saved scan supplies the
+  // curve, but the review may have rejected every candidate on closer inspection.
+  const short = ownerPlies.length < 3;
+  const selected = bank ? confirmed[0]?.ply ?? null : short ? null : top?.ply ?? null;
   const decided = await analyseDecided(game.gameId, game.pgn, game.color, game.termination,
     async (fen) => evaluations.get(fen)!.lines, winChance, { decisivePly: selected === null ? null : selected + 1, curve: fens.map((_, i) => win(i)) });
   if (selected === null) return {
-    streak: { ...base, status: "short", decisive: null, trace: [], story: null },
-    decided: { ...decided, story: null }, moves, source, replays, finding: null,
+    streak: { ...base, status: short ? "short" : "ok", decisive: null, trace: short ? [] : trace, story: null },
+    decided: { ...decided, ...(bank && { turning: [], causes: [] }), story: null },
+    moves, source, replays, finding: null,
   };
   const best = { ply: selected, before: evaluations.get(fens[selected]!)!, after: evaluations.get(fens[selected + 1]!)! };
   const { ply } = best;

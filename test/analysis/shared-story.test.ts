@@ -45,7 +45,7 @@ describe("shared analysis story", () => {
     const record = { color: "black", pgn: game.pgn(), gameId: "test", pgnHash: "test", termination: "checkmate" } as GameRecord;
     const result = await analyseGame(record, () => undefined);
     const story = result.streak.story!;
-    expect(story).toMatchObject({ ply: 5, san: "Nf6", before: 50, after: 0, kind: "mate" });
+    expect(story).toMatchObject({ source: "preview", ply: 5, san: "Nf6", before: 50, after: 0, kind: "mate" });
     expect(result.streak.decisive?.classification.cause).toBe("mate");
     expect(result.decided.causes).toEqual(["move"]);
     expect(result.decided.story).toEqual(story);
@@ -63,6 +63,28 @@ it("keeps a hypothetical capture out of the recorded loss, including a resignati
   expect(headline(["b4a5"])).toContain("risked");
   expect(headline(["b4b2"])).toContain("risked");
   expect(headline(punish)).toContain("You lost");
+});
+
+it("keeps a coarse drop on the curve without inventing a lesson when review confirmed none", async () => {
+  const board = new Chess();
+  for (const san of ["e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5"]) board.move(san);
+  const moves = board.history({ verbose: true });
+  const fens = [moves[0]!.before, ...moves.map(move => move.after)];
+  const scan = Object.fromEntries(fens.map((fen, i) => [`ply:${i}`, {
+    fen, stepKey: `ply:${i}`, evaluatedAt: 1, eval: { cp: i === 3 ? 650 : 0, mate: false, pv: [] },
+  }]));
+  const record = { color: "white", pgn: board.pgn(), gameId: "test", pgnHash: "test", termination: "resigned" } as GameRecord;
+  const engine = vi.spyOn(analysisEngine, "analyse").mockRejectedValue(new Error("unexpected rescan"));
+  const result = await analyseGame({ ...record, bank: { revision: "r1", scan, moments: [] } }, () => {});
+  expect(engine).not.toHaveBeenCalled();
+  expect(result.moves[1]!.drop).toBeGreaterThan(15);
+  expect(result.moves.every(move => !move.confirmed)).toBe(true);
+  expect(buildReplay(parseGame(record), 2, result).source).toBe("preview");
+  expect(result).toMatchObject({
+    source: "review", finding: null,
+    streak: { status: "ok", story: null, decisive: null, trace: result.moves.map(move => move.after) },
+    decided: { story: null, decisive: null, turning: [], causes: [] },
+  });
 });
 
 it("uses the bank's confirmed move and owner scores without running a new scan", async () => {

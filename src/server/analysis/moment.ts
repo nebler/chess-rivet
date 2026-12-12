@@ -136,7 +136,7 @@ export function buildReplay(game: Parsed, ply: number, analysis: GameAnalysis): 
   const prevUci = ply > 0 ? moves[ply - 1]!.uci : null;
   const threat = threatOf(ply > 0 ? fens[ply - 1]! : null, prevUci, fenBefore);
 
-  const { before, after } = analysis.moves.find(m => m.ply === ply)!;
+  const { before, after, confirmed } = analysis.moves.find(m => m.ply === ply)!;
   const { reply: pv, mateIn, best } = analysis.replays[ply]!;
   const line = playLine(fenAfter, pv);
   const playedUci = playedStep.uci;
@@ -150,7 +150,7 @@ export function buildReplay(game: Parsed, ply: number, analysis: GameAnalysis): 
   const { focus, cost } = shared ?? focusAndCost(fenBefore, fenAfter, line, finding, before, after, mateIn);
   return {
     ...(shared?.recovery && { recovery: shared.recovery }),
-    focus, cost, actual, source: analysis.source,
+    focus, cost, actual, source: confirmed ? analysis.source : "preview",
     ply, moveNumber, owner: owner === "w" ? "white" : "black", fenPrev: ply > 0 ? fens[ply - 1]! : null, fenBefore, fenAfter,
     played: { uci: playedUci, san: playedStep.san, from: playedStep.from, to: playedStep.to },
     before, after, threat,

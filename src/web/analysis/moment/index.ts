@@ -51,9 +51,8 @@ export function loadDetail(ctx: AnalysisContext, ply: number) {
 }
 
 /** The game as one fine line of the owner's win chance; the costly moves are dots you can open. */
-function gameLine(moves: readonly ScanMove[], selected: number, choose: (ply: number) => void) {
+function gameLine(moves: readonly ScanMove[], selected: number | null, choose: (ply: number) => void) {
   const el = node("div", "an-moment-line");
-  if (moves.length < 3) return el;
   const x = (i: number) => (moves.length === 1 ? 50 : (i / (moves.length - 1)) * 100);
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
@@ -69,9 +68,10 @@ function gameLine(moves: readonly ScanMove[], selected: number, choose: (ply: nu
   el.append(svg);
   const picker = node("select", "an-moment-picker");
   picker.setAttribute("aria-label", "Replay a move");
-  picker.addEventListener("change", () => choose(Number(picker.value)));
+  if (selected === null) picker.add(new Option("Choose a move to replay", "", true, true));
+  picker.addEventListener("change", () => { if (picker.value) choose(Number(picker.value)); });
   moves.forEach((m, i) => {
-    const costly = m.drop >= 10;
+    const costly = m.confirmed && m.drop >= 10;
 
     const dot = node("button", `an-moment-dot${m.ply === selected ? " is-on" : ""}`);
     dot.type = "button";
@@ -87,6 +87,7 @@ function gameLine(moves: readonly ScanMove[], selected: number, choose: (ply: nu
     dot.addEventListener("click", () => choose(m.ply));
     el.append(dot);
   });
+  if (moves.length < 3) return picker;
   const wrap = node("div", "an-moment-timeline");
   wrap.append(el, picker);
   return wrap;
@@ -171,7 +172,7 @@ export const view: AnalysisView = {
         actions.append(button);
       }
       root.classList.remove("is-swapping");
-      root.replaceChildren(head, ...(detail.source === "preview" ? [node("p", "an-note", "Preview · saved review unavailable")] : []),
+      root.replaceChildren(head, ...(detail.source === "preview" ? [node("p", "an-note", "Preview · this move is unconfirmed")] : []),
         ...(detail.recovery ? [recoveryNote(ctx, detail.recovery)] : []),
         playing.el, ...(scan.moves.length >= 3 ? [lineWrap] : []), rule, actions);
     }
@@ -205,7 +206,12 @@ export const view: AnalysisView = {
       else {
         scan = state;
         const requested = new URLSearchParams(location.search).get("ply");
-        if (requested === null) void show(state.decisivePly ?? state.moves[0]!.ply);
+        if (requested === null && state.decisivePly === null) {
+          const line = node("div", "an-moment-game");
+          line.append(node("p", "an-note", "Estimated win chance after each of your moves"),
+            gameLine(state.moves, null, ply => ctx.open(ctx.game.gameId, "moment", { ply, hash: ctx.game.pgnHash })));
+          root.replaceChildren(node("h2", "an-head", "No turning point was confirmed."), line);
+        } else if (requested === null) void show(state.decisivePly!);
         else if (/^\d+$/.test(requested) && state.moves.some(m => m.ply === Number(requested))) void show(Number(requested));
         else fail("This move is unavailable. Try again to see the key move.", () => ctx.open(ctx.game.gameId, "moment"));
       }

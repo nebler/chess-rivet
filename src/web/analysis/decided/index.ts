@@ -154,7 +154,7 @@ export const view: AnalysisView = {
       if (!result || !guess) return;
       const r = result;
       const story = r.story;
-      const [bold, grey] = !r.decisive && !story ? ["Too few moves to identify a turning point.", "Ungraded."] : story
+      const [bold, grey] = !r.decisive && !story ? ["No turning point was confirmed.", "Ungraded."] : story
         ? [story.headline, story.source === "preview" ? "Preview · saved review unavailable" : ""]
         : verdict(guess, r);
       const kicker = node("p", "an-kicker", `Your guess · ${guessLabel(guess)}`);
@@ -206,7 +206,7 @@ export const view: AnalysisView = {
       const slot = node("div", "an-decided-film");
       const ply = story?.ply ?? (m ? m.ply - 1 : null);
       slot.append(lead);
-      root.replaceChildren(slot, ruleLine, actions);
+      root.replaceChildren(slot, ...(ply === null ? [] : [ruleLine]), actions);
       if (ply === null) return;
       slot.append(loading("Setting up the board…"));
       try {
