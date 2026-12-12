@@ -75,7 +75,9 @@ function showAnswer(stage: Stage, move: Move, solution: boolean) {
     stage.check(mate.king);
     for (const at of mate.checkers) stage.arrow(at, mate.king, tone, { stopShort: true });
     for (const at of mate.marked) stage.ring(at, "played");
-    return mate.backRank ? `Back-rank mate. The ${PIECE[board.get(mate.checkers[0]!)!.type]} covers the rank. The marked pawns block escape.` : mate.text;
+    for (const at of mate.coveredRank) stage.tag(at, "×", "played");
+    if (!mate.backRank || !mate.coveredRank.length) return mate.text;
+    return `Back-rank mate. The ${mate.piece} covers ${mate.coveredRank.join(" and ")}. The pawns block escape.`;
   }
   if (board.isCheck()) {
     const king = board.board().flat().find(p => p?.color === board.turn() && p.type === "k");
@@ -285,6 +287,12 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   }
 
   const retry = node("button", "control", "Retry untimed");
+  function offerRetry(i: number) {
+    retry.hidden = false;
+    retry.textContent = "Retry untimed";
+    retry.onclick = () => inspect(i, "practice");
+    tools.replaceChildren(retry);
+  }
   const tools = node("div", "blitz-retry");
   panel.insertBefore(tools, button);
   let version = 0;
@@ -311,10 +319,8 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       for (const [j, mark] of [...marks.children].entries()) mark.setAttribute("aria-pressed", String(i === j));
     }
     function resultTools() {
+      offerRetry(i);
       retry.hidden = complete && item.result !== "correct";
-      retry.textContent = "Retry untimed";
-      retry.onclick = () => inspect(i, "practice");
-      tools.replaceChildren(retry);
       if (complete && puzzle.source === "own") {
         const practice = node("a", "review-link", "Daily drill");
         practice.href = "/drills?" + new URLSearchParams({ moment: puzzle.momentId });
@@ -527,7 +533,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
             localStorage.setItem(bestKey(), String(best));
             if (adaptive) {
               localStorage.setItem(levelKey, String(next));
-              if (level !== next) adjustment = ` · Next target rating ${next}`;
+              if (level !== next) adjustment = ` · Next puzzle target ${next}`;
             }
           } catch { /* storage disabled */ }
           counter.textContent = "Round complete";
@@ -539,12 +545,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
           button.onclick = () => void openBlitz(mount, credentials);
         } else {
           button.textContent = "Next puzzle";
-          if (!correct) {
-            retry.hidden = false;
-            retry.textContent = "Retry untimed";
-            retry.onclick = () => inspect(index - 1, "practice");
-            tools.replaceChildren(retry);
-          }
+          if (!correct) offerRetry(index - 1);
         }
         button.hidden = false;
         button.disabled = false;

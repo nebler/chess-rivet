@@ -69,7 +69,7 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
 .blitz-board .an-ring.t-played { --tone: var(--board-ink); }
 .blitz[data-state="complete"] { grid-template-areas: "board progress" "board panel"; grid-template-rows: auto 1fr; gap: 20px 56px; }
 .blitz[data-state="complete"] .blitz-panel { align-content: start; gap: 12px; }
-.blitz[data-state="complete"] .blitz-progress { font-size: 23px; font-weight: 600; }
+.blitz[data-state="complete"] .blitz-progress { font-size: 21px; font-weight: 600; }
 .blitz[data-state="complete"] .button-primary { order: 4; }
 .blitz-progress .drill-meta { width: 100%; font-size: 14px; font-weight: 400; }
 .blitz-retry .control { font-size: 15px; padding-inline: 10px; }
@@ -89,7 +89,7 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
   filter: drop-shadow(0 1px 0 var(--board-light)) drop-shadow(0 -1px 0 var(--board-light));
 }
 .blitz .an-trace::after {
-  content: ""; position: absolute; right: 0; top: 50%; width: 3cqw; height: 3cqw;
+  content: ""; position: absolute; right: -1.2cqw; top: 50%; width: 3cqw; height: 3cqw;
   transform: translateY(-50%); clip-path: polygon(0 0, 100% 50%, 0 100%); background: var(--board-ink);
 }
 .blitz .an-arrow.t-good {
@@ -132,7 +132,7 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
 }
 .blitz .blitz-practice li:only-child button.quiet.control { background:var(--action); color:var(--action-ink); }
 .blitz-board .an-ring.t-played {
-  background: color-mix(in srgb, var(--board-last) 38%, transparent);
+  background: color-mix(in srgb, var(--board-last) 52%, transparent);
   box-shadow: inset 0 -.9cqw var(--tone), inset 0 -1.2cqw var(--board-light);
 }
 .blitz[data-state="miss"] .blitz-status[data-verdict="miss"] ~ .button-primary {
@@ -187,3 +187,11 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
   color: var(--action-ink); background: var(--action); box-shadow: none;
 }
 .blitz[data-state="complete"] .blitz-marks button { min-height:44px; }
+
+.blitz-board .an-tag.t-played b {
+  background: var(--board-ink); color: var(--board-light); border-radius: 50%;
+  font-size: max(12px, 2.5cqw); padding: 0; width: 1.3em; text-align:center;
+}
+.blitz[data-practicing] .blitz-progress { font-size: 16px; }
+.blitz[data-practicing] .blitz-progress .drill-meta { margin-block: 4px; }
+.blitz-board .an-coord.on-dark { color: white; text-shadow: 0 1px 2px var(--board-ink); }

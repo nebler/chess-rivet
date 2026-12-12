@@ -11,6 +11,7 @@ it("marks only the king's actual back-rank blockers for either colour", () => {
     expect(mateDiagram(board)).toBeNull();
     board.move(move);
     expect(mateDiagram(board)?.marked).toEqual(marked);
+    expect(mateDiagram(board)?.coveredRank).toEqual(move === "Ra8#" ? ["f8", "h8"] : ["f1", "h1"]);
     expect(mateDiagram(board)?.text).toContain("Back-rank mate");
   }
 });
@@ -21,7 +22,7 @@ it("distinguishes a stalemate from a queen supported by her king", () => {
   expect(mateDiagram(board)).toBeNull();
   board.undo();
   board.move("Qe8");
-  expect(mateDiagram(board)).toMatchObject({ king:"h8", checkers:["e8"], marked:["g7","h7"] });
+  expect(mateDiagram(board)).toMatchObject({ king:"h8", checkers:["e8"], coveredRank:["g8"], marked:["g7","h7"] });
 });
 
 it("shows guards only for escape squares they actually attack", () => {

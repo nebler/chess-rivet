@@ -237,6 +237,8 @@ try {
     assert.equal(await page.$eval(".blitz-compare button:first-child", el => el.ariaPressed), "true");
     await page.click(".blitz-compare button:last-child");
     await wait(470);
+    assert.equal((await page.$$(".blitz-board .an-tag")).length, 2);
+    assert.match(await page.$eval(".blitz-status p", n => n.textContent), /covers f8 and h8/);
     await shot("miss");
     assert(await page.$eval(".blitz-compare [aria-pressed=true]", el =>
       getComputedStyle(el).borderRadius === getComputedStyle(el.previousElementSibling).borderRadius));
