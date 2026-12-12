@@ -2,14 +2,13 @@ import type { GameRecord, MomentRecord } from "../../domain/types.ts";
 import { motifLabel } from "../../domain/motifs.ts";
 import type { PlayerProgress } from "../../progress/query.ts";
 import { ownerJson, type Credentials, type GameReview, type ImportProgress } from "./api.ts";
-import { formatCount, gameDate, insightLabel, momentLabel, reportUrl, resultLabel, reviewReady } from "./copy.ts";
+import { formatCount, gameDate, historyOffset, historyUrl, insightLabel, momentLabel, pageSize, reportUrl, resultLabel, reviewReady } from "./copy.ts";
 import { isTrainableMoment } from "../../puzzles/eligibility.ts";
 import { symbolFor, symbolLabel, symbolNode } from "../symbols.ts";
-import { annotatedMove, annotation, button, el, errorText, link, message, moveNumberText, winTrace } from "./dom.ts";
+import { annotatedMove, annotation, button, el, errorText, link, message, moveNumberText, swing, winTrace } from "./dom.ts";
 import { playedCaption, position } from "./Report.ts";
 import "./games.css";
 
-const pageSize = 12;
 const reviewsPending = (progress: ImportProgress) =>
   progress.gamesReviewed + progress.gamesFailed < progress.gamesFound;
 const active = (progress: ImportProgress) => progress.discoveryStatus === "discovering" ||
@@ -123,16 +122,20 @@ function patterns(data: PlayerProgress) {
 }
 
 /** Reuse the reviews behind the game list, including secondary turning points. */
-function addExamples(section: HTMLElement, games: GameRecord[], turns: Map<string, MomentRecord[]>) {
+function addExamples(section: HTMLElement, games: GameRecord[], turns: Map<string, MomentRecord[]>, offset: number) {
   for (const row of section.querySelectorAll<HTMLElement>("[data-motif]")) {
     const motif = row.dataset.motif!;
     for (const game of games) {
       const example = turns.get(game.gameId)?.find(moment => moment.motif?.some(tag => tag === motif));
       if (!example) continue;
+      const existing = row.querySelector("a");
+      const url = `${reportUrl(game.gameId, offset)}#ply-${example.ply}`;
+      if (existing?.getAttribute("href") === url || existing === document.activeElement) break;
       const text = `Review move ${example.moveNumber}${game.opponent ? ` vs ${game.opponent}` : ""}`;
-      const review = link(text, `${reportUrl(game.gameId)}#ply-${example.ply}`, "pattern-example");
+      const review = link(text, url, "pattern-example");
       review.setAttribute("aria-label", `${text} · ${motifLabel(motif)}`);
-      row.append(review);
+      if (existing) existing.replaceWith(review);
+      else row.append(review);
       break;
     }
   }
@@ -150,13 +153,15 @@ function takeaway(review: GameReview) {
   const copy = el("div");
   copy.className = "latest-copy";
   const opponent = `${game.opponent || "unknown opponent"}${game.opponentRating > 0 ? ` ${game.opponentRating}` : ""}`;
-  const context = el("p", ["Turning point", gameDate(game), `against ${opponent}`,
-    game.color ? `you had ${game.color === "black" ? "Black" : "White"}` : "", resultLabel[game.result].toLowerCase()].filter(Boolean).join(" · "));
+  const rival = el("span", `vs ${opponent}`);
+  rival.title = opponent;
+  const context = el("p", ["Latest review", gameDate(game),
+    game.color === "black" ? "Black" : "White", resultLabel[game.result].toLowerCase()].join(" · "), rival);
   context.className = "context latest-context";
   copy.append(context);
   if (example) {
     copy.append(annotatedMove(example.moveNumber, game.color, example.playedSan, annotation(example.kind)));
-    const reply = example.evidence.punishLine?.[0]?.san;
+    const reply = isTrainableMoment(example) ? undefined : example.evidence.punishLine?.[0]?.san;
     const statement = el("h2", playedCaption(example) ?? `You played ${example.playedSan}.`,
       reply && reply !== example.playedSan ? ` They could reply with ${reply}.` : "");
     statement.className = "statement";
@@ -168,12 +173,7 @@ function takeaway(review: GameReview) {
     tag.className = "tag";
     copy.append(tag);
     const points = review.moments.map((moment) => ({ ply: moment.ply, before: moment.beforeWin, after: moment.afterWin }));
-    const plies = Math.max(...review.moments.map((moment) => moment.ply)) + 1;
-    const mover = moveNumberText(example.moveNumber, game.color) + example.playedSan;
-    const trace = winTrace(points, example.ply, plies, { before: `before ${mover}`, after: `after ${mover}`, end: resultLabel[game.result].toLowerCase() });
-    trace.setAttribute("aria-label", `Your win chance across the game: ${Math.round(example.beforeWin)}% before ${mover}, ${Math.round(example.afterWin)}% after.`);
-    trace.setAttribute("role", "img");
-    copy.append(trace);
+    copy.append(swing(example.beforeWin, example.afterWin, points.length > 1 ? winTrace(points, example.ply) : undefined));
   } else if (insight) {
     const statement = el("h2", insightLabel[insight.kind] ?? "Takeaway");
     statement.className = "statement";
@@ -205,7 +205,7 @@ function takeaway(review: GameReview) {
 }
 
 /** "Where it turned" for one game: its biggest drop, or a clean game. */
-function turnCell(game: GameRecord, moments: MomentRecord[] | undefined) {
+function turnCell(game: GameRecord, url: string, moments: MomentRecord[] | undefined) {
   const cell = el("span");
   cell.className = "game-row-turn";
   const fill = (moment: MomentRecord | null | undefined) => {
@@ -220,7 +220,10 @@ function turnCell(game: GameRecord, moments: MomentRecord[] | undefined) {
       no.className = "no";
       const ann = el("span", annotation(moment.kind));
       ann.className = "ann bad";
-      cell.replaceChildren(no, moment.playedSan, ann);
+      const jump = link("", `${url}#ply-${moment.ply}`, "review-link");
+      jump.append(no, moment.playedSan, ann);
+      jump.setAttribute("aria-label", `Review move ${moment.moveNumber}, ${moment.playedSan} vs ${game.opponent || "unknown opponent"}`);
+      cell.replaceChildren(jump);
       cell.classList.remove("clean");
     } else {
       cell.replaceChildren(`${formatCount(game.momentCount)} ${game.momentCount === 1 ? "moment" : "moments"}`);
@@ -230,8 +233,10 @@ function turnCell(game: GameRecord, moments: MomentRecord[] | undefined) {
   return { cell, fill };
 }
 
-function gameRow(game: GameRecord, selected: boolean, moments: MomentRecord[] | undefined) {
-  const date = el("span", gameDate(game).replace(/,? \d{4}$/, ""));
+function gameRow(game: GameRecord, offset: number, selected: boolean, moments: MomentRecord[] | undefined) {
+  const date = el("time", gameDate(game).replace(/,? \d{4}$/, ""));
+  date.dateTime = new Date(game.playedAt * 1000).toISOString();
+  date.title = gameDate(game);
   date.className = "game-row-date";
   const side = el("i");
   side.className = `side ${game.color === "black" ? "b" : "w"}`;
@@ -241,16 +246,25 @@ function gameRow(game: GameRecord, selected: boolean, moments: MomentRecord[] | 
   rating.className = "rating";
   const match = el("span", side, el("span", el("span", "vs "), name, rating));
   match.className = "game-row-opponent";
+  match.title = name.textContent! + rating.textContent!;
   const opening = el("span", game.opening && !/^unknown(?: opening)?$/i.test(game.opening) ? game.opening : "—");
   opening.className = "game-row-opening";
+  opening.title = opening.textContent!;
   const description = el("span", el("strong", resultLabel[game.result]));
   description.className = "game-row-result";
-  const { cell, fill } = turnCell(game, moments);
-  const row = link("", reportUrl(game.gameId), "game-row");
+  const url = reportUrl(game.gameId, offset);
+  const { cell, fill } = turnCell(game, url, moments);
+  const row = link("", url, "game-row");
+  row.id = `game-${game.gameId}`;
   row.dataset.result = game.result;
   if (reviewReady(game.reviewPhase) && game.momentCount > 0) row.dataset.moments = String(game.momentCount);
-  row.append(date, match, opening, description, cell);
-  const item = el("li", row);
+  row.append(date, match, opening, description);
+  const item = el("li", row, cell);
+  item.addEventListener("click", event => {
+    if (event.target instanceof Element && event.target.closest("a") && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+      history.replaceState(history.state, "", historyUrl(offset, game.gameId));
+    }
+  });
   if (selected) item.className = "selected";
   return { item, fill };
 }
@@ -268,6 +282,9 @@ export async function openGames(mount: HTMLElement, credentials: Credentials, in
   historyHead.className = "history-head ledger-head";
   const list = el("section", historyHead);
   list.className = "game-history ledger";
+  list.id = "recent-games";
+  list.tabIndex = -1;
+  list.setAttribute("aria-label", "Recent games");
   const entries = el("div", message("Loading games…"));
   list.append(entries);
   const lower = el("div", patternSlot, list);
@@ -277,7 +294,7 @@ export async function openGames(mount: HTMLElement, credentials: Credentials, in
   lede.className = "page-lede";
   document.querySelector(".page-heading")?.append(lede);
 
-  let offset = 0;
+  let offset = historyOffset();
   const turns = new Map<string, MomentRecord[]>();
   let latest: string | undefined;
   let current = initial;
@@ -319,15 +336,19 @@ export async function openGames(mount: HTMLElement, credentials: Credentials, in
       if (progress.discoveryStatus === "not_started") section.append(startImport);
       if (progress.discoveryStatus === "index_error" || progress.discoveryStatus === "empty") section.append(refresh());
       banner.replaceChildren(section);
-      const [overview, history] = await Promise.all([
+      if (offset && offset >= progress.gamesFound) {
+        offset = 0;
+        history.replaceState(history.state, "", historyUrl(offset));
+      }
+      const [overview, page] = await Promise.all([
         ownerJson<PlayerProgress>(credentials, "progress?games=10&weeks=1"),
         ownerJson<{ games: GameRecord[] }>(credentials, `games?limit=${pageSize + 1}&offset=${offset}`),
       ]);
       if (attempt !== version) return;
-      lede.textContent = overview.totals.gamesReviewed
-        ? `${formatCount(overview.totals.gamesReviewed)} ${overview.totals.gamesReviewed === 1 ? "game" : "games"} reviewed. Here’s your latest reviewed game.`
-        : "";
-      const games = history.games.slice(0, pageSize);
+      const games = page.games.slice(0, pageSize);
+      if (games.length && !lede.childElementCount) {
+        lede.append(link("Browse recent games ↓", "#recent-games", "review-link"));
+      }
       const reviewed = offset === 0 ? games.find((game) => reviewReady(game.reviewPhase)) : undefined;
       if (reviewed && reviewed.gameId !== latest) {
         const review = await ownerJson<GameReview>(credentials, `review?${new URLSearchParams({ gameId: reviewed.gameId })}`);
@@ -336,41 +357,57 @@ export async function openGames(mount: HTMLElement, credentials: Credentials, in
         learning.replaceChildren(takeaway(review));
         latest = reviewed.gameId;
       }
+      // Import polling refreshes both lists while the owner may be navigating them.
+      const focused = lower.contains(document.activeElement) ? document.activeElement : null;
       const ranks = patterns(overview);
+      addExamples(ranks, games, turns, offset);
       patternSlot.replaceChildren(ranks);
       const tally = { win: 0, loss: 0, draw: 0 };
       for (const game of games) tally[game.result] = (tally[game.result] ?? 0) + 1;
       form.replaceChildren(...(games.length ? [
         el("b", formatCount(tally.win)), " won · ", el("b", formatCount(tally.loss)), " lost",
-        ...(tally.draw ? [" · ", el("b", formatCount(tally.draw)), " drawn"] : []), ` in these ${formatCount(games.length)}`,
+        ...(tally.draw ? [" · ", el("b", formatCount(tally.draw)), " drawn"] : []), ` in ${formatCount(games.length)} ${games.length === 1 ? "game" : "games"}`,
       ] : []));
       form.setAttribute("aria-label", `Results on this page, newest first: ${tally.win} won, ${tally.loss} lost, ${tally.draw} drawn`);
       const header = el("li", ...["Date", "Opponent", "Opening", "Result", "Where it turned"].map((label) => el("span", label)));
       header.className = "game-rows-head";
       header.setAttribute("aria-hidden", "true");
-      const built = games.map((game) => ({ game, ...gameRow(game, game.gameId === latest, turns.get(game.gameId)) }));
+      const built = games.map((game) => ({ game, ...gameRow(game, offset, game.gameId === latest, turns.get(game.gameId)) }));
       const rows = el("ul", header, ...built.map(({ item }) => item));
       rows.className = "game-rows";
       const movePage = (position: number) => {
+        previous.disabled = next.disabled = true;
         offset = position;
+        history.replaceState(history.state, "", historyUrl(offset));
         void update(true);
       };
       const previous = button("Previous", () => movePage(offset - pageSize));
       previous.disabled = offset === 0;
       const next = button("Next", () => movePage(offset + pageSize));
-      next.disabled = history.games.length <= pageSize;
+      next.disabled = page.games.length <= pageSize;
       const range = message(`${formatCount(offset + 1)}–${formatCount(offset + games.length)}`);
       const pagination = el("div", range, el("div", previous, next));
       pagination.className = "game-pagination";
-      entries.replaceChildren(...(games.length ? [rows, pagination] : [message(progress.discoveryStatus === "empty"
-        ? "No completed Chess.com games to show." : "Games will appear here as they’re imported.")]));
+      if (games.length) {
+        entries.replaceChildren(rows);
+        if (!previous.disabled || !next.disabled) entries.append(pagination);
+      } else {
+        entries.replaceChildren(message(progress.discoveryStatus === "empty"
+          ? "No completed Chess.com games to show." : "Games will appear here as they’re imported."));
+      }
       void fillTurns(built, attempt).then(() => {
-        if (attempt === version) addExamples(ranks, games, turns);
+        if (attempt === version) addExamples(ranks, games, turns, offset);
       });
       if (jump) {
-        list.tabIndex = -1;
-        list.focus({ preventScroll: true });
-        list.scrollIntoView({ block: "start" });
+        const target = built.find(({ game }) => location.hash === `#game-${encodeURIComponent(game.gameId)}`);
+        const destination = target?.item.querySelector("a") ?? list;
+        destination.focus({ preventScroll: true });
+        destination.scrollIntoView({ block: target ? "center" : "start" });
+      } else if (focused && !focused.isConnected) {
+        const replacement = focused instanceof HTMLAnchorElement
+          ? Array.from(lower.querySelectorAll("a")).find(a => a.href === focused.href && a.className === focused.className)
+          : [previous, next].find(button => !button.disabled && button.textContent === focused.textContent);
+        (replacement ?? list).focus({ preventScroll: true });
       }
     } catch (error) {
       if (attempt !== version) return;
@@ -387,5 +424,5 @@ export async function openGames(mount: HTMLElement, credentials: Credentials, in
     }
   }
 
-  await update();
+  await update(location.hash === "#recent-games" || location.hash.startsWith("#game-"));
 }

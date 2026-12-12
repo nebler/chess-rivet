@@ -4,7 +4,7 @@ import { motifLabel } from "../../domain/motifs.ts";
 import { isTrainableMoment } from "../../puzzles/eligibility.ts";
 import { moveCaption } from "../moveCaption.ts";
 import { ownerJson, type Credentials, type GameReview } from "./api.ts";
-import { formatCount, gameDate, insightLabel, momentLabel, reportUrl, resultLabel, reviewReady } from "./copy.ts";
+import { formatCount, gameDate, historyOffset, historyUrl, insightLabel, momentLabel, reportUrl, resultLabel, reviewReady } from "./copy.ts";
 import { symbolFor, symbolNode } from "../symbols.ts";
 import { annotation, button, el, errorText, link, message, resultMark, swing } from "./dom.ts";
 import "./games.css";
@@ -69,6 +69,7 @@ function momentCard(moment: MomentRecord, game: GameRecord, index: number, takea
   const header = el("header", category, heading);
   header.className = "moment-heading";
   header.id = `ply-${moment.ply}`;
+  header.tabIndex = -1;
   const caption = playedCaption(moment);
   if (caption) header.append(el("p", caption));
   const details = el("div");
@@ -87,6 +88,7 @@ function momentCard(moment: MomentRecord, game: GameRecord, index: number, takea
   }
   const card = el("article", header, position(moment, game.color), details);
   card.id = `moment-${index + 1}`;
+  card.tabIndex = -1;
   card.className = "report-moment";
   return card;
 }
@@ -98,19 +100,34 @@ const eventLabels: Record<TimelineRecord["step"], string> = {
 };
 
 function showReview(data: GameReview) {
-  const { game, review, insights, moments, timeline } = data;
-  const hero = el("section", el("h2", `vs ${game.opponent || "unknown opponent"}`),
+  const { game, review, insights, timeline } = data;
+  const moments = data.moments.toSorted((a, b) => a.ply - b.ply);
+  const opponent = el("h2", `vs ${game.opponent || "unknown opponent"}`);
+  opponent.title = opponent.textContent!;
+  const hero = el("section", opponent,
     el("p", [gameDate(game), game.color ? `Played ${game.color}` : "",
       game.myRating > 0 ? `${formatCount(game.myRating)} rating` : ""].filter(Boolean).join(" · ")));
   hero.className = "report-header hero";
   const outcome = resultLabel[game.result];
-  const result = el("p", resultMark(game.result), el("span", [outcome, game.opening && !/^unknown(?: opening)?$/i.test(game.opening) && game.opening]
-    .filter(Boolean).join(" · ")));
+  const result = el("p", resultMark(game.result), outcome);
   result.className = "game-outcome";
-  hero.append(result);
-  if (/^https:\/\/(?:www\.)?chess\.com\/game\//i.test(game.url)) {
-    hero.append(link("View on Chess.com", game.url, "review-link"));
+  if (game.opening && !/^unknown(?: opening)?$/i.test(game.opening)) {
+    const opening = el("span", game.opening);
+    opening.title = game.opening;
+    opening.className = "report-opening";
+    result.append(opening);
   }
+  hero.append(result);
+  const links = el("div");
+  links.className = "report-links";
+  if (moments.length > 1) {
+    const largest = moments.reduce((a, b) => a.drop >= b.drop ? a : b);
+    links.append(link(`Biggest drop · Move ${largest.moveNumber}`, `#ply-${largest.ply}`, "review-link"));
+  }
+  if (/^https:\/\/(?:www\.)?chess\.com\/game\//i.test(game.url)) {
+    links.append(link("View on Chess.com", game.url, "review-link"));
+  }
+  if (links.childElementCount) hero.append(links);
 
   const takeawaysHead = el("div", el("h2", "Takeaways"));
   takeawaysHead.className = "ledger-head";
@@ -120,7 +137,7 @@ function showReview(data: GameReview) {
     const items = el("ul", ...insights.map((insight) => {
       const index = insight.ply === undefined ? -1 : moments.findIndex((moment) => moment.ply === insight.ply);
       const label = insightLabel[insight.kind] ?? "Takeaway";
-      return el("li", index >= 0 ? link(`${label} · Move ${moments[index]!.moveNumber}`, `#moment-${index + 1}`) : el("strong", label),
+      return el("li", index >= 0 ? link(`${label} · Move ${moments[index]!.moveNumber}`, `#moment-${index + 1}`, "review-link") : el("strong", label),
         el("p", insight.explanation));
     }));
     summary.append(items);
@@ -128,29 +145,41 @@ function showReview(data: GameReview) {
     summary.append(message(review?.phase === "failed" ? "This game could not be reviewed." : "This game is waiting for review."));
   } else if (!moments.length) {
     summary.append(el("p", "No practice moments were recorded in this review."));
-  } else {
-    summary.append(el("p", "Review the turning points below."));
   }
 
   const takeaways = new Set((insights ?? []).map(({ explanation }) => explanation));
   const pointsHead = el("div", el("h2", "Turning points"));
   pointsHead.className = "ledger-head";
-  const turningPoints = el("section", pointsHead,
-    ...moments.map((moment, index) => momentCard(moment, game, index, takeaways)));
+  const turningPoints = el("section", pointsHead);
+  moments.forEach((moment, index) => {
+    const card = momentCard(moment, game, index, takeaways);
+    const previous = moments[index - 1];
+    const next = moments[index + 1];
+    const nav = el("nav");
+    nav.className = "moment-nav";
+    nav.setAttribute("aria-label", `Turning point ${index + 1} of ${moments.length}`);
+    if (previous) nav.append(link(`← Move ${previous.moveNumber}`, `#ply-${previous.ply}`, "review-link"));
+    nav.append(link("Game history", historyUrl(historyOffset(), game.gameId), "review-link"));
+    if (next) nav.append(link(`Move ${next.moveNumber} →`, `#ply-${next.ply}`, "review-link"));
+    card.append(nav);
+    turningPoints.append(card);
+  });
   turningPoints.className = "game-turning-points";
   const events = el("details", el("summary", "Import and review timeline"));
   events.className = "report-proof";
   if (game.nemesisCommit) events.append(el("p", `Opponent profile ${game.nemesisCommit.slice(0, 8)}`));
+  const timestamp = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
   events.append(timeline.length ? el("ol", ...timeline.map((event) => {
-    const time = el("time", new Date(event.at).toISOString());
-    time.dateTime = time.textContent!;
+    const time = el("time", timestamp.format(event.at));
+    time.dateTime = new Date(event.at).toISOString();
+    time.title = time.dateTime;
     return el("li", el("strong", eventLabels[event.step] ?? "Review event"), " ", time);
   })) : el("p", "No events recorded yet."));
-  return [hero, summary, ...(moments.length ? [turningPoints] : []), events];
+  return [hero, ...(summary.childElementCount > 1 ? [summary] : []), ...(moments.length ? [turningPoints] : []), events];
 }
 
 export async function openGameReport(mount: HTMLElement, credentials: Credentials) {
-  const back = link("← Game history", "/games", "review-link report-back");
+  const back = link("← Game history", historyUrl(historyOffset()), "review-link report-back");
   const content = el("div");
   content.className = "report-content";
   mount.replaceChildren(back, content);
@@ -168,11 +197,11 @@ export async function openGameReport(mount: HTMLElement, credentials: Credential
         return;
       }
       const data = await ownerJson<GameReview>(credentials, `review?${new URLSearchParams({ gameId })}`);
+      back.href = historyUrl(historyOffset(), data.game.gameId);
       content.replaceChildren(...showReview(data));
       // The requested position doesn't exist until the review has loaded.
       const target = document.getElementById(location.hash.slice(1));
       if (target && content.contains(target)) {
-        target.tabIndex = -1;
         target.focus({ preventScroll: true });
         target.scrollIntoView({ block: "start" });
       }

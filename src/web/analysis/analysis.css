@@ -2,7 +2,7 @@
 .an-chrome { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; padding-top: 12px; min-width: 0; }
 .an-chrome .page-heading { padding: 0; }
 .an-losses {
-  width: min(100%, 340px); min-height: 44px; min-width: 0; padding: 8px 12px;
+  width: min(100%, 340px); min-height: 44px; min-width: 0; padding: 8px 12px; text-overflow: ellipsis;
   color: var(--ink); background: var(--page); font: inherit; font-size: 15px; border: 1px solid var(--hair); border-radius: var(--r);
 }
 .an-losses:focus-visible, .an-tabs button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
@@ -14,6 +14,37 @@
 .an-tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); }
 .an-view { min-width: 0; min-height: 480px; }
 .an-status { color: var(--ink-2); }
+
+/* At the starting position there is no earlier turn or played move to compare. */
+.an-view .an-beats:has(:disabled) { grid-template-columns: 1fr; }
+.an-view .an-beats :disabled,
+.an-view .an-beats:has(:disabled) ~ .an-lesson-tools button:nth-child(2) { display: none; }
+
+/* Keep the move and its consequence together, with room for a two-line reply. */
+.an-view .an-notation { font-size: 1.12em; white-space: nowrap; }
+.an-view .an-film-cap h3 { line-height: 1.16; }
+.an-view .an-film-cap p { text-wrap: pretty; }
+.an-view .an-choices[hidden] ~ .an-meter .an-after { display: none; }
+.an-view .an-choices .control[aria-pressed=true] { border-color: var(--action-text); color: var(--action-text); font-weight: 650; }
+
+.an-view .an-pair:not([hidden]) ~ .an-meter { display: none; }
+.an-view .an-pair::before { content: attr(aria-label); grid-column: 1 / -1; color: var(--ink-2); font-size: 14px; }
+.an-view .an-option { grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 8px; }
+.an-view .an-option img + span { grid-column: 2 / -1; }
+.an-option-score { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.an-view .an-option[aria-pressed=true] { border-color: var(--action-text); box-shadow: inset 0 0 0 1px var(--action-text); color: var(--ink); }
+@media (max-width: 860px) {
+  .an-view .an-film-cap { min-height: 102px; }
+}
+@media (max-width: 380px) {
+  .an-view .an-option { column-gap: 5px; padding: 6px; }
+  .an-view .an-option img { width: 28px; height: 28px; }
+  .an-view .an-option strong, .an-option-score { font-size: 15px; }
+}
+@media (min-width: 861px) {
+  .an-view .an-film-cap { min-height: 158px; }
+  .an-view .an-film-cap h3 { font-size: clamp(24px, 2.1vw, 27px); }
+}
 @media (max-width: 800px) {
   .an-shell { gap: 14px; }
   .an-chrome { padding-top: 2px; }

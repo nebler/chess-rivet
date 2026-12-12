@@ -5,7 +5,6 @@ import { openGameReport } from "./games/Report.ts";
 import { ownerJson, type Credentials, type ImportProgress } from "./games/api.ts";
 import { errorText } from "./games/dom.ts";
 import { openProgress } from "./progress/App.ts";
-import { openAnalysis } from "./analysis/App.ts";
 import { rematchApp } from "./rematch/App.ts";
 import { openBlitz } from "./puzzles/Blitz.ts";
 import { puzzlesApp, reviewKey } from "./puzzles/App.ts";
@@ -122,7 +121,17 @@ function openApp(credentials: Credentials, initial?: ImportProgress) {
   if (path === "/games") void openGames(mount, credentials, initial);
   else if (path === "/rematch") openRematch(credentials);
   else if (path === "/progress") void openProgress(mount, credentials);
-  else if (path === "/analysis") void openAnalysis(mount, credentials);
+  else if (path === "/analysis") {
+    // Keep the replay and loss explorer out of the timed puzzle startup path.
+    mount.textContent = "Loading analysis…";
+    void import("./analysis/App.ts").then(({ openAnalysis }) => openAnalysis(mount, credentials)).catch(error => {
+      const retry = document.createElement("button");
+      retry.className = "control";
+      retry.textContent = "Reload analysis";
+      retry.onclick = () => location.reload();
+      mount.replaceChildren(errorText(error), " ", retry);
+    });
+  }
   else if (path === "/timeline") void openGameReport(mount, credentials);
   else if (path === "/nemesis") void openNemesis(credentials, mount);
   else {

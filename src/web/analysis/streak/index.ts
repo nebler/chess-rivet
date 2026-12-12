@@ -205,7 +205,7 @@ export const view: AnalysisView<Pick<AnalysisContext, "open" | "api">> = {
         const train = node("a", "button-primary", `Practise move ${lesson.story!.moveNumber} vs ${opponent(lesson.loss.opponent)}`);
         train.href = `/drills?moment=${encodeURIComponent(lesson.story!.practiceId!)}`;
         actions.append(train);
-      } else if (top) {
+      } else if (top && found.length > 1) {
         const target = top[1][0]!;
         const replay = node("button", "button-primary", `Replay vs ${opponent(target.loss.opponent)}`);
         replay.onclick = () => replayMove(target);
@@ -213,6 +213,11 @@ export const view: AnalysisView<Pick<AnalysisContext, "open" | "api">> = {
       }
       const intro = node("div", "an-streak-intro");
       intro.append(summary, actions);
+      // With only one replay, put the invitation on the board itself.
+      if (finished && found.length === 1 && !lesson) {
+        const label = groupsEl.querySelector(".an-mini-label");
+        label?.append(node("span", "an-mini-open", "Replay this move"));
+      }
       const guide = node("p", "an-note an-streak-guide", "Possible threats and estimated win chances." +
         (stories.some(s => s.source === "preview") ? " Includes preliminary analysis." : ""));
       if (finished && [...done.values()].some(v => !v)) {

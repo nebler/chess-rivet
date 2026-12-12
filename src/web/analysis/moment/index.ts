@@ -43,8 +43,35 @@ export function loading(text: string, done = 0, total = 0) {
   return el;
 }
 
-export function tryMove(ctx: AnalysisContext, owner: "white" | "black") {
-  return (fen: string, uci: string) => ctx.api<TryResult>("moment/try", { method: "POST", body: { fen, uci, owner } });
+/** Both review views compare the same estimates shown by the replay meter. */
+export function reviewFilm(ctx: AnalysisContext, detail: MomentReplay, lead?: HTMLElement) {
+  const replay = film(detail, {
+    ...(lead ? { lead } : {}),
+    tryMove: (fen, uci) => ctx.api<TryResult>("moment/try", { method: "POST", body: { fen, uci, owner: detail.owner } }),
+  });
+  // The estimate belongs to the original decision, even several replies into a variation.
+  const tracks = replay.el.querySelector<HTMLElement>(".an-choices")!;
+  tracks.setAttribute("role", "group");
+  tracks.setAttribute("aria-label", `Replies after ${detail.played.san}`);
+  replay.el.querySelector(".an-meter-label")?.append(node("span", "an-after", ` after ${detail.played.san}`));
+  const pair = replay.el.querySelector<HTMLElement>(".an-pair")!;
+  if (pair.childElementCount) {
+    const label = "Estimated win chance";
+    pair.setAttribute("role", "group");
+    pair.setAttribute("aria-label", label);
+    pair.querySelectorAll("button").forEach((button, index) => {
+      const score = (index === 0 ? detail.after : detail.before) + "%";
+      button.append(node("span", "an-option-score", score));
+      button.setAttribute("aria-label", `${button.getAttribute("aria-label")}. ${label} ${score}`);
+    });
+    // Both entry buttons follow the choices in tab order. One also disappears on entry.
+    replay.el.addEventListener("click", event => {
+      if (!pair.hidden && event.detail === 0 && event.target instanceof Element && !pair.contains(event.target)) {
+        pair.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
+      }
+    });
+  }
+  return replay;
 }
 
 export function loadDetail(ctx: AnalysisContext, ply: number) {
@@ -74,17 +101,19 @@ function gameLine(moves: readonly ScanMove[], selected: number | null, choose: (
   moves.forEach((m, i) => {
     const costly = m.confirmed && m.drop >= 10;
 
-    const dot = node("button", `an-moment-dot${m.ply === selected ? " is-on" : ""}`);
-    dot.type = "button";
-    dot.style.left = `${x(i)}%`;
-    dot.style.top = `${100 - m.after}%`;
-    dot.title = `Move ${m.moveNumber}: ${m.san}, ${m.before}% → ${m.after}%`;
-    dot.setAttribute("aria-label", dot.title);
-    const option = node("option", "", dot.title);
+    const title = `Move ${m.moveNumber}: ${m.san}, ${m.before}% → ${m.after}%`;
+    const option = node("option", "", title);
     option.value = String(m.ply);
     option.selected = m.ply === selected;
     picker.append(option);
-    if (!costly && m.ply !== selected) return;
+    if (moves.length < 3 || (!costly && m.ply !== selected)) return;
+    const dot = node("button", "an-moment-dot");
+    dot.type = "button";
+    dot.style.left = `${x(i)}%`;
+    dot.style.top = `${100 - m.after}%`;
+    dot.title = title;
+    dot.setAttribute("aria-label", title);
+    if (m.ply === selected) dot.setAttribute("aria-current", "step");
     dot.addEventListener("click", () => choose(m.ply));
     el.append(dot);
   });
@@ -143,12 +172,12 @@ export const view: AnalysisView = {
       catch { if (alive && mine === request) fail("The engine couldn't look at this move.", () => void show(ply)); return; }
       if (!alive || mine !== request) return;
       playing?.stop();
-      playing = film(detail, { tryMove: tryMove(ctx, detail.owner) });
+      playing = reviewFilm(ctx, detail);
 
       const head = node("h2", "an-head", detail.finding.headline);
       const lineWrap = node("div", "an-moment-game");
       lineWrap.append(node("p", "an-note", "Estimated win chance after each of your moves"), gameLine(scan.moves, ply, (p) => {
-        if (p === ply) return;
+        if (p === ply && !root.classList.contains("is-swapping")) return;
         const url = new URL(location.href);
         url.searchParams.set("ply", String(p));
         url.searchParams.set("hash", ctx.game.pgnHash);
@@ -173,10 +202,16 @@ export const view: AnalysisView = {
         button.addEventListener("click", () => ctx.select(next.gameId));
         actions.append(button);
       }
+      const returnToBoard = root.querySelector(".an-moment-game")?.contains(document.activeElement);
       root.classList.remove("is-swapping");
       root.replaceChildren(head, ...(detail.source === "preview" ? [node("p", "an-note", "Preview · this move is unconfirmed")] : []),
         ...(detail.recovery ? [recoveryNote(ctx, detail.recovery)] : []),
-        playing.el, ...(scan.moves.length >= 3 ? [lineWrap] : []), rule, actions);
+        playing.el, ...(scan.moves.length > 1 ? [lineWrap] : []), rule, actions);
+      if (returnToBoard) {
+        head.tabIndex = -1;
+        head.focus({ preventScroll: true });
+        head.scrollIntoView({ block: "start" });
+      }
     }
 
     let misses = 0;

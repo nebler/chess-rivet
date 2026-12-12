@@ -27,6 +27,19 @@ export const momentLabel = (kind: MomentKind) => momentLabels[kind] ?? "Turning 
 export const resultLabel = { win: "Won", loss: "Lost", draw: "Drew" } as const;
 
 export const reviewReady = (phase?: ReviewPhase | null) => phase === "completed" || phase === "nemesis_pending";
-export function reportUrl(gameId: string) {
-  return `/timeline?${new URLSearchParams({ gameId })}`;
+
+export const pageSize = 12;
+export function historyOffset() {
+  const offset = Number(new URLSearchParams(location.search).get("offset"));
+  return Number.isSafeInteger(offset) && offset > 0 && offset % pageSize === 0 ? offset : 0;
+}
+
+export function historyUrl(offset: number, gameId?: string) {
+  return `/games${offset ? `?offset=${offset}` : ""}#${gameId ? `game-${encodeURIComponent(gameId)}` : "recent-games"}`;
+}
+
+export function reportUrl(gameId: string, offset = 0) {
+  const query = new URLSearchParams({ gameId });
+  if (offset) query.set("offset", String(offset));
+  return `/timeline?${query}`;
 }

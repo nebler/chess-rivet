@@ -24,11 +24,13 @@
 .an-mini-label { display: grid; gap: 2px; font-size: 14px; min-width: 0; }
 .an-mini-label b { font-weight: 650; }
 .an-mini-label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.an-mini-label .an-mini-open { margin-top: 6px; color: var(--action-text); font-weight: 650; text-decoration: underline; text-underline-offset: 4px; }
 .an-streak-practice, .an-streak .an-loading { margin-top: 20px; }
 @media (hover: hover) and (pointer: fine) { .an-mini:hover { translate: 0 -2px; } }
 @media (max-width: 740px) {
   .an-streak-groups { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .is-wide .an-streak-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .an-mini:has(.an-mini-open) { grid-column: 1 / -1; grid-template-columns: 1fr 1fr; gap: 16px; align-items: center; }
   .an-streak .an-streak-guide { margin: 16px 0; padding-top: 12px; }
   .an-streak .button-primary { min-height: 44px; padding-inline: 16px; }
 }

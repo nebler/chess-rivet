@@ -62,10 +62,13 @@ export async function openAnalysis(mount: HTMLElement, credentials: Credentials)
     return response.json();
   };
 
-  for (const g of losses) {
-    const when = new Date(g.playedAt * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-    picker.add(new Option(`${g.opponent} · ${g.timeClass ?? "Practice"} · ${when}`, g.gameId));
+  const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+  const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+  function addLoss(g: GameRecord) {
+    const when = g.playedAt * 1000;
+    picker.add(new Option(`${day.format(when)} · ${g.opponent} · ${g.timeClass ?? "Practice"} · ${time.format(when)}`, g.gameId));
   }
+  losses.forEach(addLoss);
   body.id = "analysis-panel";
   body.setAttribute("role", "tabpanel");
   tabs.setAttribute("aria-label", "Loss analysis");
@@ -133,7 +136,7 @@ export async function openAnalysis(mount: HTMLElement, credentials: Credentials)
       if (params.has("hash") && params.get("hash") !== game.pgnHash) throw new Error("This game has changed. Select the game again for the current review.");
       if (!losses.some(g => g.gameId === gameId)) {
         losses.push(game);
-        picker.add(new Option(game.opponent, gameId));
+        addLoss(game);
         picker.value = gameId;
       }
       const view = views.find((v) => v.id === viewId)!;

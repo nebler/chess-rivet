@@ -1,7 +1,6 @@
 import { Chess } from "chess.js";
 import type { Cause, DecidedResult, Guess } from "../../../server/analysis/decided-analyse.ts";
-import { loadDetail, loading, recoveryNote, tryMove } from "../moment/index.ts";
-import { film } from "../shared/film.ts";
+import { loadDetail, loading, recoveryNote, reviewFilm } from "../moment/index.ts";
 import { scanDelay } from "../shared/scan.ts";
 import { Stage } from "../shared/stage.ts";
 import type { AnalysisView } from "../types.ts";
@@ -54,7 +53,7 @@ export const view: AnalysisView = {
     let progress = { done: 0, total: 0 };
     let misses = 0;
     let delay = scanDelay();
-    let playing: ReturnType<typeof film> | null = null;
+    let playing: ReturnType<typeof reviewFilm> | null = null;
     const key = `chess-rivet:decided:v2:${encodeURIComponent(ctx.credentials.player)}`;
     const game = JSON.stringify([ctx.game.gameId, ctx.game.pgnHash]);
     let first = readStore<Guess>(key)[game];
@@ -160,7 +159,12 @@ export const view: AnalysisView = {
       const kicker = node("p", "an-kicker", `Your guess · ${guessLabel(guess)}`);
       const change = node("button", "", "Change");
       change.type = "button";
-      change.addEventListener("click", () => { guess = null; ask(); });
+      change.addEventListener("click", () => {
+        const index = GUESSES.findIndex(g => g.id === guess);
+        guess = null;
+        ask();
+        root.querySelectorAll<HTMLButtonElement>(".an-decided-chips button")[index]?.focus();
+      });
       kicker.append(change);
       const head = node("h2", "an-head", bold);
       const sub = node("p", "an-sub", grey);
@@ -214,7 +218,7 @@ export const view: AnalysisView = {
         const detail = await loadDetail(ctx, ply);
         if (!alive || !slot.isConnected) return;
         playing?.stop();
-        playing = film(detail, { tryMove: tryMove(ctx, detail.owner), lead });
+        playing = reviewFilm(ctx, detail, lead);
         slot.replaceChildren(playing.el);
         // One rule per moment: the film's own, so the page never gives two different rules.
         if (!story) ruleLine.lastChild!.textContent = detail.finding.rule;
