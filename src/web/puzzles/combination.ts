@@ -26,3 +26,22 @@ export function checkingIdea(board: Chess, move: Move, reply?: LineStep, finish?
   }
   return null;
 }
+
+/** Require both a lost guard and a legal reply that cannot be recaptured immediately. */
+export function lostGuard(root: Chess, played?: LineStep, reply?: LineStep) {
+  if (!played || !reply?.san.includes("x") || reply.san.endsWith("#")) return null;
+  const from = played.from as Square, to = reply.to as Square;
+  const mover = root.get(from), victim = root.get(to);
+  if (!mover || victim?.color !== root.turn() || from === to ||
+      !root.attackers(to, root.turn()).includes(from)) return null;
+  const position = new Chess(played.fen);
+  if (position.attackers(to, root.turn()).length) return null;
+  const capture = position.move(reply.uci);
+  if (!capture.captured || capture.isEnPassant() || position.isGameOver() ||
+      position.moves({verbose:true}).some(m => m.to === to && m.captured)) return null;
+  const piece = PIECE[victim.type], attacker = PIECE[capture.piece];
+  return { from, to, piece,
+    warning: `Moving your ${PIECE[mover.type]} leaves the ${piece} on ${to} undefended. Their ${attacker} can take it.`,
+    result: `Their ${attacker} took your ${piece} on ${to}. You can’t take back.`,
+    arrow: { from: capture.from, to, tone: "bad" as const } };
+}

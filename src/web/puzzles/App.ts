@@ -14,7 +14,7 @@ import { SymbolMount } from "../symbolMount.ts";
 import { Board, type BoardEvent } from "../Board.ts";
 import { playFromGame } from "../rematch/studies.ts";
 import { immediate } from "../analysis/shared/lesson.ts";
-import { checkingIdea } from "./combination.ts";
+import { checkingIdea, lostGuard } from "./combination.ts";
 import { mateDiagram, stalemateDiagram } from "./mate.ts";
 import { moveCaption, PIECE } from "../moveCaption.ts";
 import "../motion.css";
@@ -495,6 +495,8 @@ const App = Def.make({
     const mate = active && mateDiagram(active);
     const idea = active && shown && !mate && tone === "good" && shown.color === root.turn()
       ? checkingIdea(active, shown, arrow, line[model.index + 1]) : null;
+    const loss = tone === "bad" && model.index > 0 && model.index <= 2 && !mate && !stale
+      ? lostGuard(root, line[0], line[1]) : null;
     const duplicateSolution = ownResult?.movePassed &&
       ownResult.bestLine.length === ownResult.candidateLine.length &&
       ownResult.bestLine.every((m, i) => m.uci === ownResult.candidateLine[i]?.uci);
@@ -524,6 +526,7 @@ const App = Def.make({
       && [priorStep.from, shown.to].every(target => fork.attackers(target as Square, shown.color).includes(shown.from))
       ? `The king had to escape check, so your ${PIECE[shown.piece]} took the ${PIECE[shown.captured]} on ${shown.to}.` : null;
     const verdict = stale ? "Stalemate" : mate ? "Checkmate"
+      : loss ? (model.index === 1 ? "An undefended " + loss.piece : "They take your " + loss.piece)
       : idea ? idea.title : payoff ? "The fork pays off"
       : exercise ? "Find the follow-up" : opponentMoved ? "Their reply"
       : model.index > 1 && shown?.captured ? "You take the " + PIECE[shown.captured]
@@ -531,6 +534,7 @@ const App = Def.make({
       : model.line === "punishLine" ? "Game review"
       : model.line === "bestLine" && !passed ? "A better move" : heading;
     const reviewText = stale ? stale.text
+      : loss ? (model.index === 1 ? loss.warning : loss.result)
       : mate ? mate.text : idea ? idea.text : payoff ? payoff : followup ? followup : !step ? "Starting position" : cue?.text ? cue.text : model.index > 1 ? caption
       : model.line === "candidateLine" && solvedReason ? solvedReason
       : model.line === "candidateLine" && arrow ? caption + " They can reply with " + arrow.san + "."
@@ -567,10 +571,10 @@ const App = Def.make({
         pending: !receipt && chosen && previewing < 0 ? { from: chosen.from, to: chosen.to, after: chosen.after, slide: model.tapped } : null,
         verdict: passed === null ? null : passed ? "good" : "bad",
         hint: exercise ? model.followMiss ? exercise.to : null : previewing >= 0 ? null : ownResult?.threatenedSquare ?? (model.hint >= 2 ? assignment.hints.square : model.square),
-        rays: stale?.rays ?? mate?.rays ?? idea?.rays ?? [],
+        rays: loss && model.index === 1 ? [loss] : stale?.rays ?? mate?.rays ?? idea?.rays ?? [],
         marked: mate?.marked ?? [],
         arrows: mate ? mate.checkers.map(from => ({from, to: mate.king, tone: active!.turn() === root.turn() ? "bad" : "good"}))
-          : idea ? idea.arrows : cue?.from && cue.targets.length ? cue.targets.map(to => ({ from: cue.from!, to, tone: cue.tone === "good" ? "good" : "threat" }))
+          : loss ? [loss.arrow] : idea ? idea.arrows : cue?.from && cue.targets.length ? cue.targets.map(to => ({ from: cue.from!, to, tone: cue.tone === "good" ? "good" : "threat" }))
           : exercise && step ? [{ from: step.from, to: step.to, tone: "threat" }]
           : step && !arrow && shown?.captured ? [{ from: step.from, to: step.to, tone }]
           : receipt && arrow && !followup ? [{ ...arrow, tone }] : played ? [{ from: played.from, to: played.to, tone: "bad" }] : [],

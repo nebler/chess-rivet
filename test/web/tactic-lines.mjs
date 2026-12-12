@@ -93,6 +93,9 @@ try {
           assert.match(heading, /skewer/i);
           assert(await page.$(".bd-guard"));
         }
+        if (name === "miss") {
+          assert.match(caption, i ? /bishop.*take back/ : /rook.*bishop.*undefended/);
+        }
         console.log(width,name,i+1,heading,caption);
         assert(Math.abs(await top()-initial)<1, "Board moved in " + name);
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
