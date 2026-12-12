@@ -22,7 +22,7 @@ import "../motion.css";
 import "./puzzles.css";
 
 const Message = UiSchema.TaggedEnum({
-  Practice: {}, FollowHint: {}, ToggleOriginal: {}, Next: {}, Play: {}, Review: { at: Schema.Number }, Summary: {}, Submit: {}, Defer: {}, Hint: {}, ClearSquare: {}, Changed: { event: Schema.Unknown },
+  Practice: {}, FollowHint: {}, ToggleOriginal: {}, Next: {}, Play: {}, Review: { at: Schema.Number, solution: Schema.Boolean }, Summary: {}, Submit: {}, Defer: {}, Hint: {}, ClearSquare: {}, Changed: { event: Schema.Unknown },
   Received: { value: Schema.Unknown }, Promote: { piece: Schema.String },
   Recap: { index: Schema.Number }, Replay: { index: Schema.Number }, Line: { name: Schema.String }, Preview: { index: Schema.Number },
   Follow: { event: Schema.Unknown, from: Schema.String, to: Schema.String, san: Schema.String },
@@ -152,8 +152,8 @@ function withTrade(line: readonly LineStep[], rootFen: string) {
   const cached = tradeLines.get(line);
   if (cached) return cached;
   const last = line.at(-1);
-  const example = last && tradeExample(last, line.at(-2)?.fen ?? rootFen);
-  const result = example ? [...line, ...[example.reply, example.take].map(m =>
+  const example = last && tradeExample(last, line.at(-2)?.fen ?? rootFen, line.at(-3), line.at(-2));
+  const result = example ? [...line, ...[example.reply, example.take, ...(example.exposed ? [example.exposed] : [])].map(m =>
     ({ from: m.from, to: m.to, uci: m.lan, san: m.san, fen: m.after }))] : line;
   tradeLines.set(line, result);
   return result;
@@ -212,10 +212,12 @@ const App = Def.make({
       if ($.model.busy || !$.model.receipt || a?.source !== "own" || !a.context.origin) return $.model;
       return $.evolve({busy:true, error:""}).run(Request.make({submission:{study:a.context.origin}}));
     },
-    Review: ($, { at }) => {
+    Review: ($, { at, solution }) => {
       const item = ($.model.history as Reviewed[])[at];
       if (!item || $.model.busy) return $.model;
-      return $.evolve({ ...fresh, queue: item.queue, summary: $.model.queue, ...reviewState(item.receipt) });
+      return $.evolve({ ...fresh, queue: item.queue, summary: $.model.queue, ...reviewState(item.receipt),
+        ...(item.receipt.status === "puzzle-complete" && !item.receipt.solved && item.queue.assignment?.source === "lichess"
+          ? { line: solution ? "bestLine" : "practice", index: solution ? item.queue.assignment.step + 1 : 0, stepFrom: -1 } : {}) });
     },
     Summary: ($) => $.evolve({ ...fresh, queue: $.model.summary, receipt: null, summary: null }),
     Next: ($) => $.model.busy ? $.model : $.evolve({ ...fresh, busy: true, receipt: null, queue: null })
@@ -416,12 +418,12 @@ const App = Def.make({
     const button = (label: string, message: typeof Message.Type, className = "", disabled = false) => h.button
       .attr("type", "button").class(className).attr("disabled", disabled ? "" : undefined)
       .on("click", () => message).children(label);
-    const thumbnail = (position: Chess, flipped: boolean) =>
+    const thumbnail = (position: Chess, flipped: boolean, last?: LineStep) =>
       h.span.class("puzzle-thumbnail").attr("aria-hidden", "true").children(
         ...position.board().flat().map(piece => {
           if (!piece) return null;
           const { x, y } = pos(piece.square, flipped);
-          return h.img.attr("src", `/drills/pieces/${piece.color}${piece.type.toUpperCase()}.svg`).attr("alt", "")
+          return h.img.class(last?.to === piece.square ? "result-last" : "").attr("src", `/drills/pieces/${piece.color}${piece.type.toUpperCase()}.svg`).attr("alt", "")
             .attr("style", `grid-area:${y + 1} / ${x + 1}`);
         }),
       );
@@ -449,6 +451,7 @@ const App = Def.make({
       const heading = model.busy ? "Loading today’s puzzles…" : model.error ? "Could not load puzzles"
         : practice ? "This position is unavailable"
         : queue?.completed ? "Daily set complete" : "No puzzles available";
+      const hasRetry = history.some(({ receipt }) => receipt.status === "puzzle-complete" && !receipt.solved);
       return h.section.class("puzzle-finish hero").attr("aria-busy", model.busy ? "true" : "false").children(
         h.h2.attr("role", "status").children(heading),
         queue?.completed ? h.dl.class("puzzle-totals").children(
@@ -464,19 +467,29 @@ const App = Def.make({
             const ok = r.status === "graded" ? r.movePassed : r.solved;
             const source = a.source === "own" ? `vs ${a.context.opponent} · Move ${a.context.moveNumber}` : "Lichess";
             const line = r.status === "graded" ? r.bestLine : r.line;
-            const fen = r.status === "graded" ? a.fen : r.rootFen;
+            const retry = r.status === "puzzle-complete" && !r.solved;
+            const fen = r.status === "graded" || retry ? a.fen : r.rootFen;
             const position = new Chess(fen);
-            const motif = lineTactics(position, line.slice(0, 5)).keys().next().value;
+            const motif = lineTactics(r.status === "puzzle-complete" ? new Chess(r.rootFen) : position, line.slice(0, 5)).keys().next().value;
             const label = motif ? symbolLabel[symbolFor(motif)] : a.source === "lichess" ? a.kind === "defend" ? "Defense" : "Attack" : "";
-            return h.button.attr("type", "button").class("control").on("click", () => Message.Review({ at })).children(
-              thumbnail(position, position.turn() === "b"),
-              h.span.children(`${q.completed + 1}. ${[source, label, ok ? "Solved" : "Missed"].filter(Boolean).join(" · ")}`),
-              h.b.children("Replay"),
+            const review = h.button.attr("type", "button").class(retry ? "control missed-position" : "control")
+              .on("click", () => Message.Review({ at, solution: false })).children(
+              thumbnail(position, position.turn() === "b", retry && a.source === "lichess" ? a.lastMove : undefined),
+              h.span.class("result-description").children(
+                h.strong.children(retry ? `You played ${r.candidate.san}` : label || source),
+                h.span.children([source === label ? null : source, retry ? "Missed" : ok ? "Solved" : "Missed"].filter(Boolean).join(" · ")),
+              ),
+              h.b.children(retry ? "Try again" : "Replay"),
             );
+            return retry ? h.div.class("result-options").children(
+              review, h.button.attr("type", "button").class("result-solution")
+                .attr("aria-label", `Solution for puzzle ${q.completed + 1}`)
+                .on("click", () => Message.Review({ at, solution: true })).children("Solution"),
+            ) : review;
           }),
         ) : null,
         !practice && !model.error ? h.div.class("puzzle-actions").children(
-          h.a.class("button-primary").attr("href","/drills?mode=blitz").children("Play Blitz"),
+          h.a.class(hasRetry ? "review-link" : "button-primary").attr("href","/drills?mode=blitz").children("Play Blitz"),
           h.a.class("review-link").attr("href","/rematch").children("Play Nemesis"),
         ) : null,
         h.div.class("puzzle-actions").children(back, model.busy || (!model.error && queue?.completed) ? null : button("Check again", Message.Next())),
@@ -611,10 +624,25 @@ const App = Def.make({
     const fork = recap && !recap.skewer && replayIndex === line.length - 2 ? recap.diagram : null;
     const reply = recap && replayIndex === line.length - 1 ? recap.diagram : null;
     const inReplay = recap && replayIndex < line.length;
+    // Compare these short trades only when both branches give up the same piece.
+    const comparison = tradeStep === 3 && shown?.captured && catalogResult?.reply && !catalogResult.solved
+      && catalogResult.candidate.to === catalogResult.reply.to && catalogResult.candidate.san.includes("x")
+      && catalogResult.reply.san.includes("x") && catalogResult.candidate.from === shown.to
+      && catalogResult.candidate.uci.length === 4 && catalogResult.reply.uci.length === 4
+      ? new Chess(assignment.fen).move(catalogResult.candidate.uci) : null;
+    const tally = (name: string) => {
+      if (!comparison?.captured || comparison.piece !== shown?.captured || !priorStep || !active) return null;
+      const gain = name === "candidateLine" ? comparison.captured : active.get(priorStep.to as Square)?.type;
+      if (!gain) return null;
+      const icon = (side: string, type: keyof typeof PIECE) => h.img
+        .attr("src", `/drills/pieces/${side}${type.toUpperCase()}.svg`).attr("alt", PIECE[type]);
+      return h.span.class("trade-tally").children("+", icon(comparison.color === "w" ? "b" : "w", gain),
+        " −", icon(comparison.color, comparison.piece));
+    };
     const picker = !continueLine && (!pendingReply || catalogResult) && tracks.length > 1 ? h.div.class("puzzle-actions puzzle-lines line-picker").attr("role", "group").attr("aria-label", "Choose a line").children(
       ...tracks.map(({ name, label }) => h.button.attr("type", "button")
         .attr("aria-pressed", model.line === name ? "true" : "false")
-        .on("click", () => Message.Line({ name })).children(label)),
+        .on("click", () => Message.Line({ name })).children(label, tally(name))),
     ) : null;
     const forkMove = passed && !opponentMoved && !idea && !mate && cue?.targets.length === 2
       && cue.from === shown?.to && shown && active ? shown : null;
@@ -630,7 +658,7 @@ const App = Def.make({
     const cleared = catalogResult && model.line === "bestLine" && checkIndex >= 0
       ? clearance(...catalogResult.line.slice(checkIndex, checkIndex + 3)) : null;
     const verdict = catalogResult && !retrying && model.index === 0 ? "Starting position" : model.corrected ? "Found it in practice" : stale ? "Stalemate" : mate ? "Checkmate"
-      : tradeStep === 1 ? "If they take back" : tradeStep === 2 ? "You recapture"
+      : tradeStep === 1 ? "If they take back" : tradeStep === 3 ? "What you gained" : tradeStep === 2 ? "You recapture"
       : cleared && !opponentMoved ? "Check clears " + cleared.check.from
       : cleared?.block ? "They block the check"
       : loss ? (model.index === 1 ? "An undefended " + loss.piece : "They take your " + loss.piece)
@@ -656,7 +684,10 @@ const App = Def.make({
       : missedCatalogMove && explanations[0] ? explanations[0]
       : tradeStep === 0 && catalogCapture && arrow ? `You take the ${PIECE[catalogCapture.piece]} on ${catalogCapture.to}. What if they take back from ${arrow.from}?`
       : tradeStep === 1 && arrow ? `${caption} Your other ${PIECE[shown!.piece]} on ${arrow.from} can take back.`
-      : tradeStep === 2 && shown ? `You win a ${PIECE[shown.piece]} in this exchange.`
+      : tradeStep === 2 && shown ? `You win a ${PIECE[shown.piece]} on ${shown.to}.` + (arrow ? ` But your ${PIECE[active!.get(arrow.to as Square)!.type]} on ${arrow.to} is still under attack.` : "")
+      : tradeStep === 3 && comparison?.captured && comparison.piece === shown?.captured && priorStep
+        ? `In this line you traded a ${PIECE[comparison.piece]} for a ${PIECE[active!.get(priorStep.to as Square)!.type]}. ${comparison.san} traded it for a ${PIECE[comparison.captured]}.`
+      : tradeStep === 3 && shown?.captured && priorStep ? `${caption} In this line you traded a ${PIECE[shown.captured]} for a ${PIECE[active!.get(priorStep.to as Square)!.type]}.`
       : catalogCapture ? `Your ${PIECE[catalogCapture.piece]} takes the ${PIECE[catalogCapture.captured!]} on ${catalogCapture.to}.`
       : reply ? reply.replyText : stale ? stale.text
       : loss ? (model.index === 1 ? loss.warning : loss.result)
@@ -717,8 +748,11 @@ const App = Def.make({
         rays: cleared ? (opponentMoved && cleared.block
           ? [cleared.take, { from: cleared.check.to, to: cleared.reply.to }] : [cleared.take]) : (tradeStep === 0 || tradeStep === 1) && arrow ? [{ from: arrow.from, to: arrow.to }] : fork ? [] : showClue && combination && step && (combination.skewer || guided && !"np".includes(exercise.piece)) ? [{ from: exercise.from, to: guided ? exercise.to : step.from, through: !guided }]
           : loss && model.index === 1 ? [loss] : stale?.rays ?? mate?.rays ?? idea?.rays ?? [],
-        marked: missedCatalogMove && response ? [response.from] : tradeStep === 1 && arrow ? [arrow.from] : forkTarget ? [forkTarget] : reply ? [reply.threat.to] : fork ? [fork.threat.to] : payoff && step && !mate ? [step.to] : mate?.marked ?? idea?.rays.map(ray => ray.to) ?? [],
-        arrows: !receipt && assignment.source === "lichess" && assignment.step > 0 && !model.selected && !chosen && !model.hint
+        marked: tradeStep === 0 && arrow ? [arrow.from] : tradeStep === 2 && arrow ? [arrow.to] : missedCatalogMove && response ? [response.from] : tradeStep === 1 && arrow ? [arrow.from] : forkTarget ? [forkTarget] : reply ? [reply.threat.to] : fork ? [fork.threat.to] : payoff && step && !mate ? [step.to] : mate?.marked ?? idea?.rays.map(ray => ray.to) ?? [],
+        arrows: tradeStep === 2 && arrow && shown ? [
+          { from: shown.from, to: shown.to, tone: "good" }, { from: arrow.from, to: arrow.to, tone: "bad" },
+        ] : tradeStep === 3 && shown ? [{ from: shown.from, to: shown.to, tone: "bad" }]
+          : !receipt && assignment.source === "lichess" && assignment.step > 0 && !model.selected && !chosen && !model.hint
           ? [{ from: assignment.lastMove.from, to: assignment.lastMove.to, tone: "history" }]
           : retrying && guided && exercise && !model.selected ? [{ from: exercise.from, to: exercise.to, tone: "good" }]
           : cleared && opponentMoved ? [{ from: cleared.reply.from, to: cleared.reply.to, tone: "history" }]
@@ -742,7 +776,7 @@ const App = Def.make({
         },
       })),
       retrying ? h.div.class("puzzle-actions practice-controls").children(
-        button("Back to review", Message.Line({ name: "candidateLine" }), "control"),
+        model.summary ? button("Back to results", Message.Summary(), "control") : button("Back to review", Message.Line({ name: "candidateLine" }), "control"),
         guided ? button("Show solution", Message.Line({ name: "bestLine" }), "control")
           : button(clue ? "Show target" : "Show hint", Message.FollowHint(), "control"),
       ) : finishedLine ? null : picker,
@@ -753,7 +787,7 @@ const App = Def.make({
           exercise && guided ? button("Play for me", Message.Step({ delta: 1 }), "control follow-reveal")
           : exercise ? button(clue ? "Show target" : "Show hint", Message.FollowHint(), "control follow-hint")
           : receipt && replayIndex === replay.length ? button("Replay", Message.Replay({ index: 0 }), "control")
-          : button(tradeStep === 0 ? "See exchange" : tradeStep === 1 ? "Recapture" : seeReply ? "See their reply" : "Next move", Message.Step({ delta: 1 }),
+          : button(tradeStep === 0 ? "See exchange" : tradeStep === 1 ? "Recapture" : tradeStep === 2 && arrow ? "See their reply" : seeReply ? "See their reply" : "Next move", Message.Step({ delta: 1 }),
               continueLine || seeReply || reviewingSolution ? "control step-primary" : "control", replayIndex === replay.length),
           receipt ? null : h.p.attr("role", "status").children(caption),
         ) : null,

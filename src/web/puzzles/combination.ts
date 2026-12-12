@@ -102,7 +102,7 @@ export function forkExample(move: Move) {
 
 /** One short, legal exchange after a puzzle ends. Only show a clean, same-piece
  * trade with no further capture on that square. This is never part of grading. */
-export function tradeExample(last: LineStep, before: string) {
+export function tradeExample(last: LineStep, before: string, check?: LineStep, block?: LineStep) {
   if (!last.san.includes("x") || last.san.endsWith("#")) return;
   const target = last.to as Square;
   const board = new Chess(last.fen);
@@ -119,7 +119,11 @@ export function tradeExample(last: LineStep, before: string) {
   if (!take) return;
   const end = new Chess(take.after);
   if (end.isDraw() || end.moves({verbose:true}).some(m => m.captured && m.to === target)) return;
-  return { reply, take };
+  // The piece that gave check may still be attacked by the blocker.
+  const exposed = check?.san.endsWith("+") && check.to !== target && block
+    ? end.moves({ verbose: true }).find(m => m.captured && !m.promotion && m.to === check.to && m.from === block.to)
+    : undefined;
+  return { reply, take, exposed };
 }
 
 /** A checking move vacates a square that a sliding piece crosses on the next capture. */

@@ -208,3 +208,31 @@ it("accepts a different mate in one and replays the move the player solved with"
     await sql.close();
   }
 });
+
+it("saves the actual reply to a late miss without extending the graded line", async () => {
+  vi.stubEnv("CHESS_PUZZLES_DIR", fileURLToPath(new URL("./fixtures", import.meta.url)));
+  const sql = open(":memory:");
+  try {
+    await migrateBankSchema(sql);
+    const store = new DrillStore(sql, {
+      evaluate: async ({ searchMove }) => ({ cp: searchMove ? -200 : 200, mate: false, pv: [searchMove ?? "f1d1"] }),
+    });
+    const now = () => Date.UTC(2026, 11, 2, 12);
+    const judge = async () => ({ status: "indeterminate" as const });
+    const { assignment } = await store.next(now(), "profile");
+    const base = { assignmentId: assignment!.id, square: null };
+    await store.submit({ ...base, attemptId: "check", move: "e1a5", step: 0 }, now, judge);
+    const attempt = { ...base, attemptId: "miss", move: "a5b6", step: 2 };
+    const result = await store.submit(attempt, now, judge);
+    expect(result).toMatchObject({
+      status: "puzzle-complete", solved: false, clean: false,
+      candidate: { san: "Bxb6+" }, reply: { san: "axb6", uci: "a7b6" },
+      line: [{ san: "Ba5+" }, { san: "b6" }, { san: "Rxd1" }],
+    });
+    expect(await store.submit(attempt, now, judge)).toEqual(result);
+    expect(await sql.execute("SELECT * FROM puzzle_results")).toHaveLength(1);
+  } finally {
+    await sql.close();
+    vi.unstubAllEnvs();
+  }
+});

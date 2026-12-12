@@ -75,6 +75,7 @@ try {
   await page.waitForSelector(".puzzle-review");
   await button("See exchange").click();
   await button("Recapture").click();
+  await button("See their reply").click();
   await page.waitForSelector(".puzzle-review .puzzle-primary");
   assert(await noOverflow());
   await button("Finish daily set").click();
