@@ -1,0 +1,101 @@
+// Run after the web build. Each browser context owns a separate, synthetic game.
+import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { Chess } from "chess.js";
+import puppeteer from "puppeteer-core";
+import { serveDrillWeb } from "../../src/web/serve.ts";
+
+const output = process.env.LINE_OUTPUT ?? ".data/tactic-lines";
+await mkdir(output, { recursive: true });
+const white = "4k3/5ppp/q7/8/8/8/4BPPP/4R1K1 w - - 0 1";
+const black = "5bk1/5ppp/8/8/8/8/3K1PPP/4Q3 b - - 0 1";
+const examples = [
+  ["double", white, ["e2b5","e8d8","b5a6"]],
+  ["skewer", black, ["f8b4","d2c2","b4e1"]],
+  ["miss", white, ["e1f1","a6e2"]],
+];
+function line(fen, moves) {
+  const pos = new Chess(fen);
+  return moves.map(uci => {
+    const {from, to, after, san} = pos.move(uci);
+    return {from, to, uci, san, fen: after};
+  });
+}
+const server = createServer(async (req, res) => {
+  const { pathname } = new URL(req.url, "http://localhost");
+  if (await serveDrillWeb(pathname, res)) return;
+  res.writeHead(404).end();
+});
+await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+const url = "http://127.0.0.1:" + server.address().port + "/drills";
+const browser = await puppeteer.launch({headless: true,
+  executablePath: process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"});
+try {
+  await Promise.all([390,1440].map(async width => {
+    for (const [name,fen,sequence] of examples) {
+      const context = await browser.createBrowserContext();
+      const page = await context.newPage();
+      const errors = [], sent = [];
+      const flipped = fen === black;
+      const best = line(fen, flipped ? examples[1][2] : examples[0][2]);
+      const candidate = line(fen,sequence);
+      const playedSan = flipped ? "Be7" : "Rf1";
+      const passed = name !== "miss";
+      const assignment = {source:"own", id:name, fen, kind:"missed-tactic", needsSquare:false,
+        context:{momentId:name, opponent:"Marin", moveNumber:21, playedSan},
+        hints:{threat:"Try a check.",square:best[0].from,answer:best[0].san}};
+      page.setDefaultTimeout(5000);
+      page.on("pageerror", e => errors.push(e.message));
+      await page.setViewport({width, height:width===390 ? 844 : 900, isMobile:width===390, hasTouch:width===390});
+      await page.emulateMediaFeatures([{name:"prefers-color-scheme",value:"dark"}]);
+      await page.setRequestInterception(true);
+      page.on("request", req => {
+        const path = new URL(req.url()).pathname;
+        const json = body => req.respond({status:200,contentType:"application/json",body:JSON.stringify(body)});
+        if (path === "/api/local-session") return json({player:"fixture",token:"fixture"});
+        if (path.endsWith("/next")) return json({day:"2026-12-12",total:3,completed:1,assignment});
+        if (path.endsWith("/attempts")) {
+          const {move,attemptId} = JSON.parse(req.postData());
+          sent.push(move);
+          return json({status:"graded",movePassed:passed,clean:passed,attemptId,bestLine:best,
+            candidateLine:candidate,punishLine:flipped ? [] : line(fen, examples[2][2]),explanation:[]});
+        }
+        return req.continue();
+      });
+      const click = selector => width === 390 ? page.tap(selector) : page.click(selector);
+      const play = async move => {
+        for (const sq of [move.from,move.to]) await click('[data-square="'+sq+'"]');
+      };
+      await page.goto(url);
+      await page.waitForSelector(".board.playable");
+      await page.evaluate(() => document.fonts.ready);
+      const top = () => page.$eval(".board", n => n.getBoundingClientRect().top);
+      const initial = await top();
+      await play(candidate[0]);
+      await page.waitForSelector(".puzzle-review");
+      for (let i=0;i<candidate.length;i++) {
+        if (i===1) await click(".puzzle-steps button:last-child");
+        if (i===2) {
+          await page.waitForSelector(".board.playable");
+          await play(candidate[i]);
+        }
+        await wait(430);
+        const heading = await page.$eval(".puzzle-heading", n => n.textContent);
+        const caption = await page.$eval(".puzzle-candidate", n => n.textContent);
+        console.log(width,name,i+1,heading,caption);
+        assert(Math.abs(await top()-initial)<1, "Board moved in " + name);
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await page.screenshot({path:join(output,name+"-"+(i+1)+"-"+width+".png"),fullPage:true});
+      }
+      assert.deepEqual(sent,[sequence[0]]);
+      assert.deepEqual(errors,[]);
+      await context.close();
+    }
+  }));
+} finally {
+  await browser.close();
+  server.close();
+}
