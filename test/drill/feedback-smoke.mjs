@@ -108,6 +108,18 @@ try {
     assert(await page.evaluate(() => document.querySelector(".puzzle-explanation").getBoundingClientRect().bottom
       < document.querySelector(".puzzle-replay").getBoundingClientRect().top));
     await page.screenshot({ path: join(output, `notes-${width}.png`), fullPage: true });
+    await page.click(".puzzle-review .puzzle-primary");
+    await page.waitForSelector(".puzzle-completed button");
+    await page.click(".puzzle-completed button");
+    await page.waitForSelector(".puzzle-review .puzzle-nemesis");
+    const study = page.waitForRequest(req => req.method()==="POST" && req.url().endsWith("/studies"));
+    await page.setRequestInterception(true);
+    page.on("request",req=>req.url().endsWith("/studies") ? req.respond({status:200, contentType:"application/json",body:'{"id":"abc"}'}) : req.continue());
+    const redirect = page.waitForNavigation();
+    await page.click(".puzzle-nemesis");
+    assert.deepEqual(JSON.parse((await study).postData()),{gameId:profile, pgnHash:"hash", ply:0});
+    await redirect;
+    assert.equal(new URL(page.url()).search, "?study=abc&line=0");
     assert.deepEqual(errors, []);
     await page.close();
   }

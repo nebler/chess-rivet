@@ -24,8 +24,6 @@
 .blitz-source { color: var(--ink-2); font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
 .blitz[data-state="miss"] h2 { color: var(--mistake); }
 .blitz[data-state="miss"] .blitz-status p { color: var(--good); font-weight: 600; }
-/* Keep both arrows visible when a rook or bishop stopped short on the solution line. */
-.blitz .an-arrow.thin { transform: translateY(2cqw); }
 .blitz-practice { width: 100%; overflow-wrap: anywhere; }
 .blitz-practice ul { list-style: none; padding: 0; margin: 0; }
 .blitz-practice li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; font-size: 15px; border-bottom: 1px solid var(--hair); }
@@ -54,3 +52,22 @@
 .blitz-duration select { min-height: 44px; padding: 0 8px; border: 1px solid var(--rule); border-radius: var(--r); font: inherit; color: var(--ink); background: var(--surface); }
 .blitz[data-state="checking"] .blitz-track { opacity: .45; }
 .blitz-panel button[hidden] { display: none; }
+.blitz:is([data-state="correct"],[data-state="miss"],[data-state="timeout"],[data-state="complete"]) .blitz-clock,
+.blitz-compare:empty { display: none; }
+.blitz-compare, .blitz-retry { display: flex; flex-wrap: wrap; gap: 8px; }
+.blitz-compare .control { font-size: 15px; }
+.blitz[data-state="complete"] { grid-template-areas: "board progress" "board panel"; grid-template-rows: auto 1fr; gap: 20px 56px; }
+.blitz[data-state="complete"] .blitz-panel { align-content: start; gap: 12px; }
+.blitz[data-state="complete"] .blitz-progress { font-size: 23px; font-weight: 600; }
+.blitz[data-state="complete"] .button-primary { order: 4; }
+.blitz[data-state="complete"] .drill-meta { order: 5; }
+.blitz-retry .control { font-size: 15px; padding-inline: 10px; }
+.blitz-practice button { text-align: left; font-size: 15px; overflow-wrap: anywhere; }
+.blitz-marks button {
+  flex: 1; min-height: 40px; min-width: 0; border: 0; padding: 0; cursor: pointer; color: var(--ink);
+  font: 600 16px var(--font); background: var(--hair);
+}
+.blitz-marks button[aria-pressed=true] { box-shadow: inset 0 -3px var(--ink); }
+@media (max-width:760px) {
+  .blitz[data-state="complete"] { grid-template-areas: "progress" "board" "panel"; grid-template-rows: auto auto auto; gap: 12px; }
+}

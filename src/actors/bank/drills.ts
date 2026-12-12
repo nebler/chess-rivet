@@ -207,6 +207,8 @@ export class DrillStore {
       LIMIT 1`, momentId, revisionId, Number(row.generation), now);
     const id = active ? String(active.id) : randomUUID();
     const context = {
+      origin: { gameId: String(row.game_id), pgnHash: String(row.pgn_hash), ply: Number(row.ply) },
+      momentId,
       opponent: String(row.opponent), moveNumber: Number(row.move_number),
       playedSan: String(row.played_san),
       leadIn: leadInMoves(String(row.pgn ?? ""), String(row.fen), Number(row.ply)),

@@ -12,18 +12,20 @@ import { reportUrl } from "../games/copy.ts";
 import { symbolFor, symbolLabel } from "../symbols.ts";
 import { SymbolMount } from "../symbolMount.ts";
 import { Board, type BoardEvent } from "../Board.ts";
+import { playFromGame } from "../rematch/studies.ts";
+import { mateDiagram } from "./mate.ts";
 import { moveCaption } from "../moveCaption.ts";
 import "../motion.css";
 import "./puzzles.css";
 
 const Message = UiSchema.TaggedEnum({
-  Next: {}, Submit: {}, Defer: {}, Hint: {}, ClearSquare: {}, Changed: { event: Schema.Unknown },
+  Next: {}, Play: {}, Review: { at: Schema.Number }, Summary: {}, Submit: {}, Defer: {}, Hint: {}, ClearSquare: {}, Changed: { event: Schema.Unknown },
   Received: { value: Schema.Unknown }, Promote: { piece: Schema.String },
   Replay: { index: Schema.Number }, Line: { name: Schema.String }, Preview: { index: Schema.Number },
   Step: { delta: Schema.Number }, ToggleLeadIn: {},
 });
 const Model = Schema.Struct({
-  queue: Schema.Unknown, receipt: Schema.Unknown, busy: Schema.Boolean, error: Schema.String,
+  history: Schema.Unknown, summary: Schema.Unknown, queue: Schema.Unknown, receipt: Schema.Unknown, busy: Schema.Boolean, error: Schema.String,
   indeterminate: Schema.Boolean,
   selected: Schema.NullOr(Schema.String), square: Schema.NullOr(Schema.String),
   move: Schema.NullOr(Schema.String), attemptId: Schema.NullOr(Schema.String),
@@ -40,6 +42,7 @@ const Model = Schema.Struct({
   /** The "how the position arose" replay is folded away until asked for. */
   leadInOpen: Schema.Boolean,
 });
+type Reviewed = { queue: DailyQueue; receipt: Exclude<AttemptReceipt, {status:"continue"}> };
 type Reply = { queue: DailyQueue } | { receipt: AttemptReceipt } | { error: string; indeterminate?: boolean } | { deferred: true };
 type Credentials = { player: string; token: string };
 
@@ -180,11 +183,29 @@ function savedHint(assignment: DailyQueue["assignment"]) {
   }
 }
 
+function reviewState(receipt: Reviewed["receipt"]) {
+  const line = receipt.status === "graded" ? (receipt.candidateLine.length ? "candidateLine" : "bestLine")
+    : receipt.solved ? "bestLine" : "candidateLine";
+  const index = receipt.status === "graded" ? Number(line === "candidateLine") : reviewLine(receipt, line).length;
+  return { receipt, index, line, stepFrom: index };
+}
+
 const Def = Html.component({ name: "Puzzles", model: Model, message: Message });
 const App = Def.make({
-  init: ($) => $.set({ ...fresh, busy: true, queue: null, receipt: null })
+  init: ($) => $.set({ ...fresh, history: [], summary: null, busy: true, queue: null, receipt: null })
     .run(Request.make({ submission: null })),
   update: {
+    Play: ($) => {
+      const a = ($.model.queue as DailyQueue)?.assignment;
+      if ($.model.busy || !$.model.receipt || a?.source !== "own" || !a.context.origin) return $.model;
+      return $.evolve({busy:true, error:""}).run(Request.make({submission:{study:a.context.origin}}));
+    },
+    Review: ($, { at }) => {
+      const item = ($.model.history as Reviewed[])[at];
+      if (!item || $.model.busy) return $.model;
+      return $.evolve({ ...fresh, queue: item.queue, summary: $.model.queue, ...reviewState(item.receipt) });
+    },
+    Summary: ($) => $.evolve({ ...fresh, queue: $.model.summary, receipt: null, summary: null }),
     Next: ($) => $.model.busy ? $.model : $.evolve({ ...fresh, busy: true, receipt: null, queue: null })
       .run(Request.make({ submission: null })),
     Received: ($, { value }) => {
@@ -209,13 +230,10 @@ const App = Def.make({
       const passed = reply.receipt.status === "graded" ? reply.receipt.movePassed
         : reply.receipt.status === "puzzle-complete" && reply.receipt.solved;
       playSound(passed ? "correct" : "miss");
-      const { receipt } = reply;
-      const line = receipt.status === "graded" ? (receipt.candidateLine.length ? "candidateLine" : "bestLine")
-        : passed ? "bestLine" : "candidateLine";
-      const index = receipt.status === "graded" ? Number(line === "candidateLine")
-        : reviewLine(receipt, line).length;
-      return $.evolve({ receipt, busy: false, index, line, error: "", indeterminate: false,
-        stepFrom: index, intro: false });
+      const history = $.model.history as Reviewed[];
+      return $.evolve({ ...reviewState(reply.receipt), busy: false, error: "", indeterminate: false, intro: false,
+        history: queue.practice ? history : [...history.filter(item => item.queue.day === queue.day), {queue, receipt:reply.receipt}],
+      });
     },
     Hint: ($) => {
       const assignment = ($.model.queue as DailyQueue | null)?.assignment;
@@ -322,6 +340,7 @@ const App = Def.make({
       .on("click", () => message).children(label);
     const error = model.error ? h.p.attr("role", "alert").children(model.error) : null;
     const practice = queue?.practice;
+    const history = model.history as Reviewed[];
     const back = practice ? h.a.class("review-link").attr("href", practice.gameId ? reportUrl(practice.gameId) : "/games")
       .children(practice.gameId ? "Back to game review" : "Back to games") : null;
     const catalogMessage = queue?.catalog === "missing" ? "Load the Lichess catalog to add matched puzzles."
@@ -351,7 +370,20 @@ const App = Def.make({
           h.div.children(h.dt.children("Current streak"), h.dd.children(String(queue.streak))),
         ) : null,
         !practice && catalogMessage ? h.p.children(catalogMessage) : null, error,
-        h.div.class("puzzle-actions").children(back, model.busy ? null : button("Check again", Message.Next())),
+        !practice && !model.error ? h.div.class("puzzle-actions").children(
+          h.a.class("button-primary").attr("href","/drills?mode=blitz").children("Play Blitz"),
+          h.a.class("review-link").attr("href","/rematch").children("Play Nemesis"),
+        ) : null,
+        !practice && history.length ? h.div.class("puzzle-completed").children(
+          h.h3.children("Review this session"),
+          ...history.map(({queue: q, receipt: r}, at) => {
+            const a = q.assignment!;
+            const ok = r.status === "graded" ? r.movePassed : r.solved;
+            const source = a.source === "own" ? `vs ${a.context.opponent} · Move ${a.context.moveNumber}` : "Lichess";
+            return button(`${q.completed + 1}. ${source} · ${ok ? "Solved" : "Missed"}`, Message.Review({at}), "control");
+          }),
+        ) : null,
+        h.div.class("puzzle-actions").children(back, model.busy || (!model.error && queue?.completed) ? null : button("Check again", Message.Next())),
       );
     }
     const root = new Chess(assignment.fen);
@@ -417,7 +449,7 @@ const App = Def.make({
       : catalogResult && !catalogResult.solved ? catalogResult.line[assignment.source === "lichess" ? assignment.step : 0] : null;
     const active = step && new Chess(step.fen);
     const stale = active?.isStalemate();
-    const mate = active?.isCheckmate();
+    const mate = active && mateDiagram(active);
     const tracks = [
       { name: "candidateLine", label: "Your move" },
       { name: "bestLine", label: "Solution" },
@@ -425,7 +457,7 @@ const App = Def.make({
     ].filter(({name}) => reviewLine(receipt, name).length && !(catalogResult?.solved && name === "candidateLine"));
     const verdict = stale ? "Stalemate" : mate ? "Checkmate" : heading;
     const reviewText = stale ? "The king has no legal move and isn’t in check. That makes it a draw."
-      : mate ? caption : !step ? "Starting position" : model.index > 1 ? caption
+      : mate ? mate.text : !step ? "Starting position" : model.index > 1 ? caption
       : model.line === "candidateLine" && solvedReason ? solvedReason
       : model.line === "candidateLine" && arrow ? caption + " Try their reply."
       : caption;
@@ -457,7 +489,9 @@ const App = Def.make({
         pending: !receipt && chosen && previewing < 0 ? { from: chosen.from, to: chosen.to, after: chosen.after, slide: model.tapped } : null,
         verdict: passed === null ? null : passed ? "good" : "bad",
         hint: previewing >= 0 ? null : ownResult?.threatenedSquare ?? (model.hint >= 2 ? assignment.hints.square : model.square),
-        arrows: receipt && arrow ? [{ ...arrow, tone }] : [],
+        marked: mate?.marked ?? [],
+        arrows: mate ? mate.checkers.map(from => ({from, to: mate.king, tone: active!.turn() === root.turn() ? "bad" : "good"}))
+          : receipt && arrow ? [{ ...arrow, tone }] : [],
         drag: model.drag as { from: string } | null,
         badge, readOnly: model.busy || Boolean(receipt), squareOnly: naming || previewing >= 0,
         input: {
@@ -508,8 +542,10 @@ const App = Def.make({
               .attr("aria-pressed", model.line === name ? "true" : "false")
               .on("click", () => Message.Line({ name })).children(label)),
           ) : null,
-          practice ? h.div.class("puzzle-actions").children(button("Try again", Message.Next(), "puzzle-primary"), back)
+          model.summary ? button("Back to results", Message.Summary(), "puzzle-primary")
+          : practice ? h.div.class("puzzle-actions").children(button("Try again", Message.Next(), "puzzle-primary"), back)
             : button(progress === queue.total ? "Finish daily set" : "Next puzzle", Message.Next(), "puzzle-primary"),
+          context?.origin ? button(model.busy ? "Opening game…" : "Play Nemesis from the start position", Message.Play(), "puzzle-nemesis", model.busy) : null,
           h.details.key(receipt.attemptId).class("puzzle-notes").children(
             h.summary.children("Move details"),
             h.p.class("tag puzzle-theme").children(h.span.class("sym-slot").attr("aria-hidden", "true").onMount(SymbolMount({ key: theme })), h.b.children(symbolLabel[theme])),
@@ -539,6 +575,12 @@ export function puzzlesApp(credentials: Credentials) {
   const nextPath = momentId ? `/next?${new URLSearchParams({ momentId })}` : "/next";
   const request = Request.toLayer(({ submission }) => Effect.promise(async () => {
     try {
+      if (submission && typeof submission === "object" && "study" in submission) {
+        try {
+          await playFromGame(credentials, submission.study as import("../../domain/study.ts").StudyOrigin);
+          return Message.Received({value:{error:""}});
+        } catch { return Message.Received({value:{error:"Couldn’t open this game. Try again."}}); }
+      }
       const base = `/api/players/${encodeURIComponent(credentials.player)}/drills`;
       const response = await fetch(base + (submission ? "/attempts" : nextPath), {
         method: submission ? "POST" : "GET",

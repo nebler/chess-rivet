@@ -34,11 +34,13 @@ function action(text: string, run: () => Promise<void>) {
   return wrap;
 }
 
-export function takeTurn(owner: Credentials, origin: StudyOrigin) {
-  return action("Take my turn", async () => {
-    const { id } = await api<{ id: string }>(owner, "", origin);
-    location.assign(href(id, 0));
-  });
+export async function playFromGame(owner: Credentials, { gameId, pgnHash, ply }: StudyOrigin) {
+  const { id } = await api<{ id: string }>(owner, "", { gameId, pgnHash, ply });
+  location.assign(href(id, 0));
+}
+
+export function takeTurn(owner: Credentials, origin: StudyOrigin, label = "Take my turn") {
+  return action(label, () => playFromGame(owner, origin));
 }
 
 export function recentStudies(owner: Credentials) {

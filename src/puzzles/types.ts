@@ -9,6 +9,8 @@ export interface Hints {
 }
 
 export interface GameContext {
+  origin?: import("../domain/study.ts").StudyOrigin;
+  momentId?: string;
   opponent: string;
   moveNumber: number;
   playedSan: string;

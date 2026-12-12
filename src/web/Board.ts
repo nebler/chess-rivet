@@ -366,6 +366,7 @@ export const Board = <M>(h: Html.H<M>, o: {
   /** A move-quality badge on a square, as Game Review shows on the destination square */
   readonly badge: { readonly square: string; readonly kind: Badge } | null
   /** A square to point out with a subtle ring, such as the piece a hint says to move */
+  readonly marked?: readonly string[]
   readonly hint?: string | null
   /** Keep square focus while waiting for the server or showing a result. */
   readonly readOnly?: boolean
@@ -550,6 +551,8 @@ export const Board = <M>(h: Html.H<M>, o: {
             y === 7
               ? h.span.key("file").class("bd-coord bd-file pointer-events-none absolute leading-none").children(name[0]!)
               : null,
+            o.marked?.includes(name) ? h.span.key("covered").attr("aria-hidden", "true")
+              .class("bd-covered pointer-events-none absolute inset-0") : null,
             closed ? h.span.key("closed").class("bd-closed pointer-events-none absolute").attr("aria-hidden", "true") : null,
             isTarget
               ? piece
