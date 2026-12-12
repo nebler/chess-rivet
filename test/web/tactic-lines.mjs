@@ -110,10 +110,18 @@ try {
           const controls = await controlTop();
           await click(".follow-hint");
           await page.waitForSelector(".bd-hint");
-          if (name === "skewer") assert(await page.$(".bd-guard"));
+          if (name === "skewer") {
+            assert.equal(await page.$(".bd-guard"), null);
+            assert(await page.$('[data-square="d2"] .bd-hint'));
+          }
           await wait(300);
           assert(Math.abs(controls - await controlTop()) < 1, "Hint shifted controls");
           await page.screenshot({path:join(output,name+"-hint-"+width+".png"),fullPage:true});
+          await click(".follow-hint");
+          await page.waitForSelector('[data-square="'+candidate[2].to+'"] .bd-hint');
+          if (name === "skewer") assert(await page.$(".bd-guard"));
+          await wait(300);
+          await page.screenshot({path:join(output,name+"-target-"+width+".png"),fullPage:true});
           await click(".follow-hint");
           await page.waitForSelector(".bd-hint",{hidden:true});
         }

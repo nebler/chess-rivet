@@ -68,7 +68,7 @@ export function captureIdea(check: LineStep | undefined, reply: LineStep | undef
   if (!board.attackers(move.to, move.color).includes(move.from)) return null;
   const other = checkers.find(s => s !== move.from);
   if (other) return { title: "Double check and a fork", replay: "See double check", skewer: false,
-    text: `Your ${piece} on ${move.from} attacked king and ${victim}. The ${PIECE[board.get(other)!.type]} on ${other} also gave check.` };
+    text: `You took the ${victim} on ${move.to}. Your ${piece} forked it and the king while the ${PIECE[board.get(other)!.type]} also gave check.` };
   return { title: "The fork pays off", replay: "See fork", skewer: false,
     text: `From ${move.from}, your ${piece} attacked both king and ${victim}. When the king moved, you took the ${victim} on ${move.to}.` };
 }
