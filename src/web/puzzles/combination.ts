@@ -62,13 +62,13 @@ export function captureIdea(check: LineStep | undefined, reply: LineStep | undef
   const piece = PIECE[move.piece], victim = PIECE[move.captured];
   if (onRay(move.from, king, move.to)) {
     const path = move.from[0] === move.to[0] ? "file" : move.from[1] === move.to[1] ? "rank" : "diagonal";
-    return { title: "The skewer pays off", replay: "See skewer", skewer: true,
+    return { title: "The skewer pays off", skewer: true,
       text: `The king left ${king}, opening the ${path} for your ${piece} to take the ${victim} on ${move.to}.` };
   }
   if (!board.attackers(move.to, move.color).includes(move.from)) return null;
   const other = checkers.find(s => s !== move.from);
-  if (other) return { title: "Double check and a fork", replay: "See double check", skewer: false,
+  if (other) return { title: "Double check and a fork", skewer: false,
     text: `You took the ${victim} on ${move.to}. Your ${piece} forked it and the king while the ${PIECE[board.get(other)!.type]} also gave check.` };
-  return { title: "The fork pays off", replay: "See fork", skewer: false,
+  return { title: "The fork pays off", skewer: false,
     text: `From ${move.from}, your ${piece} attacked both king and ${victim}. When the king moved, you took the ${victim} on ${move.to}.` };
 }

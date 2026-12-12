@@ -155,7 +155,8 @@ try {
     assert.match(await page.$eval(".puzzle-heading", n => n.textContent), /fork pays off/);
     assert.equal((await page.$$(".puzzle-lines button")).length, 2);
     await shot("payoff");
-    await page.click(".puzzle-steps button:first-child");
+    await page.click(".puzzle-notes summary");
+    await page.click(".puzzle-replay button:nth-child(3)");
     await page.waitForSelector(".board.playable");
     await page.click(".follow-hint");
     await page.click(".follow-hint");

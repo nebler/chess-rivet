@@ -133,7 +133,8 @@ try {
         }
       }
       if (passed) {
-        await click(".puzzle-steps button:last-child");
+        assert.equal(await page.$(".puzzle-steps"), null);
+        await click(".tactic-replay");
         await page.waitForFunction(title => document.querySelector(".puzzle-heading").textContent === title,
           {}, flipped ? "A skewer" : "Double check");
       }

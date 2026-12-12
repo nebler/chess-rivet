@@ -173,3 +173,8 @@ main > .page-heading:has(.puzzle-modes) { padding-block: 18px 24px; }
 .puzzle-board .bd-hint { box-shadow: inset 0 0 0 2px var(--board-ink), inset 0 0 0 5px var(--good); }
 .puzzle-review:has(.puzzle-retry):has(.puzzle-next) { grid-template-columns: 1fr 1fr; }
 .puzzle-review:has(.puzzle-retry) > :is(.puzzle-notes, .puzzle-followup) { grid-column: 1 / -1; }
+
+.puzzle-review:has(.tactic-replay + .puzzle-primary) { grid-template-columns: 2fr 3fr; }
+.puzzle-review:has(.tactic-replay) > :is(.puzzle-notes, .puzzle-followup) { grid-column: 1 / -1; }
+.puzzle-review > button.tactic-replay:not(.puzzle-primary) { box-shadow: inset 0 0 0 1px var(--rule); padding-inline: 8px; }
+.puzzle-notes .line-picker { margin: 0 0 12px; }

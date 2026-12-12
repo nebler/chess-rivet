@@ -532,6 +532,12 @@ const App = Def.make({
       : Message.Changed({ event });
     const payoff = shown?.captured && shown.color === root.turn()
       ? captureIdea(line[model.index - 3], priorStep, shown) : null;
+    const finishedLine = passed && replay.length > 1 && replayIndex === replay.length && model.line !== "punishLine";
+    const picker = !continueLine && !pendingReply && tracks.length > 1 ? h.div.class("puzzle-actions puzzle-lines line-picker").attr("role", "group").attr("aria-label", "Choose a line").children(
+        ...tracks.map(({name, label}) => h.button.attr("type", "button")
+          .attr("aria-pressed", model.line === name ? "true" : "false")
+          .on("click", () => Message.Line({ name })).children(label)),
+      ) : null;
     const verdict = stale ? "Stalemate" : mate ? "Checkmate"
       : loss ? (model.index === 1 ? "An undefended " + loss.piece : "They take your " + loss.piece)
       : idea ? idea.title : payoff ? payoff.title
@@ -596,18 +602,13 @@ const App = Def.make({
           key: (square) => boardInput({ _tag: "Tap", square }),
         },
       })),
-      !continueLine && !pendingReply && tracks.length > 1 ? h.div.class("puzzle-actions puzzle-lines line-picker").attr("role", "group").attr("aria-label", "Choose a line").children(
-        ...tracks.map(({name, label}) => h.button.attr("type", "button")
-          .attr("aria-pressed", model.line === name ? "true" : "false")
-          .on("click", () => Message.Line({ name })).children(label)),
-      ) : null,
-      replay.length && (!receipt || replay.length > 1) ? h.div.class("puzzle-steps").attr("role", "group")
+      finishedLine ? null : picker,
+      !finishedLine && replay.length && (!receipt || replay.length > 1) ? h.div.class("puzzle-steps").attr("role", "group")
         .attr("aria-label", receipt ? "Review the line" : "Replay your game").children(
           button(replayIndex === 1 ? "Start position" : "Previous move", Message.Step({ delta: -1 }), "control", replayIndex === 0),
           h.span.class("puzzle-meta").children(`Move ${replayIndex}/${replay.length}`),
           exercise && guided ? button("Play for me", Message.Step({ delta: 1 }), "control follow-reveal")
           : exercise ? button(clue ? "Show target" : "Show hint", Message.FollowHint(), "control follow-hint")
-          : payoff && replayIndex === replay.length ? button(payoff.replay, Message.Replay({ index: replayIndex - 2 }), "control")
           : receipt && replayIndex === replay.length ? button("Replay", Message.Replay({ index: 0 }), "control")
           : button(seeReply ? "See their reply" : "Next move", Message.Step({ delta: 1 }),
               continueLine || seeReply ? "control step-primary" : "control", replayIndex === replay.length),
@@ -648,6 +649,7 @@ const App = Def.make({
             h.div.key(label).children(h.dt.children(label), h.dd.children(text))),
         ) : null,
         receipt ? h.div.class("puzzle-review").children(
+          finishedLine ? button(payoff ? "Replay tactic" : "Replay", Message.Replay({ index: payoff ? replayIndex - 2 : 0 }), "tactic-replay") : null,
           exercise && guided ? button("Hide hint", Message.FollowHint(), "puzzle-next follow-hide") : null,
           retryMoment ? h.a.class(pendingReply ? "control puzzle-retry" : "button-primary puzzle-retry")
             .attr("href", "/drills?" + new URLSearchParams({ moment: retryMoment })).children("Try again") : null,
@@ -659,7 +661,8 @@ const App = Def.make({
             button(model.busy ? "Opening game…" : "Play Nemesis from this puzzle", Message.Play(), "puzzle-nemesis", model.busy),
           ) : null,
           continueLine || pendingReply ? null : h.details.key(receipt.attemptId).class("puzzle-notes").children(
-            h.summary.children("Move details"),
+            h.summary.children(finishedLine && picker ? "Compare lines & details" : "Move details"),
+            finishedLine ? picker : null,
             h.p.class("tag puzzle-theme").children(h.span.class("sym-slot").attr("aria-hidden", "true").onMount(SymbolMount({ key: theme })), h.b.children(symbolLabel[theme])),
             clean ? h.p.class("puzzle-meta").children("Solved unaided") : passed ? h.p.class("puzzle-meta").children("Solved with a hint") : null,
             solvedReason ? h.p.children(solvedReason) : null,
