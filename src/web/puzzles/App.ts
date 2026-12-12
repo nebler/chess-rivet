@@ -21,7 +21,7 @@ import "../motion.css";
 import "./puzzles.css";
 
 const Message = UiSchema.TaggedEnum({
-  ToggleOriginal: {}, Next: {}, Play: {}, Review: { at: Schema.Number }, Summary: {}, Submit: {}, Defer: {}, Hint: {}, ClearSquare: {}, Changed: { event: Schema.Unknown },
+  FollowHint: {}, ToggleOriginal: {}, Next: {}, Play: {}, Review: { at: Schema.Number }, Summary: {}, Submit: {}, Defer: {}, Hint: {}, ClearSquare: {}, Changed: { event: Schema.Unknown },
   Received: { value: Schema.Unknown }, Promote: { piece: Schema.String },
   Replay: { index: Schema.Number }, Line: { name: Schema.String }, Preview: { index: Schema.Number },
   Follow: { event: Schema.Unknown, from: Schema.String, to: Schema.String, san: Schema.String },
@@ -33,7 +33,7 @@ const Model = Schema.Struct({
   selected: Schema.NullOr(Schema.String), square: Schema.NullOr(Schema.String),
   move: Schema.NullOr(Schema.String), attemptId: Schema.NullOr(Schema.String),
   promotion: Schema.NullOr(Schema.String), drag: Schema.Unknown, hint: Schema.Number,
-  original: Schema.Boolean, followMiss: Schema.Boolean, index: Schema.Number, line: Schema.String, feedback: Schema.String,
+  original: Schema.Boolean, followMiss: Schema.Boolean, followHint: Schema.Boolean, index: Schema.Number, line: Schema.String, feedback: Schema.String,
   /** Lead-in replay: -1 shows the puzzle, 0 the position before the first lead-in move, k after move k. */
   preview: Schema.Number,
   /** The replay index (or lead-in preview) shown before the current one, so the board knows which way to move. */
@@ -103,11 +103,11 @@ function gameFeedback(played: string, explanations: readonly string[]) {
   return [`In the game you played ${played}.`, ...explanations];
 }
 
-const clearFollow = { selected: null, drag: null, followMiss: false };
+const clearFollow = { selected: null, drag: null, followMiss: false, followHint: false };
 const fresh = {
   selected: null, square: null, move: null, attemptId: null, drag: null, promotion: null,
   error: "", indeterminate: false, hint: 0, index: 0, line: "bestLine", feedback: "", preview: -1,
-  original: false, followMiss: false, stepFrom: -9, tapped: false, intro: false, leadInOpen: false,
+  original: false, followHint: false, followMiss: false, stepFrom: -9, tapped: false, intro: false, leadInOpen: false,
 };
 
 /** The answer to send once a legal move is on the board: moves submit as soon as they are made. */
@@ -184,6 +184,7 @@ const App = Def.make({
   init: ($) => $.set({ ...fresh, history: [], summary: null, busy: true, queue: null, receipt: null })
     .run(Request.make({ submission: null })),
   update: {
+    FollowHint: ($) => $.evolve({ ...clearFollow, followHint: !($.model.followHint || $.model.followMiss) }),
     ToggleOriginal: ($) => $.evolve({ original: !$.model.original, selected: null, drag: null }),
     Play: ($) => {
       const a = ($.model.queue as DailyQueue)?.assignment;
@@ -512,7 +513,9 @@ const App = Def.make({
       ? new Chess(step!.fen).move(arrow.uci) : null;
     const exercise = nextCapture?.captured && !nextCapture.promotion && !active?.isCheck() && continueLine ? nextCapture : null;
     const combination = exercise && captureIdea(priorStep, step, exercise);
+    const guided = model.followHint || model.followMiss;
     const followup = exercise && (model.followMiss ? `Try again. Look for the marked capture with your ${PIECE[exercise.piece]}.`
+      : model.followHint ? `Look for the marked capture with your ${PIECE[exercise.piece]}.`
       : combination?.skewer ? "What did the king leave exposed? Play the capture."
       : `They had to answer the check. Try the capture with your ${PIECE[exercise.piece]}.`);
     const boardInput = (event: BoardEvent) => exercise
@@ -565,9 +568,9 @@ const App = Def.make({
         slide, back: stepBack, previousFen: slide ? before : undefined,
         pending: !receipt && chosen && previewing < 0 ? { from: chosen.from, to: chosen.to, after: chosen.after, slide: model.tapped } : null,
         verdict: passed === null ? null : passed ? "good" : "bad",
-        hint: exercise ? model.followMiss ? exercise.to : null : previewing >= 0 ? null : ownResult?.threatenedSquare ?? (model.hint >= 2 ? assignment.hints.square : model.square),
+        hint: exercise ? guided ? exercise.to : null : previewing >= 0 ? null : ownResult?.threatenedSquare ?? (model.hint >= 2 ? assignment.hints.square : model.square),
         formerGuard: loss && model.index === 1 ? loss.guard : null,
-        rays: combination?.skewer && exercise && !model.selected ? [exercise] : loss && model.index === 1 ? [loss] : stale?.rays ?? mate?.rays ?? idea?.rays ?? [],
+        rays: guided && combination?.skewer && exercise && !model.selected ? [exercise] : loss && model.index === 1 ? [loss] : stale?.rays ?? mate?.rays ?? idea?.rays ?? [],
         marked: mate?.marked ?? idea?.rays.map(ray => ray.to) ?? [],
         arrows: mate ? mate.checkers.map(from => ({from, to: mate.king, tone: active!.turn() === root.turn() ? "bad" : "good"}))
           : loss && model.index === 1 && step ? [{from: step.from, to: step.to, tone: "threat"}, loss.arrow]
@@ -625,6 +628,7 @@ const App = Def.make({
             h.div.key(label).children(h.dt.children(label), h.dd.children(text))),
         ) : null,
         receipt ? h.div.class("puzzle-review").children(
+          exercise ? button(guided ? "Hide hint" : "Show hint", Message.FollowHint(), "puzzle-next follow-hint") : null,
           !exercise && tracks.length > 1 ? h.div.class("puzzle-actions puzzle-lines").attr("aria-label", "Choose a line").children(
             ...tracks.map(({name, label}) => h.button.attr("type", "button")
               .attr("aria-pressed", model.line === name ? "true" : "false")

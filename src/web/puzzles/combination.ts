@@ -67,5 +67,5 @@ export function captureIdea(check: LineStep | undefined, reply: LineStep | undef
   }
   if (!board.attackers(move.to, move.color).includes(move.from)) return null;
   return { title: checkers.length > 1 ? "Double check and a fork" : "The fork pays off", skewer: false,
-    text: `The king had to escape check, so your ${piece} took the ${victim} on ${move.to}.` };
+    text: `From ${move.from}, your ${piece} attacked both king and ${victim}. When the king moved, you took the ${victim} on ${move.to}.` };
 }

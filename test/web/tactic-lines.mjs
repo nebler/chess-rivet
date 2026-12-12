@@ -94,7 +94,7 @@ try {
           assert.match(heading, /skewer/i);
           assert(await page.$(".bd-guard"));
         }
-        if (name === "skewer" && i===1) assert(await page.$(".bd-guard"));
+        if (name === "skewer" && i===1) assert.equal(await page.$(".bd-guard"), null);
         if (name === "skewer" && i===2) assert.match(caption, /diagonal.*queen/);
         if (name === "miss") {
           if (!i) assert(await page.$('[data-square="e1"] .bd-former-guard'));
@@ -105,6 +105,15 @@ try {
         assert(Math.abs(await top()-initial)<1, "Board moved in " + name);
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await page.screenshot({path:join(output,name+"-"+(i+1)+"-"+width+".png"),fullPage:true});
+        if (i===1 && passed) {
+          await click(".follow-hint");
+          await page.waitForSelector(".bd-hint");
+          if (name === "skewer") assert(await page.$(".bd-guard"));
+          await wait(300);
+          await page.screenshot({path:join(output,name+"-hint-"+width+".png"),fullPage:true});
+          await click(".follow-hint");
+          await page.waitForSelector(".bd-hint",{hidden:true});
+        }
       }
       assert.deepEqual(sent,[sequence[0]]);
       assert.deepEqual(errors,[]);
