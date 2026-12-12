@@ -569,7 +569,13 @@ const App = Def.make({
           exercise ? "Your turn" : receipt ? (opponentMoved ? "Opponent" : model.line === "punishLine" ? "In your game" : model.line === "candidateLine" ? "You played" : "Solution")
             : context ? "From your game" : "Lichess",
           exercise ? " · " + (root.turn() === "b" ? "Black" : "White") + " after " + step!.san : receipt ? (step ? " · " + step.san : "") : previewing >= 0 ? " · Game replay" : ` · ${root.turn() === "b" ? "Black" : "White"} to move`,
-          queue.total > 1 ? h.span.class("set-n").children(`Puzzle ${Math.min(queue.total, queue.completed + 1)} of ${queue.total}`) : null),
+          context ? h.span.class("compact-origin").children(
+            !receipt && model.original ? h.span.class("original-move").children(`Played ${context.playedSan}`)
+              : `vs ${context.opponent} · ${context.moveNumber}`,
+          ) : null,
+          queue.total > 1 ? h.span.class("set-n").children(
+            h.span.class("set-label").children("Puzzle "), `${Math.min(queue.total, queue.completed + 1)} of ${queue.total}`,
+          ) : null),
         h.h2.attr("role", "status").class("puzzle-heading").children(
           previewing >= 0 ? "How the position arose" : receipt ? verdict : heading,
         ),
@@ -598,7 +604,7 @@ const App = Def.make({
           : loss && model.index === 1 ? [loss] : stale?.rays ?? mate?.rays ?? idea?.rays ?? [],
         marked: mate?.marked ?? idea?.rays.map(ray => ray.to) ?? [],
         arrows: mate ? mate.checkers.map(from => ({from, to: mate.king, tone: active!.turn() === root.turn() ? "bad" : "good"}))
-          : loss ? model.index === 1 && step ? [{ from: step.from, to: step.to, tone: "bad" }, loss.arrow] : [loss.arrow] : idea ? idea.arrows
+          : loss ? [loss.arrow] : idea ? idea.arrows
           : showClue ? [] : exercise && step ? [{ from: step.from, to: step.to, tone: "threat" }]
           : cue?.from && cue.targets.length ? cue.targets.map(to => ({ from: cue.from!, to, tone: cue.tone === "good" ? "good" : "threat" }))
           : step && !arrow && shown?.captured ? [{ from: step.from, to: step.to, tone }]

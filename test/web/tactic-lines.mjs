@@ -107,7 +107,7 @@ try {
           }
           if (i) assert(await page.$(".line-picker"));
           assert.equal((await page.$$(".bd-break")).length, i ? 0 : 1);
-          assert.equal((await page.$$(".bd-arrow")).length, i ? 1 : 2);
+          assert.equal((await page.$$(".bd-arrow")).length, 1);
           assert.equal(await page.$('[data-square="e1"] img'), null);
           assert.match(caption, i ? /bishop.*take back/ : /rook.*bishop.*undefended/);
         }

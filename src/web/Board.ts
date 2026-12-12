@@ -629,10 +629,10 @@ export const Board = <M>(h: Html.H<M>, o: {
             const point = (t: number) => `${a.x + .5 + dx * t / length} ${a.y + .5 + dy * t / length}`
             if (broken) {
               // Cross the abandoned line, leaving both squares free for the pieces.
-              const x = a.x + .5 + dx * .5 / length, y = a.y + .5 + dy * .5 / length
+              const x = a.x + .5, y = a.y + .5
               const cross = `M${x-.1} ${y-.1}l.2 .2 M${x+.1} ${y-.1}l-.2 .2`
               return [
-                h.path.key(from + to).class("bd-guard bd-broken").attr("d", `M${point(.12)} L${point(length-.32)}`),
+                h.path.key(from + to).class("bd-guard bd-broken").attr("d", `M${point(.23)} L${point(length-.32)}`),
                 h.path.key(from + to + "-edge").class("bd-break-edge").attr("d", cross),
                 h.path.key(from + to + "-cross").class("bd-break").attr("d", cross),
               ]
