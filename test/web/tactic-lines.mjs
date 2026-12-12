@@ -96,7 +96,10 @@ try {
         }
         if (name === "skewer" && i===1) assert.equal(await page.$(".bd-guard"), null);
         if (name === "skewer" && i===2) assert.match(caption, /diagonal.*queen/);
+        if (i===0) assert.equal(await page.$(".line-picker"), null);
         if (name === "miss") {
+          if (!i) assert.equal(await page.$(".puzzle-review .puzzle-next"), null);
+          if (i) assert(await page.$(".line-picker"));
           if (!i) assert(await page.$('[data-square="e1"] .bd-former-guard'));
           if (i) assert.equal(await page.$(".bd-former-guard"), null);
           assert.match(caption, i ? /bishop.*take back/ : /rook.*bishop.*undefended/);

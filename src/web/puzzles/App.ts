@@ -523,7 +523,9 @@ const App = Def.make({
       : guided ? `Look for the marked capture with your ${PIECE[exercise.piece]}.`
       : combination?.skewer ? "What did the king leave exposed? Play the capture."
       : `They had to answer the check. Try the capture with your ${PIECE[exercise.piece]}.`);
-    const seeReply = Boolean((loss && model.index === 1) || (continueLine && active && !opponentMoved));
+    // With a concrete refutation on the board, finish showing it before offering the next puzzle.
+    const pendingReply = Boolean(loss && model.index === 1);
+    const seeReply = Boolean(pendingReply || (continueLine && active && !opponentMoved));
     const showClue = (guided || clue) && exercise && !model.selected;
     const boardInput = (event: BoardEvent) => exercise
       ? Message.Follow({ event, from: exercise.from, to: exercise.to, san: exercise.san })
@@ -594,14 +596,14 @@ const App = Def.make({
           key: (square) => boardInput({ _tag: "Tap", square }),
         },
       })),
-      !exercise && tracks.length > 1 ? h.div.class("puzzle-actions puzzle-lines line-picker").attr("role", "group").attr("aria-label", "Choose a line").children(
+      !continueLine && !pendingReply && tracks.length > 1 ? h.div.class("puzzle-actions puzzle-lines line-picker").attr("role", "group").attr("aria-label", "Choose a line").children(
         ...tracks.map(({name, label}) => h.button.attr("type", "button")
           .attr("aria-pressed", model.line === name ? "true" : "false")
           .on("click", () => Message.Line({ name })).children(label)),
       ) : null,
       replay.length && (!receipt || replay.length > 1) ? h.div.class("puzzle-steps").attr("role", "group")
         .attr("aria-label", receipt ? "Review the line" : "Replay your game").children(
-          button("Previous move", Message.Step({ delta: -1 }), "control", replayIndex === 0),
+          button(replayIndex === 1 ? "Start position" : "Previous move", Message.Step({ delta: -1 }), "control", replayIndex === 0),
           h.span.class("puzzle-meta").children(`Move ${replayIndex}/${replay.length}`),
           exercise && guided ? button("Play for me", Message.Step({ delta: 1 }), "control follow-reveal")
           : exercise ? button(clue ? "Show target" : "Show hint", Message.FollowHint(), "control follow-hint")
@@ -647,16 +649,16 @@ const App = Def.make({
         ) : null,
         receipt ? h.div.class("puzzle-review").children(
           exercise && guided ? button("Hide hint", Message.FollowHint(), "puzzle-next follow-hide") : null,
-          retryMoment ? h.a.class(loss && model.index === 1 ? "control puzzle-retry" : "button-primary puzzle-retry")
+          retryMoment ? h.a.class(pendingReply ? "control puzzle-retry" : "button-primary puzzle-retry")
             .attr("href", "/drills?" + new URLSearchParams({ moment: retryMoment })).children("Try again") : null,
-          exercise ? null : continueLine ? button("Skip to end", Message.Replay({ index: replay.length }), "puzzle-next")
+          exercise || pendingReply ? null : continueLine ? button("Skip to end", Message.Replay({ index: replay.length }), "puzzle-next")
           : model.summary ? button("Back to results", Message.Summary(), retryMoment ? "puzzle-next" : "puzzle-primary")
           : practice ? h.div.class("puzzle-actions").children(button("Try again", Message.Next(), "puzzle-primary"), back)
             : button(progress === queue.total ? "Finish daily set" : "Next puzzle", Message.Next(), retryMoment ? "puzzle-next" : "puzzle-primary"),
-          context?.origin && !continueLine ? h.div.class("puzzle-actions puzzle-followup").children(
+          context?.origin && !continueLine && !pendingReply ? h.div.class("puzzle-actions puzzle-followup").children(
             button(model.busy ? "Opening game…" : "Play Nemesis from this puzzle", Message.Play(), "puzzle-nemesis", model.busy),
           ) : null,
-          continueLine ? null : h.details.key(receipt.attemptId).class("puzzle-notes").children(
+          continueLine || pendingReply ? null : h.details.key(receipt.attemptId).class("puzzle-notes").children(
             h.summary.children("Move details"),
             h.p.class("tag puzzle-theme").children(h.span.class("sym-slot").attr("aria-hidden", "true").onMount(SymbolMount({ key: theme })), h.b.children(symbolLabel[theme])),
             clean ? h.p.class("puzzle-meta").children("Solved unaided") : passed ? h.p.class("puzzle-meta").children("Solved with a hint") : null,

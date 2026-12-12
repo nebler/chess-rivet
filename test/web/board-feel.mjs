@@ -134,7 +134,7 @@ try {
     await trace("Daily drag capture");
     await page.waitForSelector(".puzzle-review");
     await shot("fork");
-    assert.equal((await page.$$(".puzzle-lines button")).length, 2);
+    assert.equal(await page.$(".line-picker"), null);
     assert.equal(await page.$(".puzzle-review .puzzle-primary"), null);
     await page.click(".puzzle-steps button:last-child");
     await wait(440);
@@ -153,6 +153,7 @@ try {
     await wait(400);
     assert(await page.$('[data-square="e8"] img[src$="/wN.svg"]'));
     assert.match(await page.$eval(".puzzle-heading", n => n.textContent), /fork pays off/);
+    assert.equal((await page.$$(".puzzle-lines button")).length, 2);
     await shot("payoff");
     await page.click(".puzzle-steps button:first-child");
     await page.waitForSelector(".board.playable");

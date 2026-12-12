@@ -171,5 +171,5 @@ main > .page-heading:has(.puzzle-modes) { padding-block: 18px 24px; }
 .line-picker { grid-area: lines; margin-top: 6px; }
 .puzzle-board:has(.bd-hint) .bd-guard { stroke-width: .065; }
 .puzzle-board .bd-hint { box-shadow: inset 0 0 0 2px var(--board-ink), inset 0 0 0 5px var(--good); }
-.puzzle-review:has(.puzzle-retry) { grid-template-columns: 1fr 1fr; }
+.puzzle-review:has(.puzzle-retry):has(.puzzle-next) { grid-template-columns: 1fr 1fr; }
 .puzzle-review:has(.puzzle-retry) > :is(.puzzle-notes, .puzzle-followup) { grid-column: 1 / -1; }
