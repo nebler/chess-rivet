@@ -15,7 +15,7 @@ import { Board, type BoardEvent } from "../Board.ts";
 import { playFromGame } from "../rematch/studies.ts";
 import { immediate } from "../analysis/shared/lesson.ts";
 import { mateDiagram, stalemateDiagram } from "./mate.ts";
-import { moveCaption } from "../moveCaption.ts";
+import { moveCaption, PIECE } from "../moveCaption.ts";
 import "../motion.css";
 import "./puzzles.css";
 
@@ -475,13 +475,20 @@ const App = Def.make({
       { name: "punishLine", label: "In game" },
     ].filter(({name}) => reviewLine(receipt, name).length && !(catalogResult?.solved && name === "candidateLine"));
     const theirTurn = active && active.turn() === root.turn();
+    const continueLine = passed && replayIndex < replay.length;
+    const priorStep = line[model.index - 2];
+    const nextCapture = theirTurn && arrow && priorStep?.san.endsWith("+") && arrow.from === priorStep.to
+      ? new Chess(step!.fen).move(arrow.uci) : null;
+    const followup = nextCapture?.captured && !active?.isCheck()
+      ? `They had to answer the check. What can your ${PIECE[nextCapture.piece]} take now?` : null;
     const verdict = stale ? "Stalemate" : mate ? "Checkmate"
       : theirTurn ? "Their reply"
+      : model.index > 1 && replayMove?.san.includes("x") ? "You take material"
       : model.index > 1 ? "Your follow-up"
       : model.line === "punishLine" ? "Game review"
       : model.line === "bestLine" && !passed ? "A better move" : heading;
     const reviewText = stale ? stale.text
-      : mate ? mate.text : !step ? "Starting position" : cue?.text ? cue.text : model.index > 1 ? caption
+      : mate ? mate.text : followup ? followup : !step ? "Starting position" : cue?.text ? cue.text : model.index > 1 ? caption
       : model.line === "candidateLine" && solvedReason ? solvedReason
       : model.line === "candidateLine" && arrow ? caption + " They can reply with " + arrow.san + "."
       : caption;
@@ -520,7 +527,7 @@ const App = Def.make({
         marked: mate?.marked ?? [],
         arrows: mate ? mate.checkers.map(from => ({from, to: mate.king, tone: active!.turn() === root.turn() ? "bad" : "good"}))
           : cue?.from && cue.targets.length ? cue.targets.map(to => ({ from: cue.from!, to, tone: cue.tone === "good" ? "good" : "threat" }))
-          : receipt && arrow ? [{ ...arrow, tone }] : played ? [{ from: played.from, to: played.to, tone: "bad" }] : [],
+          : receipt && arrow && !followup ? [{ ...arrow, tone }] : played ? [{ from: played.from, to: played.to, tone: "bad" }] : [],
         drag: model.drag as { from: string } | null,
         badge, readOnly: model.busy || Boolean(receipt), squareOnly: naming || previewing >= 0,
         input: {
@@ -531,7 +538,7 @@ const App = Def.make({
         .attr("aria-label", receipt ? "Review the line" : "Replay your game").children(
           button("Previous move", Message.Step({ delta: -1 }), "control", replayIndex === 0),
           h.span.class("puzzle-meta").children(`${replayIndex} / ${replay.length}`),
-          button("Next move", Message.Step({ delta: 1 }), "control", replayIndex === replay.length),
+          button("Next move", Message.Step({ delta: 1 }), continueLine ? "control step-primary" : "control", replayIndex === replay.length),
           receipt ? null : h.p.attr("role", "status").children(caption),
         ) : null),
       h.div.class("puzzle-panel").attr("aria-busy", model.busy ? "true" : "false").children(
@@ -575,7 +582,7 @@ const App = Def.make({
             .attr("href", "/drills?" + new URLSearchParams({ moment: retryMoment })).children("Try again") : null,
           model.summary ? button("Back to results", Message.Summary(), retryMoment ? "puzzle-next" : "puzzle-primary")
           : practice ? h.div.class("puzzle-actions").children(button("Try again", Message.Next(), "puzzle-primary"), back)
-            : button(progress === queue.total ? "Finish daily set" : "Next puzzle", Message.Next(), retryMoment ? "puzzle-next" : "puzzle-primary"),
+            : button(progress === queue.total ? "Finish daily set" : "Next puzzle", Message.Next(), retryMoment || continueLine ? "puzzle-next" : "puzzle-primary"),
           context?.origin ? h.div.class("puzzle-actions puzzle-followup").children(
             button(model.busy ? "Opening game…" : "Play Nemesis from this puzzle", Message.Play(), "puzzle-nemesis", model.busy),
           ) : null,

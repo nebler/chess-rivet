@@ -156,6 +156,10 @@ export class Stage {
     this.#under.append(this.#cell(`an-ring t-${tone}`, square));
   }
 
+  check(square: string) {
+    this.#under.append(this.#cell("bd-check", square));
+  }
+
   shade(square: string) {
     this.#under.prepend(this.#cell("an-mate-shade", square));
   }
@@ -189,7 +193,7 @@ export class Stage {
 
   /** The same bent route as the review board for a knight fork. */
   knightArrow(from: string, to: string, tone: Tone) {
-    const geometry = buildArrow(pos(from, this.#black), pos(to, this.#black));
+    const geometry = buildArrow(pos(from, this.#black), pos(to, this.#black), false, .36);
     if (!geometry) return;
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", `an-knight-arrow t-${tone}`);

@@ -17,7 +17,7 @@ const TIP_OFFSET = 0.05
 const fmt = (n: number) => Number(n.toFixed(4))
 
 /** Build a single closed SVG path for either a straight arrow or a knight L-arrow. */
-export const buildArrow = (from: { x: number; y: number }, to: { x: number; y: number }, straight = false) => {
+export const buildArrow = (from: { x: number; y: number }, to: { x: number; y: number }, straight = false, tipOffset = TIP_OFFSET) => {
   const dx = to.x - from.x
   const dy = to.y - from.y
   const start0 = { x: from.x + 0.5, y: from.y + 0.5 }
@@ -31,7 +31,7 @@ export const buildArrow = (from: { x: number; y: number }, to: { x: number; y: n
     const n1 = { x: -u1.y, y: u1.x }
     const n2 = { x: -u2.y, y: u2.x }
     const tail = { x: start0.x + u1.x * TAIL_OFFSET, y: start0.y + u1.y * TAIL_OFFSET }
-    const tip = { x: end.x - u2.x * TIP_OFFSET, y: end.y - u2.y * TIP_OFFSET }
+    const tip = { x: end.x - u2.x * tipOffset, y: end.y - u2.y * tipOffset }
     const base = { x: tip.x - u2.x * HEAD_LEN, y: tip.y - u2.y * HEAD_LEN }
     const cLeft = { x: corner.x + SHAFT_HW * (n1.x + n2.x), y: corner.y + SHAFT_HW * (n1.y + n2.y) }
     const cRight = { x: corner.x - SHAFT_HW * (n1.x + n2.x), y: corner.y - SHAFT_HW * (n1.y + n2.y) }
@@ -60,7 +60,7 @@ export const buildArrow = (from: { x: number; y: number }, to: { x: number; y: n
   const nx = -uy
   const ny = ux
   const tail = { x: start0.x + ux * TAIL_OFFSET, y: start0.y + uy * TAIL_OFFSET }
-  const tip = { x: end.x - ux * TIP_OFFSET, y: end.y - uy * TIP_OFFSET }
+  const tip = { x: end.x - ux * tipOffset, y: end.y - uy * tipOffset }
   const base = { x: tip.x - ux * HEAD_LEN, y: tip.y - uy * HEAD_LEN }
 
   const pts = [

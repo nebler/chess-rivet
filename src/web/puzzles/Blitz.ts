@@ -76,6 +76,10 @@ function showAnswer(stage: Stage, move: Move, solution: boolean) {
     for (const at of mate.marked) stage.ring(at, "played");
     return mate.text;
   }
+  if (board.isCheck()) {
+    const king = board.board().flat().find(p => p?.color === board.turn() && p.type === "k");
+    if (king) stage.check(king.square);
+  }
   const cue = immediate(board, move, move.color);
   if (cue.from && cue.targets.length > 1) {
     for (const to of cue.targets) {
