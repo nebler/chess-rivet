@@ -638,9 +638,8 @@ export const Board = <M>(h: Html.H<M>, o: {
               ]
             }
             if (through) {
-              // Carry the clue up to the far edge of the vacated square, at any angle.
-              const end = length + .5 * length / Math.max(Math.abs(dx), Math.abs(dy))
-              const path = `M${point(.43)} L${point(end)}`
+              // Stop at the king's old square. Only the next hint marks the target.
+              const path = `M${point(.43)} L${point(length)}`
               return [
                 h.path.key(from + to + "-guide").class("bd-guide").attr("d", path),
                 h.path.key(from + to).class("bd-guard bd-through").attr("d", path),

@@ -160,6 +160,13 @@ function reviewLine(receipt: AttemptReceipt | null, line: string): readonly Line
   return [];
 }
 
+/** Arrow keys and the three replay buttons should revisit the same positions. */
+function finalTactic(line: readonly LineStep[]) {
+  const check = line.at(-3), reply = line.at(-2), last = line.at(-1);
+  if (!check || !reply || !last?.san.includes("x") || !check.san.endsWith("+")) return null;
+  return captureIdea(check, reply, new Chess(reply.fen).move(last.uci));
+}
+
 function hintKey(assignment: NonNullable<DailyQueue["assignment"]>) {
   return `puzzle-hint:${assignment.id}:${assignment.source === "lichess" ? assignment.step : "own"}`;
 }
@@ -285,10 +292,16 @@ const App = Def.make({
     Step: ($, { delta }) => {
       const receipt = $.model.receipt as AttemptReceipt | null;
       if (receipt) {
-        const length = reviewLine(receipt, $.model.line).length;
+        const line = reviewLine(receipt, $.model.line);
+        const length = line.length;
         const index = Math.max(0, Math.min(length, $.model.index + delta));
-        return index === $.model.index ? $.model : $.evolve({ ...clearFollow, index, stepFrom: $.model.index,
-          recap: $.model.recap && index >= length - 2 });
+        if (index === $.model.index) return $.model;
+        const passed = receipt.status === "graded" ? receipt.movePassed
+          : receipt.status === "puzzle-complete" && receipt.solved;
+        const fromPayoff = $.model.index === length && passed && $.model.line !== "punishLine"
+          && length % 2 === 1 && Boolean(finalTactic(line));
+        return $.evolve({ ...clearFollow, index, stepFrom: $.model.index,
+          recap: ($.model.recap || fromPayoff) && index >= length - 2 });
       }
       const assignment = ($.model.queue as DailyQueue | null)?.assignment;
       const moves = assignment?.source === "own" ? assignment.context.leadIn?.moves.length ?? 0 : 0;
@@ -456,7 +469,7 @@ const App = Def.make({
       ? moveCaption(shown, root.turn())
       : "Starting position";
     const fromPreview = !receipt && model.stepFrom >= 0 && model.stepFrom !== shownStep;
-    const slide = receipt ? Boolean(step) && model.index > model.stepFrom
+    const slide = receipt ? Boolean(step) && model.index === model.stepFrom + 1
       : previewing >= 0 || fromPreview ? fromPreview && shownStep > model.stepFrom && Boolean(lastMove)
       : model.intro && !chosen;
     const stepBack = receipt
@@ -543,9 +556,7 @@ const App = Def.make({
     const payoff = shown?.captured && shown.color === root.turn()
       ? captureIdea(line[model.index - 3], priorStep, shown) : null;
     const finishedLine = passed && replay.length > 1 && (model.recap || replayIndex === replay.length) && model.line !== "punishLine";
-    // Only the replay controls can enter recap. The original follow-up stays playable.
-    const recap = finishedLine && (payoff || (model.recap && captureIdea(line.at(-3), line.at(-2),
-      new Chess(line.at(-2)!.fen).move(line.at(-1)!.uci))));
+    const recap = finishedLine && (model.recap ? finalTactic(line) : payoff);
     const fork = recap && !recap.skewer && replayIndex === line.length - 2 ? recap.diagram : null;
     const reply = recap && replayIndex === line.length - 1 ? recap.diagram : null;
     const inReplay = recap && replayIndex < line.length;
@@ -602,7 +613,7 @@ const App = Def.make({
             return h.button.attr("type", "button").class(index === replayIndex + 1 ? "tactic-forward" : "")
               .attr("aria-pressed", index === replayIndex ? "true" : "false")
               .on("click", () => Message.Recap({ index })).children(
-                h.span.children(i === 0 ? (index === replayIndex ? (recap.skewer ? "Skewer" : "Fork") : recap.replay) : i === 1 ? "Their reply" : "Capture"),
+                h.span.children(i === 0 ? recap.replay : i === 1 ? "Their reply" : "Capture"),
                 h.b.children(move.san),
               );
           }),
@@ -686,9 +697,9 @@ const App = Def.make({
           exercise && guided ? button("Hide hint", Message.FollowHint(), "puzzle-next follow-hide") : null,
           pendingReply ? null : retry,
           exercise || pendingReply ? null : continueLine ? button("Skip to end", Message.Replay({ index: replay.length }), "puzzle-next")
-          : model.summary ? button("Back to results", Message.Summary(), retryMoment || inReplay ? "puzzle-next" : "puzzle-primary")
+          : model.summary ? button("Back to results", Message.Summary(), retryMoment ? "puzzle-next" : inReplay ? "replay-exit" : "puzzle-primary")
           : practice ? h.div.class("puzzle-actions").children(button("Try again", Message.Next(), "puzzle-primary"), back)
-            : button(progress === queue.total ? "Finish daily set" : "Next puzzle", Message.Next(), retryMoment || inReplay ? "puzzle-next" : "puzzle-primary"),
+            : button(progress === queue.total ? "Finish daily set" : "Next puzzle", Message.Next(), retryMoment ? "puzzle-next" : inReplay ? "replay-exit" : "puzzle-primary"),
           context?.origin && !continueLine && !pendingReply ? h.div.class("puzzle-actions puzzle-followup").children(
             button(model.busy ? "Opening game…" : "Play Nemesis from this puzzle", Message.Play(), "puzzle-nemesis", model.busy),
           ) : null,

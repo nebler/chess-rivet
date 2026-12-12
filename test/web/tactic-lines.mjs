@@ -172,6 +172,14 @@ try {
         assert.match(await page.$eval(".tactic-steps button", el => el.textContent), /Replay/);
         assert.equal(await page.$eval(".tactic-steps [aria-pressed=true] b", el => el.textContent), candidate[2].san);
         assert(await page.$eval(".puzzle-primary", n => n.getBoundingClientRect().bottom <= innerHeight));
+        if (width === 1440) {
+          await page.focus(".tactic-steps button:last-child");
+          await page.keyboard.press("ArrowLeft");
+          await page.waitForSelector(".tactic-steps button:nth-child(2)[aria-pressed=true]");
+          assert.equal(await page.$(".board.playable"), null);
+          await page.keyboard.press("ArrowRight");
+          await page.waitForSelector(".tactic-steps button:last-child[aria-pressed=true]");
+        }
         await click(".tactic-steps button:first-child");
         await page.waitForFunction(title => document.querySelector(".puzzle-heading").textContent === title,
           {}, flipped ? "A skewer" : "Double check and a fork");
