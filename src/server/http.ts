@@ -17,6 +17,7 @@ import { MAX_PROGRESS_GAMES, MAX_PROGRESS_WEEKS } from "../progress/query.ts";
 import type { ChessRegistry } from "../registry.ts";
 
 import { renderNemesis, renderTimeline } from "./views/launch.ts";
+import { kingHistory } from "./king-practice.ts";
 import { handleAnalysisRoute } from "./analysis/index.ts";
 
 export const DEFAULT_MAX_JSON_BODY_BYTES = 64 * 1024;
@@ -226,6 +227,7 @@ export function createBankHttpHandler(
   let studies: Studies | undefined;
   const store = () => studies ??= new Studies(client, dir);
   const focus = (player: string) => (studies || existsSync(join(dir, "index.sqlite"))) ? store().focus(player)?.focus : undefined;
+  const kingScans = new Map<string, ReturnType<typeof kingHistory>>();
   const handler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const method = req.method ?? "GET";
     try {
@@ -346,6 +348,17 @@ export function createBankHttpHandler(
       // Fail quickly before the actor client starts its connection retries.
       if (rest.startsWith("drills/") && options.engineReady && !await options.engineReady()) {
         throw new HttpRequestError(503, "Puzzle service unavailable. Restart the Chess Rivet server and retry.");
+      }
+
+      if (method === "GET" && rest === "king-practice") {
+        let scan = kingScans.get(playerId);
+        if (!scan) {
+          scan = client.mistakeBank.getOrCreate([playerId]).getKingPractice()
+            .then(kingHistory).finally(() => kingScans.delete(playerId));
+          kingScans.set(playerId, scan);
+        }
+        sendJson(res, 200, await scan, { "cache-control": "no-store" });
+        return;
       }
 
       if (method === "GET" && rest === "drills/blitz") {

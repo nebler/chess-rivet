@@ -1,3 +1,4 @@
+import { kingPracticeSource } from "./king-practice.ts";
 import { blitzProfile } from "./blitz.ts";
 import { checkAlternative } from "../../puzzles/alternatives.ts";
 import { blitzRound } from "../../puzzles/blitz.ts";
@@ -819,6 +820,11 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
           count: games.length,
           games,
         };
+      },
+
+      getKingPractice: async (c) => {
+        const cfg = await storeOf(c).getConfig();
+        return kingPracticeSource(c.db, cfg?.profileId ?? profile.profileId, now());
       },
 
       getProgress: async (c, opts?: { games?: number; weeks?: number; selection?: ProgressSelection }) => {
