@@ -512,7 +512,7 @@ const App = Def.make({
       h.div.class("puzzle-board").children(Board(h, {
         fen: previewing === 0 ? leadIn!.start : previewMove?.fen ?? step?.fen ?? startFen,
         flipped: root.turn() === "b", selected: model.selected, targets, lastMove,
-        slide, back: stepBack,
+        slide, back: stepBack, previousFen: slide ? before : undefined,
         pending: !receipt && chosen && previewing < 0 ? { from: chosen.from, to: chosen.to, after: chosen.after, slide: model.tapped } : null,
         verdict: passed === null ? null : passed ? "good" : "bad",
         hint: previewing >= 0 ? null : ownResult?.threatenedSquare ?? (model.hint >= 2 ? assignment.hints.square : model.square),

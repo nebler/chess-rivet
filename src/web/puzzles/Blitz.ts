@@ -78,7 +78,10 @@ function showAnswer(stage: Stage, move: Move, solution: boolean) {
   }
   const cue = immediate(board, move, move.color);
   if (cue.from && cue.targets.length > 1) {
-    for (const to of cue.targets) stage.arrow(cue.from, to, tone, { stopShort: true });
+    for (const to of cue.targets) {
+      if (board.get(cue.from)?.type === "n") stage.knightArrow(cue.from, to, tone);
+      else stage.arrow(cue.from, to, tone, { stopShort: true });
+    }
     return cue.text;
   }
   stage.arrow(move.from, move.to, tone);
@@ -196,8 +199,8 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       if (played && result === "miss" && expected.san.endsWith("#")) {
         const after = new Chess(played.after);
         const reason = after.isStalemate() ? "draws by stalemate"
-          : after.isCheck() ? "gives check, but they can escape" : "leaves the king out of check";
-        hint.textContent = `${played.san} ${reason}.${own ? "" : " " + why}`;
+          : after.isCheck() ? "gives check, but they can escape" : "gives no check";
+        hint.textContent = `${played.san} ${reason}. ${own ? expected.san + " was mate." : why}`;
       }
       stage.el.setAttribute("aria-label", result === "miss" && played
         ? `Your answer was ${played.san} from ${played.from} to ${played.to}. ${label}` : label);

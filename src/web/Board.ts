@@ -379,6 +379,7 @@ export const Board = <M>(h: Html.H<M>, o: {
   /** A move just taken back: the piece on `from` slides home from `to`, and a captured piece fades back in. */
   readonly back?: Move | null
   /** Use the legal position while submitting so captures, castling and promotion land in one frame. */
+  readonly previousFen?: string | undefined
   readonly pending?: (Move & { readonly slide: boolean; readonly after?: string }) | null
   /** A verdict on the last attempt: a green glow, or a red glow with a short shake. */
   readonly verdict?: "good" | "bad" | null
@@ -429,6 +430,12 @@ export const Board = <M>(h: Html.H<M>, o: {
   if (o.slide && o.lastMove) slideIn(o.lastMove, lead ? BEAT : 0)
   if (o.back) slideIn({ from: o.back.to, to: o.back.from }, 0)
   if (o.pending?.slide) slideIn(o.pending, 0)
+  // The actual position changes immediately. Keep only the disappearing artwork
+  // until the sliding piece reaches the capture, including en passant.
+  const prior = submitted ? o.fen : o.previousFen
+  const arriving = o.pending ?? o.lastMove
+  const captureTime = arriving && motions.get(arriving.to)
+  const previous = prior && captureTime ? cells(prior) : null
   const reappear = o.back ? o.back.to : null
 
   // Deduplicate arrows on the same from->to pair and enforce max 3.
@@ -481,6 +488,9 @@ export const Board = <M>(h: Html.H<M>, o: {
         const isTarget = o.targets.includes(name)
         const motion = motions.get(name)
         const lifted = o.drag !== null && o.drag.from === name
+        const priorPiece = previous?.[(8 - Number(name[1])) * 8 + FILES.indexOf(name[0]!)]
+        const taken = priorPiece && arriving && name !== arriving.from && priorPiece !== real &&
+          (name === arriving.to || (name === arriving.to[0]! + arriving.from[1] && !real && priorPiece.toLowerCase() === "p"))
         const ghost = pending !== null && pending.from === name && !lifted
         const label = real ? `${name}, ${real === real.toUpperCase() ? "white" : "black"} ${PIECE_NAME[real.toLowerCase()]}` : name
         const own = !o.squareOnly && !!real && (real === real.toUpperCase() ? "w" : "b") === toMove
@@ -567,6 +577,11 @@ export const Board = <M>(h: Html.H<M>, o: {
                 .attr("alt", "")
                 .attr("draggable", "false")
                 .class("bd-piece bd-ghost pointer-events-none absolute inset-0 h-full w-full")
+              : null,
+            taken && priorPiece && captureTime
+              ? h.img.key("taken-" + name).attr("src", pieceSrc(priorPiece)).attr("alt", "").attr("aria-hidden", "true")
+                .class("bd-taken pointer-events-none absolute inset-0 h-full w-full")
+                .attr("style", `animation-delay:${captureTime.delay + Math.round(captureTime.duration * .55)}ms`)
               : null,
             piece && !ghost
               ? h.img

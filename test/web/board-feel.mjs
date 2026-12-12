@@ -79,7 +79,7 @@ try {
         const piece = document.querySelector('img[src$="/wN.svg"]:not(.bd-ghost)')?.getBoundingClientRect();
         const ms = Math.round(performance.now()-start);
         samples.push([ms,Math.round(board.top),piece ? +((piece.left-board.left)*8/board.width).toFixed(2) : null,
-          !!document.querySelector('img[src$="/bP.svg"]')]);
+          [...document.querySelectorAll('img[src$="/bP.svg"]')].some(p=>+getComputedStyle(p).opacity > .05)]);
         if(ms<580) requestAnimationFrame(frame);
       };
       frame();
@@ -89,6 +89,7 @@ try {
       const samples = await page.evaluate(() => window.samples);
       report.push({name,width,samples});
       assert.equal(samples.at(-1)[2],3);
+      assert(Math.abs(samples[0][1] - samples.at(-1)[1]) <= 1, "Board moved during " + name);
     };
     await page.goto(url);
     await page.waitForSelector(".board.playable");
@@ -124,6 +125,7 @@ try {
     await shot("fork");
     await page.click(".puzzle-steps button:last-child");
     await wait(440);
+    assert.match(await page.$eval(".puzzle-heading", n => n.textContent), /Their reply/);
     await shot("reply");
     await page.reload();
     await page.waitForSelector(".board.playable");
@@ -148,6 +150,7 @@ try {
     await tap(box,"d6");
     await trace("Blitz tap capture");
     await page.waitForSelector('[data-state=correct]');
+    assert.equal((await page.$$(".an-knight-arrow")).length, 2);
     await shot("blitz-fork");
     await page.click(next);
     const other = await rect();
@@ -167,7 +170,7 @@ try {
     const top = samples[0][1], end = samples.at(-1)[1];
     const x = samples.map(r=>r[2]);
     return [width,name,"board top "+top+" → "+end+"px","knight file by frame (c=2, d=3) "+x.filter((v,i)=>!i||v!==x[i-1]).join(" → "),
-      "pawn gone by "+(samples.find(r=>!r[3])?.[0] ?? "?")+"ms"].join(" | ");
+      "pawn faded by "+(samples.find(r=>!r[3])?.[0] ?? "?")+"ms"].join(" | ");
   }).sort().join("\n");
   console.log(text);
   await writeFile(join(output,"frames.json"),JSON.stringify(report));

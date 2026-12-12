@@ -22,7 +22,7 @@
 .an-piece.is-moving { z-index: 2; transition: translate 300ms var(--ease-in-out); }
 .an-piece.is-taken { opacity: 0; transition: opacity 120ms ease 160ms; }
 .an-piece.is-returning, .an-piece.is-moving.is-quick { transition: translate var(--m-press, 120ms) var(--ease-out); }
-.an-piece.is-taken.is-quick { transition: opacity var(--m-press, 120ms) ease; }
+.an-piece.is-taken.is-quick { transition: opacity 60ms ease-out 60ms; }
 .an-piece.is-dragged { z-index: 3; transition: none; }
 .an-stage:has(.is-dragged) { cursor: grabbing; }
 
@@ -107,3 +107,4 @@
 .an-stage .an-key:focus-visible { box-shadow: inset 0 0 0 3px var(--board-ink), inset 0 0 0 5px white; }
 .an-promote { position: absolute; inset: 0; background: color-mix(in srgb, var(--board-ink) 60%, transparent); display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 6px; }
 .an-promote button { background: var(--page); color: var(--ink); }
+.an-knight-arrow { position: absolute; inset: 0; fill: var(--tone); opacity: .86; pointer-events: none; }

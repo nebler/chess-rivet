@@ -158,3 +158,8 @@
   inset: 36%; border-radius: 100%; border: 2px solid var(--board-ink);
   background: linear-gradient(135deg, transparent 43%, var(--board-ink) 44% 56%, transparent 57%);
 }
+.bd-taken { padding: 4%; animation: bd-take 60ms ease-out both; }
+@keyframes bd-take { from { opacity: 1; } to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .bd-taken { animation: none; display: none; }
+}

@@ -1,5 +1,5 @@
 import { Chess, type Square } from "chess.js";
-import { attachMarks } from "../../marks.ts";
+import { attachMarks, buildArrow, pos } from "../../marks.ts";
 import { playSound } from "../../boardTools.ts";
 import "./shared.css";
 
@@ -185,6 +185,20 @@ export class Stage {
     path.style.width = `${(Math.hypot(dx, dy) - .4) * 12.5}%`;
     path.style.rotate = `${Math.atan2(dy, dx)}rad`;
     this.#under.append(path);
+  }
+
+  /** The same bent route as the review board for a knight fork. */
+  knightArrow(from: string, to: string, tone: Tone) {
+    const geometry = buildArrow(pos(from, this.#black), pos(to, this.#black));
+    if (!geometry) return;
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", `an-knight-arrow t-${tone}`);
+    svg.setAttribute("viewBox", "0 0 8 8");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(svg.namespaceURI, "path");
+    path.setAttribute("d", geometry.d);
+    svg.append(path);
+    this.#over.append(svg);
   }
 
   /** An arrow from square to square. `thin` is for supporting arrows (guards, other options). */

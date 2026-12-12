@@ -367,6 +367,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
             : match ? seat("nemesis") : null, Board(h, {
             fen: example?.fen ?? chess.fen(), flipped: example?.flipped ?? match?.ownerColor === "black", selected: model.selected,
             targets: model.selected ? chess.moves({ square: model.selected as Square, verbose: true }).map((move) => move.to) : [],
+            previousFen: optimistic ? match?.fen : undefined,
             lastMove: last ? { from: last.uci.slice(0, 2), to: last.uci.slice(2, 4) } : null,
             arrows: hit ? [hit.arrow] : example?.arrow ? [
               { from: example.arrow.slice(0, 2), to: example.arrow.slice(2, 4), tone: "bad" },
