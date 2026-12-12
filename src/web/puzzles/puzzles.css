@@ -181,12 +181,21 @@ a.puzzle-retry { justify-content: center; }
 .puzzle-review > button.tactic-replay:not(.puzzle-primary) { box-shadow: inset 0 0 0 1px var(--rule); padding-inline: 8px; }
 .puzzle-notes .line-picker { margin: 0 0 12px; }
 
-.puzzle-board .bd-through { stroke-dasharray: .13 .13; stroke: var(--board-ink); filter: drop-shadow(0 0 .025px white); }
+.puzzle-board .bd-through { stroke-dasharray: .13 .13; stroke: var(--board-ink); filter: drop-shadow(0 0 .04px white); }
 
-.captured-piece {
-  display: inline-block; vertical-align: middle; width: 1.45em; height: 1.45em;
-  margin: -.18em .35em 0 0; border-radius: var(--r); background: var(--board-light);
+/* A separate, tappable position keeps past checks off the live board. */
+.puzzle-explanation .tactic-replay {
+  display: grid; width: 100%; grid-template-columns: auto 1fr; gap: 4px 14px;
+  align-items: center; padding: 0; border: 0; color: inherit; background: none;
+  cursor: pointer; font: inherit; text-align: left;
 }
+.tactic-replay .puzzle-thumbnail { position: relative; width: clamp(100px, 30vw, 128px); grid-row: span 2; }
+.tactic-replay .puzzle-thumbnail svg { position: absolute; inset: 0; width: 100%; fill: none; stroke-width: .18; }
+.tactic-replay .puzzle-thumbnail img { position: relative; }
+.mini-target { stroke: var(--board-ink); stroke-dasharray: .22 .1; }
+.mini-check { stroke: #127348; }
+.replay-label { align-self: start; font-size: 15px; font-weight: 550; text-decoration: underline; text-underline-offset: 4px; }
+.tactic-replay .puzzle-candidate { align-self: end; }
 
 .compact-origin { display: none; }
 body:has(.puzzle-modes) .theme-switch::before {
@@ -194,7 +203,7 @@ body:has(.puzzle-modes) .theme-switch::before {
 }
 @media (max-width: 760px) {
   main > .page-heading:has(.puzzle-modes) { padding-block: 4px 8px; }
-  .puzzle-origin, .puzzle-eyebrow .set-label { display: none; }
+  .puzzle-origin { display: none; }
   .compact-origin { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .puzzle-eyebrow { gap: 6px; font-size: 13px; white-space: nowrap; }
   .puzzle-instruction { margin-bottom: 8px; }

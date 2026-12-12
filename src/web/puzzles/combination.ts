@@ -62,15 +62,20 @@ export function captureIdea(check: LineStep | undefined, reply: LineStep | undef
   const target = board.get(move.to);
   if (!checkers.includes(move.from) || target?.type !== move.captured || target.color === move.color) return null;
   const piece = PIECE[move.piece], victim = PIECE[move.captured];
+  const diagram = {
+    board,
+    checks: checkers.map(from => ({ from, to: king })),
+    threat: { from: move.from, to: move.to },
+  };
   if (onRay(move.from, king, move.to)) {
     const path = move.from[0] === move.to[0] ? "file" : move.from[1] === move.to[1] ? "rank" : "diagonal";
-    return { title: "The skewer pays off", skewer: true, replay: "See skewer",
+    return { diagram, title: "The skewer pays off", skewer: true, replay: "Replay skewer",
       text: `The king left ${king}, opening the ${path} for your ${piece} to take the ${victim} on ${move.to}.` };
   }
   if (!board.attackers(move.to, move.color).includes(move.from)) return null;
   const other = checkers.find(s => s !== move.from);
-  if (other) return { title: "Double check and a fork", skewer: false, replay: "Replay fork",
+  if (other) return { diagram, title: "Double check and a fork", skewer: false, replay: "Replay fork",
     text: `From ${move.from}, your ${piece} forked king and ${victim}. The double check let you take the ${victim} on ${move.to}.` };
-  return { title: "The fork pays off", skewer: false, replay: "See fork",
+  return { diagram, title: "The fork pays off", skewer: false, replay: "Replay fork",
     text: `From ${move.from}, your ${piece} attacked both king and ${victim}. When the king moved, you took the ${victim} on ${move.to}.` };
 }

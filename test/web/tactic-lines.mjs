@@ -143,7 +143,10 @@ try {
       }
       if (passed) {
         assert.equal(await page.$(".puzzle-steps"), null);
-        assert(await page.$(flipped ? '.captured-piece[src$="/wQ.svg"]' : '.captured-piece[src$="/bQ.svg"]'));
+        assert(await page.$(flipped ? '.tactic-replay img[src$="/wQ.svg"]' : '.tactic-replay img[src$="/bQ.svg"]'));
+        assert.equal((await page.$$(".mini-check")).length, flipped ? 1 : 2);
+        assert.equal((await page.$$(".mini-target")).length, 1);
+        assert(await page.$eval(".puzzle-primary", n => n.getBoundingClientRect().bottom <= innerHeight));
         await click(".tactic-replay");
         await page.waitForFunction(title => document.querySelector(".puzzle-heading").textContent === title,
           {}, flipped ? "A skewer" : "Double check");

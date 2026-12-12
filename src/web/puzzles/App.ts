@@ -357,6 +357,29 @@ const App = Def.make({
     const button = (label: string, message: typeof Message.Type, className = "", disabled = false) => h.button
       .attr("type", "button").class(className).attr("disabled", disabled ? "" : undefined)
       .on("click", () => message).children(label);
+    const thumbnail = (position: Chess, flipped: boolean, diagram?: NonNullable<ReturnType<typeof captureIdea>>["diagram"]) => {
+      const point = (square: Square) => {
+        const file = square.charCodeAt(0) - 97, rank = Number(square[1]) - 1;
+        return { x: (flipped ? 7 - file : file) + .5, y: (flipped ? rank : 7 - rank) + .5 };
+      };
+      return h.span.class("puzzle-thumbnail").attr("aria-hidden", "true").children(
+        diagram ? h.svg.attr("viewBox", "0 0 8 8").children(
+          ...[diagram.threat, ...diagram.checks].map(ray => {
+            const a = point(ray.from), b = point(ray.to);
+            const elbow = position.get(ray.from)?.type !== "n" ? ""
+              : Math.abs(a.x - b.x) === 2 ? `H${b.x}` : `V${b.y}`;
+            return h.path.class(ray === diagram.threat ? "mini-target" : "mini-check")
+              .attr("d", `M${a.x} ${a.y}${elbow}L${b.x} ${b.y}`);
+          }),
+        ) : null,
+        ...position.board().flat().map(piece => {
+          if (!piece) return null;
+          const {x, y} = point(piece.square);
+          return h.img.attr("src", `/drills/pieces/${piece.color}${piece.type.toUpperCase()}.svg`).attr("alt", "")
+            .attr("style", `grid-area:${y + .5} / ${x + .5}`);
+        }),
+      );
+    };
     const error = model.error ? h.p.attr("role", "alert").children(model.error) : null;
     const practice = queue?.practice;
     const history = model.history as Reviewed[];
@@ -401,14 +424,7 @@ const App = Def.make({
             const motif = lineTactics(position, line.slice(0, 5)).keys().next().value;
             const label = motif ? symbolLabel[symbolFor(motif)] : a.source === "lichess" ? a.kind === "defend" ? "Defense" : "Attack" : "";
             return h.button.attr("type", "button").class("control").on("click", () => Message.Review({ at })).children(
-              h.span.class("puzzle-thumbnail").attr("aria-hidden", "true").children(
-                ...position.board().flat().map((piece, i) => {
-                  if (!piece) return null;
-                  const square = position.turn() === "w" ? i : 63 - i;
-                  return h.img.attr("src", `/drills/pieces/${piece.color}${piece.type.toUpperCase()}.svg`).attr("alt", "")
-                    .attr("style", `grid-area:${1 + Math.floor(square / 8)} / ${1 + square % 8}`);
-                }),
-              ),
+              thumbnail(position, position.turn() === "b"),
               h.span.children(`${q.completed + 1}. ${[source, label, ok ? "Solved" : "Missed"].filter(Boolean).join(" · ")}`),
               h.b.children("Replay"),
             );
@@ -571,7 +587,7 @@ const App = Def.make({
           exercise ? " · " + (root.turn() === "b" ? "Black" : "White") + " after " + step!.san : receipt ? (step ? " · " + step.san : "") : previewing >= 0 ? " · Game replay" : ` · ${root.turn() === "b" ? "Black" : "White"} to move`,
           context ? h.span.class("compact-origin").children(
             !receipt && model.original ? h.span.class("original-move").children(`Played ${context.playedSan}`)
-              : `vs ${context.opponent} · ${context.moveNumber}`,
+              : `vs ${context.opponent} · Move ${context.moveNumber}`,
           ) : null,
           queue.total > 1 ? h.span.class("set-n").children(
             h.span.class("set-label").children("Puzzle "), `${Math.min(queue.total, queue.completed + 1)} of ${queue.total}`,
@@ -585,10 +601,12 @@ const App = Def.make({
         ) : null,
       ),
       receipt ? h.div.class("puzzle-explanation").attr("aria-live", "polite").children(
-        h.p.class("puzzle-candidate").children(
-          payoff && shown?.captured ? h.img.class("captured-piece").attr("alt", "")
-            .attr("src", `/drills/pieces/${shown.color === "w" ? "b" : "w"}${shown.captured.toUpperCase()}.svg`) : null,
-          reviewText),
+        finishedLine && payoff ? h.button.attr("type", "button").class("tactic-replay")
+          .on("click", () => Message.Replay({ index: replayIndex - 2 })).children(
+            thumbnail(payoff.diagram.board, root.turn() === "b", payoff.diagram),
+            h.span.class("puzzle-candidate").children(reviewText),
+            h.span.class("replay-label").children(payoff.replay),
+          ) : h.p.class("puzzle-candidate").children(reviewText),
         ownResult?.squarePassed === false ? h.p.children(`The threatened square was ${ownResult.threatenedSquare}.`) : null,
       ) : null,
       h.div.class("puzzle-board").children(Board(h, {
@@ -663,7 +681,7 @@ const App = Def.make({
             h.div.key(label).children(h.dt.children(label), h.dd.children(text))),
         ) : null,
         receipt ? h.div.class("puzzle-review").children(
-          finishedLine ? button(payoff ? payoff.replay : "Replay", Message.Replay({ index: payoff ? replayIndex - 2 : 0 }), "tactic-replay") : null,
+          finishedLine && !payoff ? button("Replay", Message.Replay({ index: 0 }), "tactic-replay") : null,
           exercise && guided ? button("Hide hint", Message.FollowHint(), "puzzle-next follow-hide") : null,
           pendingReply ? null : retry,
           exercise || pendingReply ? null : continueLine ? button(comparing ? "Back to capture" : "Skip to end", Message.Replay({ index: replay.length }), "puzzle-next")
