@@ -547,6 +547,8 @@ const App = Def.make({
     const recap = finishedLine && (payoff || (model.recap && captureIdea(line.at(-3), line.at(-2),
       new Chess(line.at(-2)!.fen).move(line.at(-1)!.uci))));
     const fork = recap && !recap.skewer && replayIndex === line.length - 2 ? recap.diagram : null;
+    const reply = recap && replayIndex === line.length - 1 ? recap.diagram : null;
+    const inReplay = recap && replayIndex < line.length;
     const picker = !continueLine && !pendingReply && tracks.length > 1 ? h.div.class("puzzle-actions puzzle-lines line-picker").attr("role", "group").attr("aria-label", "Choose a line").children(
       ...tracks.map(({ name, label }) => h.button.attr("type", "button")
         .attr("aria-pressed", model.line === name ? "true" : "false")
@@ -560,7 +562,7 @@ const App = Def.make({
       : model.index > 1 ? "Your follow-up"
       : model.line === "punishLine" ? "Game review"
       : model.line === "bestLine" && !passed ? "A better move" : heading;
-    const reviewText = stale ? stale.text
+    const reviewText = reply ? reply.replyText : stale ? stale.text
       : loss ? (model.index === 1 ? loss.warning : loss.result)
       : mate ? mate.text : idea ? idea.text : payoff ? payoff.text : followup ? followup : !step ? "Starting position" : cue?.text ? cue.text : model.index > 1 ? caption
       : model.line === "candidateLine" && solvedReason ? solvedReason
@@ -597,7 +599,8 @@ const App = Def.make({
         recap ? h.div.class("tactic-steps").attr("role", "group").attr("aria-label", recap.replay).children(
           ...line.slice(-3).map((move, i) => {
             const index = line.length - 2 + i;
-            return h.button.attr("type", "button").attr("aria-pressed", index === replayIndex ? "true" : "false")
+            return h.button.attr("type", "button").class(index === replayIndex + 1 ? "tactic-forward" : "")
+              .attr("aria-pressed", index === replayIndex ? "true" : "false")
               .on("click", () => Message.Recap({ index })).children(
                 h.span.children(i === 0 ? (index === replayIndex ? (recap.skewer ? "Skewer" : "Fork") : recap.replay) : i === 1 ? "Their reply" : "Capture"),
                 h.b.children(move.san),
@@ -606,7 +609,7 @@ const App = Def.make({
         ) : null,
         ownResult?.squarePassed === false ? h.p.children(`The threatened square was ${ownResult.threatenedSquare}.`) : null,
       ) : null,
-      h.div.class(fork || idea?.rays.length ? "puzzle-board tactic-target" : payoff ? "puzzle-board tactic-capture" : "puzzle-board").children(Board(h, {
+      h.div.class(fork || reply || idea?.rays.length ? "puzzle-board tactic-target" : payoff ? "puzzle-board tactic-capture" : "puzzle-board").children(Board(h, {
         fen: previewing === 0 ? leadIn!.start : previewMove?.fen ?? step?.fen ?? startFen,
         flipped: root.turn() === "b", selected: model.selected,
         targets: exercise ? model.selected ? active!.moves({ square: exercise.from, verbose: true }).map(m => m.to) : [] : targets, lastMove,
@@ -617,8 +620,8 @@ const App = Def.make({
           : previewing >= 0 ? null : ownResult?.threatenedSquare ?? (model.hint >= 2 ? assignment.hints.square : model.square),
         rays: fork ? [] : showClue && combination && step && (combination.skewer || guided && !"np".includes(exercise.piece)) ? [{ from: exercise.from, to: guided ? exercise.to : step.from, through: !guided }]
           : loss && model.index === 1 ? [loss] : stale?.rays ?? mate?.rays ?? idea?.rays ?? [],
-        marked: fork ? [fork.threat.to] : payoff && step && !mate ? [step.to] : mate?.marked ?? idea?.rays.map(ray => ray.to) ?? [],
-        arrows: fork ? [...fork.checks.map(ray => ({ ...ray, tone: "good" as const })), { ...fork.threat, tone: "threat" }]
+        marked: reply ? [reply.threat.to] : fork ? [fork.threat.to] : payoff && step && !mate ? [step.to] : mate?.marked ?? idea?.rays.map(ray => ray.to) ?? [],
+        arrows: reply ? [{ ...reply.threat, tone: "threat" }] : fork ? [...fork.checks.map(ray => ({ ...ray, tone: "good" as const })), { ...fork.threat, tone: "threat" }]
           : mate ? mate.checkers.map(from => ({from, to: mate.king, tone: active!.turn() === root.turn() ? "bad" : "good"}))
           : loss ? [loss.arrow] : idea ? idea.arrows
           : showClue ? [] : exercise && step ? [{ from: step.from, to: step.to, tone: "threat" }]
@@ -683,9 +686,9 @@ const App = Def.make({
           exercise && guided ? button("Hide hint", Message.FollowHint(), "puzzle-next follow-hide") : null,
           pendingReply ? null : retry,
           exercise || pendingReply ? null : continueLine ? button("Skip to end", Message.Replay({ index: replay.length }), "puzzle-next")
-          : model.summary ? button("Back to results", Message.Summary(), retryMoment ? "puzzle-next" : "puzzle-primary")
+          : model.summary ? button("Back to results", Message.Summary(), retryMoment || inReplay ? "puzzle-next" : "puzzle-primary")
           : practice ? h.div.class("puzzle-actions").children(button("Try again", Message.Next(), "puzzle-primary"), back)
-            : button(progress === queue.total ? "Finish daily set" : "Next puzzle", Message.Next(), retryMoment ? "puzzle-next" : "puzzle-primary"),
+            : button(progress === queue.total ? "Finish daily set" : "Next puzzle", Message.Next(), retryMoment || inReplay ? "puzzle-next" : "puzzle-primary"),
           context?.origin && !continueLine && !pendingReply ? h.div.class("puzzle-actions puzzle-followup").children(
             button(model.busy ? "Opening game…" : "Play Nemesis from this puzzle", Message.Play(), "puzzle-nemesis", model.busy),
           ) : null,

@@ -63,7 +63,7 @@ export function captureIdea(check: LineStep | undefined, reply: LineStep | undef
   if (!checkers.includes(move.from) || target?.type !== move.captured || target.color === move.color) return null;
   const piece = PIECE[move.piece], victim = PIECE[move.captured];
   const diagram = {
-    board,
+    replyText: `The king moved to ${reply.to}. Your ${piece} can take the ${victim} on ${move.to}.`,
     checks: checkers.map(from => ({ from, to: king })),
     threat: { from: move.from, to: move.to },
   };

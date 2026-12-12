@@ -252,3 +252,9 @@ body:has(.puzzle-modes) .theme-switch::before {
   box-shadow: none; color: var(--ink-2); justify-content: start; padding-inline: 0;
 }
 .puzzle-steps:has(.follow-hint, .follow-reveal) .puzzle-meta { color: var(--ink); font-weight: 600; }
+
+.tactic-steps button.tactic-forward {
+  background: var(--action); color: var(--action-ink); border-color: var(--action);
+}
+.tactic-steps .tactic-forward span { color: inherit; }
+.puzzle-explanation:has(.tactic-steps) .puzzle-candidate { min-height: 2lh; }

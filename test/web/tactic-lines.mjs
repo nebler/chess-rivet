@@ -170,11 +170,15 @@ try {
           await wait(540);
           await page.screenshot({path:join(output,"replay-"+width+".png"),fullPage:true});
         }
-        assert.equal(await page.$(".puzzle-review .puzzle-next"), null);
-        await click(".tactic-steps button:nth-child(2)");
+        assert.equal(await page.$(".puzzle-review .puzzle-primary"), null);
+        await click(".tactic-forward");
         await page.waitForSelector(".tactic-steps button:nth-child(2)[aria-pressed=true]");
         assert.equal(await page.$(".board.playable"), null);
-        await click(".tactic-steps button:last-child");
+        assert.match(await page.$eval(".puzzle-candidate", n => n.textContent), /king moved.*queen/);
+        assert(await page.$('[data-square="' + candidate[2].to + '"] .bd-covered'));
+        await wait(430);
+        await page.screenshot({path:join(output,name+"-reply-"+width+".png"),fullPage:true});
+        await click(".tactic-forward");
         await page.waitForSelector(".tactic-steps button:last-child[aria-pressed=true]");
         assert(Math.abs(await top()-initial)<1);
       }
