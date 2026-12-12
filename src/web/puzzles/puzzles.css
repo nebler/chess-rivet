@@ -149,3 +149,6 @@ main > .page-heading:has(.puzzle-modes) { padding-block: 18px 24px; }
   .puzzle-board .bd-rank { left: 3%; top: 2%; }
   .blitz-board .an-coord.file { font-size: 9px; padding: 0 .25cqw .15cqw 0; }
 }
+#app > .puzzle-layout { animation: none; }
+.puzzle-origin { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.puzzle-instruction { grid-template-columns: minmax(0, 1fr); min-width: 0; }

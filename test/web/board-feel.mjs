@@ -1,0 +1,178 @@
+// Run after pnpm build:web. Isolated positions and delayed replies keep the test independent of accounts and Stockfish.
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { Chess } from "chess.js";
+import puppeteer from "puppeteer-core";
+import { serveDrillWeb } from "../../src/web/serve.ts";
+
+const output = process.env.BOARD_FEEL_OUTPUT ?? ".data/board-feel";
+await mkdir(output, { recursive: true });
+const fen = "4r3/1k6/3p4/8/2N5/8/P4PPP/6K1 w - - 0 1";
+const moves = (...line) => {
+  const board = new Chess(fen);
+  return line.map(uci => {
+    const { from, to, san, after } = board.move(uci);
+    return { uci, from, to, san, fen: after };
+  });
+};
+const bestLine = moves("c4d6", "b7a6", "d6e8");
+const assignment = {
+  source: "own", fen, id: "fork", kind: "missed-tactic", needsSquare: false,
+  context: { opponent: "River", moveNumber: 24, playedSan: "Na3", momentId: "fork",
+    origin: { gameId: "game", ply: 46, pgnHash: "fixture" } },
+  hints: { threat: "Look for a forcing check.", square: "c4", answer: "Nxd6+" },
+};
+const blitz = [
+  { fen, solution: "c4d6", source: "lichess", rating: 1050 },
+  { fen: "6k1/5ppp/8/8/8/8/8/Rn4K1 w - - 0 1", solution: "a1a8", source: "lichess", rating: 1100 },
+  { fen, solution: "c4d6", source: "lichess", rating: 1050 },
+];
+const submitted = [];
+const server = createServer(async (req, res) => {
+  const { pathname } = new URL(req.url, "http://localhost");
+  if (await serveDrillWeb(pathname, res)) return;
+  const json = body => { res.setHeader("Content-Type","application/json"); res.end(JSON.stringify(body)); };
+  if (pathname === "/api/local-session") return json({ player: "fixture", token: "fixture" });
+  if (pathname.endsWith("/blitz")) return json(blitz);
+  if (pathname.endsWith("/next")) return json({ day: "2026-12-12", total: 1, completed: 0, assignment });
+  if (pathname.endsWith("/attempts")) {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const { move, attemptId } = JSON.parse(body);
+    submitted.push(move);
+    await wait(240);
+    const passed = move === "c4d6";
+    return json({ status: "graded", movePassed: passed, attemptId, clean: passed, bestLine, explanation: [],
+      candidateLine: passed ? bestLine : moves(move), punishLine: moves("c4a3","e8e1") });
+  }
+  res.writeHead(404).end();
+});
+await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+const url = "http://127.0.0.1:" + server.address().port + "/drills";
+const browser = await puppeteer.launch({ headless: true,
+  executablePath: process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" });
+const report = [];
+try {
+  await Promise.all([390, 1440].map(async width => {
+    const mobile = width === 390;
+    const page = await browser.newPage();
+    const errors = [];
+    page.setDefaultTimeout(4500);
+    page.on("pageerror", e => errors.push(e.message));
+    await page.setViewport({ width, height: mobile ? 844 : 900, isMobile: mobile, hasTouch: mobile });
+    await page.emulateMediaFeatures([{ name:"prefers-color-scheme", value:"dark" }]);
+    const shot = async name => {
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name);
+      await page.screenshot({path:join(output, name + "-" + width + ".png"), fullPage:true});
+    };
+    const rect = () => page.$eval(".board,.blitz-board .an-stage", el => el.getBoundingClientRect().toJSON());
+    const point = (r,s) => [r.x + (s.charCodeAt(0)-96.5)*r.width/8, r.y + (8.5-Number(s[1]))*r.height/8];
+    const tap = async (box,s) => page.mouse.click(...point(box,s));
+    const watch = () => page.evaluate(() => {
+      const start = performance.now(), samples = [];
+      window.samples = samples;
+      const frame = () => {
+        const board = document.querySelector(".board,.an-stage").getBoundingClientRect();
+        const piece = document.querySelector('img[src$="/wN.svg"]:not(.bd-ghost)')?.getBoundingClientRect();
+        const ms = Math.round(performance.now()-start);
+        samples.push([ms,Math.round(board.top),piece ? +((piece.left-board.left)*8/board.width).toFixed(2) : null,
+          !!document.querySelector('img[src$="/bP.svg"]')]);
+        if(ms<580) requestAnimationFrame(frame);
+      };
+      frame();
+    });
+    const trace = async name => {
+      await wait(630);
+      const samples = await page.evaluate(() => window.samples);
+      report.push({name,width,samples});
+      assert.equal(samples.at(-1)[2],3);
+    };
+    await page.goto(url);
+    await page.waitForSelector(".board.playable");
+    await page.evaluate(() => document.fonts.ready);
+    await wait(320);
+    const initial = await rect();
+    await shot("daily");
+    const drag = async (from,to) => {
+      if (mobile) {
+        const touch = await page.touchscreen.touchStart(...point(initial,from));
+        await touch.move(...point(initial,to));
+        return () => touch.end();
+      }
+      await page.mouse.move(...point(initial,from));
+      await page.mouse.down();
+      await page.mouse.move(...point(initial,to), {steps:4});
+      return () => page.mouse.up();
+    };
+    const cancel = await drag("c4","c5");
+    await page.waitForSelector(".bd-lifted");
+    await cancel();
+    await page.waitForSelector(".bd-lifted",{hidden:true});
+    await wait(170);
+    assert(await page.$('[data-square="c4"] .bd-piece'));
+    const drop = await drag("c4","d6");
+    await page.waitForSelector('.bd-lifted');
+    await page.waitForSelector('[data-square="d6"] .bd-ring');
+    await shot("drag");
+    await watch();
+    await drop();
+    await trace("Daily drag capture");
+    await page.waitForSelector(".puzzle-review");
+    await shot("fork");
+    await page.click(".puzzle-steps button:last-child");
+    await wait(440);
+    await shot("reply");
+    await page.reload();
+    await page.waitForSelector(".board.playable");
+    await wait(330);
+    await tap(initial,"c4");
+    await page.waitForSelector(".bd-ring");
+    await shot("targets");
+    await watch();
+    await tap(initial,"d6");
+    await trace("Daily tap capture");
+    await page.waitForSelector(".puzzle-review");
+    await page.goto(url+"?mode=blitz");
+    const next = ".blitz-panel .button-primary";
+    await page.waitForSelector(next);
+    await page.click(next);
+    await page.waitForSelector(".an-key");
+    const box = await rect();
+    await tap(box,"c4");
+    await page.waitForSelector(".an-dest.cap");
+    await shot("blitz-targets");
+    await watch();
+    await tap(box,"d6");
+    await trace("Blitz tap capture");
+    await page.waitForSelector('[data-state=correct]');
+    await shot("blitz-fork");
+    await page.click(next);
+    const other = await rect();
+    await tap(other,"a1");
+    await tap(other,"a2");
+    await page.waitForSelector('[data-state=miss]');
+    await wait(430);
+    await shot("miss");
+    await page.click(".blitz-compare button:first-child");
+    await wait(420);
+    await shot("attempt");
+    assert.deepEqual(errors,[]);
+    await page.close();
+  }));
+  assert.deepEqual(submitted,Array(4).fill("c4d6"));
+  const text = report.map(({name,width,samples}) => {
+    const top = samples[0][1], end = samples.at(-1)[1];
+    const x = samples.map(r=>r[2]);
+    return [width,name,"board top "+top+" → "+end+"px","knight file by frame (c=2, d=3) "+x.filter((v,i)=>!i||v!==x[i-1]).join(" → "),
+      "pawn gone by "+(samples.find(r=>!r[3])?.[0] ?? "?")+"ms"].join(" | ");
+  }).sort().join("\n");
+  console.log(text);
+  await writeFile(join(output,"frames.json"),JSON.stringify(report));
+  await writeFile(join(output,"index.md"),text+"\n");
+} finally {
+  await browser.close();
+  server.close();
+}

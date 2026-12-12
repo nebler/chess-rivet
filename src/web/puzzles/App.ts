@@ -143,35 +143,6 @@ function previewStep(model: { queue: unknown; preview: number }, moves?: number)
   return model.preview < 0 ? length : model.preview;
 }
 
-/**
- * When the verdict adds the explanation above it, the board glides down to its new place instead of
- * jumping (FLIP: measure where it was, move it back there, let it travel). Transform only.
- */
-const HoldPlace = Mount.make("PuzzleHoldPlace", { args: { layout: Schema.String } }, (node: HTMLElement, args, changes) => {
-  const top = () => node.getBoundingClientRect().top + scrollY;
-  let layout = args.layout;
-  let last: number | null = null;
-  const remeasure = () => { last = top(); };
-  // Measure once the board is in the document.
-  requestAnimationFrame(remeasure);
-  addEventListener("resize", remeasure);
-  return changes.pipe(
-    Stream.runForEach((next) => Effect.sync(() => {
-      if (next.layout === layout) return;
-      layout = next.layout;
-      // The DOM already holds the new layout; `last` is where the board stood before it.
-      const now = top();
-      const delta = last === null ? 0 : last - now;
-      last = now;
-      if (Math.abs(delta) < 2 || Math.abs(delta) > innerHeight || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      node.animate([{ translate: `0 ${delta}px` }, { translate: "0 0" }],
-        { duration: 280, easing: "cubic-bezier(0.45, 0, 0.1, 1)" });
-    })),
-    Effect.ensuring(Effect.sync(() => removeEventListener("resize", remeasure))),
-    Effect.as(Component.noop),
-  );
-});
-
 /** The moves of the line being replayed after a result, if any. */
 function reviewLine(receipt: AttemptReceipt | null, line: string): readonly LineStep[] {
   if (receipt?.status === "puzzle-complete") {
@@ -503,7 +474,10 @@ const App = Def.make({
       { name: "bestLine", label: "Solution" },
       { name: "punishLine", label: "In game" },
     ].filter(({name}) => reviewLine(receipt, name).length && !(catalogResult?.solved && name === "candidateLine"));
+    const theirTurn = active && active.turn() === root.turn();
     const verdict = stale ? "Stalemate" : mate ? "Checkmate"
+      : theirTurn ? "Their reply"
+      : model.index > 1 ? "Your follow-up"
       : model.line === "punishLine" ? "Game review"
       : model.line === "bestLine" && !passed ? "A better move" : heading;
     const reviewText = stale ? stale.text
@@ -519,20 +493,23 @@ const App = Def.make({
     return h.section.class("puzzle-layout").onMount(StepKeys().pipe(Mount.map((delta) => Message.Step({ delta })))).children(
       h.div.class("puzzle-instruction").children(
         h.p.class("puzzle-meta puzzle-eyebrow").children(
-          receipt ? (model.line === "punishLine" ? "In your game" : model.line === "candidateLine" ? "Your move" : "Solution")
+          receipt ? (theirTurn ? "Opponent" : model.line === "punishLine" ? "In your game" : model.line === "candidateLine" ? "Your move" : "Solution")
             : context ? "From your game" : "Lichess",
           receipt ? (step ? " · " + step.san : "") : previewing >= 0 ? " · Game replay" : ` · ${root.turn() === "b" ? "Black" : "White"} to move`,
           h.span.class("set-n").children(`${Math.min(queue.total,queue.completed+1)} / ${queue.total}`)),
         h.h2.attr("role", "status").class("puzzle-heading").children(
           previewing >= 0 ? "How the position arose" : receipt ? verdict : heading,
         ),
-        !receipt && context ? h.p.class("puzzle-meta").children(`vs ${context.opponent} · Move ${context.moveNumber} · You played ${context.playedSan}`) : null,
+        context ? h.p.class("puzzle-meta puzzle-origin").children(
+          `vs ${context.opponent} · Move ${context.moveNumber}`,
+          receipt ? "" : ` · You played ${context.playedSan}`,
+        ) : null,
       ),
       receipt ? h.div.class("puzzle-explanation").attr("aria-live", "polite").children(
         h.p.class("puzzle-candidate").children(reviewText),
         ownResult?.squarePassed === false ? h.p.children(`The threatened square was ${ownResult.threatenedSquare}.`) : null,
       ) : null,
-      h.div.class("puzzle-board").onMount(HoldPlace({ layout: receipt ? "review" : "solve" })).children(Board(h, {
+      h.div.class("puzzle-board").children(Board(h, {
         fen: previewing === 0 ? leadIn!.start : previewMove?.fen ?? step?.fen ?? startFen,
         flipped: root.turn() === "b", selected: model.selected, targets, lastMove,
         slide, back: stepBack,

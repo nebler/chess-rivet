@@ -85,3 +85,11 @@
   }
   .blitz-progress { align-self: start; }
 }
+/* Replace the clock with round progress in the same slot. A capture must not move the board. */
+#app > .blitz { animation: none; }
+@media (max-width:760px) {
+  .blitz:not([data-state="complete"]) { grid-template-rows: 60px auto auto auto; }
+  .blitz:is([data-state="correct"],[data-state="miss"],[data-state="timeout"]) {
+    grid-template-areas: "progress" "board" "panel"; grid-template-rows: 60px auto auto;
+  }
+}

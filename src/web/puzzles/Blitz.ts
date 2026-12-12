@@ -6,6 +6,7 @@ import { blitzTurn, moveSeconds } from "../../puzzles/blitz-clock.ts";
 import { ownerJson, puzzleUnavailable, type Credentials } from "../games/api.ts";
 import { Stage, pieceImage, type MoveRef } from "../analysis/shared/stage.ts";
 import { moveCaption } from "../moveCaption.ts";
+import { immediate } from "../analysis/shared/lesson.ts";
 import { mateDiagram } from "./mate.ts";
 import { takeTurn } from "../rematch/studies.ts";
 import "./blitz.css";
@@ -66,14 +67,22 @@ function showAnswer(stage: Stage, move: Move, solution: boolean) {
   if (stage.fen !== move.after) stage.set(move.after);
   else stage.clear();
   stage.wash(move.from, move.to);
-  const mate = mateDiagram(new Chess(move.after));
+  const board = new Chess(move.after);
+  const mate = mateDiagram(board);
   const tone = solution ? "good" : "threat";
   if (mate) {
     stage.trace(move.from, move.to);
     for (const at of mate.checkers) stage.arrow(at, mate.king, tone, { stopShort: true });
     for (const at of mate.marked) stage.ring(at, "played");
-  } else stage.arrow(move.from, move.to, tone);
-  return mate?.text ?? moveCaption(move, move.color);
+    return mate.text;
+  }
+  const cue = immediate(board, move, move.color);
+  if (cue.from && cue.targets.length > 1) {
+    for (const to of cue.targets) stage.arrow(cue.from, to, tone, { stopShort: true });
+    return cue.text;
+  }
+  stage.arrow(move.from, move.to, tone);
+  return moveCaption(move, move.color);
 }
 
 export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
