@@ -183,24 +183,16 @@ a.puzzle-retry { justify-content: center; }
 
 .puzzle-board .bd-through { stroke-dasharray: .13 .13; stroke: var(--board-ink); filter: drop-shadow(0 0 .04px white); }
 
-/* A separate, tappable position keeps past checks off the live board. */
-.puzzle-explanation .tactic-replay {
-  display: grid; width: 100%; grid-template-columns: auto 1fr; gap: 4px 14px;
-  align-items: center; padding: 0; border: 0; color: inherit; background: none;
-  cursor: pointer; font: inherit; text-align: left;
+.tactic-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 12px; }
+.tactic-steps button {
+  display: grid; justify-items: start; gap: 2px; padding: 7px 10px; min-height: 54px;
+  background: transparent; color: var(--ink); font: inherit; text-align: left;
+  border: 1px solid var(--rule); border-radius: var(--r); cursor: pointer;
 }
-.tactic-replay .puzzle-thumbnail { position: relative; width: clamp(100px, 30vw, 128px); grid-row: span 2; }
-.tactic-replay .puzzle-thumbnail svg { position: absolute; inset: 0; width: 100%; fill: none; stroke-width: .18; }
-.tactic-replay .puzzle-thumbnail img { position: relative; }
-.tactic-replay .mini-victim { background: var(--board-last); }
-.mini-target { stroke: var(--board-ink); stroke-dasharray: .24 .08; }
-.mini-check { stroke: #127348; }
-.replay-label {
-  align-self: start; justify-self: start; color: var(--ink); font-size: 15px; font-weight: 550;
-  padding: 5px 12px; box-shadow: inset 0 0 0 1px var(--rule); border-radius: var(--r);
-}
-.tactic-replay:is(:hover, :focus-visible) .replay-label { background: var(--surface); }
-.tactic-replay .puzzle-candidate { align-self: end; }
+.tactic-steps span { color: var(--ink-2); font-size: 13px; }
+.tactic-steps b { font-size: 16px; font-weight: 600; }
+.tactic-steps button[aria-pressed=true] { border-color: var(--ink); background: var(--hair); }
+.tactic-steps button:hover { background: var(--hair); }
 
 .compact-origin { display: none; }
 body:has(.puzzle-modes) .theme-switch::before {

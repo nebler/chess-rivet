@@ -11,7 +11,7 @@ import { puzzleUnavailable } from "../games/api.ts";
 import { reportUrl } from "../games/copy.ts";
 import { symbolFor, symbolLabel } from "../symbols.ts";
 import { SymbolMount } from "../symbolMount.ts";
-import { buildArrow, pos } from "../marks.ts";
+import { pos } from "../marks.ts";
 import { Board, type BoardEvent } from "../Board.ts";
 import { playFromGame } from "../rematch/studies.ts";
 import { immediate } from "../analysis/shared/lesson.ts";
@@ -24,7 +24,7 @@ import "./puzzles.css";
 const Message = UiSchema.TaggedEnum({
   FollowHint: {}, ToggleOriginal: {}, Next: {}, Play: {}, Review: { at: Schema.Number }, Summary: {}, Submit: {}, Defer: {}, Hint: {}, ClearSquare: {}, Changed: { event: Schema.Unknown },
   Received: { value: Schema.Unknown }, Promote: { piece: Schema.String },
-  Replay: { index: Schema.Number }, Line: { name: Schema.String }, Preview: { index: Schema.Number },
+  Recap: { index: Schema.Number }, Replay: { index: Schema.Number }, Line: { name: Schema.String }, Preview: { index: Schema.Number },
   Follow: { event: Schema.Unknown, from: Schema.String, to: Schema.String, san: Schema.String },
   Step: { delta: Schema.Number }, ToggleLeadIn: {},
 });
@@ -38,7 +38,7 @@ const Model = Schema.Struct({
   /** Lead-in replay: -1 shows the puzzle, 0 the position before the first lead-in move, k after move k. */
   preview: Schema.Number,
   /** The replay index (or lead-in preview) shown before the current one, so the board knows which way to move. */
-  stepFrom: Schema.Number,
+  stepFrom: Schema.Number, recap: Schema.Boolean,
   /** The chosen move came from taps or keys, so it slides; a dropped piece is already there. */
   tapped: Schema.Boolean,
   /** The puzzle just appeared: the move that led to it slides in once. */
@@ -104,11 +104,11 @@ function gameFeedback(played: string, explanations: readonly string[]) {
   return [`In the game you played ${played}.`, ...explanations];
 }
 
-const clearFollow = { selected: null, drag: null, followMiss: false, followHint: 0 };
+const clearFollow = { recap: false, selected: null, drag: null, followMiss: false, followHint: 0 };
 const fresh = {
   selected: null, square: null, move: null, attemptId: null, drag: null, promotion: null,
   error: "", indeterminate: false, hint: 0, index: 0, line: "bestLine", feedback: "", preview: -1,
-  original: false, followHint: 0, followMiss: false, stepFrom: -9, tapped: false, intro: false, leadInOpen: false,
+  original: false, followHint: 0, followMiss: false, stepFrom: -9, recap: false, tapped: false, intro: false, leadInOpen: false,
 };
 
 /** The answer to send once a legal move is on the board: moves submit as soon as they are made. */
@@ -272,6 +272,7 @@ const App = Def.make({
       return submission ? $.evolve({ move, attemptId, promotion: null, busy: true, error: "" })
         .run(Request.make({ submission })) : $.model;
     },
+    Recap: ($, { index }) => $.evolve({ ...clearFollow, recap: true, index, stepFrom: $.model.index }),
     Replay: ($, { index }) => $.evolve({ ...clearFollow, index, stepFrom: $.model.index }),
     Preview: ($, { index }) => $.evolve({ preview: index, selected: null, drag: null,
       stepFrom: previewStep($.model), intro: false }),
@@ -286,7 +287,8 @@ const App = Def.make({
       if (receipt) {
         const length = reviewLine(receipt, $.model.line).length;
         const index = Math.max(0, Math.min(length, $.model.index + delta));
-        return index === $.model.index ? $.model : $.evolve({ ...clearFollow, index, stepFrom: $.model.index });
+        return index === $.model.index ? $.model : $.evolve({ ...clearFollow, index, stepFrom: $.model.index,
+          recap: $.model.recap && index >= length - 2 });
       }
       const assignment = ($.model.queue as DailyQueue | null)?.assignment;
       const moves = assignment?.source === "own" ? assignment.context.leadIn?.moves.length ?? 0 : 0;
@@ -358,24 +360,15 @@ const App = Def.make({
     const button = (label: string, message: typeof Message.Type, className = "", disabled = false) => h.button
       .attr("type", "button").class(className).attr("disabled", disabled ? "" : undefined)
       .on("click", () => message).children(label);
-    const thumbnail = (position: Chess, flipped: boolean, diagram?: NonNullable<ReturnType<typeof captureIdea>>["diagram"]) => {
-      return h.span.class("puzzle-thumbnail").attr("aria-hidden", "true").children(
-        diagram ? h.svg.attr("viewBox", "0 0 8 8").children(
-          ...[diagram.threat, ...diagram.checks].map(ray => {
-            const arrow = buildArrow(pos(ray.from, flipped), pos(ray.to, flipped), false, 0, 0);
-            return h.path.class(ray === diagram.threat ? "mini-target" : "mini-check")
-              .attr("d", arrow?.spine ?? "");
-          }),
-        ) : null,
+    const thumbnail = (position: Chess, flipped: boolean) =>
+      h.span.class("puzzle-thumbnail").attr("aria-hidden", "true").children(
         ...position.board().flat().map(piece => {
           if (!piece) return null;
           const { x, y } = pos(piece.square, flipped);
-          const target = diagram && (piece.square === diagram.threat.to || piece.square === diagram.checks[0]?.to);
-          return h.img.class(target ? "mini-victim" : "").attr("src", `/drills/pieces/${piece.color}${piece.type.toUpperCase()}.svg`).attr("alt", "")
+          return h.img.attr("src", `/drills/pieces/${piece.color}${piece.type.toUpperCase()}.svg`).attr("alt", "")
             .attr("style", `grid-area:${y + 1} / ${x + 1}`);
         }),
       );
-    };
     const error = model.error ? h.p.attr("role", "alert").children(model.error) : null;
     const practice = queue?.practice;
     const history = model.history as Reviewed[];
@@ -508,7 +501,7 @@ const App = Def.make({
     const mate = active && mateDiagram(active);
     // A replay from the payoff revisits both threats. Leave the second target
     // for the player to find on their first pass through the line.
-    const revisiting = model.stepFrom > model.index;
+    const revisiting = model.recap || model.stepFrom > model.index;
     const idea = active && shown && !mate && tone === "good" && shown.color === root.turn()
       ? checkingIdea(active, shown, arrow, line[model.index + 1], !revisiting && !catalogResult && passed === true) : null;
     const loss = tone === "bad" && model.index > 0 && model.index <= 2 && !mate && !stale
@@ -524,8 +517,7 @@ const App = Def.make({
       { name: "punishLine", label: "Game line" },
     ].filter(({name}) => reviewLine(receipt, name).length && !(duplicateSolution && name === "bestLine") && !(duplicateGame && name === "punishLine"));
     const opponentMoved = active && active.turn() === root.turn();
-    const continueLine = passed && replayIndex < replay.length && model.line !== "punishLine";
-    const comparing = continueLine && model.stepFrom === replay.length && replayIndex === replay.length - 2 && line.at(-1)?.san.includes("x");
+    const continueLine = passed && !model.recap && replayIndex < replay.length && model.line !== "punishLine";
     const priorStep = line[model.index - 2];
     const nextCapture = opponentMoved && arrow && priorStep?.san.endsWith("+") && arrow.from === priorStep.to
       ? new Chess(step!.fen).move(arrow.uci) : null;
@@ -550,7 +542,10 @@ const App = Def.make({
       : Message.Changed({ event });
     const payoff = shown?.captured && shown.color === root.turn()
       ? captureIdea(line[model.index - 3], priorStep, shown) : null;
-    const finishedLine = passed && replay.length > 1 && replayIndex === replay.length && model.line !== "punishLine";
+    const finishedLine = passed && replay.length > 1 && (model.recap || replayIndex === replay.length) && model.line !== "punishLine";
+    // Only the replay controls can enter recap. The original follow-up stays playable.
+    const recap = finishedLine && (payoff || (model.recap && captureIdea(line.at(-3), line.at(-2),
+      new Chess(line.at(-2)!.fen).move(line.at(-1)!.uci))));
     const picker = !continueLine && !pendingReply && tracks.length > 1 ? h.div.class("puzzle-actions puzzle-lines line-picker").attr("role", "group").attr("aria-label", "Choose a line").children(
       ...tracks.map(({ name, label }) => h.button.attr("type", "button")
         .attr("aria-pressed", model.line === name ? "true" : "false")
@@ -597,12 +592,17 @@ const App = Def.make({
         ) : null,
       ),
       receipt ? h.div.class("puzzle-explanation").attr("aria-live", "polite").children(
-        finishedLine && payoff ? h.button.attr("type", "button").class("tactic-replay")
-          .on("click", () => Message.Replay({ index: replayIndex - 2 })).children(
-            thumbnail(payoff.diagram.board, root.turn() === "b", payoff.diagram),
-            h.span.class("puzzle-candidate").children(reviewText),
-            h.span.class("replay-label").children(payoff.replay),
-          ) : h.p.class("puzzle-candidate").children(reviewText),
+        h.p.class("puzzle-candidate").children(reviewText),
+        recap ? h.div.class("tactic-steps").attr("role", "group").attr("aria-label", recap.replay).children(
+          ...line.slice(-3).map((move, i) => {
+            const index = line.length - 2 + i;
+            return h.button.attr("type", "button").attr("aria-pressed", index === replayIndex ? "true" : "false")
+              .on("click", () => Message.Recap({ index })).children(
+                h.span.children(i === 0 ? recap.replay : i === 1 ? "Their reply" : "Capture"),
+                h.b.children(move.san),
+              );
+          }),
+        ) : null,
         ownResult?.squarePassed === false ? h.p.children(`The threatened square was ${ownResult.threatenedSquare}.`) : null,
       ) : null,
       h.div.class(idea?.rays.length ? "puzzle-board tactic-target" : "puzzle-board").children(Board(h, {
@@ -633,8 +633,7 @@ const App = Def.make({
       finishedLine ? null : picker,
       !finishedLine && replay.length && (!receipt || replay.length > 1) ? h.div.class("puzzle-steps").attr("role", "group")
         .attr("aria-label", receipt ? "Review the line" : "Replay your game").children(
-          comparing ? button("Back to capture", Message.Replay({ index: replay.length }), "control return-capture")
-          : pendingReply && retry ? retry : button(replayIndex === 1 ? "Start position" : "Previous move", Message.Step({ delta: -1 }), "control", replayIndex === 0),
+          pendingReply && retry ? retry : button(replayIndex === 1 ? "Start position" : "Previous move", Message.Step({ delta: -1 }), "control", replayIndex === 0),
           h.span.class("puzzle-meta").children(`Move ${replayIndex}/${replay.length}`),
           exercise && guided ? button("Play for me", Message.Step({ delta: 1 }), "control follow-reveal")
           : exercise ? button(clue ? "Show target" : "Show hint", Message.FollowHint(), "control follow-hint")
@@ -678,10 +677,10 @@ const App = Def.make({
             h.div.key(label).children(h.dt.children(label), h.dd.children(text))),
         ) : null,
         receipt ? h.div.class("puzzle-review").children(
-          finishedLine && !payoff ? button("Replay", Message.Replay({ index: 0 }), "tactic-replay") : null,
+          finishedLine && !recap ? button("Replay", Message.Replay({ index: 0 }), "tactic-replay") : null,
           exercise && guided ? button("Hide hint", Message.FollowHint(), "puzzle-next follow-hide") : null,
           pendingReply ? null : retry,
-          exercise || pendingReply || comparing ? null : continueLine ? button("Skip to end", Message.Replay({ index: replay.length }), "puzzle-next")
+          exercise || pendingReply ? null : continueLine ? button("Skip to end", Message.Replay({ index: replay.length }), "puzzle-next")
           : model.summary ? button("Back to results", Message.Summary(), retryMoment ? "puzzle-next" : "puzzle-primary")
           : practice ? h.div.class("puzzle-actions").children(button("Try again", Message.Next(), "puzzle-primary"), back)
             : button(progress === queue.total ? "Finish daily set" : "Next puzzle", Message.Next(), retryMoment ? "puzzle-next" : "puzzle-primary"),

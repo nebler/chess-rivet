@@ -143,14 +143,10 @@ try {
       }
       if (passed) {
         assert.equal(await page.$(".puzzle-steps"), null);
-        assert(await page.$(flipped ? '.tactic-replay img[src$="/wQ.svg"]' : '.tactic-replay img[src$="/bQ.svg"]'));
-        assert.equal((await page.$$(".mini-check")).length, flipped ? 1 : 2);
-        assert.equal((await page.$$(".mini-target")).length, 1);
-        assert.equal((await page.$$(".mini-victim")).length, 2);
-        assert.deepEqual(await page.$$eval(".mini-victim", nodes => nodes.map(n => [n.style.gridRowStart,n.style.gridColumnStart]).sort()),
-          flipped ? [["1","4"],["2","5"]] : [["1","5"],["3","1"]]);
+        assert.equal((await page.$$(".tactic-steps button")).length, 3);
+        assert.equal(await page.$eval(".tactic-steps [aria-pressed=true] b", el => el.textContent), candidate[2].san);
         assert(await page.$eval(".puzzle-primary", n => n.getBoundingClientRect().bottom <= innerHeight));
-        await click(".tactic-replay");
+        await click(".tactic-steps button:first-child");
         await page.waitForFunction(title => document.querySelector(".puzzle-heading").textContent === title,
           {}, flipped ? "A skewer" : "Double check and a fork");
         assert(await page.$(".bd-guard"));
@@ -161,8 +157,11 @@ try {
           await page.screenshot({path:join(output,"replay-"+width+".png"),fullPage:true});
         }
         assert.equal(await page.$(".puzzle-review .puzzle-next"), null);
-        await click(".return-capture");
-        await page.waitForSelector(".tactic-replay");
+        await click(".tactic-steps button:nth-child(2)");
+        await page.waitForSelector(".tactic-steps button:nth-child(2)[aria-pressed=true]");
+        assert.equal(await page.$(".board.playable"), null);
+        await click(".tactic-steps button:last-child");
+        await page.waitForSelector(".tactic-steps button:last-child[aria-pressed=true]");
         assert(Math.abs(await top()-initial)<1);
       }
       assert.deepEqual(sent,[sequence[0]]);
