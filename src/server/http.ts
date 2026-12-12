@@ -1,3 +1,5 @@
+import { blitzRound } from "../puzzles/blitz.ts";
+import { readCatalog } from "../puzzles/catalog.ts";
 import { serveDrillWeb } from "../web/serve.ts";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -303,6 +305,12 @@ export function createBankHttpHandler(
 
       if (method === "GET" && rest === "import-progress") {
         sendJson(res, 200, await client.mistakeBank.getOrCreate([playerId]).getImportProgress(), { "cache-control": "no-store" });
+        return;
+      }
+
+      if (method === "GET" && rest === "drills/blitz") {
+        const catalog = await readCatalog();
+        sendJson(res, 200, blitzRound(catalog.puzzles), { "cache-control": "no-store" });
         return;
       }
 

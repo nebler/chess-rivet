@@ -113,7 +113,13 @@ Once the bank has a reviewed game with a due mistake, run `DRILL_SMOKE_URL=http:
 1. Import a Chess.com account in **Games**. Open a reviewed game to see its moments and timeline.
 2. Open **Analysis** to compare recent rated losses or replay a single move. “In your game” follows the PGN. “Best reply” shows a Stockfish variation. Previews are marked while a saved review is unavailable.
 3. Try another move on the board. Free exploration leaves your score alone. **Practise this position** opens a graded puzzle when the bank has a supported lesson.
-4. Play **Nemesis** to test a defense against the plan saved at the start of the match. **Progress** compares reviewed games in one time class or Nemesis practice. Puzzle results include all training sessions.
+4. Play **Nemesis** to test a defense against the plan saved at the start of the match. **Progress** compares reviewed games in one time class or Nemesis practice. **After practice** compares equally many rated games immediately before and after the first graded puzzle for a theme. Each game counts at most once per theme, even if both flagged moments share it. The comparison uses game end times and excludes games ending in the same second as the attempt.
+
+## Five-second Blitz puzzles
+
+Open **Puzzles → Blitz · 5s** (`/drills?mode=blitz`). Each round has ten positions. Play one move before the timer expires, then review the solution and advance when ready. The catalog supplies short tactics rated up to 1450. A built-in set of mates fills any gaps. Scoring accepts the recorded first move or any immediate checkmate.
+
+Your best round stays in this browser for this player. Blitz leaves the daily queue, theme statistics and review schedule untouched.
 
 ## Verify recovery locally
 

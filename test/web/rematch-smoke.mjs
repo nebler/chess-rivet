@@ -151,6 +151,9 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
   });
   if (path === "/analysis/moment/try") return send(res, 200, { reply: step(bestReply), win: 37 });
   if (path === "/progress") return send(res, 200, progressFixture(Number(url.searchParams.get("games"))));
+  if (path === "/drills/blitz") return send(res, 200, Array.from({ length: 10 }, (_, i) => i % 2
+    ? { fen: "2r3k1/8/8/8/8/8/5PPP/6K1 b - - 0 1", solution: "c8c1", source: "starter" }
+    : { fen: "6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", solution: "a1a8", source: "starter" }));
   if (path === "/drills/next") return send(res, 200, {
     due: 1, catalog: "ready", total: 6, completed: 0, clean: 0, streak: 0,
     assignment: { source: "own", id: "smoke", fen: checkmateFen, kind: "missed-threat",
@@ -578,6 +581,48 @@ try {
     assert.deepEqual(await page.$$eval('#app [role="alert"]', (alerts) => alerts.map((alert) => alert.textContent)),
       [], "Puzzles should load without an alert");
     await screenshot("puzzles");
+    if (mock) {
+      await Promise.all([page.waitForNavigation(), page.click('.puzzle-modes a[href="/drills?mode=blitz"]')]);
+      const next = ".blitz-panel button";
+      await page.waitForSelector(next);
+      assert.equal(await page.$eval(".blitz-clock strong", n => n.textContent), "5.0");
+      assert.equal(await page.$(".blitz .an-key"), null);
+      await page.click(next);
+      await page.waitForSelector('.blitz[data-state="playing"] .an-key');
+      await screenshot("blitz");
+      const choose = async (square) => {
+        await page.focus(`.blitz .an-key[data-square="${square}"]`);
+        await page.keyboard.press("Enter");
+      };
+      if (width === 390) {
+        const box = await page.$eval(".blitz .an-stage", board => board.getBoundingClientRect().toJSON());
+        await page.touchscreen.tap(box.x + box.width / 16, box.y + box.height * 15 / 16);
+        await page.touchscreen.tap(box.x + box.width / 16, box.y + box.height / 16);
+      } else {
+        await choose("a1");
+        await choose("a8");
+      }
+      await page.waitForSelector('.blitz[data-state="correct"] .an-arrow');
+      assert.match(await page.$eval(".blitz-progress", n => n.textContent), /1 correct/);
+      await page.click(next);
+      await page.waitForSelector('.blitz[data-state="timeout"] .an-arrow', { timeout: 8000 });
+      assert.equal(await page.$(".blitz .an-key"), null);
+      assert.match(await page.$eval(".blitz-status", n => n.textContent), /Rc1#/);
+      await screenshot("blitz-timeout");
+      await page.click(next);
+      await choose("a1");
+      await choose("a2");
+      await page.waitForSelector('.blitz[data-state="miss"]');
+      for (let i = 3; i < 10; i++) {
+        await page.click(next);
+        await choose(i % 2 ? "c8" : "a1");
+        await choose(i % 2 ? "c1" : "a8");
+      }
+      assert.match(await page.$eval(".blitz-progress", n => n.textContent), /Round complete8 \/ 10/);
+      await page.click(next);
+      await page.waitForSelector(".blitz:not([data-state])");
+      assert.match(await page.$eval(".blitz-panel .drill-meta", n => n.textContent), /Best 8\/10/);
+    }
     await Promise.all([page.waitForNavigation(), page.click("#switch-account")]);
     await page.waitForSelector("#login", { visible: true });
     await page.goto(origin + "/rematch");

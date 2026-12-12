@@ -5,6 +5,7 @@ import { errorText } from "./games/dom.ts";
 import { openProgress } from "./progress/App.ts";
 import { openAnalysis } from "./analysis/App.ts";
 import { rematchApp } from "./rematch/App.ts";
+import { openBlitz } from "./puzzles/Blitz.ts";
 import { puzzlesApp } from "./puzzles/App.ts";
 import { mountThemeSwitch, themeFrame, withTheme } from "./theme.ts";
 import { BrowserHost } from "@effect/ui/html";
@@ -27,7 +28,8 @@ const routes = {
 };
 const pathname = location.pathname.replace(/\/+$/, "");
 const path = (Object.hasOwn(routes, pathname) ? pathname : "/games") as keyof typeof routes;
-const route = routes[path];
+const blitz = path === "/drills" && new URLSearchParams(location.search).get("mode") === "blitz";
+const route = blitz ? { title: "Blitz puzzles", action: "Open Blitz" } : routes[path];
 const nav = path === "/timeline" ? "/games" : path === "/nemesis" ? "/rematch" : path;
 document.querySelector(`.app-nav a[href="${nav}"]`)?.setAttribute("aria-current", "page");
 document.title = `${route.title} · Chess Rivet`;
@@ -115,7 +117,21 @@ function openApp(credentials: Credentials, initial?: ImportProgress) {
   else if (path === "/analysis") void openAnalysis(mount, credentials);
   else if (path === "/timeline") void openGameReport(mount, credentials);
   else if (path === "/nemesis") void openNemesis(credentials, mount);
-  else Layer.launch(BrowserHost.mount(puzzlesApp(credentials), {}, mount)).pipe(Effect.runFork);
+  else {
+    const modes = document.createElement("nav");
+    modes.className = "puzzle-modes";
+    modes.setAttribute("aria-label", "Puzzle mode");
+    for (const [name, href, active] of [["Daily", "/drills", !blitz], ["Blitz · 5s", "/drills?mode=blitz", blitz]] as const) {
+      const link = document.createElement("a");
+      link.textContent = name;
+      link.href = href;
+      if (active) link.setAttribute("aria-current", "page");
+      modes.append(link);
+    }
+    document.querySelector(".page-heading")!.append(modes);
+    if (blitz) void openBlitz(mount, credentials);
+    else Layer.launch(BrowserHost.mount(puzzlesApp(credentials), {}, mount)).pipe(Effect.runFork);
+  }
 }
 
 login.addEventListener("submit", (event) => {

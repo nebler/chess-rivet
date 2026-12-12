@@ -264,7 +264,7 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
 
       const practice = data.practiceByTheme;
       const sortedPractice = [...practice].sort((a, b) => b.attempts - a.attempts || a.theme.localeCompare(b.theme));
-      const practiceCard = card(el("h2", "All puzzle results by theme"),
+      const practiceCard = card(el("h2", "Daily practice by theme"),
         practice.length ? meter(table(["Theme", "Attempts", "Clean"], sortedPractice
           .map(({ theme, attempts, clean }) =>
             [label(theme), number.format(attempts), attempts ? `${Math.round(100 * clean / attempts)}%` : "—"]),
