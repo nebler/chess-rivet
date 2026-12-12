@@ -65,9 +65,11 @@
   .bd.playable:not(.is-dragging) .is-target:hover .bd-dot { scale: 1.3; }
   .bd.playable:not(.is-dragging) .is-target:hover .bd-ring { background: var(--sq-last); }
 }
+.bd.is-dragging .is-target[data-over] :is(.bd-ring, .bd-dot) { visibility: hidden; }
 .bd.is-dragging .is-target[data-over]::after {
   content: ""; position: absolute; inset: 0; pointer-events: none;
-  box-shadow: inset 0 0 0 3px var(--board-ink);
+  background: color-mix(in srgb, var(--board-last) 18%, transparent);
+  box-shadow: inset 0 0 0 2px var(--board-ink);
 }
 
 /* Check: the square takes the mistake colour from the centre out. */
@@ -143,7 +145,6 @@
 [data-drawing] :is(.bd, .an-stage) { outline: 2px solid var(--action); outline-offset: 3px; }
 .an-stage .bd-user-marks { pointer-events: none; position: absolute; inset: 0; width: 100%; height: 100%; z-index: 4; }
 .an-stage .an-promote { z-index: 5; }
-.an-stage .an-hover { box-shadow: inset 0 0 0 3px var(--board-ink); }
 @media (max-width: 760px) {
   .page-heading:has(.board-tools) { display: flex; align-items: center; gap: 6px; padding-block: 14px; }
   .page-heading:has(.board-tools) h1 { width: 100%; }
@@ -163,3 +164,6 @@
 @media (prefers-reduced-motion: reduce) {
   .bd-taken { animation: none; display: none; }
 }
+/* Only the sprite lifts. The contact point stays on the intended square. */
+.bd .bd-piece.touch-lift, .an-stage .an-piece.touch-lift { transform: translateY(-76%) scale(1.12); }
+.an-stage .an-hover { background: color-mix(in srgb, var(--board-last) 88%, transparent); box-shadow: inset 0 0 0 2px var(--board-ink); }

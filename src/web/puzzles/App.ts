@@ -422,8 +422,9 @@ const App = Def.make({
     const replayStart = receipt ? startFen : leadIn?.start;
     const replayMove = replay[replayIndex - 1];
     const before = replay[replayIndex - 2]?.fen ?? replayStart;
-    const caption = replayMove && before
-      ? moveCaption(new Chess(before).move(replayMove.uci), root.turn())
+    const shown = replayMove && before ? new Chess(before).move(replayMove.uci) : null;
+    const caption = shown
+      ? moveCaption(shown, root.turn())
       : "Starting position";
     const fromPreview = !receipt && model.stepFrom >= 0 && model.stepFrom !== shownStep;
     const slide = receipt ? Boolean(step) && model.index > model.stepFrom
@@ -466,8 +467,8 @@ const App = Def.make({
       : catalogResult && !catalogResult.solved ? catalogResult.line[assignment.source === "lichess" ? assignment.step : 0] : null;
     const active = step && new Chess(step.fen);
     const stale = active && stalemateDiagram(active);
-    const cue = active && before && replayMove && !stale
-      ? immediate(active, new Chess(before).move(replayMove.uci), root.turn()) : null;
+    const cue = active && shown && !stale
+      ? immediate(active, shown, root.turn()) : null;
     const mate = active && mateDiagram(active);
     const tracks = [
       { name: "candidateLine", label: "Your move" },
@@ -483,7 +484,7 @@ const App = Def.make({
       ? `They had to answer the check. What can your ${PIECE[nextCapture.piece]} take now?` : null;
     const verdict = stale ? "Stalemate" : mate ? "Checkmate"
       : theirTurn ? "Their reply"
-      : model.index > 1 && replayMove?.san.includes("x") ? "You take material"
+      : model.index > 1 && shown?.captured ? "You take the " + PIECE[shown.captured]
       : model.index > 1 ? "Your follow-up"
       : model.line === "punishLine" ? "Game review"
       : model.line === "bestLine" && !passed ? "A better move" : heading;
@@ -527,6 +528,7 @@ const App = Def.make({
         marked: mate?.marked ?? [],
         arrows: mate ? mate.checkers.map(from => ({from, to: mate.king, tone: active!.turn() === root.turn() ? "bad" : "good"}))
           : cue?.from && cue.targets.length ? cue.targets.map(to => ({ from: cue.from!, to, tone: cue.tone === "good" ? "good" : "threat" }))
+          : step && !arrow && shown?.captured ? [{ from: step.from, to: step.to, tone }]
           : receipt && arrow && !followup ? [{ ...arrow, tone }] : played ? [{ from: played.from, to: played.to, tone: "bad" }] : [],
         drag: model.drag as { from: string } | null,
         badge, readOnly: model.busy || Boolean(receipt), squareOnly: naming || previewing >= 0,

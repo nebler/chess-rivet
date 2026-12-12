@@ -212,7 +212,8 @@ export class Stage {
     const length = Math.hypot(x2 - x1, y2 - y1);
     if (!length) return;
     const ux = (x2 - x1) / length, uy = (y2 - y1) / length;
-    const start = 0.3, end = options.stopShort ? 0.4 : 0.12;
+    const short = length < 1.5 && !options.stopShort;
+    const start = short ? 0 : 0.3, end = options.stopShort ? 0.4 : short ? 0.31 : 0.12;
     const el = document.createElement("div");
     el.className = `an-arrow t-${tone}${options.thin ? " thin" : ""}`;
     el.style.left = `${((x1 + ux * start) / 8) * 100}%`;
@@ -381,6 +382,7 @@ export class Stage {
       drag.moved = true;
       drag.img.classList.remove("is-returning");
       drag.img.classList.add("is-dragged");
+      drag.img.classList.toggle("touch-lift", e.pointerType === "touch");
     }
     const box = drag.box;
     const over = this.#squareAt(e.clientX, e.clientY, box);
@@ -414,7 +416,7 @@ export class Stage {
     if (!drag) return;
     this.#hover?.remove();
     this.#hover = null;
-    drag.img.classList.remove("is-dragged");
+    drag.img.classList.remove("is-dragged", "touch-lift");
     if (back && drag.moved) {
       drag.img.classList.add("is-returning");
       this.#place(drag.img, drag.from);

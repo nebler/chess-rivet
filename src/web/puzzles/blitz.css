@@ -72,7 +72,9 @@
   .blitz[data-state="complete"] { grid-template-areas: "progress" "board" "panel"; grid-template-rows: auto auto auto; gap: 12px; }
 }
 .blitz .an-trace {
-  position: absolute; transform-origin: left center; border-top: .54cqw dotted var(--board-ink);
+  position: absolute; transform-origin: left center; height: max(3px, .55cqw); margin-top: -1.5px;
+  background: repeating-linear-gradient(to right, var(--board-ink) 0 1.65cqw, transparent 1.65cqw 2.85cqw);
+  opacity: .8;
 }
 .blitz .an-arrow.t-good { filter: drop-shadow(0 1px 1px #0e263d99); }
 .blitz-practice button.quiet { width: 100%; justify-content: space-between; text-decoration: none; }

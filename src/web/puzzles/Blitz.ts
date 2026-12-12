@@ -72,6 +72,7 @@ function showAnswer(stage: Stage, move: Move, solution: boolean) {
   const tone = solution ? "good" : "threat";
   if (mate) {
     stage.trace(move.from, move.to);
+    stage.check(mate.king);
     for (const at of mate.checkers) stage.arrow(at, mate.king, tone, { stopShort: true });
     for (const at of mate.marked) stage.ring(at, "played");
     return mate.text;

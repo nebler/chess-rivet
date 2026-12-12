@@ -61,7 +61,7 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
           p.cell.removeAttribute("data-pressed")
           if (p.lifted && p.piece) {
             // A legal move replaces the source sprite. Otherwise let this one settle home.
-            p.piece.classList.remove("bd-lifted")
+            p.piece.classList.remove("bd-lifted", "touch-lift")
             p.piece.style.removeProperty("translate")
           }
         }
@@ -92,6 +92,7 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
           if (!press.lifted) {
             press.lifted = true
             press.piece.classList.add("bd-lifted")
+            press.piece.classList.toggle("touch-lift", e.pointerType === "touch")
             Queue.offerUnsafe(queue, { _tag: "Lift", from: press.square })
           }
           // Lift and drop change chess state. Pointer motion only moves one sprite.
