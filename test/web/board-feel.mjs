@@ -97,6 +97,12 @@ try {
     await wait(320);
     const initial = await rect();
     await shot("daily");
+    assert.equal(await page.$(".bd-arrow"), null);
+    await page.click(".puzzle-original");
+    await page.waitForSelector(".bd-arrow");
+    await wait(490);
+    await shot("original");
+    await page.click(".puzzle-original");
     const drag = async (from,to) => {
       if (mobile) {
         const touch = await page.touchscreen.touchStart(...point(initial,from));
@@ -123,6 +129,8 @@ try {
     await trace("Daily drag capture");
     await page.waitForSelector(".puzzle-review");
     await shot("fork");
+    assert.equal((await page.$$(".puzzle-lines button")).length, 2);
+    assert.equal(await page.$(".puzzle-review .puzzle-primary"), null);
     await page.click(".puzzle-steps button:last-child");
     await wait(440);
     assert.match(await page.$eval(".puzzle-heading", n => n.textContent), /Find the follow-up/);

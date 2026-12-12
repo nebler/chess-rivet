@@ -11,7 +11,7 @@ export const pos = (square: string, flipped: boolean) => {
 const SHAFT_HW = 0.0625
 const HEAD_HW = 0.185
 const HEAD_LEN = 0.30
-const TAIL_OFFSET = 0.22
+const TAIL_OFFSET = 0.34
 const TIP_OFFSET = 0.05
 
 const fmt = (n: number) => Number(n.toFixed(4))
