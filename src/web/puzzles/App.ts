@@ -14,7 +14,7 @@ import { SymbolMount } from "../symbolMount.ts";
 import { Board, type BoardEvent } from "../Board.ts";
 import { playFromGame } from "../rematch/studies.ts";
 import { immediate } from "../analysis/shared/lesson.ts";
-import { checkingIdea, lostGuard } from "./combination.ts";
+import { captureIdea, checkingIdea, lostGuard } from "./combination.ts";
 import { mateDiagram, stalemateDiagram } from "./mate.ts";
 import { moveCaption, PIECE } from "../moveCaption.ts";
 import "../motion.css";
@@ -511,23 +511,18 @@ const App = Def.make({
     const nextCapture = opponentMoved && arrow && priorStep?.san.endsWith("+") && arrow.from === priorStep.to
       ? new Chess(step!.fen).move(arrow.uci) : null;
     const exercise = nextCapture?.captured && !nextCapture.promotion && !active?.isCheck() && continueLine ? nextCapture : null;
+    const combination = exercise && captureIdea(priorStep, step, exercise);
     const followup = exercise && (model.followMiss ? `Try again. Look for the marked capture with your ${PIECE[exercise.piece]}.`
+      : combination?.skewer ? "What did the king leave exposed? Play the capture."
       : `They had to answer the check. Try the capture with your ${PIECE[exercise.piece]}.`);
     const boardInput = (event: BoardEvent) => exercise
       ? Message.Follow({ event, from: exercise.from, to: exercise.to, san: exercise.san })
       : Message.Changed({ event });
-    // A check followed by a capture need not be a fork. Both targets must be
-    // attacked by this piece in the earlier frame, before the king moves.
-    const check = line[model.index - 3];
-    const fork = shown?.captured && check?.san.endsWith("+") && check.to === shown.from
-      && priorStep?.san.startsWith("K") && shown.color === root.turn()
-      ? new Chess(check.fen) : null;
-    const payoff = fork && shown?.captured && priorStep && fork.get(shown.to)?.type === shown.captured
-      && [priorStep.from, shown.to].every(target => fork.attackers(target as Square, shown.color).includes(shown.from))
-      ? `The king had to escape check, so your ${PIECE[shown.piece]} took the ${PIECE[shown.captured]} on ${shown.to}.` : null;
+    const payoff = shown?.captured && shown.color === root.turn()
+      ? captureIdea(line[model.index - 3], priorStep, shown) : null;
     const verdict = stale ? "Stalemate" : mate ? "Checkmate"
       : loss ? (model.index === 1 ? "An undefended " + loss.piece : "They take your " + loss.piece)
-      : idea ? idea.title : payoff ? "The fork pays off"
+      : idea ? idea.title : payoff ? payoff.title
       : exercise ? "Find the follow-up" : opponentMoved ? "Their reply"
       : model.index > 1 && shown?.captured ? "You take the " + PIECE[shown.captured]
       : model.index > 1 ? "Your follow-up"
@@ -535,7 +530,7 @@ const App = Def.make({
       : model.line === "bestLine" && !passed ? "A better move" : heading;
     const reviewText = stale ? stale.text
       : loss ? (model.index === 1 ? loss.warning : loss.result)
-      : mate ? mate.text : idea ? idea.text : payoff ? payoff : followup ? followup : !step ? "Starting position" : cue?.text ? cue.text : model.index > 1 ? caption
+      : mate ? mate.text : idea ? idea.text : payoff ? payoff.text : followup ? followup : !step ? "Starting position" : cue?.text ? cue.text : model.index > 1 ? caption
       : model.line === "candidateLine" && solvedReason ? solvedReason
       : model.line === "candidateLine" && arrow ? caption + " They can reply with " + arrow.san + "."
       : caption;
@@ -571,7 +566,7 @@ const App = Def.make({
         pending: !receipt && chosen && previewing < 0 ? { from: chosen.from, to: chosen.to, after: chosen.after, slide: model.tapped } : null,
         verdict: passed === null ? null : passed ? "good" : "bad",
         hint: exercise ? model.followMiss ? exercise.to : null : previewing >= 0 ? null : ownResult?.threatenedSquare ?? (model.hint >= 2 ? assignment.hints.square : model.square),
-        rays: loss && model.index === 1 ? [loss] : stale?.rays ?? mate?.rays ?? idea?.rays ?? [],
+        rays: combination?.skewer && exercise && !model.selected ? [exercise] : loss && model.index === 1 ? [loss] : stale?.rays ?? mate?.rays ?? idea?.rays ?? [],
         marked: mate?.marked ?? idea?.rays.map(ray => ray.to) ?? [],
         arrows: mate ? mate.checkers.map(from => ({from, to: mate.king, tone: active!.turn() === root.turn() ? "bad" : "good"}))
           : loss ? [loss.arrow] : idea ? idea.arrows : cue?.from && cue.targets.length ? cue.targets.map(to => ({ from: cue.from!, to, tone: cue.tone === "good" ? "good" : "threat" }))

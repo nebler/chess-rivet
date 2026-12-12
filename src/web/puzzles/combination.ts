@@ -49,3 +49,22 @@ export function lostGuard(root: Chess, played?: LineStep, reply?: LineStep) {
     result: `Their ${attacker} took your ${piece} on ${to}. You can’t take back.`,
     arrow: { from: capture.from, to, tone: "bad" as const } };
 }
+
+/** Distinguish an attack that was already there from one uncovered by the king. */
+export function captureIdea(check: LineStep | undefined, reply: LineStep | undefined, move: Move) {
+  if (!move.captured || !check?.san.endsWith("+") || check.to !== move.from || !reply?.san.startsWith("K")) return null;
+  const board = new Chess(check.fen);
+  const king = reply.from as Square;
+  const checkers = board.attackers(king, move.color);
+  const target = board.get(move.to);
+  if (!checkers.includes(move.from) || target?.type !== move.captured || target.color === move.color) return null;
+  const piece = PIECE[move.piece], victim = PIECE[move.captured];
+  if (onRay(move.from, king, move.to)) {
+    const path = move.from[0] === move.to[0] ? "file" : move.from[1] === move.to[1] ? "rank" : "diagonal";
+    return { title: "The skewer pays off", skewer: true,
+      text: `The king left ${king}, opening the ${path} for your ${piece} to take the ${victim} on ${move.to}.` };
+  }
+  if (!board.attackers(move.to, move.color).includes(move.from)) return null;
+  return { title: checkers.length > 1 ? "Double check and a fork" : "The fork pays off", skewer: false,
+    text: `The king had to escape check, so your ${piece} took the ${victim} on ${move.to}.` };
+}
