@@ -495,7 +495,7 @@ const App = Def.make({
       ? immediate(active, shown, root.turn()) : null;
     const mate = active && mateDiagram(active);
     // A replay from the payoff revisits both threats. Leave the second target
-    // for the player to find on their first pass through a double check.
+    // for the player to find on their first pass through the line.
     const revisiting = model.stepFrom > model.index;
     const idea = active && shown && !mate && tone === "good" && shown.color === root.turn()
       ? checkingIdea(active, shown, arrow, line[model.index + 1], !revisiting && !catalogResult && passed === true) : null;
@@ -513,6 +513,7 @@ const App = Def.make({
     ].filter(({name}) => reviewLine(receipt, name).length && !(duplicateSolution && name === "bestLine") && !(duplicateGame && name === "punishLine"));
     const opponentMoved = active && active.turn() === root.turn();
     const continueLine = passed && replayIndex < replay.length && model.line !== "punishLine";
+    const comparing = continueLine && model.stepFrom === replay.length && replayIndex === replay.length - 2;
     const priorStep = line[model.index - 2];
     const nextCapture = opponentMoved && arrow && priorStep?.san.endsWith("+") && arrow.from === priorStep.to
       ? new Chess(step!.fen).move(arrow.uci) : null;
@@ -565,7 +566,7 @@ const App = Def.make({
     return h.section.class("puzzle-layout").onMount(StepKeys().pipe(Mount.map((delta) => Message.Step({ delta })))).children(
       h.div.class("puzzle-instruction").children(
         h.p.class("puzzle-meta puzzle-eyebrow").children(
-          exercise ? "Your turn" : receipt ? (opponentMoved ? "Opponent" : model.line === "punishLine" ? "In your game" : model.line === "candidateLine" ? "Your move" : "Solution")
+          exercise ? "Your turn" : receipt ? (opponentMoved ? "Opponent" : model.line === "punishLine" ? "In your game" : model.line === "candidateLine" ? "You played" : "Solution")
             : context ? "From your game" : "Lichess",
           exercise ? " · " + (root.turn() === "b" ? "Black" : "White") + " after " + step!.san : receipt ? (step ? " · " + step.san : "") : previewing >= 0 ? " · Game replay" : ` · ${root.turn() === "b" ? "Black" : "White"} to move`,
           queue.total > 1 ? h.span.class("set-n").children(`Puzzle ${Math.min(queue.total, queue.completed + 1)} of ${queue.total}`) : null),
@@ -578,7 +579,10 @@ const App = Def.make({
         ) : null,
       ),
       receipt ? h.div.class("puzzle-explanation").attr("aria-live", "polite").children(
-        h.p.class("puzzle-candidate").children(reviewText),
+        h.p.class("puzzle-candidate").children(
+          payoff && shown?.captured ? h.img.class("captured-piece").attr("alt", "")
+            .attr("src", `/drills/pieces/${shown.color === "w" ? "b" : "w"}${shown.captured.toUpperCase()}.svg`) : null,
+          reviewText),
         ownResult?.squarePassed === false ? h.p.children(`The threatened square was ${ownResult.threatenedSquare}.`) : null,
       ) : null,
       h.div.class("puzzle-board").children(Board(h, {
@@ -657,7 +661,7 @@ const App = Def.make({
           finishedLine ? button(payoff ? payoff.replay : "Replay", Message.Replay({ index: payoff ? replayIndex - 2 : 0 }), "tactic-replay") : null,
           exercise && guided ? button("Hide hint", Message.FollowHint(), "puzzle-next follow-hide") : null,
           pendingReply ? null : retry,
-          exercise || pendingReply ? null : continueLine ? button("Skip to end", Message.Replay({ index: replay.length }), "puzzle-next")
+          exercise || pendingReply ? null : continueLine ? button(comparing ? "Back to capture" : "Skip to end", Message.Replay({ index: replay.length }), "puzzle-next")
           : model.summary ? button("Back to results", Message.Summary(), retryMoment ? "puzzle-next" : "puzzle-primary")
           : practice ? h.div.class("puzzle-actions").children(button("Try again", Message.Next(), "puzzle-primary"), back)
             : button(progress === queue.total ? "Finish daily set" : "Next puzzle", Message.Next(), retryMoment ? "puzzle-next" : "puzzle-primary"),

@@ -180,3 +180,8 @@ a.puzzle-retry { justify-content: center; }
 .puzzle-notes .line-picker { margin: 0 0 12px; }
 
 .puzzle-board .bd-through { stroke-dasharray: .13 .13; }
+
+.captured-piece {
+  display: inline-block; vertical-align: middle; width: 1.45em; height: 1.45em;
+  margin: -.18em .35em 0 0; border-radius: var(--r); background: var(--board-light);
+}

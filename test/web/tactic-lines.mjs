@@ -93,7 +93,8 @@ try {
         }
         if (!i && name === "skewer") {
           assert.match(heading, /skewer/i);
-          assert(await page.$(".bd-guard"));
+          assert.equal(await page.$(".bd-guard"), null);
+          assert.doesNotMatch(caption, /queen|e1/);
         }
         if (name === "skewer" && i===1) assert.equal(await page.$(".bd-guard"), null);
         if (name === "skewer" && i===2) assert.match(caption, /diagonal.*queen/);
@@ -141,15 +142,21 @@ try {
       }
       if (passed) {
         assert.equal(await page.$(".puzzle-steps"), null);
+        assert(await page.$(flipped ? '.captured-piece[src$="/wQ.svg"]' : '.captured-piece[src$="/bQ.svg"]'));
         await click(".tactic-replay");
         await page.waitForFunction(title => document.querySelector(".puzzle-heading").textContent === title,
           {}, flipped ? "A skewer" : "Double check");
+        assert(await page.$(".bd-guard"));
         if (!flipped) {
           await page.waitForSelector('[data-square="a6"] .bd-covered');
           assert.equal((await page.$$(".bd-arrow")).length, 2);
           await wait(430);
           await page.screenshot({path:join(output,"replay-"+width+".png"),fullPage:true});
         }
+        assert.equal(await page.$eval(".puzzle-next", el => el.textContent), "Back to capture");
+        await click(".puzzle-next");
+        await page.waitForSelector(".tactic-replay");
+        assert(Math.abs(await top()-initial)<1);
       }
       assert.deepEqual(sent,[sequence[0]]);
       assert.deepEqual(errors,[]);
