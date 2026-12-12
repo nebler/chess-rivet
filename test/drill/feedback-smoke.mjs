@@ -83,8 +83,22 @@ try {
     const receipt = await (await pending).json();
     assert.equal(receipt.status, "graded");
     assert.equal(receipt.movePassed, passed);
-    await page.waitForSelector(".puzzle-replay");
-    const feedback = await page.$eval(".puzzle-explanation", (node) => node.textContent);
+    await page.waitForSelector(".puzzle-review");
+    const more = await page.$(".puzzle-notes summary");
+    assert(more);
+    assert(await page.$eval(".puzzle-review .puzzle-primary", n => n.getBoundingClientRect().bottom <= innerHeight));
+    if (!passed) {
+      assert.equal(await page.$$eval(".bd-closed", nodes => nodes.length), 3);
+      assert.match(await page.$eval(".puzzle-explanation", n => n.textContent), /draw/);
+      await page.click(".puzzle-lines button:nth-child(2)");
+      await page.waitForFunction(() => document.querySelector(".puzzle-heading").textContent === "Checkmate");
+      await page.click(".puzzle-lines button:first-child");
+      await page.waitForSelector(".bd-closed");
+    }
+    await new Promise(resolve => setTimeout(resolve, 600));
+    await page.screenshot({path:join(output, `feedback-${width}.png`),fullPage:true});
+    await more.click();
+    const feedback = await page.$eval(".puzzle-notes", (node) => node.textContent);
     assert.match(feedback, /Qe6 stalemates/);
     assert.match(feedback, /Qf8# gives checkmate/);
     if (passed) {
@@ -93,7 +107,7 @@ try {
     }
     assert(await page.evaluate(() => document.querySelector(".puzzle-explanation").getBoundingClientRect().bottom
       < document.querySelector(".puzzle-replay").getBoundingClientRect().top));
-    await page.screenshot({ path: join(output, `feedback-${width}.png`), fullPage: true });
+    await page.screenshot({ path: join(output, `notes-${width}.png`), fullPage: true });
     assert.deepEqual(errors, []);
     await page.close();
   }

@@ -38,7 +38,10 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   await page.setViewport({ width: 390, height: 844 });
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
-  await page.goto(http.url + "/drills");
+  await page.goto(http.url + "/puzzles");
+  assert.equal(page.url(),http.url + "/drills");
+  const alias = await fetch(http.url + "/puzzles/?mode=blitz", {redirect: "manual"});
+  assert.equal(alias.headers.get("location"), "/drills?mode=blitz");
   await page.type("[name=player]", "nebleroni");
   await page.type("[name=token]", token);
   await page.click("#login button");
@@ -69,7 +72,7 @@ try {
   const receipt = await last.json();
   assert.equal(receipt.status, "puzzle-complete");
   assert.equal(receipt.clean, true);
-  await page.waitForSelector(".puzzle-replay [aria-pressed=true]");
+  await page.waitForSelector(".puzzle-review .puzzle-primary");
   assert(await noOverflow());
   await button("Finish daily set").click();
   await page.waitForFunction(() => document.querySelector(".puzzle-finish h2")?.textContent === "Daily set complete");

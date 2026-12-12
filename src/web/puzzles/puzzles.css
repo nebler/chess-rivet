@@ -1,45 +1,27 @@
-/* === Puzzles: the board on the left, one column of text on the right === */
+/* Keep the board and the next decision in the same viewport. */
+main:has(.puzzle-modes) { padding-bottom: 36px; }
+main > .page-heading:has(.puzzle-modes) { padding-block: 18px 24px; }
+.page-heading:has(.puzzle-modes) h1 { margin-right: 20px; }
 .puzzle-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 600px) minmax(0, 1fr);
+  display: grid; align-items: start; justify-content: center;
+  grid-template-columns: minmax(0, min(612px, max(380px, 100dvh - 244px))) minmax(300px, 410px);
   grid-template-areas: "board instruction" "board explanation" "board panel";
-  grid-template-rows: auto auto 1fr;
-  align-items: start; column-gap: 80px; padding-top: 8px;
+  grid-template-rows: auto auto 1fr; column-gap: clamp(32px, 5vw, 80px);
 }
 .puzzle-board, .puzzle-board-loading { grid-area: board; min-width: 0; }
-.puzzle-instruction { grid-area: instruction; overflow-wrap: anywhere; display: grid; justify-items: start; gap: 10px; max-width: 480px; }
-.puzzle-explanation { grid-area: explanation; max-width: 480px; overflow-wrap: anywhere; }
-.puzzle-panel { grid-area: panel; min-width: 0; display: grid; align-content: start; gap: 18px; max-width: 480px; overflow-wrap: anywhere; margin-top: 28px; }
-.puzzle-meta { color: var(--ink-3); font-size: 15px; }
-.puzzle-theme { margin-bottom: 4px; }
+.puzzle-instruction { grid-area: instruction; display: grid; gap: 6px; overflow-wrap: anywhere; }
+.puzzle-explanation { grid-area: explanation; margin-top: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.puzzle-panel { grid-area: panel; min-width: 0; display: grid; align-content: start; gap: 12px; margin-top: 18px; overflow-wrap: anywhere; }
+.puzzle-meta { color: var(--ink-2); font-size: 15px; }
+.puzzle-eyebrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.set-n { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ink-2); }
 .sym-slot { display: contents; }
-.puzzle-instruction h2, .puzzle-finish h2 { font-size: 30px; font-weight: 600; line-height: 1.12; letter-spacing: -.03em; }
-.puzzle-heading { display: flex; align-items: center; gap: 12px; animation: arrive 500ms var(--ease-out) both; }
-.puzzle-mark { width: 14px; height: 14px; flex: none; border-radius: 1px; }
-.is-good .puzzle-mark { background: var(--good); }
-.is-bad .puzzle-mark { background: var(--mistake); }
-
-/* The move, set large: 5. Nxf7! */
-.puzzle-move { font-size: 104px; margin-top: 2px; }
-.puzzle-move .ann { display: inline-block; animation: arrive 900ms var(--ease-out) 250ms both; }
-
-/* The answer: one sentence large, then the why. */
-.puzzle-explanation { display: grid; gap: 12px; margin-top: 20px; }
-.puzzle-explanation > p:first-child { font-size: 22px; line-height: 1.4; letter-spacing: -.015em; }
-.puzzle-explanation > p:not(:first-child) { color: var(--ink-2); line-height: 1.65; max-width: 48ch; }
-.puzzle-candidate { font-weight: 550; }
-.puzzle-explanation:empty { display: none; }
-.puzzle-explanation { animation: arrive 600ms var(--ease-out) 150ms both; }
-
-/* Set progress: n/total and one square per puzzle. */
-.puzzle-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-variant-numeric: tabular-nums; }
-.puzzle-status > span:nth-child(3) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.set-n b { font-size: 28px; font-weight: 600; color: var(--ink); letter-spacing: -.03em; margin-right: 1px; }
-.set-squares { display: inline-flex; flex-wrap: wrap; gap: 4px; }
-.set-squares i { width: 12px; height: 12px; border-radius: 1px; box-shadow: inset 0 0 0 1.3px var(--ink-3); }
-.set-squares i.done { background: var(--ink); box-shadow: none; }
-.set-squares i.now { background: var(--action); box-shadow: none; }
-.puzzle-panel > .puzzle-status { order: -1; margin-bottom: 8px; }
+.puzzle-instruction h2, .puzzle-finish h2 { font-size: 30px; font-weight: 600; line-height: 1.14; letter-spacing: -.03em; }
+.puzzle-notes { width: 100%; color: var(--ink-2); font-size: 15px; line-height: 1.48; }
+.puzzle-notes summary { cursor: pointer; min-height: 44px; padding-block: 10px; }
+.puzzle-notes p { margin-bottom: 8px; }
+.puzzle-panel > .puzzle-leadin { order: 2; }
+.puzzle-hints { order: 1; }
 
 /* Controls. */
 .puzzle-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
@@ -55,24 +37,18 @@
   .puzzle-actions button:not(.puzzle-primary):hover:not(:disabled) { background: var(--surface); }
 }
 .puzzle-actions button:active:not(:disabled), .puzzle-review > button:active { scale: .97; }
-.puzzle-review { display: grid; justify-items: start; gap: 16px; border-top: 1px solid var(--rule); padding-top: 4px; animation: m-fade-in 400ms ease-out 300ms both; }
-.puzzle-review > .puzzle-primary { margin-top: 18px; }
-.puzzle-feedback { font-size: 17px; animation: arrive 400ms var(--ease-out) both; }
-
-/* Line tabs: Best line · Your line · Game move. */
-.puzzle-review > .puzzle-actions[aria-label="Choose a line"] { gap: 28px; }
-.puzzle-review > .puzzle-actions[aria-label="Choose a line"] button {
-  position: relative; box-shadow: none; padding: 12px 0 10px; color: var(--ink-3); background: none;
+.puzzle-review { display: grid; gap: 12px; }
+.puzzle-feedback { font-size: 16px; }
+.puzzle-actions.puzzle-lines { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); gap: 0; border-bottom: 1px solid var(--hair); }
+.puzzle-actions.puzzle-lines button {
+  position: relative; box-shadow: none; padding-inline: 4px; color: var(--ink-2); font-size: 15px;
 }
-.puzzle-review > .puzzle-actions[aria-label="Choose a line"] button[aria-pressed="true"] { color: var(--ink); }
-.puzzle-review > .puzzle-actions[aria-label="Choose a line"] button[aria-pressed="true"]::after {
-  content: ""; position: absolute; left: 0; right: 0; top: -5px; height: 3px; background: var(--ink);
+.puzzle-actions.puzzle-lines button[aria-pressed=true] {
+  color: var(--ink); box-shadow: inset 0 -2px var(--ink); border-radius: 0;
 }
-
-/* Keep the controls directly under the position, even when the caption wraps. */
 .puzzle-steps {
   display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  gap: 10px 16px; align-items: center; margin: 20px auto 0; max-width: 420px; text-align: center;
+  gap: 6px 12px; align-items: center; margin: 12px auto 0; max-width: 420px; text-align: center;
 }
 .puzzle-steps .control { padding-inline: 8px; }
 .puzzle-steps p { grid-column: 1 / -1; line-height: 1.4; }
@@ -120,28 +96,29 @@
 
 .puzzle-loading { grid-template-areas: "board instruction"; grid-template-rows: auto; }
 
+
 @media (max-width: 1000px) {
+  main > .page-heading:has(.puzzle-modes) { padding-block: 8px 12px; }
+  .page-heading:has(.puzzle-modes) h1 { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .puzzle-instruction h2 { font-size: 23px; }
+  .puzzle-panel, .puzzle-explanation { margin-top: 10px; }
+}
+@media (max-width: 760px) {
   .puzzle-layout {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "instruction" "board" "explanation" "panel";
-    grid-template-rows: auto;
-    padding-top: 0;
+    grid-template-columns: minmax(0, min(530px, max(310px, 100dvh - 398px)));
+    grid-template-areas: "instruction" "board" "explanation" "panel"; grid-template-rows: auto;
   }
-  .puzzle-board, .puzzle-board-loading { margin: 18px 0 8px; max-width: 560px; }
-  .puzzle-explanation { margin-top: 20px; }
-  .puzzle-panel { margin-top: 24px; }
-  .puzzle-instruction h2 { font-size: 24px; }
-  .puzzle-move { font-size: 72px; }
-  .puzzle-explanation > p:first-child { font-size: 19px; }
+  .puzzle-instruction { gap: 3px; margin-bottom: 12px; }
+  .puzzle-board, .puzzle-board-loading { margin: 0 0 4px; }
+  .puzzle-meta { font-size: 14px; }
+  .puzzle-actions .puzzle-primary { flex: 1 0 100%; }
+  .puzzle-review, .puzzle-panel { gap: 8px; }
+  .puzzle-review > .puzzle-primary { min-height: 46px; }
+  .puzzle-steps { margin-top: 8px; }
+  .puzzle-steps .control { font-size: 14px; }
   .puzzle-loading { grid-template-areas: "instruction" "board"; }
 }
-@media (max-width: 560px) {
-  .puzzle-board, .puzzle-board-loading { margin-inline: -16px; }
-  .puzzle-steps { padding-inline: 16px; column-gap: 10px; }
-  .puzzle-board .board.bd, .puzzle-board .board.bd > div:first-child { border-radius: 0; }
-  .puzzle-actions .puzzle-primary { flex: 1 0 100%; }
-}
 @media (prefers-reduced-motion: reduce) {
-  .puzzle-heading, .puzzle-explanation, .puzzle-review, .puzzle-feedback, .puzzle-hints > div, .puzzle-move .ann { animation: none; }
+  .puzzle-hints > div { animation: none; }
   .puzzle-actions button:active:not(:disabled), .puzzle-review > button:active { scale: none; }
 }

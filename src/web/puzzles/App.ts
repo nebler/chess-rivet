@@ -35,8 +35,6 @@ const Model = Schema.Struct({
   stepFrom: Schema.Number,
   /** The chosen move came from taps or keys, so it slides; a dropped piece is already there. */
   tapped: Schema.Boolean,
-  /** A wrong answer was just graded: the chosen piece slides back home. */
-  undo: Schema.Boolean,
   /** The puzzle just appeared: the move that led to it slides in once. */
   intro: Schema.Boolean,
   /** The "how the position arose" replay is folded away until asked for. */
@@ -88,7 +86,7 @@ function gameFeedback(played: string, explanations: readonly string[]) {
 const fresh = {
   selected: null, square: null, move: null, attemptId: null, drag: null, promotion: null,
   error: "", indeterminate: false, hint: 0, index: 0, line: "bestLine", feedback: "", preview: -1,
-  stepFrom: -9, tapped: false, undo: false, intro: false, leadInOpen: false,
+  stepFrom: -9, tapped: false, intro: false, leadInOpen: false,
 };
 
 /** The answer to send once a legal move is on the board: moves submit as soon as they are made. */
@@ -158,7 +156,13 @@ const HoldPlace = Mount.make("PuzzleHoldPlace", { args: { layout: Schema.String 
 
 /** The moves of the line being replayed after a result, if any. */
 function reviewLine(receipt: AttemptReceipt | null, line: string): readonly LineStep[] {
-  if (receipt?.status === "puzzle-complete") return receipt.line;
+  if (receipt?.status === "puzzle-complete") {
+    if (line === "candidateLine" && !receipt.solved) {
+      // A miss starts from the actual decision, which may be partway through the puzzle.
+      return [receipt.candidate];
+    }
+    return receipt.line;
+  }
   if (receipt?.status === "graded") return receipt[line as ReviewLine] ?? [];
   return [];
 }
@@ -205,13 +209,13 @@ const App = Def.make({
       const passed = reply.receipt.status === "graded" ? reply.receipt.movePassed
         : reply.receipt.status === "puzzle-complete" && reply.receipt.solved;
       playSound(passed ? "correct" : "miss");
-      // A right answer stays on the board where the user put it (the played move is step 1 of their line);
-      // a wrong one is taken back so the best line can start from the puzzle.
-      const index = reply.receipt.status === "puzzle-complete" && reply.receipt.solved ? reply.receipt.line.length
-        : reply.receipt.status === "graded" && passed && reply.receipt.candidateLine.length ? 1 : 0;
-      const line = reply.receipt.status === "graded" && reply.receipt.movePassed ? "candidateLine" : "bestLine";
-      return $.evolve({ receipt: reply.receipt, busy: false, index, line, error: "", indeterminate: false,
-        stepFrom: index, undo: !passed, intro: false });
+      const { receipt } = reply;
+      const line = receipt.status === "graded" ? (receipt.candidateLine.length ? "candidateLine" : "bestLine")
+        : passed ? "bestLine" : "candidateLine";
+      const index = receipt.status === "graded" ? Number(line === "candidateLine")
+        : reviewLine(receipt, line).length;
+      return $.evolve({ receipt, busy: false, index, line, error: "", indeterminate: false,
+        stepFrom: index, intro: false });
     },
     Hint: ($) => {
       const assignment = ($.model.queue as DailyQueue | null)?.assignment;
@@ -247,16 +251,21 @@ const App = Def.make({
       return submission ? $.evolve({ move, attemptId, promotion: null, busy: true, error: "" })
         .run(Request.make({ submission })) : $.model;
     },
-    Replay: ($, { index }) => $.evolve({ index, stepFrom: $.model.index, undo: false }),
+    Replay: ($, { index }) => $.evolve({ index, stepFrom: $.model.index }),
     Preview: ($, { index }) => $.evolve({ preview: index, selected: null, drag: null,
       stepFrom: previewStep($.model), intro: false }),
-    Line: ($, { name }) => $.evolve({ line: name, index: 0, stepFrom: 0, undo: false }),
+    Line: ($, { name }) => {
+      const receipt = $.model.receipt as AttemptReceipt;
+      const assignment = ($.model.queue as DailyQueue).assignment;
+      const index = name === "bestLine" && assignment?.source === "lichess" ? assignment.step + 1 : 1;
+      return $.evolve({ line: name, index: Math.min(index, reviewLine(receipt, name).length), stepFrom: -1 });
+    },
     Step: ($, { delta }) => {
       const receipt = $.model.receipt as AttemptReceipt | null;
       if (receipt) {
         const length = reviewLine(receipt, $.model.line).length;
         const index = Math.max(0, Math.min(length, $.model.index + delta));
-        return index === $.model.index ? $.model : $.evolve({ index, stepFrom: $.model.index, undo: false });
+        return index === $.model.index ? $.model : $.evolve({ index, stepFrom: $.model.index });
       }
       const assignment = ($.model.queue as DailyQueue | null)?.assignment;
       const moves = assignment?.source === "own" ? assignment.context.leadIn?.moves.length ?? 0 : 0;
@@ -350,11 +359,11 @@ const App = Def.make({
     const previewing = !receipt && leadIn && model.preview >= 0 ? model.preview : -1;
     const previewMove = previewing > 0 ? leadIn!.moves[previewing - 1] : undefined;
     const chosen = root.moves({ verbose: true }).find((move) => move.lan === model.move);
-    const line: readonly LineStep[] = catalogResult?.line ??
-      ownResult?.[model.line as ReviewLine] ?? [];
+    const line = reviewLine(receipt, model.line);
+    const startFen = catalogResult && model.line === "bestLine" ? catalogResult.rootFen : assignment.fen;
     const step = line[model.index - 1];
     const arrow = line[model.index];
-    const tone = model.line === "punishLine" || (model.line === "candidateLine" && ownResult?.movePassed === false)
+    const tone = model.line === "punishLine" || (model.line === "candidateLine" && !ownResult?.movePassed)
       ? "bad" : "good";
     const targets = model.selected ? root.moves({ square: model.selected as Square, verbose: true }).map((move) => move.to) : [];
     const naming = assignment.source === "own" && assignment.needsSquare && !model.square;
@@ -365,7 +374,7 @@ const App = Def.make({
     const shownStep = previewing >= 0 ? previewing : leadSteps;
     const replay = receipt ? line : model.leadInOpen && !model.busy ? leadIn?.moves ?? [] : [];
     const replayIndex = receipt ? model.index : shownStep;
-    const replayStart = receipt ? catalogResult?.rootFen ?? assignment.fen : leadIn?.start;
+    const replayStart = receipt ? startFen : leadIn?.start;
     const replayMove = replay[replayIndex - 1];
     const before = replay[replayIndex - 2]?.fen ?? replayStart;
     const caption = replayMove && before
@@ -377,7 +386,7 @@ const App = Def.make({
       : model.intro && !chosen;
     const stepBack = receipt
       ? model.index === model.stepFrom - 1 ? line[model.stepFrom - 1] ?? null
-        : model.undo && !step && chosen && !catalogResult?.rootFen ? chosen : null
+        : null
       : fromPreview && shownStep === model.stepFrom - 1 ? leadIn?.moves[model.stepFrom - 1] ?? null : null;
     const clean = ownResult ? ownResult.clean ?? (ownResult.movePassed && ownResult.squarePassed !== false)
       : catalogResult?.clean;
@@ -398,7 +407,6 @@ const App = Def.make({
       ...(assignment.hints.square ? [{ label: "Square", text: assignment.hints.square }] : []),
       ...(assignment.hints.answer ? [{ label: "Answer", text: assignment.hints.answer }] : []),
     ];
-    const streak = receipt ? clean ? queue.streak + 1 : 0 : queue.streak;
     const progress = queue.completed + (receipt ? 1 : 0);
     const context = assignment.source === "own" ? assignment.context : null;
     const explanations = ownResult?.explanation ?? catalogResult?.explanation ?? [];
@@ -407,12 +415,20 @@ const App = Def.make({
     const gameNotes = ownResult && context ? gameFeedback(context.playedSan, explanations) : [];
     const answer = ownResult && !ownResult.movePassed ? ownResult.bestLine[0]
       : catalogResult && !catalogResult.solved ? catalogResult.line[assignment.source === "lichess" ? assignment.step : 0] : null;
-    // The move set large once graded: the answer with "!" when it worked, your move with "?" when not.
-    const turnNumber = Number(assignment.fen.split(" ")[5]) || 1;
-    const shownMove = ownResult ? (ownResult.movePassed ? ownResult.candidateLine[0] : chosen ?? ownResult.candidateLine[0])
-      : catalogResult ? (catalogResult.solved ? catalogResult.candidate : catalogResult.candidate) : null;
-    const bigMove = receipt && shownMove ? { san: shownMove.san, good: Boolean(passed),
-      number: `${turnNumber}${root.turn() === "b" ? "…" : "."}` } : null;
+    const active = step && new Chess(step.fen);
+    const stale = active?.isStalemate();
+    const mate = active?.isCheckmate();
+    const tracks = [
+      { name: "candidateLine", label: "Your move" },
+      { name: "bestLine", label: "Solution" },
+      { name: "punishLine", label: "In game" },
+    ].filter(({name}) => reviewLine(receipt, name).length && !(catalogResult?.solved && name === "candidateLine"));
+    const verdict = stale ? "Stalemate" : mate ? "Checkmate" : heading;
+    const reviewText = stale ? "The king has no legal move and isn’t in check. That makes it a draw."
+      : mate ? caption : !step ? "Starting position" : model.index > 1 ? caption
+      : model.line === "candidateLine" && solvedReason ? solvedReason
+      : model.line === "candidateLine" && arrow ? caption + " Try their reply."
+      : caption;
     // The puzzle's theme: the tactic in the line that solves it, else the kind of moment it came from.
     const solution = ownResult ? (ownResult.movePassed ? ownResult.candidateLine : ownResult.bestLine)
       : catalogResult?.line ?? [];
@@ -420,30 +436,22 @@ const App = Def.make({
     const theme = symbolFor(motif ?? (assignment.source === "own" ? assignment.kind : assignment.kind === "defend" ? "missed-threat" : "missedTactic"));
     return h.section.class("puzzle-layout").onMount(StepKeys().pipe(Mount.map((delta) => Message.Step({ delta })))).children(
       h.div.class("puzzle-instruction").children(
-        h.p.class("puzzle-meta").children(context ? "From your game" : "Matched Lichess puzzle",
-          receipt ? "" : previewing >= 0 ? " · Game replay" : ` · ${root.turn() === "b" ? "Black" : "White"} to move`),
-        h.p.class("tag puzzle-theme").children(h.span.class("sym-slot").attr("aria-hidden", "true").onMount(SymbolMount({ key: theme })), h.b.children(symbolLabel[theme])),
-        h.h2.key(heading).attr("role", "status").class(`puzzle-heading${passed === null ? "" : passed ? " is-good" : " is-bad"}`).children(
-          passed === null ? null : h.span.class("puzzle-mark").attr("aria-hidden", "true"),
-          previewing >= 0 ? "How the position arose" : heading,
+        h.p.class("puzzle-meta puzzle-eyebrow").children(
+          receipt ? (model.line === "punishLine" ? "In your game" : model.line === "candidateLine" ? "Your move" : "Solution")
+            : context ? "From your game" : "Lichess",
+          receipt ? (step ? " · " + step.san : "") : previewing >= 0 ? " · Game replay" : ` · ${root.turn() === "b" ? "Black" : "White"} to move`,
+          h.span.class("set-n").children(`${Math.min(queue.total,queue.completed+1)} / ${queue.total}`)),
+        h.h2.attr("role", "status").class("puzzle-heading").children(
+          previewing >= 0 ? "How the position arose" : receipt ? verdict : heading,
         ),
-        bigMove ? h.p.key(`big-${bigMove.san}`).class(`annot puzzle-move${bigMove.good ? " solved" : ""}`).attr("aria-hidden", "true").children(
-          h.span.class("no").children(bigMove.number), bigMove.san,
-          h.span.class(`ann ${bigMove.good ? "good" : "bad"}`).children(bigMove.good ? "!" : "?"),
-        ) : null,
-        context ? h.p.class("puzzle-meta").children(`vs ${context.opponent}, move ${context.moveNumber}.`,
-          receipt ? "" : ` You played ${context.playedSan}.`) : null,
+        !receipt && context ? h.p.class("puzzle-meta").children(`vs ${context.opponent} · Move ${context.moveNumber} · You played ${context.playedSan}`) : null,
       ),
-      receipt && (solvedReason || gameNotes.length || explanations.length || answer || ownResult?.squarePassed === false)
-        ? h.div.class("puzzle-explanation").attr("aria-live", "polite").children(
-          solvedReason ? h.p.class("puzzle-candidate").children(solvedReason) : null,
-          ...gameNotes.map((sentence, index) => h.p.class(index === 0 ? "puzzle-game-move" : "").children(sentence)),
-          ...(!ownResult ? explanations.map((sentence) => h.p.children(sentence)) : []),
-          answer && !explanations.length ? h.p.children(`Try ${answer.san}.`) : null,
-          ownResult?.squarePassed === false ? h.p.children(`The threatened square was ${ownResult.threatenedSquare}.`) : null,
-        ) : null,
+      receipt ? h.div.class("puzzle-explanation").attr("aria-live", "polite").children(
+        h.p.class("puzzle-candidate").children(reviewText),
+        ownResult?.squarePassed === false ? h.p.children(`The threatened square was ${ownResult.threatenedSquare}.`) : null,
+      ) : null,
       h.div.class("puzzle-board").onMount(HoldPlace({ layout: receipt ? "review" : "solve" })).children(Board(h, {
-        fen: previewing === 0 ? leadIn!.start : previewMove?.fen ?? step?.fen ?? catalogResult?.rootFen ?? assignment.fen,
+        fen: previewing === 0 ? leadIn!.start : previewMove?.fen ?? step?.fen ?? startFen,
         flipped: root.turn() === "b", selected: model.selected, targets, lastMove,
         slide, back: stepBack,
         pending: !receipt && chosen && previewing < 0 ? { from: chosen.from, to: chosen.to, after: chosen.after, slide: model.tapped } : null,
@@ -456,21 +464,14 @@ const App = Def.make({
           pointer: (event) => Message.Changed({ event }),
           key: (square) => Message.Changed({ event: { _tag: "Tap", square } }),
         },
-      }), replay.length ? h.div.class("puzzle-steps").attr("role", "group")
+      }), replay.length && (!receipt || replay.length > 1) ? h.div.class("puzzle-steps").attr("role", "group")
         .attr("aria-label", receipt ? "Review the line" : "Replay your game").children(
           button("Previous move", Message.Step({ delta: -1 }), "control", replayIndex === 0),
           h.span.class("puzzle-meta").children(`${replayIndex} / ${replay.length}`),
           button("Next move", Message.Step({ delta: 1 }), "control", replayIndex === replay.length),
-          h.p.attr("role", "status").children(caption),
+          receipt ? null : h.p.attr("role", "status").children(caption),
         ) : null),
       h.div.class("puzzle-panel").attr("aria-busy", model.busy ? "true" : "false").children(
-        h.div.class("puzzle-status puzzle-meta").children(
-          h.span.class("set-n").children(h.b.children(String(progress)), `/${queue.total}`),
-          h.span.class("set-squares").attr("role", "img")
-            .attr("aria-label", `${practice ? "Review puzzle progress" : "Daily set progress"}: ${progress} of ${queue.total} complete`)
-            .children(...Array.from({ length: Math.min(queue.total, 24) }, (_, i) =>
-              h.i.key(String(i)).class(i < queue.completed ? "done" : i < progress || (!receipt && i === progress) ? "now" : ""))),
-          practice || !streak ? null : h.span.children(`Streak ${streak}`)),
         !receipt && model.feedback ? h.p.key(model.feedback).class("puzzle-feedback").attr("role", "status").children(model.feedback) : null,
         !receipt && model.square ? h.div.class("puzzle-actions").children(
           h.span.children(`Marked ${model.square}`), button("Change square", Message.ClearSquare(), "", model.busy),
@@ -502,23 +503,28 @@ const App = Def.make({
             h.div.key(label).children(h.dt.children(label), h.dd.children(text))),
         ) : null,
         receipt ? h.div.class("puzzle-review").children(
-          clean ? h.p.class("puzzle-meta").children("Solved unaided") : null,
-          clean === false && (catalogResult?.solved || (ownResult?.movePassed && ownResult.squarePassed !== false))
-            ? h.p.class("puzzle-meta").children("Solved with a hint") : null,
-          ownResult ? h.div.class("puzzle-actions").attr("aria-label", "Choose a line").children(
-            [["bestLine", "Best line"], ["candidateLine", "Your line"], ["punishLine", "Best reply to your game move"]]
-              .map(([name, label]) => ownResult[name as ReviewLine]?.length ? h.button
-                .attr("type", "button").attr("aria-pressed", model.line === name ? "true" : "false")
-                .on("click", () => Message.Line({ name: name! })).children(label!) : null),
-          ) : null,
-          line.length ? h.div.class("puzzle-actions puzzle-replay replay").attr("aria-label", "Replay moves").children(
-            button("Start", Message.Replay({ index: 0 })),
-            ...line.map((move, index) => h.button.attr("type", "button")
-              .attr("aria-pressed", model.index === index + 1 ? "true" : "false")
-              .on("click", () => Message.Replay({ index: index + 1 })).children(move.san)),
+          tracks.length > 1 ? h.div.class("puzzle-actions puzzle-lines").attr("aria-label", "Choose a line").children(
+            ...tracks.map(({name, label}) => h.button.attr("type", "button")
+              .attr("aria-pressed", model.line === name ? "true" : "false")
+              .on("click", () => Message.Line({ name })).children(label)),
           ) : null,
           practice ? h.div.class("puzzle-actions").children(button("Try again", Message.Next(), "puzzle-primary"), back)
             : button(progress === queue.total ? "Finish daily set" : "Next puzzle", Message.Next(), "puzzle-primary"),
+          h.details.key(receipt.attemptId).class("puzzle-notes").children(
+            h.summary.children("Move details"),
+            h.p.class("tag puzzle-theme").children(h.span.class("sym-slot").attr("aria-hidden", "true").onMount(SymbolMount({ key: theme })), h.b.children(symbolLabel[theme])),
+            clean ? h.p.class("puzzle-meta").children("Solved unaided") : passed ? h.p.class("puzzle-meta").children("Solved with a hint") : null,
+            solvedReason ? h.p.children(solvedReason) : null,
+            ...gameNotes.map(sentence => h.p.children(sentence)),
+            ...(!ownResult ? explanations.map(sentence => h.p.children(sentence)) : []),
+            answer && !explanations.length ? h.p.children(`Try ${answer.san}.`) : null,
+            line.length ? h.div.class("puzzle-actions puzzle-replay replay").attr("aria-label", "Replay moves").children(
+              button("Start", Message.Replay({ index: 0 })),
+              ...line.map((move, index) => h.button.attr("type", "button")
+                .attr("aria-pressed", model.index === index + 1 ? "true" : "false")
+                .on("click", () => Message.Replay({ index: index + 1 })).children(move.san)),
+            ) : null,
+          ),
         ) : back,
         error, model.indeterminate && !practice ? h.div.class("puzzle-actions").children(
           button("Defer for today", Message.Defer(), "", model.busy),

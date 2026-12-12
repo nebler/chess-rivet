@@ -487,6 +487,9 @@ export const Board = <M>(h: Html.H<M>, o: {
         const isWinnerKing = status.kind === "checkmate" && status.winnerKing === name
         const isStalemateKing = status.kind === "stalemate" && (status.kingSquare === name || status.otherKingSquare === name)
 
+        const closed = status.kind === "stalemate" && !real &&
+          Math.max(Math.abs(pos(status.kingSquare, o.flipped).x - x), Math.abs(pos(status.kingSquare, o.flipped).y - y)) === 1
+
         // Move-quality badge takes precedence on its square; king result badges appear on the kings.
         const squareBadge = o.badge && o.badge.square === name
           ? {
@@ -547,6 +550,7 @@ export const Board = <M>(h: Html.H<M>, o: {
             y === 7
               ? h.span.key("file").class("bd-coord bd-file pointer-events-none absolute leading-none").children(name[0]!)
               : null,
+            closed ? h.span.key("closed").class("bd-closed pointer-events-none absolute").attr("aria-hidden", "true") : null,
             isTarget
               ? piece
                 ? h.span.key("ring").attr("aria-hidden", "true").class("bd-ring pointer-events-none absolute")

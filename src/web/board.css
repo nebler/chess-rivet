@@ -152,3 +152,9 @@
   .page-heading .puzzle-modes a { padding-inline: 8px; }
   .page-heading:has(.puzzle-modes) .board-tools button { font-size: 0; padding: 0; gap: 0; width: 40px; }
 }
+
+/* Stalemate has no check ray. Mark the empty squares the king cannot enter. */
+.bd-closed {
+  inset: 36%; border-radius: 100%; border: 2px solid var(--board-ink);
+  background: linear-gradient(135deg, transparent 43%, var(--board-ink) 44% 56%, transparent 57%);
+}

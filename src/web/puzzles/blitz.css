@@ -7,7 +7,7 @@
 .puzzle-modes a[aria-current] { background: var(--ink); color: var(--page); }
 .puzzle-modes a:not([aria-current]):hover { background: var(--hair); }
 .blitz {
-  display: grid; grid-template-columns: minmax(0, min(544px, 75dvh)) minmax(260px, 380px);
+  display: grid; grid-template-columns: minmax(0, min(600px, max(380px, 100dvh - 190px))) minmax(260px, 380px);
   grid-template-areas: "board clock" "board panel" "board progress";
   grid-template-rows: auto 1fr auto; gap: 28px clamp(36px, 6vw, 88px); scroll-margin: 12px;
 }
@@ -39,7 +39,7 @@
 .blitz-marks .correct { background: var(--good-tint); }
 .blitz-marks :is(.miss,.timeout) { background: var(--mistake-tint); }
 @media (max-width: 760px) {
-  .blitz { grid-template-columns: minmax(0, min(100%, 60dvh)); justify-content: center; gap: 14px; grid-template-areas: "clock" "board" "panel" "progress"; }
+  .blitz { grid-template-columns: minmax(0, min(100%, max(292px, 100dvh - 428px))); justify-content: center; gap: 14px; grid-template-areas: "clock" "board" "panel" "progress"; }
   .blitz-clock strong { font-size: 48px; }
   .blitz-clock { align-items: center; gap: 6px; }
   .blitz-panel { gap: 10px; }

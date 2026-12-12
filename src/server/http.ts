@@ -254,6 +254,11 @@ export function createBankHttpHandler(
         return;
       }
 
+      if (method === "GET" && path === "/puzzles") {
+        res.writeHead(302, { location: "/drills" + url.search });
+        res.end();
+        return;
+      }
       if (method === "GET" && await serveDrillWeb(path, res)) return;
 
       if (method === "GET" && path === "/api/local-session") {
