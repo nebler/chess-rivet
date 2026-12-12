@@ -1,3 +1,4 @@
+import { legalTargets, type Destination } from "../../boardTargets.ts";
 import { boardGrip, dragging, gripOffsetY, navigateBoard, type BoardGrip } from "../../boardGrip.ts";
 import { Chess, type Square } from "chess.js";
 import { attachMarks, buildArrow, pos } from "../../marks.ts";
@@ -34,7 +35,7 @@ export class Stage {
   #fen = new Chess().fen();
   #play: PlayOptions | null = null;
   #selected: string | null = null;
-  #targets = new Set<string>();
+  #targets = new Map<string, Destination>();
   #hover: HTMLElement | null = null;
   #gesture: Gesture | null = null;
   #drag: BoardGrip & {
@@ -348,9 +349,12 @@ export class Stage {
     return this.#black ? `${FILES[7 - col]}${row + 1}` : `${FILES[col]}${8 - row}`;
   }
 
-  #legal(from: string): string[] {
-    try { return new Chess(this.#fen).moves({ square: from as Square, verbose: true }).map((m) => m.to); }
-    catch { return []; }
+  #legal(from: string | null) {
+    if (from) {
+      try { return legalTargets(new Chess(this.#fen), from); }
+      catch { /* No destinations for a partial position. */ }
+    }
+    return new Map<string, Destination>();
   }
 
   #select(square: string | null) {
@@ -359,18 +363,19 @@ export class Stage {
     this.#selected = square;
     this.#clear(".an-dest");
     this.#clear(".an-sel");
-    const targets = this.#targets = new Set(square ? this.#legal(square) : []);
+    const targets = this.#targets = this.#legal(square);
     for (const key of this.el.querySelectorAll<HTMLButtonElement>(".an-key")) {
       const name = key.dataset.square!;
       if (name === square || key.ariaPressed === "true") key.ariaPressed = String(name === square);
-      if (previous.has(name) !== targets.has(name)) {
-        key.setAttribute("aria-label", key.dataset.label! + (targets.has(name) ? " legal destination" : ""));
+      if (previous.get(name) !== targets.get(name)) {
+        const capture = targets.get(name) === "capture" ? " capture" : "";
+        key.setAttribute("aria-label", key.dataset.label! + capture + (targets.has(name) ? " legal destination" : ""));
       }
     }
     if (!square) return;
     this.#under.append(this.#cell("an-sel", square));
-    for (const to of targets) {
-      const marker = this.#cell(`an-dest${this.#at.has(to) ? " cap" : ""}`, to);
+    for (const [to, target] of targets) {
+      const marker = this.#cell(`an-dest${target === "capture" ? " cap" : ""}`, to);
       marker.dataset.dest = to;
       this.#under.append(marker);
     }

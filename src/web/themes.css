@@ -12,7 +12,7 @@
  */
 
 /* The board stays light in both themes. Its markings need the same dark ink on both. */
-:root { --board-ink: #102033; }
+:root { --board-ink: #102033; --board-pick: #65b5ed; }
 
 /* Light · Ice board: no coloured blocks, a pale blue-grey hero panel, navy ink. The header is the page with a rule. */
 :root,

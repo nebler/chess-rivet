@@ -6,7 +6,6 @@
  */
 .board.bd {
   --sq-last: color-mix(in srgb, var(--board-last) 62%, transparent);
-  --sq-sel: color-mix(in srgb, var(--board-last) 88%, transparent);
   container-type: inline-size;
   border-radius: var(--r);
   -webkit-tap-highlight-color: transparent;
@@ -20,9 +19,9 @@
 .bd-light { background: var(--board-light); }
 .bd-dark { background: var(--board-dark); }
 
-/* Last move and selection: the theme's last-move wash. */
+/* Keep the last move distinct from the piece currently in hand. */
 .bd-last { background: var(--sq-last); }
-.bd-sel { background: var(--sq-sel); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--board-frame) 50%, transparent); }
+.bd-sel, .an-sel { background: color-mix(in srgb, var(--board-pick) 72%, transparent); }
 
 /* Coordinates scale with the board, not the window. */
 .bd-coord { color: var(--board-ink); font-size: clamp(9px, 2.3cqi, 12px); font-weight: 650; }
@@ -58,33 +57,25 @@
 .bd .bd-reappear { animation: m-fade-in 160ms ease-out 90ms both; }
 .bd .bd-ghost, .an-stage .an-origin { opacity: 0.3; filter: none; transition: none; }
 
-/* Both boards show destinations immediately, including while a piece is held still. */
+/* Keep the middle of a capture open and leave room for edge coordinates. */
 .an-dest::after { content: ""; position: absolute; }
 .bd-dot, .an-dest:not(.cap)::after {
-  inset: 35%; border-radius: 50%; background: var(--board-ink);
-  box-shadow: 0 0 0 max(1px, .22cqw) var(--board-light);
+  inset: 38%; border-radius: 50%;
+  background: var(--board-ink); opacity: .6;
 }
 .bd-ring, .an-dest.cap::after {
-  inset: 3%; border-radius: 50%;
-  background: color-mix(in srgb, var(--board-last) 52%, transparent);
-  box-shadow: inset 0 0 0 max(2px, .52cqw) var(--board-ink),
-    inset 0 0 0 max(4px, .98cqw) var(--board-light), 0 0 0 1px var(--board-light);
-}
-.bd-dot { transition: scale var(--m-press) var(--m-out); }
-.bd-sq:is([data-pressed], :focus-visible) .bd-dot { scale: 1.3; }
-.bd-sq:is([data-pressed], :focus-visible) .bd-ring { background: var(--sq-sel); }
-@media (hover: hover) and (pointer: fine) {
-  .bd.playable:not(.is-dragging) .is-target:hover .bd-dot { scale: 1.3; }
-  .bd.playable:not(.is-dragging) .is-target:hover .bd-ring { background: var(--sq-last); }
-}
-.bd.is-dragging .is-target[data-over] .bd-dot { visibility: hidden; }
-.bd.is-dragging .is-target[data-over] { background: var(--sq-sel); }
-/* Keep the round capture marker visible even when the held piece covers its victim. */
-.bd.is-dragging .is-target[data-over]:has(.bd-dot) {
-  box-shadow: inset 0 0 0 max(2px,.55cqw) var(--board-ink), inset 0 0 0 max(4px,1cqw) var(--board-light);
+  inset: 1.5%; opacity: .68;
+  background: radial-gradient(circle closest-side, transparent 84%, var(--board-ink) 88% 97%, transparent 100%);
+  clip-path: inset(21% 0 round 20% / 10%);
 }
 
-/* Check: the square takes the mistake colour from the centre out. */
+/* Use the same landing cue on both boards, under the stationary pieces. */
+.bd .is-target:is([data-over], [data-pressed]), .an-dest.an-hover {
+  background: var(--board-pick);
+}
+.bd .is-target:is([data-over], [data-pressed]) .bd-dot, .an-hover:not(.cap)::after { visibility: hidden; }
+.bd .is-target:is([data-over], [data-pressed]) .bd-last { visibility: hidden; }
+
 .bd-check { background: radial-gradient(circle, var(--mistake) 0%, color-mix(in srgb, var(--mistake) 55%, transparent) 34%, transparent 74%); animation: m-fade-in 180ms ease-out both; }
 .bd-mated { background: radial-gradient(circle, var(--mistake) 0%, color-mix(in srgb, var(--mistake) 70%, transparent) 50%, color-mix(in srgb, var(--mistake) 25%, transparent) 90%); animation: m-fade-in 220ms ease-out both; }
 
@@ -128,7 +119,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .bd .bd-slide, .bd.bd-shake { animation: none; }
-  .bd-piece, .bd-dot, .bd .bd-sq .bd-piece.bd-lifted { transition: none; }
+  .bd-piece { transition: none; }
   .bd-hint, .bd-badge, .bd .bd-reappear { animation: none; }
   .bd-verdict { animation: none; opacity: 0; }
   .bd-arrow-draw { animation: none; stroke-dashoffset: 0; }
@@ -182,15 +173,3 @@
 }
 /* Only the sprite lifts. The contact point stays on the intended square. */
 .bd .bd-piece.touch-lift, .an-stage .an-piece.touch-lift { transform: scale(var(--lift-scale, 1.08)); }
-.bd:has(.touch-lift) .is-target[data-over]::after,
-.an-stage:has(.touch-lift) .an-hover::before {
-  content: ""; pointer-events: none; position: absolute; z-index: 4; top: 0; left: 34%; width: 32%; height: 23%;
-  background: var(--board-ink); clip-path: polygon(0 0, 100% 0, 50% 100%);
-}
-.an-stage .an-hover {
-  background: color-mix(in srgb, var(--board-last) 88%, transparent);
-}
-.an-stage .an-hover:not(.cap) {
-  border-radius: 0;
-  box-shadow: inset 0 0 0 max(2px,.55cqw) var(--board-ink), inset 0 0 0 max(4px,1cqw) var(--board-light);
-}

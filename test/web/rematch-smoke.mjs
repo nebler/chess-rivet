@@ -390,14 +390,20 @@ try {
         const marker = (ring) => {
           const el = document.querySelector(stage ? ring ? ".an-dest.cap" : ".an-dest:not(.cap)" : ring ? ".bd-ring" : ".bd-dot");
           const style = getComputedStyle(el, stage ? "::after" : null);
-          return { width: parseFloat(style.width), color: style.backgroundColor, ring: style.boxShadow };
+          return {
+            width: parseFloat(style.width), color: style.backgroundColor, opacity: Number(style.opacity),
+            fill: style.backgroundImage, clip: style.clipPath, shadow: style.boxShadow,
+          };
         };
         return [marker(false), marker(true)];
       }, stage);
       const [dot, capture] = styles;
       assert(dot.width >= 10 && capture.width > dot.width);
       assert.equal(dot.color, "rgb(16, 32, 51)");
-      assert(capture.ring.includes(dot.color) && capture.ring.includes("inset"));
+      assert(dot.opacity >= .55 && dot.opacity < 1 && dot.shadow === "none");
+      assert(capture.opacity >= dot.opacity && capture.width > 3 * dot.width);
+      assert(capture.fill.includes("radial-gradient") && capture.fill.includes(dot.color));
+      assert(capture.clip.startsWith("inset(") && capture.shadow === "none");
     };
     const assertDeselect = async () => {
       await page.focus(cell("f7"));

@@ -1,3 +1,4 @@
+import type { Destination } from "./boardTargets.ts"
 import { boardGrip, dragging, gripOffsetY, navigateBoard, type BoardGrip } from "./boardGrip.ts"
 import { attachMarks, buildArrow, pos } from "./marks.ts"
 import { Component, Mount } from "@effect/ui"
@@ -45,7 +46,7 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
           cell: HTMLElement; piece: HTMLImageElement | null; wasSelected: boolean; lifted: boolean
         }
         let press: Press | null = null
-        // The square under a dragged piece gets a ring. Pointer capture pins :hover to the board, so it is set here.
+        // Highlight the legal square under a dragged piece. Pointer capture pins :hover to the board, so it is set here.
         let over: string | null = null
         const markOver = (square: string | null) => {
           if (square === over) return
@@ -342,7 +343,7 @@ export const Board = <M>(h: Html.H<M>, o: {
   readonly fen: string
   readonly flipped: boolean
   readonly selected: string | null
-  readonly targets: ReadonlyArray<string>
+  readonly targets?: ReadonlyMap<string, Destination>
   readonly lastMove: Move | null
   readonly rays?: ReadonlyArray<{ from: string; to: string; through?: boolean; broken?: boolean }>
   readonly arrows: ReadonlyArray<Arrow>
@@ -471,7 +472,7 @@ export const Board = <M>(h: Html.H<M>, o: {
         const dark = (x + y) % 2 === 1
         const isLast = o.lastMove !== null && (o.lastMove.from === name || o.lastMove.to === name)
         const isSelected = o.selected === name
-        const isTarget = o.targets.includes(name)
+        const target = o.targets?.get(name)
         const motion = motions.get(name)
         const lifted = o.drag !== null && o.drag.from === name
         const priorPiece = previous?.[(8 - Number(name[1])) * 8 + FILES.indexOf(name[0]!)]
@@ -511,7 +512,7 @@ export const Board = <M>(h: Html.H<M>, o: {
           ? h.button
             .attr("type", "button")
             .attr("tabindex", x === 0 && y === 0 ? "0" : "-1")
-            .attr("aria-label", `${label}${isTarget ? ", legal destination" : ""}${isLast ? ", last move" : ""}${isChecked ? ", in check" : ""}`)
+            .attr("aria-label", `${label}${target === "capture" ? ", capture" : ""}${target ? ", legal destination" : ""}${isLast ? ", last move" : ""}${isChecked ? ", in check" : ""}`)
             .attr("aria-pressed", playable && own ? (isSelected ? "true" : "false") : undefined)
             .attr("aria-disabled", playable ? undefined : "true")
             // Pointer input goes through TrackPointer; this is for Enter and Space only.
@@ -524,8 +525,8 @@ export const Board = <M>(h: Html.H<M>, o: {
           .attr("data-own", own ? "true" : "false")
           .class(
             `square bd-sq relative ${dark ? "bd-dark" : "bd-light"} ` +
-              `${playable ? (own ? "cursor-grab" : isTarget ? "cursor-pointer" : "cursor-default") : ""} ` +
-              (isTarget ? "is-target " : "") + (own ? "bd-own " : "")
+              `${playable ? (own ? "cursor-grab" : target ? "cursor-pointer" : "cursor-default") : ""} ` +
+              (target ? "is-target " : "") + (own ? "bd-own " : "")
           )
           .children(
             isSelected
@@ -551,8 +552,8 @@ export const Board = <M>(h: Html.H<M>, o: {
             o.marked?.includes(name) ? h.span.key("covered").attr("aria-hidden", "true")
               .class("bd-covered pointer-events-none absolute inset-0") : null,
             closed ? h.span.key("closed").class("bd-closed pointer-events-none absolute").attr("aria-hidden", "true") : null,
-            isTarget
-              ? piece
+            target
+              ? target === "capture"
                 ? h.span.key("ring").attr("aria-hidden", "true").class("bd-ring pointer-events-none absolute")
                 : h.span.key("dot").attr("aria-hidden", "true").class("bd-dot pointer-events-none absolute")
               : null,

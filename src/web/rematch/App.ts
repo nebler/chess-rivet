@@ -1,3 +1,4 @@
+import { legalTargets } from "../boardTargets.ts";
 import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Chess, type Square } from "chess.js";
@@ -369,7 +370,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
             ? h.p.class("example-source").children("From your game", h.a.attr("href", example.href).children(`Review move ${example.move}`))
             : match ? seat("nemesis") : null, Board(h, {
             fen: example?.fen ?? chess.fen(), flipped: example?.flipped ?? match?.ownerColor === "black", selected: model.selected,
-            targets: model.selected ? chess.moves({ square: model.selected as Square, verbose: true }).map((move) => move.to) : [],
+            ...(model.selected ? { targets: legalTargets(chess, model.selected) } : {}),
             previousFen: optimistic ? match?.fen : undefined,
             lastMove: last ? { from: last.uci.slice(0, 2), to: last.uci.slice(2, 4) } : null,
             arrows: hit ? [hit.arrow] : example?.arrow ? [

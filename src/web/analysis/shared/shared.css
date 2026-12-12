@@ -27,7 +27,6 @@
 .an-stage:has(.is-dragged) { cursor: grabbing; }
 
 .an-wash { background: color-mix(in srgb, var(--board-last) 62%, transparent); }
-.an-sel { background: color-mix(in srgb, var(--board-last) 88%, transparent); }
 .an-ring {
   box-shadow: inset 0 0 0 .8cqw var(--tone);
   transition: opacity 200ms ease, scale 240ms var(--ease-out);

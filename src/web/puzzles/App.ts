@@ -1,3 +1,4 @@
+import { legalTargets } from "../boardTargets.ts";
 import { Command, Component, Mount, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Chess, type Square } from "chess.js";
@@ -441,7 +442,7 @@ const App = Def.make({
           h.h2.attr("role", "status").children("Loading today’s puzzles…"),
         ),
         h.div.class("puzzle-board-loading").children(Board(h, {
-          fen: "8/8/8/8/8/8/8/8 w - - 0 1", flipped: false, selected: null, targets: [], lastMove: null,
+          fen: "8/8/8/8/8/8/8/8 w - - 0 1", flipped: false, selected: null, lastMove: null,
           arrows: [], drag: null, slide: false, badge: null, input: null, loading: true,
         })),
       );
@@ -483,7 +484,7 @@ const App = Def.make({
             )),
         ) : null,
         decision && item ? h.div.class("result-diagram").children(Board(h, {
-          fen: played?.fen ?? decision.fen, flipped: new Chess(decision.fen).turn() === "b", selected: null, targets: [],
+          fen: played?.fen ?? decision.fen, flipped: new Chess(decision.fen).turn() === "b", selected: null,
           lastMove: played ?? null,
           arrows: played ? [{ from: played.from, to: played.to, tone: solved(item) ? "good" : "bad" }] : [],
           drag: null, slide: false, badge: null, input: null,
@@ -522,7 +523,6 @@ const App = Def.make({
     const arrow = line[model.index];
     const tone = model.line === "punishLine" || (model.line === "candidateLine" && !ownResult?.movePassed)
       ? "bad" : "good";
-    const targets = !receipt && model.selected ? root.moves({ square: model.selected as Square, verbose: true }).map((move) => move.to) : [];
     const naming = assignment.source === "own" && assignment.needsSquare && !model.square;
     const lastMove = previewing >= 0 ? previewMove ?? null
       : step ?? (model.line === "practice" && assignment.source === "lichess" ? assignment.lastMove : receipt ? null : chosen ?? (assignment.source === "lichess" ? assignment.lastMove : leadIn?.moves.at(-1) ?? null));
@@ -771,7 +771,8 @@ const App = Def.make({
       h.div.class(cleared || tradeStep !== null ? "puzzle-board exchange-target" : fork || reply || forkTarget || idea?.rays.length ? "puzzle-board tactic-target" : payoff ? "puzzle-board tactic-capture" : "puzzle-board").children(Board(h, {
         fen: previewing === 0 ? leadIn!.start : previewMove?.fen ?? step?.fen ?? startFen,
         flipped: root.turn() === "b", selected: model.selected,
-        targets: exercise ? model.selected ? (active ?? root).moves({ square: model.selected as Square, verbose: true }).map(m => m.to) : [] : targets, lastMove,
+        ...(model.selected && (exercise || !receipt) ? { targets: legalTargets(exercise ? active ?? root : root, model.selected) } : {}),
+        lastMove,
         slide, back: stepBack, previousFen: slide ? before : undefined,
         pending: !receipt && chosen && previewing < 0 ? { from: chosen.from, to: chosen.to, after: chosen.after, slide: model.tapped } : null,
         verdict: model.corrected ? "good" : passed === null || !model.move ? null : passed ? "good" : "bad",
