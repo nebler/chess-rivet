@@ -210,7 +210,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
         const after = new Chess(played.after);
         const reason = after.isStalemate() ? "draws by stalemate"
           : after.isCheck() ? "gives check, but they can escape" : "gives no check";
-        hint.textContent = `${played.san} ${reason}. Can you spot mate in one?`;
+        hint.textContent = `${played.san} ${reason}. There was a mate in one.`;
       }
       stage.el.setAttribute("aria-label", result === "miss" && played
         ? `Your answer was ${played.san} from ${played.from} to ${played.to}.${own ? "" : " " + label}` : label);

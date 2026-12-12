@@ -193,6 +193,7 @@ try {
     const attemptTop = await actionTop();
     await shot("attempt");
     assert.doesNotMatch(await page.$eval(".blitz-panel", n => n.textContent), /Ra8/);
+    assert.match(await page.$eval(".blitz-status p", n => n.textContent), /There was a mate in one/);
     assert.equal(await page.$eval(".blitz-compare button:last-child", el => el.textContent), "Show solution");
     assert.equal(await page.$eval(".blitz-compare button:first-child", el => el.ariaPressed), "true");
     await page.click(".blitz-compare button:last-child");
