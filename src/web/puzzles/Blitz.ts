@@ -200,15 +200,16 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       const why = showAnswer(stage, shown, !own);
       mine.setAttribute("aria-pressed", String(own));
       best.setAttribute("aria-pressed", String(!own));
+      status.dataset.verdict = correct ? "correct" : own ? "miss" : "solution";
       title.textContent = correct ? "Correct · " + solution.san
         : result === "timeout" ? "Time’s up · " + solution.san
         : own ? "Missed with " + shown.san : "Solution · " + solution.san;
       hint.textContent = why;
-      if (played && result === "miss" && expected.san.endsWith("#")) {
+      if (own && played && result === "miss" && expected.san.endsWith("#")) {
         const after = new Chess(played.after);
         const reason = after.isStalemate() ? "draws by stalemate"
           : after.isCheck() ? "gives check, but they can escape" : "gives no check";
-        hint.textContent = `${played.san} ${reason}. ${own ? expected.san + " was mate." : why}`;
+        hint.textContent = `${played.san} ${reason}. ${expected.san} was mate.`;
       }
       stage.el.setAttribute("aria-label", result === "miss" && played
         ? `Your answer was ${played.san} from ${played.from} to ${played.to}. ${label}` : label);
@@ -252,6 +253,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       const practise = () => {
         compare.replaceChildren();
         stage.set(puzzle.fen);
+        delete status.dataset.verdict;
         title.textContent = color === "w" ? "White to move" : "Black to move";
         hint.textContent = "Untimed · Your score stays the same";
         stage.el.setAttribute("aria-label", title.textContent);
@@ -319,6 +321,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     const mark = marks.children[index]!;
     mark.className = "current";
     counter.textContent = "Puzzle " + (index + 1) + " of " + puzzles.length;
+    delete status.dataset.verdict;
     title.textContent = "Find the best move";
     hint.textContent = "Play one move on the board.";
     source.textContent = "";

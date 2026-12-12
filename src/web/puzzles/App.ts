@@ -423,7 +423,9 @@ const App = Def.make({
     const leadIn = assignment.source === "own" ? assignment.context.leadIn : undefined;
     const previewing = !receipt && leadIn && model.preview >= 0 ? model.preview : -1;
     const previewMove = previewing > 0 ? leadIn!.moves[previewing - 1] : undefined;
-    const chosen = root.moves({ verbose: true }).find((move) => move.lan === model.move);
+    const chosen = model.move && !receipt
+      ? root.moves({ square: model.move.slice(0, 2) as Square, verbose: true }).find(move => move.lan === model.move)
+      : undefined;
     const line = reviewLine(receipt, model.line);
     const startFen = catalogResult && model.line === "bestLine" ? catalogResult.rootFen : assignment.fen;
     const step = line[model.index - 1];
@@ -517,7 +519,7 @@ const App = Def.make({
       ? new Chess(check.fen) : null;
     const payoff = fork && shown?.captured && priorStep && fork.get(shown.to)?.type === shown.captured
       && [priorStep.from, shown.to].every(target => fork.attackers(target as Square, shown.color).includes(shown.from))
-      ? `The king had to escape check. Your ${PIECE[shown.piece]} can now take the ${PIECE[shown.captured]} on ${shown.to}.` : null;
+      ? `The king had to escape check, so your ${PIECE[shown.piece]} took the ${PIECE[shown.captured]} on ${shown.to}.` : null;
     const verdict = stale ? "Stalemate" : mate ? "Checkmate"
       : payoff ? "The fork pays off"
       : exercise ? "Find the follow-up" : opponentMoved ? "Their reply"
@@ -538,10 +540,10 @@ const App = Def.make({
     return h.section.class("puzzle-layout").onMount(StepKeys().pipe(Mount.map((delta) => Message.Step({ delta })))).children(
       h.div.class("puzzle-instruction").children(
         h.p.class("puzzle-meta puzzle-eyebrow").children(
-          receipt ? (opponentMoved ? "Opponent" : model.line === "punishLine" ? "In your game" : model.line === "candidateLine" ? "Your move" : "Solution")
+          exercise ? "Your turn" : receipt ? (opponentMoved ? "Opponent" : model.line === "punishLine" ? "In your game" : model.line === "candidateLine" ? "Your move" : "Solution")
             : context ? "From your game" : "Lichess",
-          receipt ? (step ? " · " + step.san : "") : previewing >= 0 ? " · Game replay" : ` · ${root.turn() === "b" ? "Black" : "White"} to move`,
-          h.span.class("set-n").children(`${Math.min(queue.total,queue.completed+1)} / ${queue.total}`)),
+          exercise ? " · " + (root.turn() === "b" ? "Black" : "White") : receipt ? (step ? " · " + step.san : "") : previewing >= 0 ? " · Game replay" : ` · ${root.turn() === "b" ? "Black" : "White"} to move`,
+          queue.total > 1 ? h.span.class("set-n").children(`Puzzle ${Math.min(queue.total, queue.completed + 1)} of ${queue.total}`) : null),
         h.h2.attr("role", "status").class("puzzle-heading").children(
           previewing >= 0 ? "How the position arose" : receipt ? verdict : heading,
         ),
@@ -579,7 +581,7 @@ const App = Def.make({
       replay.length && (!receipt || replay.length > 1) ? h.div.class("puzzle-steps").attr("role", "group")
         .attr("aria-label", receipt ? "Review the line" : "Replay your game").children(
           button("Previous move", Message.Step({ delta: -1 }), "control", replayIndex === 0),
-          h.span.class("puzzle-meta").children(`${replayIndex} / ${replay.length}`),
+          h.span.class("puzzle-meta").children(`Move ${replayIndex}/${replay.length}`),
           receipt && replayIndex === replay.length ? button("Replay", Message.Replay({ index: 0 }), "control")
           : button(exercise ? "Reveal capture" : continueLine && active?.turn() !== root.turn() ? "See their reply" : "Next move", Message.Step({ delta: 1 }), exercise ? "control" : continueLine ? "control step-primary" : "control", replayIndex === replay.length),
           receipt ? null : h.p.attr("role", "status").children(caption),
@@ -619,14 +621,14 @@ const App = Def.make({
             h.div.key(label).children(h.dt.children(label), h.dd.children(text))),
         ) : null,
         receipt ? h.div.class("puzzle-review").children(
-          tracks.length > 1 ? h.div.class("puzzle-actions puzzle-lines").attr("aria-label", "Choose a line").children(
+          !exercise && tracks.length > 1 ? h.div.class("puzzle-actions puzzle-lines").attr("aria-label", "Choose a line").children(
             ...tracks.map(({name, label}) => h.button.attr("type", "button")
               .attr("aria-pressed", model.line === name ? "true" : "false")
               .on("click", () => Message.Line({ name })).children(label)),
           ) : null,
           retryMoment ? h.a.class("button-primary puzzle-retry")
             .attr("href", "/drills?" + new URLSearchParams({ moment: retryMoment })).children("Try again") : null,
-          continueLine ? button("Skip to end", Message.Replay({ index: replay.length }), "puzzle-next")
+          exercise ? null : continueLine ? button("Skip to end", Message.Replay({ index: replay.length }), "puzzle-next")
           : model.summary ? button("Back to results", Message.Summary(), retryMoment ? "puzzle-next" : "puzzle-primary")
           : practice ? h.div.class("puzzle-actions").children(button("Try again", Message.Next(), "puzzle-primary"), back)
             : button(progress === queue.total ? "Finish daily set" : "Next puzzle", Message.Next(), retryMoment ? "puzzle-next" : "puzzle-primary"),

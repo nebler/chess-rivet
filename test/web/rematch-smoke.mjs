@@ -908,7 +908,7 @@ try {
       assert.equal(await page.$eval(".blitz .an-stage", n => n.ariaLabel), "Your answer was Ra2 from a1 to a2. Solution Ra8# from a1 to a8");
       assert.equal(await page.$(".blitz-panel a"), null);
       await screenshot("blitz-miss");
-      assert.match(await page.$eval(".blitz-status p", n => n.textContent), /Ra2 gives no check/);
+      assert.match(await page.$eval(".blitz-status p", n => n.textContent), /^Back-rank mate/);
       assert(await page.$(".blitz .an-trace"));
       await page.click(".blitz-compare button:first-child");
       assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "Missed with Ra2");

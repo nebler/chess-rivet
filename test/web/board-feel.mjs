@@ -184,11 +184,14 @@ try {
     await tap(other,"a2");
     await page.waitForSelector('[data-state=miss]');
     await wait(430);
+    const actionTop = () => page.$eval(".blitz-panel .button-primary", n => n.getBoundingClientRect().top);
+    const attemptTop = await actionTop();
     await shot("attempt");
     assert.equal(await page.$eval(".blitz-compare button:first-child", el => el.ariaPressed), "true");
     await page.click(".blitz-compare button:last-child");
     await wait(470);
     await shot("miss");
+    assert(Math.abs(await actionTop() - attemptTop) < 1, "Blitz button moved on solution");
     assert.deepEqual(errors,[]);
     await page.close();
   }));
