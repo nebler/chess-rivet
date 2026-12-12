@@ -599,14 +599,14 @@ const App = Def.make({
             const index = line.length - 2 + i;
             return h.button.attr("type", "button").attr("aria-pressed", index === replayIndex ? "true" : "false")
               .on("click", () => Message.Recap({ index })).children(
-                h.span.children(i === 0 ? (recap.skewer ? "Skewer" : "Fork") : i === 1 ? "Their reply" : "Capture"),
+                h.span.children(i === 0 ? (index === replayIndex ? (recap.skewer ? "Skewer" : "Fork") : recap.replay) : i === 1 ? "Their reply" : "Capture"),
                 h.b.children(move.san),
               );
           }),
         ) : null,
         ownResult?.squarePassed === false ? h.p.children(`The threatened square was ${ownResult.threatenedSquare}.`) : null,
       ) : null,
-      h.div.class(fork || idea?.rays.length ? "puzzle-board tactic-target" : "puzzle-board").children(Board(h, {
+      h.div.class(fork || idea?.rays.length ? "puzzle-board tactic-target" : payoff ? "puzzle-board tactic-capture" : "puzzle-board").children(Board(h, {
         fen: previewing === 0 ? leadIn!.start : previewMove?.fen ?? step?.fen ?? startFen,
         flipped: root.turn() === "b", selected: model.selected,
         targets: exercise ? model.selected ? active!.moves({ square: exercise.from, verbose: true }).map(m => m.to) : [] : targets, lastMove,
@@ -617,7 +617,7 @@ const App = Def.make({
           : previewing >= 0 ? null : ownResult?.threatenedSquare ?? (model.hint >= 2 ? assignment.hints.square : model.square),
         rays: fork ? [] : showClue && combination && step && (combination.skewer || guided && !"np".includes(exercise.piece)) ? [{ from: exercise.from, to: guided ? exercise.to : step.from, through: !guided }]
           : loss && model.index === 1 ? [loss] : stale?.rays ?? mate?.rays ?? idea?.rays ?? [],
-        marked: fork ? [fork.threat.to] : mate?.marked ?? idea?.rays.map(ray => ray.to) ?? [],
+        marked: fork ? [fork.threat.to] : payoff && step && !mate ? [step.to] : mate?.marked ?? idea?.rays.map(ray => ray.to) ?? [],
         arrows: fork ? [...fork.checks.map(ray => ({ ...ray, tone: "good" as const })), { ...fork.threat, tone: "threat" }]
           : mate ? mate.checkers.map(from => ({from, to: mate.king, tone: active!.turn() === root.turn() ? "bad" : "good"}))
           : loss ? [loss.arrow] : idea ? idea.arrows

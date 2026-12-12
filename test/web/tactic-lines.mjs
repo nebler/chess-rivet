@@ -144,6 +144,8 @@ try {
       if (passed) {
         assert.equal(await page.$(".puzzle-steps"), null);
         assert.equal((await page.$$(".tactic-steps button")).length, 3);
+        assert(await page.$('[data-square="' + candidate[2].to + '"] .bd-covered'));
+        assert.match(await page.$eval(".tactic-steps button", el => el.textContent), /Replay/);
         assert.equal(await page.$eval(".tactic-steps [aria-pressed=true] b", el => el.textContent), candidate[2].san);
         assert(await page.$eval(".puzzle-primary", n => n.getBoundingClientRect().bottom <= innerHeight));
         await click(".tactic-steps button:first-child");
