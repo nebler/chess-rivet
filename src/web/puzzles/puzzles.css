@@ -69,6 +69,14 @@
   content: ""; position: absolute; left: 0; right: 0; top: -5px; height: 3px; background: var(--ink);
 }
 
+/* Keep the controls directly under the position, even when the caption wraps. */
+.puzzle-steps {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 10px 16px; align-items: center; margin: 20px auto 0; max-width: 420px; text-align: center;
+}
+.puzzle-steps .control { padding-inline: 8px; }
+.puzzle-steps p { grid-column: 1 / -1; line-height: 1.4; }
+
 /* A replay reads as a line of moves; the one on the board is marked. */
 .puzzle-replay { gap: 2px 4px; }
 .puzzle-actions.puzzle-replay button:not(.puzzle-primary) {
@@ -129,6 +137,7 @@
 }
 @media (max-width: 560px) {
   .puzzle-board, .puzzle-board-loading { margin-inline: -16px; }
+  .puzzle-steps { padding-inline: 16px; column-gap: 10px; }
   .puzzle-board .board.bd, .puzzle-board .board.bd > div:first-child { border-radius: 0; }
   .puzzle-actions .puzzle-primary { flex: 1 0 100%; }
 }

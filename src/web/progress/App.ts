@@ -77,7 +77,7 @@ function trend(data: PlayerProgress, previous?: HTMLElement) {
   const selected = previous?.querySelector("select")?.value;
   const wasOpen = previous?.querySelector("details")?.open ?? false;
   if (selected && motifs.has(selected as Motif)) select.value = selected;
-  const caption = el("p", "Reviews flag up to two moments per game. A solid baseline means none were flagged. A dashed mark means no games.");
+  const caption = el("p", "Weekly average per reviewed game, up to two flagged moments per game. A solid line means zero. A dashed line means no games were reviewed.");
   caption.className = "drill-meta";
   const chart = el("div");
   function draw() {
@@ -121,6 +121,12 @@ function trend(data: PlayerProgress, previous?: HTMLElement) {
         ? `${number.format(current.games)} reviewed · ${mistakes} · ${rate(current.count, current.games)} per game`
         : "No reviewed games"));
     currentSummary.className = "trend-current-summary";
+    const target = key && data.practiceTargets?.[key];
+    if (target) {
+      const practice = puzzleLink("Practice this theme", target);
+      practice.setAttribute("aria-label", `Practice this theme · ${label(key)}`);
+      currentSummary.append(practice);
+    }
     const details = el("details", el("summary", "Weekly counts and rates"), table(
       ["Week of", "Games reviewed", "Flagged", "Per game"],
       weeks.map(({ date, games, count }, index) => [index === weeks.length - 1 ? `${date} (Week to date)` : date,
@@ -132,7 +138,7 @@ function trend(data: PlayerProgress, previous?: HTMLElement) {
   }
   select.addEventListener("change", draw);
   draw();
-  const selectLabel = el("label", el("span", "Motif"), select);
+  const selectLabel = el("label", el("span", "Theme"), select);
   selectLabel.className = "progress-filter";
   const section = card(el("h2", "Flagged moments over time"), caption, selectLabel, chart);
   section.classList.add("trend-card");

@@ -42,7 +42,11 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
           const rank = flipped ? row + 1 : 8 - row
           return FILES[file]! + String(rank)
         }
-        let press: { id: number; x: number; y: number; square: string; own: boolean; wasSelected: boolean; lifted: boolean; box: DOMRect; cell: HTMLElement } | null = null
+        type Press = {
+          id: number; x: number; y: number; square: string; box: DOMRect
+          cell: HTMLElement; piece: HTMLImageElement | null; wasSelected: boolean; lifted: boolean
+        }
+        let press: Press | null = null
         // The square under a dragged piece gets a ring. Pointer capture pins :hover to the board, so it is set here.
         let over: string | null = null
         const markOver = (square: string | null) => {
@@ -51,55 +55,64 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
           over = square
           if (square) node.querySelector(`[data-square="${square}"]`)?.setAttribute("data-over", "")
         }
-        const release = () => {
+        const release = (p: Press) => {
+          press = null
           markOver(null)
-          node.querySelectorAll("[data-pressed]").forEach((cell) => cell.removeAttribute("data-pressed"))
+          p.cell.removeAttribute("data-pressed")
+          if (p.lifted && p.piece) {
+            // A legal move replaces the source sprite. Otherwise let this one settle home.
+            p.piece.classList.remove("bd-lifted")
+            p.piece.style.removeProperty("translate")
+          }
         }
         const down = (e: PointerEvent) => {
           if (press || e.button !== 0 || node.dataset.playable !== "true") return
-          const square = squareAt(e.clientX, e.clientY)
+          const box = node.getBoundingClientRect()
+          const square = squareAt(e.clientX, e.clientY, box)
           if (!square) return
           const cell = node.querySelector<HTMLButtonElement>(`[data-square="${square}"]`)
           if (!cell) return
-          const own = cell.getAttribute("data-own") === "true"
+          const piece = cell.dataset.own === "true" ? cell.querySelector<HTMLImageElement>(".bd-piece") : null
           // Keep the roving tab stop on the touched square without painting the keyboard focus ring.
-          cell?.focus({ preventScroll: true, focusVisible: false } as FocusOptions)
+          cell.focus({ preventScroll: true, focusVisible: false } as FocusOptions)
           // Press feedback lands on pointer-down, straight in the DOM, before any model round trip.
-          cell?.setAttribute("data-pressed", "")
+          cell.setAttribute("data-pressed", "")
           const wasSelected = cell.getAttribute("aria-pressed") === "true"
-          press = { id: e.pointerId, x: e.clientX, y: e.clientY, square, own, wasSelected, lifted: false, box: node.getBoundingClientRect(), cell }
+          press = { id: e.pointerId, x: e.clientX, y: e.clientY, square, piece, wasSelected, lifted: false, box, cell }
           node.setPointerCapture(e.pointerId)
           e.preventDefault()
           // Show legal moves on contact. Only a destination or square answer waits for release.
-          if (own && !wasSelected) Queue.offerUnsafe(queue, { _tag: "Tap", square })
+          if (piece && !wasSelected) Queue.offerUnsafe(queue, { _tag: "Tap", square })
         }
         const move = (e: PointerEvent) => {
-          if (!press || e.pointerId !== press.id || !press.own) return
+          if (!press || e.pointerId !== press.id || !press.piece) return
           const dx = e.clientX - press.x
           const dy = e.clientY - press.y
           if (!press.lifted && Math.hypot(dx, dy) < DRAG_SLOP) return
           if (!press.lifted) {
             press.lifted = true
+            press.piece.classList.add("bd-lifted")
             Queue.offerUnsafe(queue, { _tag: "Lift", from: press.square })
           }
           // Lift and drop change chess state. Pointer motion only moves one sprite.
-          press.cell.style.setProperty("--drag-offset", `${dx}px ${dy}px`)
+          press.piece.style.translate = `${dx}px ${dy}px`
           markOver(squareAt(e.clientX, e.clientY, press.box))
         }
         const up = (e: PointerEvent) => {
           if (!press || e.pointerId !== press.id) return
           const p = press
-          press = null
-          release()
-          if (p.lifted) Queue.offerUnsafe(queue, { _tag: "Drop", from: p.square, to: squareAt(e.clientX, e.clientY) })
-          else if (!p.own) Queue.offerUnsafe(queue, { _tag: "Tap", square: p.square })
+          // A fast flick can reach pointerup without an intermediate pointermove.
+          if (!p.lifted) move(e)
+          const to = squareAt(e.clientX, e.clientY)
+          release(p)
+          if (p.lifted) Queue.offerUnsafe(queue, { _tag: "Drop", from: p.square, to })
+          else if (!p.piece && to === p.square) Queue.offerUnsafe(queue, { _tag: "Tap", square: p.square })
           else if (p.wasSelected) Queue.offerUnsafe(queue, { _tag: "Deselect" })
         }
         const cancel = (e: PointerEvent) => {
           if (!press || e.pointerId !== press.id) return
-          if (press.own) Queue.offerUnsafe(queue, { _tag: "Deselect" })
-          press = null
-          release()
+          if (press.piece) Queue.offerUnsafe(queue, { _tag: "Deselect" })
+          release(press)
         }
         const activeSquare = (e: FocusEvent) => {
           const square = e.target as HTMLElement
@@ -114,8 +127,7 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
             e.preventDefault()
             if (press) {
               const { id } = press
-              press = null
-              release()
+              release(press)
               if (node.hasPointerCapture(id)) node.releasePointerCapture(id)
             }
             Queue.offerUnsafe(queue, { _tag: "Deselect" })
@@ -330,7 +342,10 @@ const isCastle = (fen: Array<string | null>, move: Move) => {
   if (move.from[1] !== rank || Math.abs(toFile - fromFile) !== 2) return null
   const king = fen[(8 - Number(rank)) * 8 + toFile] ?? fen[(8 - Number(rank)) * 8 + fromFile]
   if (!king || king.toLowerCase() !== "k") return null
-  return toFile === 6 ? { from: `h${rank}`, to: `f${rank}` } : { from: `a${rank}`, to: `d${rank}` }
+  const kingside = toFile === 6 || fromFile === 6
+  const corner = (kingside ? "h" : "a") + rank
+  const inner = (kingside ? "f" : "d") + rank
+  return toFile === 4 ? { from: inner, to: corner } : { from: corner, to: inner }
 }
 
 /**
@@ -361,16 +376,17 @@ export const Board = <M>(h: Html.H<M>, o: {
   readonly before?: Move | null
   /** A move just taken back: the piece on `from` slides home from `to`, and a captured piece fades back in. */
   readonly back?: Move | null
-  /** A move chosen but not yet sent: drawn on the board, with a ghost on the square it left. */
-  readonly pending?: (Move & { readonly slide: boolean }) | null
+  /** Use the legal position while submitting so captures, castling and promotion land in one frame. */
+  readonly pending?: (Move & { readonly slide: boolean; readonly after?: string }) | null
   /** A verdict on the last attempt: a green glow, or a red glow with a short shake. */
   readonly verdict?: "good" | "bad" | null
   /** Waiting for a position: squares only, breathing softly, same size as the real board. */
   readonly loading?: boolean
 }) => {
-  const board = cells(o.fen)
+  const submitted = o.readOnly ? o.pending?.after : undefined
+  const board = cells(submitted ?? o.fen)
   const dragging = o.drag !== null
-  const pending = o.pending && board[(8 - Number(o.pending.from[1])) * 8 + FILES.indexOf(o.pending.from[0]!)]
+  const pending = !submitted && o.pending && board[(8 - Number(o.pending.from[1])) * 8 + FILES.indexOf(o.pending.from[0]!)]
     ? o.pending : null
   const pendingPiece = pending ? board[(8 - Number(pending.from[1])) * 8 + FILES.indexOf(pending.from[0]!)]! : null
   const squares = Array.from({ length: 64 }, (_, i) => {
@@ -410,7 +426,7 @@ export const Board = <M>(h: Html.H<M>, o: {
   if (lead) slideIn(lead, 0)
   if (o.slide && o.lastMove) slideIn(o.lastMove, lead ? BEAT : 0)
   if (o.back) slideIn({ from: o.back.to, to: o.back.from }, 0)
-  if (pending?.slide) slideIn(pending, 0)
+  if (o.pending?.slide) slideIn(o.pending, 0)
   const reappear = o.back ? o.back.to : null
 
   // Deduplicate arrows on the same from->to pair and enforce max 3.
@@ -546,20 +562,18 @@ export const Board = <M>(h: Html.H<M>, o: {
               : null,
             piece && !ghost
               ? h.img
-                // Remount per position so motion replays for each new move.
-                .key(`${piece}-${o.fen}${pending?.to === name ? `-pending-${pending.from}` : ""}`)
+                // The square is already keyed. Keep stationary pieces through replies and acknowledgements.
+                .key(`piece-${piece}`)
                 .attr("src", pieceSrc(piece))
                 .attr("alt", "")
                 .attr("draggable", "false")
                 .class(
                   "bd-piece pointer-events-none absolute inset-0 h-full w-full " +
-                    (lifted ? "bd-lifted" : motion ? "bd-slide" : reappear === name ? "bd-reappear" : "")
+                    (motion ? "bd-slide" : reappear === name ? "bd-reappear" : "")
                 )
                 .attr(
                   "style",
-                  lifted
-                    ? "translate:var(--drag-offset, 0 0)"
-                    : motion
+                  motion
                     ? `--dx:${motion.dx};--dy:${motion.dy};animation-delay:${motion.delay}ms;animation-duration:${motion.duration}ms`
                     : ""
                 )

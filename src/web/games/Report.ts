@@ -2,11 +2,22 @@ import { Chess } from "chess.js";
 import type { GameRecord, MomentRecord, TimelineRecord } from "../../domain/types.ts";
 import { motifLabel } from "../../domain/motifs.ts";
 import { isTrainableMoment } from "../../puzzles/eligibility.ts";
+import { moveCaption } from "../moveCaption.ts";
 import { ownerJson, type Credentials, type GameReview } from "./api.ts";
 import { formatCount, gameDate, insightLabel, momentLabel, reportUrl, resultLabel, reviewReady } from "./copy.ts";
 import { symbolFor, symbolNode } from "../symbols.ts";
 import { annotation, button, el, errorText, link, message, resultMark, swing } from "./dom.ts";
 import "./games.css";
+
+export function playedCaption(moment: MomentRecord) {
+  try {
+    const move = new Chess(moment.fen).move(moment.playedUci);
+    return moveCaption(move, move.color);
+  } catch {
+    // Older reviews may only have usable notation.
+    return undefined;
+  }
+}
 
 export function position(moment: MomentRecord, color: GameRecord["color"]) {
   let ranks: ReturnType<Chess["board"]>;
@@ -57,6 +68,9 @@ function momentCard(moment: MomentRecord, game: GameRecord, index: number, takea
   const scores = swing(moment.beforeWin, moment.afterWin);
   const header = el("header", category, heading);
   header.className = "moment-heading";
+  header.id = `ply-${moment.ply}`;
+  const caption = playedCaption(moment);
+  if (caption) header.append(el("p", caption));
   const details = el("div");
   details.className = "moment-copy";
   if (moment.motif?.length) details.append(motifs);
@@ -106,7 +120,7 @@ function showReview(data: GameReview) {
     const items = el("ul", ...insights.map((insight) => {
       const index = insight.ply === undefined ? -1 : moments.findIndex((moment) => moment.ply === insight.ply);
       const label = insightLabel[insight.kind] ?? "Takeaway";
-      return el("li", index >= 0 ? link(label, `#moment-${index + 1}`) : el("strong", label),
+      return el("li", index >= 0 ? link(`${label} · Move ${moments[index]!.moveNumber}`, `#moment-${index + 1}`) : el("strong", label),
         el("p", insight.explanation));
     }));
     summary.append(items);
@@ -155,6 +169,13 @@ export async function openGameReport(mount: HTMLElement, credentials: Credential
       }
       const data = await ownerJson<GameReview>(credentials, `review?${new URLSearchParams({ gameId })}`);
       content.replaceChildren(...showReview(data));
+      // The requested position doesn't exist until the review has loaded.
+      const target = document.getElementById(location.hash.slice(1));
+      if (target && content.contains(target)) {
+        target.tabIndex = -1;
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ block: "start" });
+      }
       if (!reviewReady(data.review?.phase) && data.review?.phase !== "failed") {
         content.querySelector(".review-insights")?.append(button("Check again", () => { void load(); }));
       }

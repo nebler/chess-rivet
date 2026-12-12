@@ -76,6 +76,12 @@
 @keyframes cell-in { from { opacity: 0; scale: .6; } }
 .pattern-ranks .recent-line { grid-column: 2 / -1; font-size: 14px; color: var(--ink-3); }
 .pattern-ranks .recent-line b { color: var(--mistake); font-weight: 650; }
+.pattern-example {
+  grid-column: 2 / -1; justify-self: start; max-width: 100%; padding-block: 8px; margin-block: -6px;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 15px; font-weight: 550;
+  text-decoration-color: var(--ink-3);
+}
+.pattern-example:hover { text-decoration-color: currentColor; }
 
 /* === Games: recent games, a table built from links === */
 .game-history { scroll-margin-top: 16px; }
@@ -139,7 +145,7 @@
   display: grid; grid-template: "heading heading" auto "board copy" 1fr / minmax(0, 340px) minmax(0, 1fr);
   align-items: start; gap: 24px 48px; scroll-margin-top: 20px;
 }
-.moment-heading { grid-area: heading; display: grid; gap: 4px; }
+.moment-heading { grid-area: heading; display: grid; gap: 4px; scroll-margin-top: 20px; }
 .moment-heading .tag { color: var(--ink-2); }
 .moment-heading h3 { font-size: 32px; font-weight: 550; letter-spacing: -.025em; line-height: 1.1; }
 .moment-heading h3 .ann { color: var(--mistake); }

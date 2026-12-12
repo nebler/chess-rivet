@@ -20,3 +20,12 @@
   .an-losses, .an-tabs { width: 100%; }
   .an-tabs { gap: 8px; justify-content: space-between; font-size: 14px; }
 }
+
+.an-chrome .board-tools { margin-left: 0; }
+@media (max-width: 1030px) {
+  .an-chrome { gap: 8px; }
+  .an-chrome .an-tabs { width: 100%; }
+  .an-chrome .an-losses { width: auto; flex: 1; }
+  .an-chrome .board-tools { gap: 0; margin-left: auto; }
+  .an-chrome .board-tools button { width: 42px; font-size: 0; padding: 0; gap: 0; }
+}

@@ -12,6 +12,7 @@ import { reportUrl } from "../games/copy.ts";
 import { symbolFor, symbolLabel } from "../symbols.ts";
 import { SymbolMount } from "../symbolMount.ts";
 import { Board, type BoardEvent } from "../Board.ts";
+import { moveCaption } from "../moveCaption.ts";
 import "../motion.css";
 import "./puzzles.css";
 
@@ -263,7 +264,7 @@ const App = Def.make({
       // The puzzle itself is the position after the last lead-in move.
       const from = previewStep($.model, moves);
       const to = Math.max(0, Math.min(moves, from + delta));
-      return to === from ? $.model : $.evolve({ preview: to === moves ? -1 : to, stepFrom: from,
+      return to === from ? $.model : $.evolve({ leadInOpen: true, preview: to === moves ? -1 : to, stepFrom: from,
         selected: null, drag: null, intro: false });
     },
     Changed: ($, { event }) => {
@@ -362,6 +363,14 @@ const App = Def.make({
     // Which way the board moves in this render. Each flag is tied to a step the user (or server) just took.
     const leadSteps = leadIn?.moves.length ?? 0;
     const shownStep = previewing >= 0 ? previewing : leadSteps;
+    const replay = receipt ? line : model.leadInOpen && !model.busy ? leadIn?.moves ?? [] : [];
+    const replayIndex = receipt ? model.index : shownStep;
+    const replayStart = receipt ? catalogResult?.rootFen ?? assignment.fen : leadIn?.start;
+    const replayMove = replay[replayIndex - 1];
+    const before = replay[replayIndex - 2]?.fen ?? replayStart;
+    const caption = replayMove && before
+      ? moveCaption(new Chess(before).move(replayMove.uci), root.turn())
+      : "Starting position";
     const fromPreview = !receipt && model.stepFrom >= 0 && model.stepFrom !== shownStep;
     const slide = receipt ? Boolean(step) && model.index > model.stepFrom
       : previewing >= 0 || fromPreview ? fromPreview && shownStep > model.stepFrom && Boolean(lastMove)
@@ -412,11 +421,11 @@ const App = Def.make({
     return h.section.class("puzzle-layout").onMount(StepKeys().pipe(Mount.map((delta) => Message.Step({ delta })))).children(
       h.div.class("puzzle-instruction").children(
         h.p.class("puzzle-meta").children(context ? "From your game" : "Matched Lichess puzzle",
-          receipt ? "" : ` · ${root.turn() === "b" ? "Black" : "White"} to move`),
+          receipt ? "" : previewing >= 0 ? " · Game replay" : ` · ${root.turn() === "b" ? "Black" : "White"} to move`),
         h.p.class("tag puzzle-theme").children(h.span.class("sym-slot").attr("aria-hidden", "true").onMount(SymbolMount({ key: theme })), h.b.children(symbolLabel[theme])),
         h.h2.key(heading).attr("role", "status").class(`puzzle-heading${passed === null ? "" : passed ? " is-good" : " is-bad"}`).children(
           passed === null ? null : h.span.class("puzzle-mark").attr("aria-hidden", "true"),
-          heading,
+          previewing >= 0 ? "How the position arose" : heading,
         ),
         bigMove ? h.p.key(`big-${bigMove.san}`).class(`annot puzzle-move${bigMove.good ? " solved" : ""}`).attr("aria-hidden", "true").children(
           h.span.class("no").children(bigMove.number), bigMove.san,
@@ -437,9 +446,9 @@ const App = Def.make({
         fen: previewing === 0 ? leadIn!.start : previewMove?.fen ?? step?.fen ?? catalogResult?.rootFen ?? assignment.fen,
         flipped: root.turn() === "b", selected: model.selected, targets, lastMove,
         slide, back: stepBack,
-        pending: !receipt && chosen && previewing < 0 ? { from: chosen.from, to: chosen.to, slide: model.tapped } : null,
+        pending: !receipt && chosen && previewing < 0 ? { from: chosen.from, to: chosen.to, after: chosen.after, slide: model.tapped } : null,
         verdict: passed === null ? null : passed ? "good" : "bad",
-        hint: ownResult?.threatenedSquare ?? (model.hint >= 2 ? assignment.hints.square : model.square),
+        hint: previewing >= 0 ? null : ownResult?.threatenedSquare ?? (model.hint >= 2 ? assignment.hints.square : model.square),
         arrows: receipt && arrow ? [{ ...arrow, tone }] : [],
         drag: model.drag as { from: string } | null,
         badge, readOnly: model.busy || Boolean(receipt), squareOnly: naming || previewing >= 0,
@@ -447,7 +456,13 @@ const App = Def.make({
           pointer: (event) => Message.Changed({ event }),
           key: (square) => Message.Changed({ event: { _tag: "Tap", square } }),
         },
-      })),
+      }), replay.length ? h.div.class("puzzle-steps").attr("role", "group")
+        .attr("aria-label", receipt ? "Review the line" : "Replay your game").children(
+          button("Previous move", Message.Step({ delta: -1 }), "control", replayIndex === 0),
+          h.span.class("puzzle-meta").children(`${replayIndex} / ${replay.length}`),
+          button("Next move", Message.Step({ delta: 1 }), "control", replayIndex === replay.length),
+          h.p.attr("role", "status").children(caption),
+        ) : null),
       h.div.class("puzzle-panel").attr("aria-busy", model.busy ? "true" : "false").children(
         h.div.class("puzzle-status puzzle-meta").children(
           h.span.class("set-n").children(h.b.children(String(progress)), `/${queue.total}`),
@@ -473,8 +488,8 @@ const App = Def.make({
           model.leadInOpen ? h.div.key("moves").attr("id", "puzzle-leadin-moves").class("puzzle-actions puzzle-replay replay").attr("aria-label", "Replay the game").children(
             button("Start", Message.Preview({ index: 0 })),
             ...leadIn.moves.map((move, index) => h.button.attr("type", "button")
-              .attr("aria-pressed", previewing === index + 1 ? "true" : "false")
-              .on("click", () => Message.Preview({ index: index + 1 })).children(move.san)),
+              .attr("aria-pressed", shownStep === index + 1 ? "true" : "false")
+              .on("click", () => Message.Preview({ index: index + 1 === leadSteps ? -1 : index + 1 })).children(move.san)),
             previewing >= 0 ? button("Back to puzzle", Message.Preview({ index: -1 }), "puzzle-primary") : null,
           ) : null,
         ) : null,

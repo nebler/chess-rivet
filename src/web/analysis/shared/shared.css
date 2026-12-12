@@ -1,4 +1,4 @@
-/* === Analysis: the shared board, the four-beat film, and the few type styles every view uses. ===
+/* === Analysis: the shared board, the guided replay, and the few type styles every view uses. ===
    Motion here moves only translate, scale, rotate, opacity and clip-path. */
 
 /* ---------- The board ---------- */
@@ -17,12 +17,14 @@
 .an-piece, .an-cell { position: absolute; left: 0; top: 0; width: 12.5%; height: 12.5%; }
 .an-piece {
   padding: .5cqw; pointer-events: none;
-  transition: translate 160ms var(--ease-out), opacity 200ms ease, scale 200ms var(--ease-out);
 }
 /* A move crosses the board: ease-in-out, a little longer than UI, because it is the explanation. */
 .an-piece.is-moving { z-index: 2; transition: translate 300ms var(--ease-in-out); }
-.an-piece.is-taken { opacity: 0; scale: .9; transition-delay: 170ms; }
-.an-piece.is-dragged { z-index: 3; scale: 1.08; transition: scale var(--dur-press) var(--ease-out); }
+.an-piece.is-taken { opacity: 0; transition: opacity 120ms ease 160ms; }
+.an-piece.is-returning, .an-piece.is-moving.is-quick { transition: translate var(--m-press, 120ms) var(--ease-out); }
+.an-piece.is-taken.is-quick { transition: opacity var(--m-press, 120ms) ease; }
+.an-piece.is-dragged { z-index: 3; transition: none; }
+.an-stage:has(.is-dragged) { cursor: grabbing; }
 
 .an-wash { background: color-mix(in srgb, var(--board-last) 62%, transparent); }
 .an-sel { background: color-mix(in srgb, var(--board-last) 88%, transparent); }
@@ -63,37 +65,6 @@
 }
 .an-film-board { width: min(100%, var(--board-size)); justify-self: center; }
 .an-film-side { display: grid; gap: 16px; align-content: start; min-width: 0; }
-.an-meter { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 10px 16px; }
-.an-meter-score { font: 700 clamp(32px, 3.2vw, 44px)/1 var(--font); font-variant-numeric: tabular-nums; letter-spacing: -.03em; white-space: nowrap; }
-.an-meter-before { color: var(--ink-2); font-weight: 500; }
-.an-meter-label { color: var(--ink-2); font-size: 14px; line-height: 1.25; text-wrap: balance; }
-.an-meter-track { grid-column: 1 / -1; height: 4px; background: var(--hair); overflow: hidden; }
-.an-meter-track i { display: block; height: 100%; background: var(--ink); transform-origin: 0 50%; transition: transform 500ms var(--ease-in-out), background-color 300ms ease; }
-.an-meter.is-down .an-meter-n { color: var(--mistake); }
-.an-meter.is-down .an-meter-track i { background: var(--mistake); }
-.an-film-cap { margin: 0; min-height: 2.8em; font-size: 18px; line-height: 1.4; text-wrap: pretty; }
-.an-film-cap span {
-  display: block; transition: opacity 240ms ease, translate 240ms var(--ease-out);
-  @starting-style { opacity: 0; translate: 0 4px; }
-}
-.an-beats {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; list-style: none; margin: 0; padding: 0;
-}
-.an-beats li:last-child { grid-column: 1 / -1; }
-.an-beats button { width: 100%; min-height: 44px; }
-.an-beats button:not(.button-primary) {
-  cursor: pointer; background: transparent; padding: 0; border: 0; border-bottom: 2px solid var(--hair);
-  color: var(--ink-2); font: 600 15px/1.2 var(--font);
-}
-.an-beats button:not(.button-primary):is(:hover, [aria-current]) { color: var(--ink); border-bottom-color: var(--ink); }
-.an-beats .button-primary[aria-current] { background: var(--surface); color: var(--ink); }
-.an-film-side button[hidden] { display: none; }
-.an-choices:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.an-choices .control { padding: 0 8px; }
-.an-film-again { all: unset; min-height: 44px; cursor: pointer; justify-self: center; color: var(--ink-2); font-size: 15px; }
-.an-film-again:hover { color: var(--ink); text-decoration: underline; }
-.an-beats button:focus-visible, .an-film-again:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-
 /* ---------- Type shared by the three views ---------- */
 .an-kicker { margin: 0; color: var(--ink-2); font-size: 14px; }
 .an-kicker button { all: unset; cursor: pointer; margin-left: 12px; min-height: 44px; text-decoration: underline; text-underline-offset: 4px; color: var(--ink); }
@@ -111,9 +82,6 @@
   .an-film { grid-template-columns: minmax(0, 1fr); gap: 8px; max-width: 520px; margin-inline: auto; }
   .an-film-side { display: contents; }
   .an-film-lead { order: -3; }
-  .an-meter { order: -2; gap: 6px 12px; }
-  .an-meter-score { font-size: clamp(24px, 7.5vw, 34px); }
-  .an-film-cap { order: -1; font-size: 16px; }
   .an-head { margin-bottom: 18px; }
   .an-rule { font-size: 17px; }
 }
@@ -131,7 +99,7 @@
   @starting-style { opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .an-piece, .an-piece.is-moving, .an-film-cap span, .an-arrow, .an-ghost, .an-ring, .an-meter-track i { transition: none; }
+  .an-piece, .an-stage .an-piece:is(.is-moving, .is-returning, .is-taken), .an-arrow, .an-ghost, .an-ring { transition: none; }
   .an-square-cue { animation: none; }
 }
 

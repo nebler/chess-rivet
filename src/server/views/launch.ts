@@ -51,29 +51,34 @@ code,time{font-variant-numeric:tabular-nums}
 .nem-head h1{font-size:clamp(30px,4.4vw,54px);line-height:1.04;letter-spacing:-.04em;text-wrap:balance;max-width:18ch;margin:12px 0}
 .nem-board{display:block;width:min(100%,var(--board-size,10rem));color:inherit;text-decoration:none}
 .nem-board .board{position:relative;width:100%}
-.nem-board .square{position:relative}
+.nem-board .square{position:relative;min-width:0}
 .nem-board .square small{position:absolute;font-size:clamp(9px,1vw,12px);font-weight:750;line-height:1;bottom:2px;right:2px;color:var(--board-dark)}
 .nem-board .square .rank{top:2px;left:2px;bottom:auto;right:auto}
 .nem-board .dark small{color:var(--board-light)}
 .nem-board svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;color:var(--mistake)}
-.nem-board .meta{display:block;margin-top:8px;line-height:1.3}
+.nem-board .meta,.nem-caption{display:block;margin-top:10px;line-height:1.35}
+.nem-caption{font-size:15px;font-weight:550}
+.nem-board .meta{text-decoration:underline;text-underline-offset:3px}
+.nem-example:has(.nem-answer:not([open])) svg{display:none}
+.nem-answer{font-size:15px}
 .nem-head:not(:has(.nem-board)){grid-template-columns:minmax(0,1fr)}
-.nem-plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,23rem),1fr));gap:16px;margin-top:18px}
-.nem-plans li{display:grid;align-content:start;grid-template-columns:minmax(0,1fr) min(42%,10rem);align-items:center;gap:12px;padding:18px;border:1px solid var(--hair);border-radius:var(--r)}
+.nem-plans{margin-top:12px}
+.nem-plans li{display:grid;grid-template-columns:minmax(0,1fr) min(42%,10rem);align-items:center;gap:8px 24px;padding:20px 0;border-bottom:1px solid var(--hair)}
+.nem-plans .nem-example{grid-column:2;grid-row:1/4}
 .nem-plans li:not(:has(.nem-board)){grid-template-columns:minmax(0,1fr)}
 .nem-plans h2{font-size:19px;line-height:1.25;font-weight:600}
 .nem-counter{font-size:16px;line-height:1.4;color:var(--ink-2)}
 .nem-actions{display:flex;align-items:center;gap:0 20px;flex-wrap:wrap;font-size:15px}
 .nem-actions a{display:inline-flex;align-items:center;min-height:44px;color:inherit;font-weight:600;text-underline-offset:4px}
 .nem-head .nem-actions{margin-top:8px}
-.nem-plans .nem-counter,.nem-plans .nem-actions{grid-column:1/-1}
+.nem-plans .nem-counter,.nem-plans .nem-actions{grid-column:1}
 .nem-extra{margin-top:24px;border-top:1px solid var(--rule)}
 .nem-extra h2{margin-top:16px;font-size:18px}
 .nem-updates li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:10px 0;border-bottom:1px solid var(--hair)}
 .nem-updates time{white-space:nowrap}
 .nem-updates li>:first-child,.nem-board .meta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nem-updates .meta{grid-column:1/-1}
-@media(max-width:580px){.nem-head{grid-template-columns:minmax(0,1fr);gap:18px;--board-size:17rem}.nem-plans li{padding:12px}.nem-plans h2{font-size:17px}}
+@media(max-width:580px){.nem-head{grid-template-columns:minmax(0,1fr);gap:12px;--board-size:100%}.nem-plans li{column-gap:12px}.nem-plans h2{font-size:17px}}
 summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:10px;color:var(--ink-2);font-weight:550;list-style:none}
 summary::-webkit-details-marker{display:none}
 summary::before{content:"";width:7px;height:7px;flex:none;border-right:1.6px solid currentColor;border-bottom:1.6px solid currentColor;transform:rotate(-45deg);transition:transform 250ms var(--ease-out)}
@@ -185,6 +190,24 @@ function analysisLink(gameId: string, ply?: number, hash?: string): string {
   return `/analysis?game=${encodeURIComponent(gameId)}&amp;view=moment${ply == null ? "" : `&amp;ply=${ply}`}${hash ? `&amp;hash=${encodeURIComponent(hash)}` : ""}`;
 }
 
+const pieceName = { p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king" };
+
+// Describe only a legal reply from the saved review. A missed move belongs to the player
+// and stays out of the rematch preview, where it could give away a practice answer.
+function exampleCaption(chess: Chess, threat: string) {
+  const after = new Chess(chess.fen());
+  const move = after.move(threat);
+  if (after.isCheckmate()) return `${move.san} would be checkmate.`;
+  const targets = after.board().flat().filter(piece => piece && piece.color !== move.color &&
+    after.attackers(piece.square, move.color).includes(move.to));
+  const [first, second] = targets;
+  const target = (piece: NonNullable<typeof first>) => `${pieceName[piece.type]} on ${piece.square}`;
+  if (first && second) return `${move.san} would attack your ${target(first)} and ${target(second)}.`;
+  if (move.captured) return `${move.san} would take your ${pieceName[move.captured]} on ${move.to}.`;
+  if (first) return `${move.san} would attack your ${target(first)}.`;
+  return `Possible reply · ${move.san}`;
+}
+
 function exampleBoard({ chess, color, gameId, opponent, moveNumber, arrow, ply, hash }: Example): string {
   const ranks = chess.board();
   if (color === "black") ranks.reverse().forEach((rank) => rank.reverse());
@@ -202,15 +225,20 @@ function exampleBoard({ chess, color, gameId, opponent, moveNumber, arrow, ply, 
     const tip = distance - .16;
     mark = `<svg viewBox="0 0 8 8" aria-hidden="true"><path transform="translate(${x} ${y}) rotate(${angle})" fill="currentColor" d="M.12 -.075 H${tip - .32} V-.2 L${tip} 0 L${tip - .32} .2 V.075 H.12 Z"/></svg>`;
   }
-  const caption = opponent ? `vs ${opponent} · Move ${moveNumber}` : `Review move ${moveNumber}`;
-  return `<a class="nem-board" href="${analysisLink(gameId, ply, hash)}" target="_top">
-    <div class="board" role="img" aria-label="Game position, ${color} at the bottom${arrow ? `, arrow from ${arrow.slice(0, 2)} to ${arrow.slice(2, 4)}` : ""}">
+  const threat = chess.turn() !== color[0] ? arrow : undefined;
+  const caption = threat ? exampleCaption(chess, threat) : "";
+  const label = `Move ${moveNumber}${opponent ? " vs " + opponent : ""}`;
+  const arrowText = arrow ? `arrow from ${arrow.slice(0, 2)} to ${arrow.slice(2, 4)}` : "";
+  const answer = arrow && !threat ? `<details class="nem-answer"><summary>Show missed move</summary>
+    ${new Chess(chess.fen()).move(arrow).san} · ${arrowText}</details>` : "";
+  return `<div class="nem-example"><a class="nem-board" data-fen="${escapeHtml(chess.fen())}" data-color="${color}" data-move="${moveNumber}" data-threat="${threat ?? ""}" href="${analysisLink(gameId, ply, hash)}" target="_top">
+    <div class="board" role="img" aria-label="Game position, ${color} at the bottom${threat ? ", " + arrowText : ""}">
       ${ranks.flatMap((rank, row) => rank.map((piece, column) => {
         const file = "abcdefgh"[color === "white" ? column : 7 - column];
         const rankNumber = color === "white" ? 8 - row : row + 1;
         return `<span class="square${(row + column) % 2 ? " dark" : ""}">${piece ? `<img alt="" src="/drills/pieces/${piece.color}${piece.type.toUpperCase()}.svg">` : ""}${row === 7 ? `<small>${file}</small>` : ""}${column === 0 ? `<small class="rank">${rankNumber}</small>` : ""}</span>`;
       })).join("")}${mark}
-    </div><span class="meta">${escapeHtml(caption)} ↗</span></a>`;
+    </div>${caption ? `<span class="nem-caption">${escapeHtml(caption)}</span>` : ""}<span class="meta">${escapeHtml(label)}</span></a>${answer}</div>`;
 }
 
 function examplePosition(moment: MomentRecord, key: Exploit): Pick<Example, "chess" | "arrow"> | null {
@@ -362,10 +390,9 @@ export async function renderNemesis(client: Client<ChessRegistry>, player: strin
     : [planOrigin(seen, source), total].filter(Boolean).join(" · ");
   return page(title, player, `
     ${focus ? `<span data-nemesis-focus data-symbol="${planSymbol(firstKey ?? "opening", focus)}" hidden>${escapeHtml(focus)}</span>` : ""}
-    ${others.length ? list(others.slice(0, 2)) : ""}
-    ${others.length > 2 || rows.some(Boolean) ? `<details class="nem-extra">
-      <summary>${others.length > 2 ? "More plans and recent games" : "What it learned from your last games"}</summary>
-      ${others.length > 2 ? list(others.slice(2)) : ""}
+    ${others.length || rows.some(Boolean) ? `<details class="nem-extra">
+      <summary>${others.length ? "More plans and recent games" : "What it learned from your last games"}</summary>
+      ${others.length ? list(others) : ""}
       ${rows.some(Boolean) ? `<ul class="nem-updates">${rows.join("")}</ul>` : ""}
     </details>` : ""}`,
   `<header class="nem-head hero"><div><p class="context">${training ? "Your training plan · " + focusName[training] : "Latest profile"}</p>

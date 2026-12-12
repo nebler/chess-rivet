@@ -18,6 +18,9 @@ export interface PlayOptions {
 
 const FILES = "abcdefgh";
 const MOVE_MS = 300;
+const TAP_MS = 120;
+const DRAG_SLOP = 4;
+type Gesture = "key" | "tap" | "drop";
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 export const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -33,7 +36,11 @@ export class Stage {
   #selected: string | null = null;
   #targets = new Set<string>();
   #hover: HTMLElement | null = null;
-  #drag: { box: DOMRect; from: string; img: HTMLImageElement; x: number; y: number; moved: boolean; pointer: number; wasSelected: boolean } | null = null;
+  #gesture: Gesture | null = null;
+  #drag: {
+    box: DOMRect; from: string; img: HTMLImageElement; x: number; y: number;
+    moved: boolean; pointer: number; wasSelected: boolean; destination: string | null;
+  } | null = null;
 
   constructor(owner: "white" | "black", options: { coords?: boolean } = {}) {
     this.#black = owner === "black";
@@ -93,7 +100,9 @@ export class Stage {
     try { made = chess.move({ from: move.from, to: move.to, promotion: move.promotion ?? move.san?.match(/=([QRBN])/)?.[1]?.toLowerCase() ?? "q" }); }
     catch { return; }
     this.el.dispatchEvent(new Event("clear-marks"));
-    if (!animate || reduced()) { this.set(chess.fen()); this.wash(made.from, made.to); return; }
+    // Film playback needs time to read. A drop has already travelled the full distance.
+    const ms = !animate || reduced() || this.#gesture === "key" || this.#gesture === "drop"
+      ? 0 : this.#gesture === "tap" ? TAP_MS : MOVE_MS;
     this.#fen = chess.fen();
     this.#selected = null;
     this.#clear(".an-dest");
@@ -102,32 +111,39 @@ export class Stage {
     const taken = made.captured ? this.#at.get(takenAt) : undefined;
     if (taken) {
       this.#at.delete(takenAt);
-      taken.classList.add("is-taken");
-      setTimeout(() => taken.remove(), MOVE_MS + 200);
+      taken.classList.remove("is-returning");
+      if (!ms) taken.remove();
+      else {
+        taken.classList.add("is-taken");
+        if (ms === TAP_MS) taken.classList.add("is-quick");
+        setTimeout(() => taken.remove(), ms);
+      }
     }
-    if (img) {
-      this.#at.delete(made.from);
-      this.#at.set(made.to, img);
-      img.classList.add("is-moving");
-      this.#place(img, made.to);
-      setTimeout(() => {
-        img.classList.remove("is-moving");
-        if (made.promotion) img.src = pieceSrc(made.color, made.promotion);
-      }, MOVE_MS);
-    }
+    const shift = (piece: HTMLImageElement, from: string, to: string, promotion?: string) => {
+      this.#at.delete(from);
+      this.#at.set(to, piece);
+      piece.classList.remove("is-returning");
+      if (ms) {
+        piece.classList.add("is-moving");
+        if (ms === TAP_MS) piece.classList.add("is-quick");
+      }
+      this.#place(piece, to);
+      const finish = () => {
+        piece.classList.remove("is-moving", "is-quick");
+        if (promotion) piece.src = pieceSrc(made.color, promotion);
+      };
+      if (ms) setTimeout(finish, ms);
+      else finish();
+    };
+    if (img) shift(img, made.from, made.to, made.promotion);
     if (made.isKingsideCastle() || made.isQueensideCastle()) {
       const rank = made.color === "w" ? "1" : "8";
       const [from, to] = made.isKingsideCastle() ? [`h${rank}`, `f${rank}`] : [`a${rank}`, `d${rank}`];
       const rook = this.#at.get(from);
-      if (rook) {
-        this.#at.delete(from); this.#at.set(to, rook);
-        rook.classList.add("is-moving");
-        this.#place(rook, to);
-        setTimeout(() => rook.classList.remove("is-moving"), MOVE_MS);
-      }
+      if (rook) shift(rook, from, to);
     }
     this.wash(made.from, made.to);
-    await wait(MOVE_MS);
+    if (ms) await wait(ms);
   }
 
   /** Tint the two squares of the last move. */
@@ -227,7 +243,7 @@ export class Stage {
         if (next) { button.tabIndex = -1; next.tabIndex = 0; next.focus(); }
       };
       button.onclick = () => {
-        if (this.#selected && this.#targets.has(square)) this.#commit(this.#selected, square);
+        if (this.#selected && this.#targets.has(square)) this.#commit(this.#selected, square, "key");
         else this.#select(piece?.color === options.color && this.#selected !== square ? square : null);
       };
       this.el.append(button);
@@ -298,19 +314,22 @@ export class Stage {
 
   #down(e: PointerEvent) {
     if (this.#drag || !this.#play || e.button !== 0 || this.el.querySelector(".an-promote")) return;
-    const square = this.#squareAt(e.clientX, e.clientY);
+    const box = this.el.getBoundingClientRect();
+    const square = this.#squareAt(e.clientX, e.clientY, box);
     if (!square) return;
-    if (this.#selected && this.#selected !== square && this.#targets.has(square)) {
-      e.preventDefault();
-      this.#commit(this.#selected, square);
-      return;
-    }
+    // A destination tap can still be cancelled by leaving the square before release.
+    const from = this.#selected && this.#targets.has(square) ? this.#selected : square;
     const chess = new Chess(this.#fen);
-    const piece = chess.get(square as Square);
-    const img = this.#at.get(square);
+    const piece = chess.get(from as Square);
+    const img = this.#at.get(from);
     if (!piece || !img || piece.color !== this.#play.color || chess.turn() !== this.#play.color) { this.#select(null); return; }
     e.preventDefault();
-    const wasSelected = this.#selected === square;
+    this.el.setPointerCapture(e.pointerId);
+    this.#drag = {
+      box, from, img, x: e.clientX, y: e.clientY, moved: false, pointer: e.pointerId,
+      wasSelected: this.#selected === square, destination: square === from ? null : square,
+    };
+    if (from !== square) return;
     // Keep keyboard navigation and Escape on the piece that was picked up.
     const key = this.el.querySelector<HTMLButtonElement>(`.an-key[data-square="${square}"]`);
     if (key) {
@@ -319,16 +338,16 @@ export class Stage {
       key.focus({ preventScroll: true });
     }
     this.#select(square);
-    this.el.setPointerCapture(e.pointerId);
-    this.#drag = { box: this.el.getBoundingClientRect(), from: square, img, x: e.clientX, y: e.clientY, moved: false, pointer: e.pointerId, wasSelected };
   }
 
   #move(e: PointerEvent) {
     const drag = this.#drag;
-    if (!drag || drag.pointer !== e.pointerId) return;
+    if (!drag || drag.pointer !== e.pointerId || drag.destination) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (!drag.moved) {
-      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 3) return;
+      if (Math.hypot(dx, dy) < DRAG_SLOP) return;
       drag.moved = true;
+      drag.img.classList.remove("is-returning");
       drag.img.classList.add("is-dragged");
     }
     const box = drag.box;
@@ -342,18 +361,19 @@ export class Stage {
         this.#under.append(this.#hover);
       }
     }
-    const size = box.width / 8;
-    // Written straight to the element: one style write per pointer event, no layout.
-    drag.img.style.translate = `${e.clientX - box.left - size / 2}px ${e.clientY - box.top - size / 2}px`;
+    // Keep the grab point fixed, including for off-centre presses on a flipped board.
+    const [x, y] = this.#xy(drag.from);
+    drag.img.style.translate = `${x * box.width / 8 + dx}px ${y * box.height / 8 + dy}px`;
   }
 
   #up(e: PointerEvent) {
     const drag = this.#drag;
     if (!drag || drag.pointer !== e.pointerId) return;
     const to = this.#squareAt(e.clientX, e.clientY);
-    const legal = to && to !== drag.from && this.#targets.has(to);
+    if (!drag.moved) this.#move(e);
+    const legal = to && this.#targets.has(to) && (drag.destination ? drag.destination === to : drag.moved);
     this.#endDrag(!legal);
-    if (legal) this.#commit(drag.from, to!);
+    if (legal) this.#commit(drag.from, to!, drag.moved ? "drop" : "tap");
     else if (!drag.moved && drag.wasSelected) this.#select(null);
   }
 
@@ -363,19 +383,25 @@ export class Stage {
     this.#hover?.remove();
     this.#hover = null;
     drag.img.classList.remove("is-dragged");
-    if (back) this.#place(drag.img, drag.from);
+    if (back && drag.moved) {
+      drag.img.classList.add("is-returning");
+      this.#place(drag.img, drag.from);
+    }
     if (this.el.hasPointerCapture(drag.pointer)) this.el.releasePointerCapture(drag.pointer);
     this.#drag = null;
   }
 
-  #commit(from: string, to: string) {
+  #commit(from: string, to: string, gesture: Gesture) {
     this.#select(null);
     const piece = new Chess(this.#fen).get(from as Square);
     const commit = (move: MoveRef) => {
       if (!this.#play) return;
       this.el.dispatchEvent(new Event("clear-marks"));
       const capture = this.#at.has(to) || (piece?.type === "p" && from[0] !== to[0]);
-      this.#play.onMove(move);
+      // Both play modes call play() synchronously with a validated move, sometimes a new object.
+      this.#gesture = gesture;
+      try { this.#play.onMove(move); }
+      finally { this.#gesture = null; }
       playSound(capture ? "capture" : "move");
     };
     if (piece?.type !== "p" || !/[18]$/.test(to)) {

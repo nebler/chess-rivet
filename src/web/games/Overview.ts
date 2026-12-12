@@ -6,7 +6,7 @@ import { formatCount, gameDate, insightLabel, momentLabel, reportUrl, resultLabe
 import { isTrainableMoment } from "../../puzzles/eligibility.ts";
 import { symbolFor, symbolLabel, symbolNode } from "../symbols.ts";
 import { annotatedMove, annotation, button, el, errorText, link, message, moveNumberText, winTrace } from "./dom.ts";
-import { position } from "./Report.ts";
+import { playedCaption, position } from "./Report.ts";
 import "./games.css";
 
 const pageSize = 12;
@@ -81,16 +81,17 @@ function patterns(data: PlayerProgress) {
   const leading = Object.entries(totals.byMotif).filter(([key, count]) => key !== "untagged" && (count ?? 0) > 0)
     .sort(([a, aCount], [b, bCount]) => (bCount ?? 0) - (aCount ?? 0) || a.localeCompare(b)).slice(0, 5) as Array<[string, number]>;
   if (!leading.length) {
-    const empty = el("p", totals.gamesReviewed ? "No recurring motifs recorded yet." : "Patterns appear after your first reviews.");
+    const empty = el("p", totals.gamesReviewed ? "No patterns recorded yet." : "Patterns appear after your first reviews.");
     empty.className = "lede";
     section.append(empty);
     return section;
   }
   const unit = Math.max(1, Math.ceil(Math.max(...leading.map(([, count]) => count)) / 40));
+  const recentGames = lastGames.gamesReviewed === 1 ? "game" : `${formatCount(lastGames.gamesReviewed)} games`;
+  const lede = el("p", `${formatCount(totals.moments)} turning ${totals.moments === 1 ? "point" : "points"} in ${formatCount(totals.gamesReviewed)} reviewed ${totals.gamesReviewed === 1 ? "game" : "games"}. Each square represents ${unit === 1 ? "one occurrence" : `up to ${unit} occurrences`}. `);
   const recentWord = el("span", "Coloured");
   recentWord.className = "recent-word";
-  const lede = el("p", `${formatCount(totals.moments)} turning points in ${formatCount(totals.gamesReviewed)} reviewed ${totals.gamesReviewed === 1 ? "game" : "games"}. Each square represents ${unit === 1 ? "one occurrence" : `up to ${unit} occurrences`}. `,
-    recentWord, ` squares are from your last ${formatCount(lastGames.gamesReviewed)} ${lastGames.gamesReviewed === 1 ? "game" : "games"}.`);
+  lede.append(recentWord, ` squares mark examples from your last ${recentGames}.`);
   lede.className = "lede";
   const rows = el("ol", ...leading.map(([motif, count], index) => {
     const recent = Math.min(count, lastGames.byMotif[motif as keyof typeof lastGames.byMotif] ?? 0);
@@ -107,17 +108,34 @@ function patterns(data: PlayerProgress) {
     name.className = "name";
     const total = el("strong", formatCount(count));
     total.className = "count";
-    total.setAttribute("aria-label", `${formatCount(count)} times`);
-    const recentLine = el("span", ...(recent ? [el("b", formatCount(recent)), ` in your last ${formatCount(lastGames.gamesReviewed)} games`]
-      : [`None in your last ${formatCount(lastGames.gamesReviewed)} games`]));
+    total.setAttribute("aria-label", count === 1 ? "Once" : `${formatCount(count)} times`);
+    const recentLine = el("span", ...(recent ? [el("b", formatCount(recent)), ` in your last ${recentGames}`]
+      : [`None in your last ${recentGames}`]));
     recentLine.className = "recent-line";
     const row = el("li", symbolNode(symbolFor(motif)), name, total, cells, recentLine);
+    row.dataset.motif = motif;
     if (index === 0) row.className = "lead";
     return row;
   }));
   rows.className = "pattern-ranks";
   section.append(lede, rows, link("See training progress", "/progress", "review-link"));
   return section;
+}
+
+/** Reuse the reviews behind the game list, including secondary turning points. */
+function addExamples(section: HTMLElement, games: GameRecord[], turns: Map<string, MomentRecord[]>) {
+  for (const row of section.querySelectorAll<HTMLElement>("[data-motif]")) {
+    const motif = row.dataset.motif!;
+    for (const game of games) {
+      const example = turns.get(game.gameId)?.find(moment => moment.motif?.some(tag => tag === motif));
+      if (!example) continue;
+      const text = `Review move ${example.moveNumber}${game.opponent ? ` vs ${game.opponent}` : ""}`;
+      const review = link(text, `${reportUrl(game.gameId)}#ply-${example.ply}`, "pattern-example");
+      review.setAttribute("aria-label", `${text} · ${motifLabel(motif)}`);
+      row.append(review);
+      break;
+    }
+  }
 }
 
 /** The turning point of the latest reviewed game, set on the hero panel. */
@@ -139,7 +157,8 @@ function takeaway(review: GameReview) {
   if (example) {
     copy.append(annotatedMove(example.moveNumber, game.color, example.playedSan, annotation(example.kind)));
     const reply = example.evidence.punishLine?.[0]?.san;
-    const statement = el("h2", reply && reply !== example.playedSan ? `You played ${example.playedSan} and allowed ${reply}.` : `You played ${example.playedSan}.`);
+    const statement = el("h2", playedCaption(example) ?? `You played ${example.playedSan}.`,
+      reply && reply !== example.playedSan ? ` They could reply with ${reply}.` : "");
     statement.className = "statement";
     copy.append(statement);
     const key = symbolFor(example.motif?.[0] ?? example.kind);
@@ -186,8 +205,7 @@ function takeaway(review: GameReview) {
 }
 
 /** "Where it turned" for one game: its biggest drop, or a clean game. */
-const turns = new Map<string, MomentRecord | null>();
-function turnCell(game: GameRecord) {
+function turnCell(game: GameRecord, moments: MomentRecord[] | undefined) {
   const cell = el("span");
   cell.className = "game-row-turn";
   const fill = (moment: MomentRecord | null | undefined) => {
@@ -208,11 +226,11 @@ function turnCell(game: GameRecord) {
       cell.replaceChildren(`${formatCount(game.momentCount)} ${game.momentCount === 1 ? "moment" : "moments"}`);
     }
   };
-  fill(turns.get(game.gameId));
+  fill(moments ? moments[0] ?? null : undefined);
   return { cell, fill };
 }
 
-function gameRow(game: GameRecord, selected: boolean) {
+function gameRow(game: GameRecord, selected: boolean, moments: MomentRecord[] | undefined) {
   const date = el("span", gameDate(game).replace(/,? \d{4}$/, ""));
   date.className = "game-row-date";
   const side = el("i");
@@ -227,7 +245,7 @@ function gameRow(game: GameRecord, selected: boolean) {
   opening.className = "game-row-opening";
   const description = el("span", el("strong", resultLabel[game.result]));
   description.className = "game-row-result";
-  const { cell, fill } = turnCell(game);
+  const { cell, fill } = turnCell(game, moments);
   const row = link("", reportUrl(game.gameId), "game-row");
   row.dataset.result = game.result;
   if (reviewReady(game.reviewPhase) && game.momentCount > 0) row.dataset.moments = String(game.momentCount);
@@ -260,6 +278,7 @@ export async function openGames(mount: HTMLElement, credentials: Credentials, in
   document.querySelector(".page-heading")?.append(lede);
 
   let offset = 0;
+  const turns = new Map<string, MomentRecord[]>();
   let latest: string | undefined;
   let current = initial;
   let version = 0;
@@ -277,9 +296,9 @@ export async function openGames(mount: HTMLElement, credentials: Credentials, in
       for (let next = queue.shift(); next; next = queue.shift()) {
         try {
           const review = await ownerJson<GameReview>(credentials, `review?${new URLSearchParams({ gameId: next.game.gameId })}`);
-          const turn = [...review.moments].sort((a, b) => b.drop - a.drop)[0] ?? null;
-          turns.set(next.game.gameId, turn);
-          if (attempt === version) next.fill(turn);
+          const moments = review.moments.toSorted((a, b) => b.drop - a.drop);
+          turns.set(next.game.gameId, moments);
+          if (attempt === version) next.fill(moments[0] ?? null);
         } catch { /* The count stays in place of the move. */ }
       }
     };
@@ -313,11 +332,12 @@ export async function openGames(mount: HTMLElement, credentials: Credentials, in
       if (reviewed && reviewed.gameId !== latest) {
         const review = await ownerJson<GameReview>(credentials, `review?${new URLSearchParams({ gameId: reviewed.gameId })}`);
         if (attempt !== version) return;
-        turns.set(reviewed.gameId, [...review.moments].sort((a, b) => b.drop - a.drop)[0] ?? null);
+        turns.set(reviewed.gameId, review.moments.toSorted((a, b) => b.drop - a.drop));
         learning.replaceChildren(takeaway(review));
         latest = reviewed.gameId;
       }
-      patternSlot.replaceChildren(patterns(overview));
+      const ranks = patterns(overview);
+      patternSlot.replaceChildren(ranks);
       const tally = { win: 0, loss: 0, draw: 0 };
       for (const game of games) tally[game.result] = (tally[game.result] ?? 0) + 1;
       form.replaceChildren(...(games.length ? [
@@ -328,7 +348,7 @@ export async function openGames(mount: HTMLElement, credentials: Credentials, in
       const header = el("li", ...["Date", "Opponent", "Opening", "Result", "Where it turned"].map((label) => el("span", label)));
       header.className = "game-rows-head";
       header.setAttribute("aria-hidden", "true");
-      const built = games.map((game) => ({ game, ...gameRow(game, game.gameId === latest) }));
+      const built = games.map((game) => ({ game, ...gameRow(game, game.gameId === latest, turns.get(game.gameId)) }));
       const rows = el("ul", header, ...built.map(({ item }) => item));
       rows.className = "game-rows";
       const movePage = (position: number) => {
@@ -344,7 +364,9 @@ export async function openGames(mount: HTMLElement, credentials: Credentials, in
       pagination.className = "game-pagination";
       entries.replaceChildren(...(games.length ? [rows, pagination] : [message(progress.discoveryStatus === "empty"
         ? "No completed Chess.com games to show." : "Games will appear here as they’re imported.")]));
-      void fillTurns(built, attempt);
+      void fillTurns(built, attempt).then(() => {
+        if (attempt === version) addExamples(ranks, games, turns);
+      });
       if (jump) {
         list.tabIndex = -1;
         list.focus({ preventScroll: true });

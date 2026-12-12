@@ -12,10 +12,6 @@
   grid-template-rows: auto 1fr auto; gap: 28px clamp(36px, 6vw, 88px); scroll-margin: 12px;
 }
 .blitz-board { grid-area: board; align-self: start; }
-@media (prefers-reduced-motion: no-preference) {
-  .blitz-board .an-piece.is-moving { transition: translate 120ms var(--m-out); }
-  .blitz-board .an-piece.is-taken { transition: opacity 90ms ease-out; }
-}
 .blitz:not([data-state]) .an-stage-pieces { opacity: .58; }
 .blitz-clock { grid-area: clock; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 10px; }
 .blitz-clock strong { font-size: clamp(72px, 9vw, 124px); letter-spacing: -.06em; line-height: 1; font-weight: 300; }
@@ -35,6 +31,7 @@
 .blitz-practice li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; font-size: 15px; border-bottom: 1px solid var(--hair); }
 .blitz-practice h3 { font-size: 16px; }
 .blitz-panel p:empty { display: none; }
+.blitz[data-state="playing"] .drill-meta { display: none; }
 .blitz-progress { grid-area: progress; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; font-size: 15px; }
 .blitz-marks { display: flex; gap: 5px; width: 100%; }
 .blitz-marks i { flex: 1; text-align: center; font-style: normal; font-weight: 650; height: 24px; background: var(--hair); }

@@ -2,13 +2,30 @@ import { themeFrame, withTheme } from "./theme.ts";
 import type { Credentials } from "./games/api.ts";
 import { watchEvents } from "./rematch/events.ts";
 
-export type ProfilePreview = { weakness: string; symbol: string };
+export type ProfileExample = {
+  fen: string; flipped: boolean; move: string; href: string; caption: string; arrow: string;
+};
+export type ProfilePreview = { weakness: string; symbol: string; counter?: string; example?: ProfileExample | null };
 
 /** The live profile is independent of the opponent pinned to the current match. */
 export function openNemesis(credentials: Credentials, mount: HTMLElement, onPreview?: (preview: ProfilePreview) => void) {
   const base = "/api/players/" + encodeURIComponent(credentials.player);
   const lifecycle = new AbortController();
   const { signal } = lifecycle;
+  if (onPreview) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.className = "profile-link";
+    summary.textContent = "Latest profile · Updates apply to future games.";
+    details.open = location.hash === "#profile";
+    window.addEventListener("hashchange", () => {
+      if (location.hash === "#profile") details.open = true;
+    }, { signal });
+    const content = document.createElement("div");
+    details.append(summary, content);
+    mount.replaceChildren(details);
+    mount = content;
+  }
   const status = document.createElement("p");
   status.setAttribute("role", "status");
   status.textContent = "Loading view…";
@@ -57,9 +74,17 @@ export function openNemesis(credentials: Credentials, mount: HTMLElement, onPrev
         const doc = new DOMParser().parseFromString(next, "text/html");
         for (const script of doc.querySelectorAll("script")) script.remove();
         const focus = doc.querySelector<HTMLElement>("[data-nemesis-focus]");
+        const board = doc.querySelector<HTMLAnchorElement>(".nem-head .nem-board");
+        const data = board?.dataset;
+        const href = board?.getAttribute("href");
         onPreview?.({
           weakness: focus ? doc.querySelector(".nem-head h1")?.textContent?.trim() || "" : "",
           symbol: focus?.dataset.symbol || "mistake",
+          counter: doc.querySelector(".nem-head .nem-counter")?.textContent ?? "",
+          example: data?.fen && data.move && href?.startsWith("/analysis?") ? {
+            fen: data.fen, flipped: data.color === "black", move: data.move, href,
+            caption: board?.querySelector(".nem-caption")?.textContent ?? "", arrow: data.threat ?? "",
+          } : null,
         });
         const play = doc.querySelector("a.nem-play");
         if (play && location.pathname === "/rematch") {

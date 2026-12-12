@@ -20,11 +20,15 @@ type Operation = "start" | "restore" | "move" | "resign" | "get" | "review" | "o
 type Drag = { from: string };
 /** A move shown before the server confirms it. `slide` is off for a piece the user dropped in place. */
 type Optimistic = { fen: string; uci: string; san: string; slide: boolean };
+const Example = Schema.NullOr(Schema.Struct({
+  fen: Schema.String, flipped: Schema.Boolean, move: Schema.String, href: Schema.String,
+  caption: Schema.String, arrow: Schema.String,
+}));
 const Message = UiSchema.TaggedEnum({
   Start: { color: Schema.String }, Resign: {}, ConfirmResign: {}, Cancel: {},
   Board: { event: Schema.Unknown }, Promote: { piece: Schema.String },
   Reply: { operation: Schema.String, value: Schema.Unknown, error: Schema.String, revision: Schema.Number },
-  Profile: { weakness: Schema.String, symbol: Schema.String },
+  Profile: { weakness: Schema.String, symbol: Schema.String, counter: Schema.String, example: Example },
   Live: { value: Schema.Unknown, revision: Schema.Number },
   Disconnected: { revision: Schema.Number }, RetryReview: {}, RetryRestore: {},
   Open: { path: Schema.String }, Close: {},
@@ -40,12 +44,14 @@ const Model = Schema.Struct({
   busy: Schema.Boolean, error: Schema.String, syncError: Schema.String,
   selected: Schema.NullOr(Schema.String), promotion: Schema.NullOr(Schema.String),
   confirming: Schema.Boolean, reviewed: Schema.Boolean, reviewChecks: Schema.Number, weakness: Schema.String, focusSymbol: Schema.String,
+  counter: Schema.String, example: Example,
   polling: Schema.Boolean, restoreId: Schema.NullOr(Schema.String),
   document: Schema.String, opening: Schema.Boolean, reconcile: Schema.Boolean, revision: Schema.Number,
 });
 const clearInput = { selected: null, promotion: null, drag: null, confirming: false };
 const initial = {
   ...clearInput, match: null, optimistic: null, busy: false, error: "", syncError: "",
+  counter: "", example: null,
   reviewed: false, reviewChecks: 0, polling: false, restoreId: null, weakness: "", focusSymbol: "mistake", document: "", opening: false, reconcile: false, revision: 0,
 };
 const request = (operation: Operation, path: string, body: unknown = null, delay = false, revision = 0) =>
@@ -147,7 +153,9 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
     })));
 
   const previewUpdates = Subscription.make("profile", [], () =>
-    SubscriptionRef.changes(preview).pipe(Stream.map(value => Message.Profile(value))));
+    SubscriptionRef.changes(preview).pipe(Stream.map(value => Message.Profile({
+      ...value, counter: value.counter ?? "", example: value.example ?? null,
+    }))));
   let lastEvidence: { key: string; hit: ReturnType<typeof planHit> } | undefined;
   const soundReply = (match: MatchState, previous: MatchState | null) => {
     const reply = match.history.at(-1);
@@ -164,10 +172,12 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
       return following(match) && !model.busy && !model.polling ? [subscribe(match, model.revision)] : [];
     },
     update: {
-      Profile: ($, { weakness, symbol }) => $.model.match ? $.model : $.evolve({ weakness, focusSymbol: symbol }),
+      Profile: ($, { weakness, symbol, counter, example }) => $.model.match ? $.model
+        : $.evolve({ weakness, focusSymbol: symbol, counter, example }),
       Start: ($, { color }) => $.model.busy || $.model.restoreId || ($.model.match as MatchState | null)?.status === "ongoing"
         ? $.model
-        : $.evolve({ ...initial, busy: true, revision: $.model.revision + 1, weakness: $.model.weakness, focusSymbol: $.model.focusSymbol })
+        : $.evolve({ ...initial, busy: true, revision: $.model.revision + 1, weakness: $.model.weakness,
+          focusSymbol: $.model.focusSymbol, counter: $.model.counter, example: $.model.example })
           .run(request("start", "/matches", { ownerColor: color })),
       Resign: ($) => $.evolve({ ...clearInput, confirming: true }),
       Cancel: ($) => $.evolve(clearInput),
@@ -280,6 +290,8 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
       const chess = new Chess(optimistic?.fen ?? match?.fen);
       const plan = match?.plan;
       const copy = plan && matchCopy(plan);
+      const example = !match && !model.restoreId && !study ? model.example : null;
+      const counter = match ? copy?.counter : model.counter;
       const weakness = match ? plan?.behavior ?? "" : model.weakness;
       const decision = !optimistic && history.at(-1)?.by === "bot" ? history.at(-1)?.decision : undefined;
       const evidenceKey = match ? JSON.stringify([match.matchId, match.fen, history.length, weakness, decision]) : "";
@@ -300,7 +312,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
       const firstPly = (chess.moveNumber() - 1) * 2 + Number(chess.turn() === "b") - plies.length;
       const firstMove = Math.floor(firstPly / 2);
       const lead = firstPly % 2;
-      const choices = h.div.class("drill-controls").children(
+      const choices = h.div.class("drill-controls side-choices").children(
         button("White", Message.Start({ color: "white" }), model.busy),
         button("Black", Message.Start({ color: "black" }), model.busy),
         button("Random", Message.Start({ color: "random" }), model.busy),
@@ -321,13 +333,14 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
         return h.p.key(who).class("seat").children(h.i.class(`side ${color === "black" ? "b" : "w"}`).attr("aria-hidden", "true"),
           who === "you" ? "You" : "Your nemesis", h.span.class("seat-meta").children(who === "you" ? credentials.player : color === "black" ? "plays Black" : "plays White"));
       };
-      return h.div.class(`rematch${waiting ? " thinking" : ""}`).children(
+      return h.div.class(`rematch${waiting ? " thinking" : ""}${match ? " in-game" : ""}`).children(
         h.div.class("drill-layout").children(
           h.section.class("rematch-score").children(
             h.div.class("match-status").children(
-              match ? h.p.class("drill-meta").children(`You play ${match.ownerColor}`) : h.p.class("context").children("Rematch · a practice game against the nemesis that learns from your reviews"),
               h.h2.attr("role", "status").class("status").children(h.span.class("breath").attr("aria-hidden", "true"), statusText, waiting ? h.span.class("m-thinking").attr("aria-hidden", "true")
                 .children(h.i.children(), h.i.children(), h.i.children()) : null),
+              match ? h.p.class("drill-meta").children(`You play ${match.ownerColor}`)
+                : !model.restoreId && !study ? h.p.class("context").children(example ? "Start a new game from the opening." : "Nemesis learns from your game reviews.") : null,
               finished ? h.p.class("match-result").children(reason, h.strong.children(match.result === "1/2-1/2" ? "½–½" : (match.result ?? "").replace("-", "–"))) : null,
             ),
             !match && !model.restoreId ? study ? h.p.children("This line is no longer available.") : choices : null,
@@ -338,22 +351,26 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
               `Game saved · Retry ${match.botRetry.failures} is automatic`,
             ) : null,
             model.syncError ? h.p.attr("role", "status").children(model.syncError) : null,
-            !study && (weakness || decision) ? h.div.class("plan").children(
-              h.span.class("sym-slot").attr("aria-hidden", "true").onMount(SymbolMount({ key: plan ? planSymbol(plan.id, plan.behavior) : model.focusSymbol })),
-              h.div.children(h.p.class("plan-k").children(copy?.label ?? (match ? "Last move" : "Profile preview")),
-                h.p.class("plan-v").children(copy?.text ?? plainPlan(weakness || decision!.reason)),
-                copy?.counter ? h.p.class("plan-counter").children(copy.counter) : null,
-                h.div.class("plan-feedback").attr("role", "status").children(
-                  hit ? h.p.key(evidenceKey).class("plan-hit").children(hit.caption) : decision && weakness
-                    ? h.p.class("plan-hit").children(`${history.at(-1)!.san} · ${plainPlan(decision.reason)}`) : null,
-                )),
-            ) : null,
           ),
-          h.div.class("board-col").children(seat("nemesis"), Board(h, {
-            fen: chess.fen(), flipped: match?.ownerColor === "black", selected: model.selected,
+          !study && (weakness || decision) ? h.div.class("plan").children(
+            h.span.class("sym-slot").attr("aria-hidden", "true").onMount(SymbolMount({ key: plan ? planSymbol(plan.id, plan.behavior) : model.focusSymbol })),
+            h.div.children(h.p.class("plan-v").children(copy?.text ?? plainPlan(weakness || decision!.reason)),
+              counter ? h.p.class("plan-counter").children(counter) : null,
+              match ? h.p.class("plan-k").children(copy?.label ?? "Last move") : null,
+              h.div.class("plan-feedback").attr("role", "status").children(
+                hit ? h.p.key(evidenceKey).class("plan-hit").children(hit.caption) : decision && weakness
+                  ? h.p.class("plan-hit").children(`${history.at(-1)!.san} · ${plainPlan(decision.reason)}`) : null,
+              )),
+          ) : null,
+          h.div.class("board-col").children(example
+            ? h.p.class("example-source").children("From your game", h.a.attr("href", example.href).children(`Review move ${example.move}`))
+            : match ? seat("nemesis") : null, Board(h, {
+            fen: example?.fen ?? chess.fen(), flipped: example?.flipped ?? match?.ownerColor === "black", selected: model.selected,
             targets: model.selected ? chess.moves({ square: model.selected as Square, verbose: true }).map((move) => move.to) : [],
             lastMove: last ? { from: last.uci.slice(0, 2), to: last.uci.slice(2, 4) } : null,
-            arrows: hit ? [hit.arrow] : [], ...(hit ? { arrowReveal: evidenceKey } : {}), badge: null, slide: optimistic ? optimistic.slide : history.at(-1)?.by === "bot",
+            arrows: hit ? [hit.arrow] : example?.arrow ? [
+              { from: example.arrow.slice(0, 2), to: example.arrow.slice(2, 4), tone: "bad" },
+            ] : [], ...(hit ? { arrowReveal: evidenceKey } : {}), badge: null, slide: optimistic ? optimistic.slide : history.at(-1)?.by === "bot",
             verdict: finished && won ? "good" : null,
             drag: model.drag as Drag | null,
             readOnly: !playable,
@@ -361,7 +378,8 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
               pointer: (event) => Message.Board({ event }),
               key: (square) => Message.Board({ event: { _tag: "Tap", square } }),
             } : null,
-          }), seat("you")),
+          }), match ? seat("you") : example ? h.p.class("example-caption").children(
+            example.caption || `You played ${example.flipped ? "Black" : "White"} in this game.`) : null),
           h.div.class("rematch-details").children(
             match ? h.div.class("rematch-moves").children(
               h.h3.attr("id", "move-list-heading").children("Moves"),
@@ -404,9 +422,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
                 h.p.class("drill-meta").children("This review is taking longer than usual."),
                 button("Check for review", Message.RetryReview()),
               ) : h.p.class("drill-meta").children("Waiting for game review…") : null,
-            study ? h.p.class("profile-link").children(h.a.attr("href", "#coach").children("Review this line"), " · Practice only") :
-            h.p.class("profile-link").children(h.a.attr("href", "#profile").children("Latest profile"),
-              plan ? h.span.children(" · Updates apply to future games.") : null),
+            study ? h.p.class("profile-link").children(h.a.attr("href", "#coach").children("Review this line"), " · Practice only") : null,
             model.opening ? h.p.attr("role", "status").children("Opening view…") : null,
           ),
         ),

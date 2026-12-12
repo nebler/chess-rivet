@@ -41,7 +41,8 @@ export async function openAnalysis(mount: HTMLElement, credentials: Credentials)
   chrome.className = "an-chrome";
   const heading = mount.parentElement?.querySelector(":scope > .page-heading");
   heading?.classList.add("sr");
-  chrome.append(...(heading ? [heading] : []), tabs, picker);
+  const tools = heading?.querySelector(".board-tools");
+  chrome.append(...(heading ? [heading] : []), tabs, picker, ...(tools ? [tools] : []));
   shell.append(chrome, body);
   mount.replaceChildren(shell);
 

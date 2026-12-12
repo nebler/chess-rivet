@@ -6,6 +6,7 @@ import { playSound } from "../boardTools.ts";
 import { blitzTurn, moveSeconds } from "../../puzzles/blitz-clock.ts";
 import { ownerJson, puzzleUnavailable, type Credentials } from "../games/api.ts";
 import { Stage, pieceImage, type MoveRef } from "../analysis/shared/stage.ts";
+import { moveCaption } from "../moveCaption.ts";
 import "./blitz.css";
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = "") {
@@ -260,7 +261,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
         const elapsed = ((durationMs - timer.remaining(now)) / 1000).toFixed(2) + "s";
         hint.textContent = correct ? (played?.lan !== puzzle.solution
           ? `Also works · Puzzle line ${expected.san} · ${elapsed}` : "Solved in " + elapsed)
-          : "Solution · " + solution.san;
+          : "Solution · " + solution.san + ". " + moveCaption(solution, color);
         source.textContent = sourceNote(puzzle);
         if (!correct && puzzle.source === "own") missed.push(puzzle);
         score.textContent = solved + " correct";

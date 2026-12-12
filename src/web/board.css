@@ -26,23 +26,17 @@
 .bd-rank { left: 6%; top: 5%; }
 .bd-file { right: 7%; bottom: 5%; }
 
-/* Pieces. Motion uses the individual translate/scale properties so drag, press and slide compose. */
+/* Drag writes translate directly. Only an uncommitted drop needs to travel home. */
 .bd-piece {
   padding: 4%;
   filter: drop-shadow(0 1px 1px color-mix(in srgb, var(--board-frame) 45%, transparent));
-  transition: translate 180ms var(--m-out), scale var(--m-press) var(--m-out);
+  transition: translate var(--m-press) var(--m-out);
 }
 /* Reserve drags that start on a movable piece. Empty squares and read-only boards still scroll. */
 .bd.playable .bd-own { touch-action: none; }
-.bd-own[data-pressed] .bd-piece { scale: 1.07; }
-@media (hover: hover) and (pointer: fine) {
-  .bd.playable:not(.is-dragging) .bd-own:hover .bd-piece:not(.bd-slide) { scale: 1.045; }
-}
 .bd .bd-sq .bd-piece.bd-lifted {
   z-index: 40;
-  scale: 1.16;
-  transition: scale 140ms var(--m-out);
-  will-change: translate;
+  transition: none;
   filter: drop-shadow(0 4px 3px color-mix(in srgb, var(--shade) 36%, transparent));
 }
 
