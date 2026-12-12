@@ -48,7 +48,7 @@ On `SIGINT` or `SIGTERM`, the server gracefully closes the HTTP listener, shuts 
 
 ### HTTP Endpoints
 
-- `GET /health` — unauthenticated liveness check (`{"ok":true}`)
+- `GET /health` — public health check (`{"ok":true}`). In embedded mode, a stopped or unresponsive Rivet engine returns HTTP 503. Restart `pnpm dev` and retry the puzzle.
 - `GET /status?player=<id>` — owner status summary (`Authorization: Bearer $CHESS_OWNER_TOKEN`)
 - `GET /api/players/:id/status` — actor status, counts, schedules, recent timeline (owner bearer token)
 - `GET /api/players/:id/games?limit=100&offset=0` — imported games list (owner bearer token)

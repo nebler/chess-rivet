@@ -3,7 +3,7 @@ import { motifLabel } from "../../domain/motifs.ts";
 import { MAX_LEVEL, MIN_LEVEL, START_LEVEL, nextLevel } from "../../puzzles/blitz-level.ts";
 import type { BlitzPuzzle } from "../../puzzles/blitz.ts";
 import { blitzTurn, MOVE_MS } from "../../puzzles/blitz-clock.ts";
-import { ownerJson, type Credentials } from "../games/api.ts";
+import { ownerJson, puzzleUnavailable, type Credentials } from "../games/api.ts";
 import { Stage, pieceImage, type MoveRef } from "../analysis/shared/stage.ts";
 import "./blitz.css";
 
@@ -79,8 +79,9 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     const pieces = [..."wb"].flatMap(color => [..."pnbrqk"].map(type => pieceImage(color, type).decode()));
     [puzzles] = await Promise.all([ownerJson<BlitzPuzzle[]>(credentials, `drills/blitz?level=${level}`), Promise.all(pieces)]);
     if (!puzzles.length) throw new Error("No positions available.");
-  } catch {
-    loading.textContent = "Couldn’t load the Blitz round.";
+  } catch (error) {
+    loading.textContent = error instanceof Error && error.message === puzzleUnavailable
+      ? puzzleUnavailable : "Couldn’t load the Blitz round.";
     const retry = node("button", "control", "Retry");
     retry.onclick = () => void openBlitz(mount, credentials);
     mount.append(retry);

@@ -191,6 +191,30 @@ describe("P1-9 HTTP hardening & production server lifecycle", () => {
     }
   });
 
+  it("reports an unavailable embedded engine before puzzle requests can hang", async () => {
+    let ready = false;
+    const client = {
+      mistakeBank: { getOrCreate: () => ({ nextBlitzRound: async () => [] }) },
+    } as unknown as Client<ChessRegistry>;
+    const server = await startHttpServer(client, {
+      port: 0, ownerToken: "test-owner", enableNemesisGit: false, engineReady: async () => ready,
+    });
+    try {
+      const health = await fetch(server.url + "/health");
+      expect(health.status).toBe(503);
+      expect(await health.json()).toEqual({ ok: false });
+      const drills = server.url + "/api/players/owner/drills/";
+      const headers = { authorization: "Bearer test-owner" };
+      for (const route of ["next", "blitz", "attempts"]) {
+        const method = route === "attempts" ? "POST" : "GET";
+        expect((await fetch(drills + route, { headers, method })).status).toBe(503);
+      }
+      ready = true;
+      expect((await fetch(server.url + "/health")).status).toBe(200);
+      expect((await fetch(drills + "blitz", { headers })).status).toBe(200);
+    } finally { await server.close(); }
+  });
+
   it("validates puzzle submissions before lookup and forwards hints, steps, and deferrals", async () => {
     const submissions: unknown[] = [];
     let lookups = 0;
@@ -357,6 +381,7 @@ describe("P1-9 HTTP hardening & production server lifecycle", () => {
       expect(startedPayload!.nemesisGitMounted).toBe(true);
       const httpUrl = startedPayload!.httpUrl;
       const httpPort = new URL(httpUrl).port;
+      expect((await fetch(httpUrl + "/health")).status).toBe(200);
       const authHeaders = {
         authorization: `Bearer ${OWNER_TOKEN}`,
         "content-type": "application/json",

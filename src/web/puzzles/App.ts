@@ -6,6 +6,7 @@ import type { Submission } from "../../drill/judge.ts";
 import { lineTactics } from "../../domain/motifs.ts";
 import type { LineStep } from "../../domain/types.ts";
 import type { AttemptReceipt, DailyQueue, Deferral } from "../../puzzles/types.ts";
+import { puzzleUnavailable } from "../games/api.ts";
 import { reportUrl } from "../games/copy.ts";
 import { symbolFor, symbolLabel } from "../symbols.ts";
 import { SymbolMount } from "../symbolMount.ts";
@@ -521,6 +522,7 @@ export function puzzlesApp(credentials: Credentials) {
         ...(submission ? { body: JSON.stringify(submission) } : {}),
         signal: AbortSignal.timeout(submission ? 50_000 : 15_000),
       });
+      if (response.status === 503) throw new Error(puzzleUnavailable);
       if (!response.ok) throw new Error(response.status === 401 ? "Check your owner token." : "Request failed. Try again.");
       const result = await response.json();
       if (!submission) return Message.Received({ value: { queue: result } });

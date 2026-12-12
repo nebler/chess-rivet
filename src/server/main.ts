@@ -215,6 +215,15 @@ export async function startProductionServer(
     ownerToken,
     localAutoLogin,
     enableNemesisGit: true,
+    ...(startLocalEngine && {
+      engineReady: async () => {
+        try {
+          const response = await fetch(endpoint + "/health", { signal: AbortSignal.timeout(1500), redirect: "error" });
+          const health = await response.json() as { runtime?: string; status?: string };
+          return response.ok && health.runtime === "engine" && health.status === "ok";
+        } catch { return false; }
+      },
+    }),
   });
 
   let shutdownPromise: Promise<void> | null = null;

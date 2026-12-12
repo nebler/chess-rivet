@@ -31,6 +31,7 @@ const PLAYER_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 export interface HttpServerOptions {
   readonly studyDir?: string;
+  readonly engineReady?: () => Promise<boolean>;
   readonly defaultPlayerId?: string;
   readonly host?: string;
   readonly port?: number;
@@ -235,9 +236,10 @@ export function createBankHttpHandler(
         throw new HttpRequestError(400, "Invalid request URL");
       }
       const path = url.pathname.replace(/\/+$/, "") || "/";
-      // Public liveness probe (touches zero actors).
+      // Check the embedded engine without creating or waking any player actors.
       if (method === "GET" && path === "/health") {
-        sendJson(res, 200, { ok: true });
+        const ok = options.engineReady ? await options.engineReady() : true;
+        sendJson(res, ok ? 200 : 503, { ok }, { "cache-control": "no-store" });
         return;
       }
 
@@ -333,6 +335,12 @@ export function createBankHttpHandler(
       if (method === "GET" && rest === "import-progress") {
         sendJson(res, 200, await client.mistakeBank.getOrCreate([playerId]).getImportProgress(), { "cache-control": "no-store" });
         return;
+      }
+
+      // A detached HTTP server can still serve the board after Rivet exits.
+      // Fail quickly before the actor client starts its connection retries.
+      if (rest.startsWith("drills/") && options.engineReady && !await options.engineReady()) {
+        throw new HttpRequestError(503, "Puzzle service unavailable. Restart the Chess Rivet server and retry.");
       }
 
       if (method === "GET" && rest === "drills/blitz") {
