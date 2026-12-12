@@ -57,7 +57,8 @@
 }
 .bd-ring, .an-dest.cap::after {
   inset: 3%; border-radius: 50%;
-  box-shadow: inset 0 0 0 max(3px, .8cqw) var(--board-ink), 0 0 0 1px var(--board-light);
+  box-shadow: inset 0 0 0 max(2px, .52cqw) var(--board-ink),
+    inset 0 0 0 max(4px, .98cqw) var(--board-light), 0 0 0 1px var(--board-light);
 }
 .bd-dot { transition: scale var(--m-press) var(--m-out); }
 .bd-sq[data-pressed] .bd-dot, .bd.is-dragging .bd-sq[data-over] .bd-dot { scale: 1.3; }
@@ -168,3 +169,8 @@
 /* Only the sprite lifts. The contact point stays on the intended square. */
 .bd .bd-piece.touch-lift, .an-stage .an-piece.touch-lift { transform: translateY(-76%) scale(1.12); }
 .an-stage .an-hover { background: color-mix(in srgb, var(--board-last) 88%, transparent); box-shadow: inset 0 0 0 2px var(--board-ink); }
+
+.bd.is-dragging .is-target[data-over] .bd-ring, .an-stage .an-hover {
+  border-radius: 0;
+  box-shadow: inset 0 0 0 max(2px,.55cqw) var(--board-ink), inset 0 0 0 max(4px,1cqw) var(--board-light);
+}
