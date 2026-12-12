@@ -16,7 +16,18 @@ export interface ProgressCounts {
 
 export type ProgressSelection = TimeClass | "rematch";
 
+export interface ThemeRecurrence {
+  theme: string;
+  startedAt: number;
+  gamesPerSide: number;
+  beforeAffected: number;
+  afterAffected: number;
+  availableBefore: number;
+  availableAfter: number;
+}
+
 export interface PlayerProgress {
+  recurrence?: ThemeRecurrence[];
   previous?: ProgressCounts;
   practiceTargets?: Record<string, string>;
   playerId: string;
@@ -131,7 +142,7 @@ export async function getPlayerProgress(
     );
     const practice = await tx.execute(
       `WITH results AS (
-        SELECT a.id AS attempt_id, coalesce(tag.value, 'untagged') AS theme,
+        SELECT a.id AS attempt_id, a.committed_at, m.profile_id, coalesce(tag.value, 'untagged') AS theme,
           coalesce(json_extract(a.receipt, '$.clean'),
             json_extract(a.receipt, '$.movePassed') = 1
               AND coalesce(json_extract(a.receipt, '$.squarePassed'), 1) != 0) AS clean
@@ -142,14 +153,45 @@ export async function getPlayerProgress(
         WHERE json_extract(a.receipt, '$.status') = 'graded'
         ${resultsTable ? `AND NOT EXISTS (SELECT 1 FROM puzzle_results p WHERE p.attempt_id = a.id)
           UNION ALL
-          SELECT attempt_id, theme, clean FROM puzzle_results` : ""}
+          SELECT attempt_id, committed_at, profile_id, theme, clean FROM puzzle_results` : ""}
       )
-      SELECT theme, count(DISTINCT attempt_id) AS attempts,
+      SELECT theme, min(CASE WHEN profile_id = ? AND committed_at > 0 THEN committed_at END) AS started,
+        count(DISTINCT attempt_id) AS attempts,
         count(DISTINCT CASE WHEN clean THEN attempt_id END) AS clean
-      FROM results GROUP BY theme ORDER BY theme`,
+      FROM results GROUP BY theme ORDER BY theme`, profileId,
     );
 
+    // Pair the nearest games on either side of the first graded attempt.
+    // played_at is in seconds, so the boundary second is ambiguous. Import
+    // and review times can be much later than the actual game.
+    const trained = practice.filter(row => row.started != null && row.theme !== "untagged");
+    const rated = selection && selection !== "rematch";
+    const history = rated && trained.length ? await tx.execute(
+      `SELECT g.played_at, json_group_array(DISTINCT tag.value) FILTER (WHERE tag.value IS NOT NULL) AS themes
+       FROM games g JOIN reviews r USING (game_id, pgn_hash)
+       LEFT JOIN moments m USING (game_id, pgn_hash, profile_id)
+       LEFT JOIN json_each(m.motif) tag ON true
+       WHERE r.profile_id = ? AND r.review_committed_at IS NOT NULL AND ${filter}
+       GROUP BY g.game_id, g.pgn_hash ORDER BY g.played_at, g.game_id`,
+      profileId, selection, selection, selection,
+    ) : [];
+    const reviewed = history.map(row => ({ at: Number(row.played_at), themes: JSON.parse(String(row.themes)) as string[] }));
+    const recurrence = rated ? trained.map(row => {
+      const theme = String(row.theme);
+      const startedAt = Number(row.started);
+      const second = Math.floor(startedAt / 1000);
+      const before = reviewed.filter(g => g.at < second);
+      const after = reviewed.filter(g => g.at > second);
+      const n = Math.min(before.length, after.length, games);
+      return {
+        theme, startedAt, gamesPerSide: n, availableBefore: before.length, availableAfter: after.length,
+        beforeAffected: before.slice(before.length - n).filter(g => g.themes.includes(theme)).length,
+        afterAffected: after.slice(0, n).filter(g => g.themes.includes(theme)).length,
+      };
+    }).sort((a, b) => b.gamesPerSide - a.gamesPerSide || b.startedAt - a.startedAt) : undefined;
+
     return {
+      ...(recurrence && { recurrence }),
       ...(selection && { previous, practiceTargets: Object.fromEntries(targets.map(row => [String(row.theme), String(row.moment_id)])) }),
       playerId, profileId, totals, lastGames, weekly: [...byWeek.values()],
       practiceByTheme: practice.map((row) => ({

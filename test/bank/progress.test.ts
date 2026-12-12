@@ -9,6 +9,7 @@ import { BankStore } from "../../src/actors/bank/store.ts";
 import { hashPgn } from "../../src/domain/game-identity.ts";
 import type { GameInsight, ImportedGame, MomentRecord } from "../../src/domain/types.ts";
 import { getImportProgress } from "../../src/progress/import.ts";
+import { migratePuzzles, recordResult } from "../../src/puzzles/daily.ts";
 import { getPlayerProgress } from "../../src/progress/query.ts";
 
 function openDatabase(): RawAccess {
@@ -443,5 +444,38 @@ it("compares adjacent windows in one rated time class and targets eligible posit
     expect(result.previous).toMatchObject({ gamesReviewed: 1, moments: 0 });
     expect(result.practiceTargets).toEqual({ fork: "rematch:1:ply:0" });
     expect((await getPlayerProgress(sql, { ...settings, selection: "rematch" })).totals.gamesReviewed).toBe(1);
+  } finally { await sql.close(); }
+});
+
+it("pairs rated games by play time around first practice, counting a theme once per game", async () => {
+  const sql = openDatabase();
+  try {
+    await migrateBankSchema(sql);
+    await migratePuzzles(sql);
+    const store = new BankStore(sql);
+    await recordResult(sql, "other", ["fork"], true, now - 90000, "other");
+    await recordResult(sql, "first", ["fork"], false, now + 250, profileId);
+    await recordResult(sql, "next", ["fork"], true, now + 50000, profileId);
+    const input = { ...settings, selection: "blitz" as const };
+    for (const i of [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4]) {
+      const record: ImportedGame = { ...game(String(i), new Date(now + i * 1000).toISOString()),
+        provider: "chesscom", rated: i !== -2, timeClass: i === 1 ? "rapid" : "blitz" };
+      if (i === -1) {
+        await store.importGame(record, profileId, now);
+        continue;
+      }
+      const sample = moment(record, profileId, { motif: ["fork", "pin"] });
+      await commit(store, record, profileId, [-4, 2, 3].includes(i) ? [] :
+        [sample, { ...sample, momentId: record.gameId + ":ply:2", ply: 2 }]);
+    }
+    expect((await getPlayerProgress(sql, input)).recurrence).toEqual([{
+      theme: "fork", startedAt: now + 250, gamesPerSide: 2, availableBefore: 3, availableAfter: 3,
+      beforeAffected: 1, afterAffected: 0,
+    }]);
+    expect((await getPlayerProgress(sql, { ...input, games: 10 })).recurrence?.[0])
+      .toMatchObject({ gamesPerSide: 3, beforeAffected: 2, afterAffected: 1 });
+    expect((await getPlayerProgress(sql, { ...input, selection: "rapid" })).recurrence?.[0])
+      .toMatchObject({ gamesPerSide: 0, availableBefore: 0, availableAfter: 1, afterAffected: 0 });
+    expect((await getPlayerProgress(sql, { ...input, selection: "rematch" })).recurrence).toBeUndefined();
   } finally { await sql.close(); }
 });
