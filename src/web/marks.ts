@@ -17,7 +17,7 @@ const TIP_OFFSET = 0.05
 const fmt = (n: number) => Number(n.toFixed(4))
 
 /** Build a single closed SVG path for either a straight arrow or a knight L-arrow. */
-export const buildArrow = (from: { x: number; y: number }, to: { x: number; y: number }, straight = false, tipOffset = TIP_OFFSET) => {
+export const buildArrow = (from: { x: number; y: number }, to: { x: number; y: number }, straight = false, tipOffset = TIP_OFFSET, tailOffset = TAIL_OFFSET) => {
   const dx = to.x - from.x
   const dy = to.y - from.y
   const start0 = { x: from.x + 0.5, y: from.y + 0.5 }
@@ -59,7 +59,7 @@ export const buildArrow = (from: { x: number; y: number }, to: { x: number; y: n
   const uy = dy / len
   const nx = -uy
   const ny = ux
-  const tail = { x: start0.x + ux * TAIL_OFFSET, y: start0.y + uy * TAIL_OFFSET }
+  const tail = { x: start0.x + ux * tailOffset, y: start0.y + uy * tailOffset }
   const tip = { x: end.x - ux * tipOffset, y: end.y - uy * tipOffset }
   const base = { x: tip.x - ux * HEAD_LEN, y: tip.y - uy * HEAD_LEN }
 

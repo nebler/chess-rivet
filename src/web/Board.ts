@@ -633,7 +633,8 @@ export const Board = <M>(h: Html.H<M>, o: {
             const from = pos(a.from, o.flipped)
             const to = pos(a.to, o.flipped)
             const occupied = board[(8 - Number(a.to[1])) * 8 + FILES.indexOf(a.to[0]!)]
-            const geom = buildArrow(from, to, Boolean(o.arrowReveal), occupied ? .36 : undefined)
+            const vacated = !board[(8 - Number(a.from[1])) * 8 + FILES.indexOf(a.from[0]!)]
+            const geom = buildArrow(from, to, Boolean(o.arrowReveal), occupied ? .36 : undefined, vacated ? 0 : undefined)
             if (!geom) return []
             if (o.arrowReveal) {
               const length = Math.hypot(to.x - from.x, to.y - from.y)

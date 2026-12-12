@@ -549,7 +549,7 @@ const App = Def.make({
         h.p.class("puzzle-meta puzzle-eyebrow").children(
           exercise ? "Your turn" : receipt ? (opponentMoved ? "Opponent" : model.line === "punishLine" ? "In your game" : model.line === "candidateLine" ? "Your move" : "Solution")
             : context ? "From your game" : "Lichess",
-          exercise ? " · " + (root.turn() === "b" ? "Black" : "White") : receipt ? (step ? " · " + step.san : "") : previewing >= 0 ? " · Game replay" : ` · ${root.turn() === "b" ? "Black" : "White"} to move`,
+          exercise ? " · " + (root.turn() === "b" ? "Black" : "White") + " after " + step!.san : receipt ? (step ? " · " + step.san : "") : previewing >= 0 ? " · Game replay" : ` · ${root.turn() === "b" ? "Black" : "White"} to move`,
           queue.total > 1 ? h.span.class("set-n").children(`Puzzle ${Math.min(queue.total, queue.completed + 1)} of ${queue.total}`) : null),
         h.h2.attr("role", "status").class("puzzle-heading").children(
           previewing >= 0 ? "How the position arose" : receipt ? verdict : heading,
@@ -572,7 +572,7 @@ const App = Def.make({
         verdict: passed === null ? null : passed ? "good" : "bad",
         hint: exercise ? model.followMiss ? exercise.to : null : previewing >= 0 ? null : ownResult?.threatenedSquare ?? (model.hint >= 2 ? assignment.hints.square : model.square),
         rays: loss && model.index === 1 ? [loss] : stale?.rays ?? mate?.rays ?? idea?.rays ?? [],
-        marked: mate?.marked ?? [],
+        marked: mate?.marked ?? idea?.rays.map(ray => ray.to) ?? [],
         arrows: mate ? mate.checkers.map(from => ({from, to: mate.king, tone: active!.turn() === root.turn() ? "bad" : "good"}))
           : loss ? [loss.arrow] : idea ? idea.arrows : cue?.from && cue.targets.length ? cue.targets.map(to => ({ from: cue.from!, to, tone: cue.tone === "good" ? "good" : "threat" }))
           : exercise && step ? [{ from: step.from, to: step.to, tone: "threat" }]

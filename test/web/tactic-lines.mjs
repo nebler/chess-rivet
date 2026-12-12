@@ -87,7 +87,8 @@ try {
         const caption = await page.$eval(".puzzle-candidate", n => n.textContent);
         if (!i && name === "double") {
           assert.match(heading, /Double check/);
-          assert.equal((await page.$$(".bd-arrow")).length, 3);
+          assert.equal((await page.$$(".bd-arrow")).length, 2);
+          assert(await page.$('[data-square="a6"] .bd-covered'));
         }
         if (!i && name === "skewer") {
           assert.match(heading, /skewer/i);
