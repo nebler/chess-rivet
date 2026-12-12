@@ -146,6 +146,9 @@ try {
         assert(await page.$(flipped ? '.tactic-replay img[src$="/wQ.svg"]' : '.tactic-replay img[src$="/bQ.svg"]'));
         assert.equal((await page.$$(".mini-check")).length, flipped ? 1 : 2);
         assert.equal((await page.$$(".mini-target")).length, 1);
+        assert.equal((await page.$$(".mini-victim")).length, 2);
+        assert.deepEqual(await page.$$eval(".mini-victim", nodes => nodes.map(n => [n.style.gridRowStart,n.style.gridColumnStart]).sort()),
+          flipped ? [["1","4"],["2","5"]] : [["1","5"],["3","1"]]);
         assert(await page.$eval(".puzzle-primary", n => n.getBoundingClientRect().bottom <= innerHeight));
         await click(".tactic-replay");
         await page.waitForFunction(title => document.querySelector(".puzzle-heading").textContent === title,

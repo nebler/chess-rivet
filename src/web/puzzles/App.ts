@@ -11,6 +11,7 @@ import { puzzleUnavailable } from "../games/api.ts";
 import { reportUrl } from "../games/copy.ts";
 import { symbolFor, symbolLabel } from "../symbols.ts";
 import { SymbolMount } from "../symbolMount.ts";
+import { buildArrow, pos } from "../marks.ts";
 import { Board, type BoardEvent } from "../Board.ts";
 import { playFromGame } from "../rematch/studies.ts";
 import { immediate } from "../analysis/shared/lesson.ts";
@@ -358,25 +359,20 @@ const App = Def.make({
       .attr("type", "button").class(className).attr("disabled", disabled ? "" : undefined)
       .on("click", () => message).children(label);
     const thumbnail = (position: Chess, flipped: boolean, diagram?: NonNullable<ReturnType<typeof captureIdea>>["diagram"]) => {
-      const point = (square: Square) => {
-        const file = square.charCodeAt(0) - 97, rank = Number(square[1]) - 1;
-        return { x: (flipped ? 7 - file : file) + .5, y: (flipped ? rank : 7 - rank) + .5 };
-      };
       return h.span.class("puzzle-thumbnail").attr("aria-hidden", "true").children(
         diagram ? h.svg.attr("viewBox", "0 0 8 8").children(
           ...[diagram.threat, ...diagram.checks].map(ray => {
-            const a = point(ray.from), b = point(ray.to);
-            const elbow = position.get(ray.from)?.type !== "n" ? ""
-              : Math.abs(a.x - b.x) === 2 ? `H${b.x}` : `V${b.y}`;
+            const arrow = buildArrow(pos(ray.from, flipped), pos(ray.to, flipped), false, 0, 0);
             return h.path.class(ray === diagram.threat ? "mini-target" : "mini-check")
-              .attr("d", `M${a.x} ${a.y}${elbow}L${b.x} ${b.y}`);
+              .attr("d", arrow?.spine ?? "");
           }),
         ) : null,
         ...position.board().flat().map(piece => {
           if (!piece) return null;
-          const {x, y} = point(piece.square);
-          return h.img.attr("src", `/drills/pieces/${piece.color}${piece.type.toUpperCase()}.svg`).attr("alt", "")
-            .attr("style", `grid-area:${y + .5} / ${x + .5}`);
+          const { x, y } = pos(piece.square, flipped);
+          const target = diagram && (piece.square === diagram.threat.to || piece.square === diagram.checks[0]?.to);
+          return h.img.class(target ? "mini-victim" : "").attr("src", `/drills/pieces/${piece.color}${piece.type.toUpperCase()}.svg`).attr("alt", "")
+            .attr("style", `grid-area:${y + 1} / ${x + 1}`);
         }),
       );
     };
@@ -556,10 +552,10 @@ const App = Def.make({
       ? captureIdea(line[model.index - 3], priorStep, shown) : null;
     const finishedLine = passed && replay.length > 1 && replayIndex === replay.length && model.line !== "punishLine";
     const picker = !continueLine && !pendingReply && tracks.length > 1 ? h.div.class("puzzle-actions puzzle-lines line-picker").attr("role", "group").attr("aria-label", "Choose a line").children(
-        ...tracks.map(({name, label}) => h.button.attr("type", "button")
-          .attr("aria-pressed", model.line === name ? "true" : "false")
-          .on("click", () => Message.Line({ name })).children(label)),
-      ) : null;
+      ...tracks.map(({ name, label }) => h.button.attr("type", "button")
+        .attr("aria-pressed", model.line === name ? "true" : "false")
+        .on("click", () => Message.Line({ name })).children(label)),
+    ) : null;
     const verdict = stale ? "Stalemate" : mate ? "Checkmate"
       : loss ? (model.index === 1 ? "An undefended " + loss.piece : "They take your " + loss.piece)
       : idea ? idea.title : payoff ? payoff.title
@@ -590,7 +586,7 @@ const App = Def.make({
               : `vs ${context.opponent} · Move ${context.moveNumber}`,
           ) : null,
           queue.total > 1 ? h.span.class("set-n").children(
-            h.span.class("set-label").children("Puzzle "), `${Math.min(queue.total, queue.completed + 1)} of ${queue.total}`,
+            `Puzzle ${Math.min(queue.total, queue.completed + 1)} of ${queue.total}`,
           ) : null),
         h.h2.attr("role", "status").class("puzzle-heading").children(
           previewing >= 0 ? "How the position arose" : receipt ? verdict : heading,
