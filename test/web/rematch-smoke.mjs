@@ -252,7 +252,14 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
       for (const listener of listeners) listener.write(snapshot());
     }, 1400);
   }
-  if (action === "resign") Object.assign(state, { status: "resigned", result: state.ownerColor === "white" ? "0-1" : "1-0", botThinking: false });
+  if (action === "resign") {
+    Object.assign(state, { status: "resigned", result: state.ownerColor === "white" ? "0-1" : "1-0", botThinking: false,
+      importStatus: { state: "retrying", failures: 1, retryAt: Date.now() + 700 } });
+    setTimeout(() => {
+      state.importStatus = { state: "imported" };
+      for (const listener of listeners) listener.write(snapshot());
+    }, 700);
+  }
   return send(res, 200, state);
 });
 
@@ -336,6 +343,12 @@ try {
       }, control, detail));
     };
     await assertPhoneLayout(".rematch-score .drill-controls", ".rematch-details");
+    if (mock) {
+      await page.waitForSelector(".plan-v");
+      await page.waitForFunction(() => document.querySelector("#profile iframe")?.contentDocument?.querySelector(".nem-head h1"));
+      assert.equal(await page.$eval(".plan-v", n => n.textContent),
+        await page.$eval("#profile iframe", f => f.contentDocument.querySelector(".nem-head h1").textContent));
+    }
     await screenshot("rematch-start");
     const button = (label) => page.locator(`::-p-xpath(//button[normalize-space(.)=${JSON.stringify(label)}])`);
     const status = (label) => page.waitForFunction((text) => document.querySelector(".rematch-score h2")?.textContent === text, {}, label);
@@ -475,6 +488,10 @@ try {
     await button("Resign").click();
     await button("Confirm resignation").click();
     await status("Nemesis won");
+    if (mock) {
+      await page.waitForSelector(".import-status");
+      assert.match(await page.$eval(".import-status", node => node.textContent), /Retrying/);
+    }
     await assertPhoneLayout(".rematch-replay", ".rematch-moves");
     assert.match(await page.$eval(".match-result", (node) => node.textContent), /You resigned/);
     const review = '.rematch a[href*="/views/timeline"]';

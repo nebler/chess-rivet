@@ -6,13 +6,14 @@ import { Chess } from "chess.js";
 import { actor, UserError, type ActorSchedule } from "rivetkit";
 import { db, type RawAccess } from "rivetkit/db";
 import { hashPgn, makeGameId } from "../../domain/game-identity.ts";
-import type { BotInput, BotMove, Color, ImportedGame, MatchState, NemesisCommitInfo } from "../../domain/types.ts";
+import type { BotInput, BotMove, Color, ImportedGame, MatchImportStatus, MatchState, NemesisCommitInfo } from "../../domain/types.ts";
 
 type BotReply = Pick<BotMove, "uci" | "reason" | "planId">;
 
 export interface MatchDeps {
   choose?: (input: BotInput) => Promise<BotReply>;
   internalToken?: string;
+  importRematch?: (game: ImportedGame, send: (game: ImportedGame) => Promise<void>) => Promise<void>;
 }
 
 type PinnedBotInput = PinnedStyle & { targetElo: number; ownerRating?: number };
@@ -80,15 +81,18 @@ async function load(sql: RawAccess, matchId: string) {
   const ownerColor = row.owner_color as Color;
   const status = row.status as MatchState["status"];
   const botInput = JSON.parse(String(row.bot_input)) as PinnedBotInput;
+  const importStatus: MatchImportStatus = row.imported ? { state: "imported" }
+    : row.import_retry_at ? { state: "retrying", failures: Number(row.import_failures), retryAt: Number(row.import_retry_at) }
+    : row.import_failures ? { state: "failed" } : { state: "pending" };
   const state: MatchState = {
     plan: matchPlan(botInput, ownerColor),
     matchId, playerId: String(row.player_id), ownerColor, fen: chess.fen(), history, status,
-    ...(row.result ? { result: row.result as NonNullable<MatchState["result"]> } : {}),
+    ...(row.result ? { importStatus, result: row.result as NonNullable<MatchState["result"]> } : {}),
     nemesisCommit: row.nemesis_commit == null ? null : String(row.nemesis_commit),
     ...(row.bot_retry_at ? { botRetry: { failures: Number(row.bot_failures), retryAt: Number(row.bot_retry_at) } } : {}),
     botThinking: status === "ongoing" && chess.turn() !== ownerColor[0],
   };
-  return { state, chess, moves, imported: Boolean(row.imported), finishedAt: Number(row.finished_at),
+  return { state, chess, moves, finishedAt: Number(row.finished_at),
     fence: Number(row.fence), botInput };
 }
 
@@ -108,6 +112,19 @@ async function saveStatus(tx: RawAccess, state: MatchState, status: Pick<MatchSt
 
 async function wake(c: Context) {
   await c.schedule.at(Date.now() + 2_000, "recover");
+}
+
+function workDue(state: MatchState): boolean {
+  if (state.botThinking) return !state.botRetry || state.botRetry.retryAt <= Date.now();
+  const status = state.importStatus;
+  return status?.state === "pending" || (status?.state === "retrying" && status.retryAt <= Date.now());
+}
+
+async function scheduleRetry(c: Context, failures: number) {
+  const retryAt = Date.now() + Math.min(60_000, 2_000 * 2 ** (failures - 1));
+  // Arm recovery first so a restart cannot strand a turn or an import.
+  await c.schedule.at(retryAt, "recover");
+  return retryAt;
 }
 
 function publish(c: Context, state: MatchState, move: boolean) {
@@ -134,9 +151,7 @@ export function createMatchActor(deps: MatchDeps = {}) {
         play(match.chess, reply.uci);
       } catch {
         const failures = (state.botRetry?.failures ?? 0) + 1;
-        const retryAt = Date.now() + Math.min(60_000, 2_000 * 2 ** (failures - 1));
-        // Arm recovery before writing the deadline so a restart cannot strand the turn.
-        await c.schedule.at(retryAt, "recover");
+        const retryAt = await scheduleRetry(c, failures);
         const updated = await c.db.transaction(async (tx) => {
           const current = await load(tx, matchId);
           if (!current?.state.botThinking || current.fence !== fence) return null;
@@ -176,7 +191,7 @@ export function createMatchActor(deps: MatchDeps = {}) {
     chess.setHeader("Black", state.ownerColor === "black" ? state.playerId : "Nemesis");
     chess.setHeader("Result", state.result!);
     const pgn = chess.pgn();
-    await c.client().mistakeBank.getOrCreate([state.playerId]).importRematch({
+    const game: ImportedGame = {
       gameId: makeGameId("rematch", externalId), provider: "rematch", externalId, pgn, pgnHash: hashPgn(pgn),
       playedAt: Math.floor(finishedAt / 1000), color: state.ownerColor,
       result: state.result === "1/2-1/2" ? "draw" : state.result === (state.ownerColor === "white" ? "1-0" : "0-1") ? "win" : "loss",
@@ -184,14 +199,32 @@ export function createMatchActor(deps: MatchDeps = {}) {
       myRating: botInput.ownerRating ?? botInput.targetElo - 125, opponentRating: botInput.targetElo,
       opponent: "Nemesis", opening: "", url: "",
       ...(state.nemesisCommit ? { nemesisCommit: state.nemesisCommit } : {}),
-    }, deps.internalToken ?? "");
-    await c.db.execute("UPDATE matches SET imported = 1 WHERE id = ?", matchId);
+    };
+    const send = (payload: ImportedGame) => c.client().mistakeBank.getOrCreate([state.playerId])
+      .importRematch(payload, deps.internalToken ?? "");
+    let importStatus: MatchImportStatus;
+    try {
+      if (deps.importRematch) await deps.importRematch(game, send);
+      else await send(game);
+      importStatus = { state: "imported" };
+    } catch (error) {
+      const failures = (state.importStatus?.state === "retrying" ? state.importStatus.failures : 0) + 1;
+      const invalid = error && typeof error === "object" && "code" in error && error.code === "invalid_game";
+      const retryAt = invalid ? null : await scheduleRetry(c, failures);
+      // A failure without a deadline is permanent. Do not retain or publish service error text.
+      await c.db.execute("UPDATE matches SET import_failures = ?, import_retry_at = ? WHERE id = ?",
+        failures, retryAt, matchId);
+      importStatus = retryAt === null ? { state: "failed" } : { state: "retrying", failures, retryAt };
+    }
+    if (importStatus.state === "imported") {
+      await c.db.execute("UPDATE matches SET imported = 1, import_failures = 0, import_retry_at = NULL WHERE id = ?", matchId);
+    }
+    c.broadcast("state", { ...state, importStatus });
   }
 
   async function runPending(c: Context): Promise<void> {
     const match = await load(c.db, c.key[0]!);
-    if (!match || (!match.state.botThinking && (!match.state.result || match.imported))) return;
-    if (match.state.botRetry && match.state.botRetry.retryAt > Date.now()) return;
+    if (!match || !workDue(match.state)) return;
     // A resignation can start importing immediately even while the obsolete bot turn runs.
     if (c.vars.work && c.vars.work.fence >= match.fence) return c.vars.work.job;
     const job = advance(c, match).finally(() => {
@@ -209,7 +242,8 @@ export function createMatchActor(deps: MatchDeps = {}) {
         initial_fen TEXT NOT NULL, bot_input TEXT NOT NULL, status TEXT NOT NULL,
         result TEXT, finished_at INTEGER, fence INTEGER NOT NULL DEFAULT 0,
         imported INTEGER NOT NULL DEFAULT 0, nemesis_commit TEXT,
-        bot_failures INTEGER NOT NULL DEFAULT 0, bot_retry_at INTEGER
+        bot_failures INTEGER NOT NULL DEFAULT 0, bot_retry_at INTEGER,
+        import_failures INTEGER NOT NULL DEFAULT 0, import_retry_at INTEGER
       )`);
       const columns = await sql.execute("PRAGMA table_info(matches)");
       if (!columns.some(({ name }) => name === "nemesis_commit")) {
@@ -220,6 +254,12 @@ export function createMatchActor(deps: MatchDeps = {}) {
       }
       if (!columns.some(({ name }) => name === "bot_retry_at")) {
         await sql.execute("ALTER TABLE matches ADD COLUMN bot_retry_at INTEGER");
+      }
+      if (!columns.some(({ name }) => name === "import_failures")) {
+        await sql.execute("ALTER TABLE matches ADD COLUMN import_failures INTEGER NOT NULL DEFAULT 0");
+      }
+      if (!columns.some(({ name }) => name === "import_retry_at")) {
+        await sql.execute("ALTER TABLE matches ADD COLUMN import_retry_at INTEGER");
       }
       await sql.execute(`CREATE TABLE IF NOT EXISTS moves (
         ply INTEGER PRIMARY KEY, uci TEXT NOT NULL, side TEXT NOT NULL, at INTEGER NOT NULL,
@@ -233,7 +273,7 @@ export function createMatchActor(deps: MatchDeps = {}) {
     onWake: async (raw) => {
       const c = raw as unknown as Context;
       const match = await load(c.db, c.key[0]!);
-      if (match && (match.state.botThinking || (match.state.result && !match.imported))) {
+      if (match && workDue(match.state)) {
         raw.waitUntil(runPending(c));
       }
     },
@@ -297,7 +337,7 @@ export function createMatchActor(deps: MatchDeps = {}) {
       get: async (raw, input: Lookup) => {
         const c = raw as unknown as Context;
         const match = await requireMatch(c, c.db, input);
-        if (match.state.botThinking || (match.state.result && !match.imported)) {
+        if (workDue(match.state)) {
           raw.waitUntil(runPending(c));
         }
         return match.state;

@@ -16,6 +16,15 @@ const registry = createChessRegistry({
     engine: { evaluate: async () => ({ cp: 0, mate: false, pv: [] }) },
   },
   match: {
+    importRematch: async (game, send) => {
+      const id = game.externalId;
+      process.send?.({ event: "importAttempt", id, at: Date.now() });
+      if (id === "import-retry" && process.env.TEST_IMPORT_RECOVERED !== "1") {
+        throw new Error("Private bank error");
+      }
+      await send(id === "import-invalid" ? { ...game, gameId: "invalid" } : game);
+      process.send?.({ event: "imported", id, at: Date.now() });
+    },
     choose: async ({ fen, seed }) => {
       process.send?.({ event: "choosing", seed, at: Date.now() });
       if (seed === "retry:0" && ++retryAttempts <= 2) throw new Error("Temporary engine failure");

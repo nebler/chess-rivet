@@ -249,3 +249,49 @@ it("returns JSON client errors for invalid match inputs and preserves the move r
   }
   expect((await post(moves, { ...move, uci: "d2d4" })).status).toBe(409);
 }, 15_000);
+
+it("stops importing an invalid game without exposing bank errors", async () => {
+  const matchId = "import-invalid";
+  const match = client.match.getOrCreate([matchId]);
+  await match.start({ playerId: "invalid-owner", ownerColor: "white" });
+  await match.resign({ matchId });
+  await match.recover();
+  expect((await match.get({ matchId })).importStatus).toEqual({ state: "failed" });
+  await match.recover();
+  expect(harness.events.filter(event => event.event === "importAttempt" && event.id === matchId)).toHaveLength(1);
+}, 15_000);
+
+it("backs off imports and publishes exactly once after a restart without client activity", async () => {
+  const matchId = "import-retry";
+  const playerId = "retry-import-owner";
+  const match = client.match.getOrCreate([matchId]);
+  const attempts = () => harness.events.filter(event => event.event === "importAttempt" && event.id === matchId);
+  await match.start({ playerId, ownerColor: "white" });
+  expect((await match.resign({ matchId })).importStatus).toEqual({ state: "pending" });
+  let deadline = 0;
+  for (const failures of [1, 2]) {
+    await expect.poll(async () => (await match.get({ matchId })).importStatus,
+      { timeout: 8_000 }).toMatchObject({ state: "retrying", failures });
+    const { importStatus } = await match.get({ matchId });
+    if (importStatus?.state !== "retrying") throw new Error("Missing retry deadline");
+    const at = Number(attempts()[failures - 1]!.at);
+    expect(at).toBeGreaterThanOrEqual(deadline);
+    deadline = importStatus.retryAt;
+    expect(deadline - at).toBeGreaterThanOrEqual(2_000 * failures);
+    await match.recover();
+    expect((await match.get({ matchId })).importStatus).toEqual({ state: "retrying", failures, retryAt: deadline });
+    expect(attempts()).toHaveLength(failures);
+  }
+  await client.dispose();
+  await harness.restart({ TEST_IMPORT_RECOVERED: "1" });
+  await harness.waitForEvent(event => event.event === "imported" && event.id === matchId,
+    30_000, "scheduled rematch import after restart");
+  client = createClient<ChessRegistry>({ endpoint: harness.endpoint });
+  const resumed = client.match.get([matchId]);
+  await resumed.recover();
+  expect((await resumed.get({ matchId })).importStatus).toEqual({ state: "imported" });
+  expect(attempts()).toHaveLength(3);
+  expect(Number(attempts()[2]!.at)).toBeGreaterThanOrEqual(deadline);
+  const games = (await client.mistakeBank.get([playerId]).listGames()).games;
+  expect(games.map(game => game.gameId)).toEqual([`rematch:${matchId}`]);
+}, 75_000);

@@ -8,6 +8,8 @@ Each player has two durable Rivet actors and each rematch has its own actor. Eac
 2. **`nemesis[playerId]`** — embeds `grove-store` (`new Repository(sql)`) in its own SQLite database, commits one Git commit per reviewed game (`weaknesses.json`, `openings.json`, `style.json`, `README.md`, plus durable per-revision receipts under `receipts/`), and serves read-only `git clone` over smart HTTP behind an owner token.
 3. **`match[matchId]`** pins a Nemesis profile, stores moves and the bot’s choice of plan, and resumes unfinished turns after a restart. Finished games flow back into the bank for review.
 
+Run `pnpm test:rivet` after setup to see [how the actors recover](#verify-recovery-locally) when a process stops during a review, publication or turn.
+
 ## Requirements
 
 - Node.js 24.x
@@ -129,7 +131,19 @@ The Lichess puzzle target starts at 1000. Rounds with catalog puzzles raise it b
 
 ## Verify recovery locally
 
-Run `pnpm exec vitest run test/match/match.test.ts test/bank/bank-poll.test.ts test/nemesis/hardening.test.ts` with temporary test storage managed by the tests. The match test interrupts the process mid-turn, restores the match from disk and checks that one bot reply and its recorded reason survive a repeated request. The bank tests exercise interrupted polling. The Nemesis tests check how a durable receipt prevents duplicate profile updates.
+Run `pnpm test:rivet` from the repository root. The tests start local Rivet runners with temporary storage. They use fixture games and a scripted bot so reply counts and move choices are reproducible.
+
+| Interruption or change | What the tests verify |
+| --- | --- |
+| The bank sleeps or stops between saving a deadline and scheduling an alarm | It wakes and polls without a client request. |
+| A review stops halfway through | The bank resumes from its saved position and publishes the same moments once. |
+| A review stops after the Nemesis commit, before the bank records the reply | A retry finds the existing Grove receipt. The game has one commit and one timeline entry. |
+| A new review lands while the profile is open | The viewer receives the new commit through a Rivet event. Replaying a receipt emits no duplicate event. |
+| The match runner stops while the bot is thinking | The game keeps its original profile and records one reply, even after the player repeats the request. |
+| The bot fails twice | The match stores a retry deadline, ignores early retries and finishes the turn on its own. |
+| A finished match fails to import twice before a restart | The actor waits for its deadline, then imports the game once without an open browser. An invalid game stops retrying. |
+
+To see the live profile in the app, keep **Nemesis** open while a new game finishes review. The profile updates in place. A game already in progress keeps the opponent it started with.
 
 ## Current limits
 

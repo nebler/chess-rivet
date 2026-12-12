@@ -8,6 +8,7 @@
     "dev:shots": "tsx scripts/dev/run.ts",
     "check": "tsc --noEmit -p .",
     "test": "vitest run",
+    "test:rivet": "vitest run --reporter=verbose test/bank/alarm-recovery.test.ts test/review/resumable.test.ts test/match/match.test.ts test/match/style.test.ts test/nemesis/actor.test.ts",
     "build:web": "vite build --config src/web/vite.config.ts",
     "test:browser": "pnpm build:web && env -u REMATCH_SMOKE_URL node --import tsx test/web/rematch-smoke.mjs && node --import tsx test/puzzles/smoke.mjs && node --import tsx test/drill/feedback-smoke.mjs",
     "test:drill:browser": "node test/drill/smoke.mjs"

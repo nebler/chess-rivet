@@ -268,6 +268,10 @@ export interface PlanEvidence {
   source?: "commit" | "legacy" | "bank";
 }
 
+export type MatchImportStatus =
+  | { state: "pending" | "imported" | "failed" }
+  | { state: "retrying"; failures: number; retryAt: number };
+
 export interface MatchState {
   matchId: string;
   playerId: string;
@@ -279,6 +283,8 @@ export interface MatchState {
   status: "ongoing" | "checkmate" | "stalemate" | "draw" | "resigned";
   result?: "1-0" | "0-1" | "1/2-1/2";
   botThinking: boolean;
+  /** Present after play ends. The retry deadline is in epoch milliseconds. */
+  importStatus?: MatchImportStatus;
   /** Failed attempts on this turn and the next scheduled attempt in epoch milliseconds. */
   botRetry?: { failures: number; retryAt: number };
 }

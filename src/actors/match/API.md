@@ -31,7 +31,12 @@ deadline. At equal ply for an ongoing game, prefer the higher failure count.
 A committed move or resignation clears `botRetry`.
 
 The final position is available immediately. Import and review run asynchronously
-under game ID `rematch:<matchId>`.
+under game ID `rematch:<matchId>`. Finished matches include `importStatus`.
+Its `state` starts as `pending`. A temporary failure changes it to `retrying`,
+with `failures` and `retryAt` following the same timing rules as bot turns.
+The actor retries without a connected client. Keep listening for `state`
+snapshots until `imported` (bank accepted the game, review may still be running)
+or `failed` (the bank rejected the game as invalid).
 
 `nemesisCommit` is the grove commit used for the bot profile throughout the
 match. The bank includes the same hash on the finished game. A match with no

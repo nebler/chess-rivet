@@ -51,11 +51,23 @@ const request = (operation: Operation, path: string, body: unknown = null, delay
   Request.make({ operation, path, body, delay, revision });
 const matchPath = (match: MatchState) => `/matches/${encodeURIComponent(match.matchId)}`;
 const query = (match: MatchState) => `?gameId=${encodeURIComponent(`rematch:${match.matchId}`)}`;
-const refresh = (match: MatchState, revision: number) => match.status === "ongoing"
+// Finish following the actor before asking the bank for the review.
+const following = (match: MatchState) => match.status === "ongoing" ||
+  match.importStatus?.state === "pending" || match.importStatus?.state === "retrying";
+const readyForReview = (match: MatchState) => !following(match) &&
+  match.importStatus?.state !== "failed" && match.history.length > 0;
+const refresh = (match: MatchState, revision: number) => following(match)
   ? request("get", matchPath(match), null, true, revision)
   : request("review", "/review" + query(match), null, true, revision);
 // A reconnect snapshot can race with a newer retry on the same board.
 function olderSnapshot(match: MatchState, current: MatchState) {
+  if (current.status !== "ongoing") {
+    if (match.status === "ongoing") return true;
+    if (current.importStatus?.state === "retrying") {
+      if (match.importStatus?.state === "pending") return true;
+      if (match.importStatus?.state === "retrying") return match.importStatus.failures < current.importStatus.failures;
+    }
+  }
   return match.history.length < current.history.length ||
     (match.status === "ongoing" && match.history.length === current.history.length &&
       (match.botRetry?.failures ?? 0) < (current.botRetry?.failures ?? 0));
@@ -141,7 +153,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
     subscriptions: ({ model }) => {
       const match = model.match as MatchState | null;
       if (!match) return [previewUpdates];
-      return match.status === "ongoing" && !model.busy && !model.polling ? [subscribe(match, model.revision)] : [];
+      return following(match) && !model.busy && !model.polling ? [subscribe(match, model.revision)] : [];
     },
     update: {
       Profile: ($, { weakness, symbol }) => $.model.match ? $.model : $.evolve({ weakness, focusSymbol: symbol }),
@@ -191,15 +203,15 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
       Live: ($, { value, revision }) => {
         const current = $.model.match as MatchState | null;
         const match = value as MatchState;
-        if ($.model.busy || revision !== $.model.revision || current?.status !== "ongoing" ||
+        if ($.model.busy || revision !== $.model.revision || !current || !following(current) ||
           match.matchId !== current.matchId || olderSnapshot(match, current)) return $.model;
         const next = $.evolve({ ...(match.fen !== current.fen || match.status !== current.status ? clearInput : {}),
           match, syncError: "", reconcile: false });
-        return match.status !== "ongoing" && match.history.length ? next.run(refresh(match, revision)) : next;
+        return readyForReview(match) ? next.run(refresh(match, revision)) : next;
       },
       Disconnected: ($, { revision }) => {
         const match = $.model.match as MatchState | null;
-        return match?.status === "ongoing" && !$.model.busy && revision === $.model.revision
+        return match && following(match) && !$.model.busy && revision === $.model.revision
           ? $.evolve({ polling: true }).run(refresh(match, revision)) : $.model;
       },
       RetryReview: ($) => {
@@ -229,13 +241,13 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
             return reviewChecks >= reviewLimit ? $.evolve({ reviewChecks })
               : $.evolve({ reviewChecks }).run(refresh(current, revision));
           }
-          if (current.status !== "ongoing" || (reply && reply.matchId !== current.matchId)) return $.model;
+          if (!following(current) || (reply && reply.matchId !== current.matchId)) return $.model;
           if (error) return $.evolve({ syncError: "Connection interrupted. Retrying…" }).run(refresh(current, $.model.revision));
           const match = value as MatchState;
           if (olderSnapshot(match, current)) return $.evolve({}).run(refresh(current, revision));
           const next = $.evolve({ ...(match.fen !== current.fen || match.status !== current.status ? clearInput : {}),
             match, syncError: "", reconcile: false });
-          return match.status === "ongoing" || match.history.length ? next.run(refresh(match, revision)) : next;
+          return following(match) || readyForReview(match) ? next.run(refresh(match, revision)) : next;
         }
         if (error) {
           const next = $.evolve({ busy: false, optimistic: null, error, reconcile: Boolean(current), polling: Boolean(current) });
@@ -243,7 +255,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
         }
         const match = value as MatchState;
         const next = $.evolve({ match, optimistic: null, busy: false, error: "", syncError: "", reconcile: false, restoreId: null });
-        return match.status !== "ongoing" && match.history.length ? next.run(refresh(match, $.model.revision)) : next;
+        return readyForReview(match) ? next.run(refresh(match, $.model.revision)) : next;
       },
     },
     view: (h, model) => {
@@ -373,7 +385,11 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
             ) : match?.status === "ongoing" ? button("Resign", Message.Resign(), model.busy || model.reconcile) : null,
             finished && model.reviewed && !won && match.result !== "1/2-1/2" && history.some(m => m.by === "owner")
               ? h.a.attr("href", `/analysis?game=${encodeURIComponent("rematch:" + match.matchId)}&view=moment`).children("Replay this loss") : null,
-            finished && history.length > 0 ? model.reviewed ? viewLink("/views/timeline" + query(match), "Review this game")
+            finished && match.importStatus?.state === "failed"
+              ? h.p.attr("role", "alert").class("drill-meta").children("The game couldn’t be added to your reviews.")
+              : finished && following(match) ? h.p.attr("role", "status").class("drill-meta import-status").children(
+                match.importStatus?.state === "retrying" ? "Game saved. Retrying the review import…" : "Adding game to your reviews…")
+              : finished && history.length > 0 ? model.reviewed ? viewLink("/views/timeline" + query(match), "Review this game")
               : model.reviewChecks >= reviewLimit ? h.div.children(
                 h.p.class("drill-meta").children("This review is taking longer than usual."),
                 button("Check for review", Message.RetryReview()),
