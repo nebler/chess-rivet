@@ -223,6 +223,14 @@ try {
     const actionTop = () => page.$eval(".blitz-panel .button-primary", n => n.getBoundingClientRect().top);
     const attemptTop = await actionTop();
     await shot("attempt");
+    await page.click(".blitz-retry button");
+    await page.waitForSelector("[data-practicing] .an-key");
+    assert(await page.$eval(next, el => el.hidden));
+    await shot("inline");
+    await page.click(".retry-clue");
+    await page.click(".retry-back");
+    assert.equal(await page.$("[data-practicing]"),null);
+    assert.equal(await page.$eval(".blitz-progress strong", el => el.textContent), "1 correct");
     assert.doesNotMatch(await page.$eval(".blitz-panel", n => n.textContent), /Ra8/);
     assert.match(await page.$eval(".blitz-status p", n => n.textContent), /boxed in.*mate in one/);
     assert.equal(await page.$eval(".blitz-compare button:last-child", el => el.textContent), "Show solution");
@@ -231,6 +239,12 @@ try {
     await wait(470);
     await shot("miss");
     assert(Math.abs(await actionTop() - attemptTop) < 1, "Blitz button moved on solution");
+    await page.click(".blitz-retry button");
+    const practice = await rect();
+    await tap(practice,"a1");
+    await tap(practice,"a8");
+    await page.waitForFunction(() => document.querySelector(".blitz-status h2").textContent === "Correct · Ra8#");
+    assert.equal(await page.$eval(".blitz-progress strong", el => el.textContent), "1 correct");
     await page.emulateMediaFeatures([{name:"prefers-reduced-motion", value:"reduce"}]);
     await page.click(next);
     const final = await rect();

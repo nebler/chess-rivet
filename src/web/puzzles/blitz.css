@@ -165,3 +165,10 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
 .blitz-example-line:empty { display:none; }
 .blitz-panel:has(.blitz-example-line:not(:empty)) .blitz-status p { min-height:2lh; }
 .blitz .blitz-example-line button[aria-pressed=true] { color:var(--ink); }
+
+.blitz:is([data-state="miss"], [data-state="timeout"]):not([data-practicing]) .blitz-panel {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.blitz-panel > :is(.blitz-status, .blitz-compare, .blitz-example-line, .blitz-source) { grid-column: 1 / -1; }
+.blitz-retry:has(> button:only-child) { width:100%; }
+.blitz-retry > button:only-child { flex:1; }

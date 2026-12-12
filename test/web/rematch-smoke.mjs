@@ -896,6 +896,10 @@ try {
       assert.match(await page.$eval(".blitz-source", n => n.textContent), /Lichess · 1020 · Matched to your games/);
       assert.match(await page.$eval(".blitz-status p", n => n.textContent), /Back-rank mate/);
       await screenshot("blitz-timeout");
+      await page.click(".blitz-retry button");
+      await page.waitForSelector("[data-practicing] .an-key");
+      await page.click(".retry-back");
+      assert.match(await page.$eval(".blitz-status h2", n => n.textContent), /Time’s up/);
       await page.click(next);
       await choose("a1");
       await choose("a2");

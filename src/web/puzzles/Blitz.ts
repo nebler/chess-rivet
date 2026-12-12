@@ -75,7 +75,7 @@ function showAnswer(stage: Stage, move: Move, solution: boolean) {
     stage.check(mate.king);
     for (const at of mate.checkers) stage.arrow(at, mate.king, tone, { stopShort: true });
     for (const at of mate.marked) stage.ring(at, "played");
-    return mate.backRank ? `Back-rank mate. The ${PIECE[board.get(mate.checkers[0]!)!.type]} covers the rank. The circled pawns block escape.` : mate.text;
+    return mate.backRank ? `Back-rank mate. The ${PIECE[board.get(mate.checkers[0]!)!.type]} covers the rank. The marked pawns block escape.` : mate.text;
   }
   if (board.isCheck()) {
     const king = board.board().flat().find(p => p?.color === board.turn() && p.type === "k");
@@ -283,103 +283,110 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     display(!reveal && result === "miss" && Boolean(played));
   }
 
+  const retry = node("button", "control", "Retry untimed");
+  const tools = node("div", "blitz-retry");
+  panel.insertBefore(tools, button);
+  let version = 0;
+  function inspect(i: number, mode: "review" | "practice" | "solution" = "review") {
+    ++version;
+    const item = results[i]!;
+    const tab = document.querySelector('.puzzle-modes a[aria-current]');
+    const complete = root.dataset.state === "complete";
+    const restoreResult = () => {
+      if (tab) tab.textContent = `Blitz · ${duration}s`;
+      delete root.dataset.practicing;
+      counter.textContent = complete ? "Round complete" : `Puzzle ${i + 1} of ${puzzles.length}`;
+      button.hidden = false;
+    };
+    restoreResult();
+    const { puzzle } = item;
+    const color = new Chess(puzzle.fen).turn();
+    const stage = new Stage(color === "w" ? "white" : "black", { coords: true });
+    stage.set(puzzle.fen);
+    board.replaceChildren(stage.el);
+    if (mode !== "practice") review(stage, item, mode === "solution");
+    source.textContent = sourceNote(puzzle);
+    if (complete) {
+      for (const [j, mark] of [...marks.children].entries()) mark.setAttribute("aria-pressed", String(i === j));
+    }
+    function resultTools() {
+      retry.hidden = complete && item.result !== "correct";
+      retry.textContent = "Retry untimed";
+      retry.onclick = () => inspect(i, "practice");
+      tools.replaceChildren(retry);
+      if (complete && puzzle.source === "own") {
+        const practice = node("a", "review-link", "Daily drill");
+        practice.href = "/drills?" + new URLSearchParams({ moment: puzzle.momentId });
+        tools.append(takeTurn(credentials, puzzle, "Play Nemesis"), practice, analysisLink(puzzle));
+      }
+    }
+    const practise = () => {
+      const current = ++version;
+      const back = node("button", "control retry-back", complete ? "Back to recap" : "Back to result");
+      back.onclick = () => inspect(i);
+      const clue = node("button", "control retry-clue", "Hint");
+      clue.onclick = () => {
+        const expected = new Chess(puzzle.fen).move(puzzle.solution);
+        const mate = mateDiagram(new Chess(expected.after));
+        if (mate?.backRank) {
+          for (const at of mate.marked) stage.ring(at, "played");
+          hint.textContent = "The marked pawns box in the king. Can you check along the back rank?";
+        } else {
+          stage.ring(expected.from, "good");
+          hint.textContent = "Look for a move with the marked piece.";
+        }
+        clue.disabled = true;
+      };
+      tools.replaceChildren(clue, retry, back);
+      line.replaceChildren();
+      root.dataset.practicing = "true";
+      if (tab) tab.textContent = "Blitz";
+      counter.textContent = "Untimed · Puzzle " + (i + 1);
+      button.hidden = true;
+      compare.replaceChildren();
+      stage.set(puzzle.fen);
+      delete status.dataset.verdict;
+      title.textContent = color === "w" ? "White to move" : "Black to move";
+      hint.textContent = "Play one move. Your score stays the same.";
+      stage.el.setAttribute("aria-label", title.textContent);
+      retry.hidden = false;
+      retry.textContent = "Show solution";
+      retry.onclick = () => inspect(i, "solution");
+      stage.playable({ color, onMove: async move => {
+        stage.playable(null);
+        clue.disabled = true;
+        stage.clear();
+        const made = new Chess(puzzle.fen).move({ from: move.from, to: move.to, promotion: move.promotion ?? "q" });
+        void stage.play(made);
+        let accepted = made.lan === puzzle.solution || made.san.endsWith("#");
+        if (!accepted && !new Chess(puzzle.fen).move(puzzle.solution).san.endsWith("#")) {
+          title.textContent = "Checking your move…";
+          try { accepted = await checkMove(credentials, puzzle, made); }
+          catch {
+            if (current !== version) return;
+            practise();
+            hint.textContent = "Couldn’t check that move. Try again or show the solution.";
+            return;
+          }
+        }
+        if (current !== version) return;
+        restoreResult();
+        resultTools();
+        review(stage, { puzzle, played: made, result: accepted ? "correct" : "miss" });
+
+      }});
+    };
+    if (mode === "practice") practise();
+    else resultTools();
+  }
+
   function recap() {
     root.dataset.state = "complete";
     const list = node("section", "blitz-practice");
     const rows = node("ul", "");
     list.setAttribute("aria-label", "Retry without the clock");
     list.append(rows);
-    const retry = node("button", "control", "Retry untimed");
-    const tools = node("div", "blitz-retry");
-    panel.append(tools, list);
-    let version = 0;
-    function inspect(i: number, mode: "review" | "practice" | "solution" = "review") {
-      ++version;
-      const item = results[i]!;
-      const tab = document.querySelector('.puzzle-modes a[aria-current]');
-      const showRecap = () => {
-        if (tab) tab.textContent = `Blitz · ${duration}s`;
-        delete root.dataset.practicing;
-        counter.textContent = "Round complete";
-        button.hidden = false;
-      };
-      showRecap();
-      const { puzzle } = item;
-      const color = new Chess(puzzle.fen).turn();
-      const stage = new Stage(color === "w" ? "white" : "black", { coords: true });
-      stage.set(puzzle.fen);
-      board.replaceChildren(stage.el);
-      review(stage, item, mode === "solution");
-      source.textContent = sourceNote(puzzle);
-      for (const [j, mark] of [...marks.children].entries()) mark.setAttribute("aria-pressed", String(i === j));
-      tools.replaceChildren(retry);
-      retry.hidden = item.result !== "correct";
-      if (puzzle.source === "own") {
-        const practice = node("a", "review-link", "Daily drill");
-        practice.href = "/drills?" + new URLSearchParams({ moment: puzzle.momentId });
-        tools.append(takeTurn(credentials, puzzle, "Play Nemesis"), practice, analysisLink(puzzle));
-      }
-      const practise = () => {
-        const current = ++version;
-        const back = node("button", "control retry-back", "Back to recap");
-        back.onclick = () => inspect(i);
-        const clue = node("button", "control retry-clue", "Hint");
-        clue.onclick = () => {
-          const expected = new Chess(puzzle.fen).move(puzzle.solution);
-          const mate = mateDiagram(new Chess(expected.after));
-          if (mate?.backRank) {
-            for (const at of mate.marked) stage.ring(at, "played");
-            hint.textContent = "The circled pawns box in the king. Can you check along the back rank?";
-          } else {
-            stage.ring(expected.from, "good");
-            hint.textContent = "Look for a move with the marked piece.";
-          }
-          clue.disabled = true;
-        };
-        tools.replaceChildren(clue, retry, back);
-        line.replaceChildren();
-        root.dataset.practicing = "true";
-        if (tab) tab.textContent = "Blitz";
-        counter.textContent = "Untimed · Puzzle " + (i + 1);
-        button.hidden = true;
-        compare.replaceChildren();
-        stage.set(puzzle.fen);
-        delete status.dataset.verdict;
-        title.textContent = color === "w" ? "White to move" : "Black to move";
-        hint.textContent = "Play one move. Your score stays the same.";
-        stage.el.setAttribute("aria-label", title.textContent);
-        retry.hidden = false;
-        retry.textContent = "Show solution";
-        retry.onclick = () => inspect(i, "solution");
-        stage.playable({ color, onMove: async move => {
-          stage.playable(null);
-          clue.disabled = true;
-          stage.clear();
-          const made = new Chess(puzzle.fen).move({ from: move.from, to: move.to, promotion: move.promotion ?? "q" });
-          void stage.play(made);
-          let accepted = made.lan === puzzle.solution || made.san.endsWith("#");
-          if (!accepted && !new Chess(puzzle.fen).move(puzzle.solution).san.endsWith("#")) {
-            title.textContent = "Checking your move…";
-            try { accepted = await checkMove(credentials, puzzle, made); }
-            catch {
-              if (current !== version) return;
-              practise();
-              hint.textContent = "Couldn’t check that move. Try again or show the solution.";
-              return;
-            }
-          }
-          if (current !== version) return;
-          showRecap();
-          tools.replaceChildren(retry);
-          review(stage, { puzzle, played: made, result: accepted ? "correct" : "miss" });
-          retry.textContent = "Retry untimed";
-          retry.onclick = practise;
-        }});
-      };
-      retry.textContent = "Retry untimed";
-      retry.onclick = practise;
-      if (mode === "practice") practise();
-    }
+    panel.append(list);
     marks.removeAttribute("aria-hidden");
     results.forEach(({ result, puzzle }, i) => {
       const mark = marks.children[i]!;
@@ -408,6 +415,8 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   }
 
   function start() {
+    ++version;
+    tools.replaceChildren();
     line.replaceChildren();
     compare.replaceChildren();
     const keyboard = button.matches(":focus-visible");
@@ -522,6 +531,12 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
           button.onclick = () => void openBlitz(mount, credentials);
         } else {
           button.textContent = "Next puzzle";
+          if (!correct) {
+            retry.hidden = false;
+            retry.textContent = "Retry untimed";
+            retry.onclick = () => inspect(index - 1, "practice");
+            tools.replaceChildren(retry);
+          }
         }
         button.hidden = false;
         button.disabled = false;
