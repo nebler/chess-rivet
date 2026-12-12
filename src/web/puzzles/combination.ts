@@ -99,3 +99,25 @@ export function forkExample(move: Move) {
     }
   }
 }
+
+/** One short, legal exchange after a puzzle ends. Only show a clean, same-piece
+ * trade with no further capture on that square. This is never part of grading. */
+export function tradeExample(last: LineStep, before: string) {
+  if (!last.san.includes("x") || last.san.endsWith("#")) return;
+  const target = last.to as Square;
+  const board = new Chess(last.fen);
+  const piece = board.get(target)?.type;
+  if (!piece || !["q", "r", "b", "n"].includes(piece) || board.isGameOver()) return;
+  if (!last.san.startsWith(piece.toUpperCase()) || new Chess(before).get(target)?.type !== piece) return;
+  const recaptures = (pos: Chess) => pos.moves({ verbose: true }).filter(m =>
+    m.to === target && m.captured === piece && m.piece === piece);
+  const [reply] = recaptures(board);
+  if (!reply) return;
+  const after = new Chess(reply.after);
+  if (after.isGameOver()) return;
+  const [take] = recaptures(after);
+  if (!take) return;
+  const end = new Chess(take.after);
+  if (end.isDraw() || end.moves({verbose:true}).some(m => m.captured && m.to === target)) return;
+  return { reply, take };
+}

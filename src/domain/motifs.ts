@@ -280,19 +280,21 @@ export function explainMove(
   return sentences;
 }
 
-export function explainPuzzleMove(candidate: Move, answer: Move): readonly string[] {
+/** Keep the concrete reply and the explanation together. A local capture is an example, not a forced line. */
+export function puzzleFeedback(candidate: Move, answer: Move): { explanation: readonly string[]; reply?: LineStep } {
   const after = new Chess(candidate.after);
   const opponent = after.moves({ verbose: true });
   const reply = opponent.find((move) => move.san.endsWith("#")) ??
     opponent.find((move) => move.captured && captureExchange(after, move) >= 100);
   if (after.isStalemate() || reply) {
-    const explanation = explainMove(candidate, after, playLine(new Chess(answer.before), [answer.lan]).steps,
-      reply ? playLine(after, [reply.lan]).steps : []);
-    return explanation.length > 1 ? explanation : [...explanation, `Try ${answer.san}.`];
+    const steps = reply ? playLine(after, [reply.lan]).steps : [];
+    const explanation = explainMove(candidate, after, playLine(new Chess(answer.before), [answer.lan]).steps, steps);
+    return { explanation: explanation.length > 1 ? explanation : [...explanation, `Try ${answer.san}.`],
+      ...(steps[0] && { reply: steps[0] }) };
   }
-  if (answer.san.endsWith("#")) return [`${candidate.san} misses mate in one. ${answer.san} gives checkmate.`];
-  if (answer.captured) return [`Play ${answer.san} to take the ${PIECE_NAMES[answer.captured]} on ${victimSquare(answer)}.`];
-  return [`Try ${answer.san}${answer.san.endsWith("+") ? " to give check" : ""}. Follow the reply below.`];
+  if (answer.san.endsWith("#")) return { explanation: [`${candidate.san} misses mate in one. ${answer.san} gives checkmate.`] };
+  if (answer.captured) return { explanation: [`Play ${answer.san} to take the ${PIECE_NAMES[answer.captured]} on ${victimSquare(answer)}.`] };
+  return { explanation: [`Try ${answer.san}${answer.san.endsWith("+") ? " to give check" : ""}. Follow the reply below.`] };
 }
 
 export function motifLabel(motif: string): string {

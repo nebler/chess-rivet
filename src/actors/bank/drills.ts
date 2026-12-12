@@ -3,7 +3,7 @@ import { eligible } from "../../puzzles/eligible-sql.ts";
 import { randomUUID } from "node:crypto";
 import { Chess } from "chess.js";
 import { CONVERSION_VERSION, type ConversionEntry } from "../../domain/classify-conversion.ts";
-import { endingTheme, explainPuzzleMove } from "../../domain/motifs.ts";
+import { endingTheme, puzzleFeedback } from "../../domain/motifs.ts";
 import { moveUci } from "../../drill/judge.ts";
 import { asStep, readCatalog } from "../../puzzles/catalog.ts";
 import { catalogAssignment, lineHints, migratePuzzles, recordResult, saveDailySet } from "../../puzzles/daily.ts";
@@ -365,7 +365,7 @@ export class DrillStore {
         result = { status: "puzzle-complete", attemptId: input.attemptId, solved, clean, line,
           candidate, puzzleId: entry.puzzleId, rootFen: entry.fen,
           ...(accepted && { alternative: expected.san }),
-          ...(!solved && { explanation: explainPuzzleMove(played, moveUci(new Chess(played.before), expected.uci)) }),
+          ...(!solved && puzzleFeedback(played, moveUci(new Chess(played.before), expected.uci))),
         };
         await tx.execute("UPDATE puzzle_daily_items SET clean=? WHERE id=?", Number(clean), String(item.id));
         await recordResult(tx, input.attemptId, [entry.theme], clean, at, String(item.profile_id));
