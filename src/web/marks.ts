@@ -30,7 +30,7 @@ export const buildArrow = (from: { x: number; y: number }, to: { x: number; y: n
     const u2 = { x: Math.sign(end.x - corner.x), y: Math.sign(end.y - corner.y) }
     const n1 = { x: -u1.y, y: u1.x }
     const n2 = { x: -u2.y, y: u2.x }
-    const tail = { x: start0.x + u1.x * TAIL_OFFSET, y: start0.y + u1.y * TAIL_OFFSET }
+    const tail = { x: start0.x + u1.x * tailOffset, y: start0.y + u1.y * tailOffset }
     const tip = { x: end.x - u2.x * tipOffset, y: end.y - u2.y * tipOffset }
     const base = { x: tip.x - u2.x * HEAD_LEN, y: tip.y - u2.y * HEAD_LEN }
     const cLeft = { x: corner.x + SHAFT_HW * (n1.x + n2.x), y: corner.y + SHAFT_HW * (n1.y + n2.y) }
@@ -81,6 +81,7 @@ export const buildArrow = (from: { x: number; y: number }, to: { x: number; y: n
 export function attachMarks(node: SVGSVGElement, flipped: boolean) {
   const marks = new Map<string, { from: string; to: string }>()
   let press: { id: number; from: string; to: string } | null = null
+  let anchor: string | null = null
   const board = () => node.parentElement
   const squareAt = (x: number, y: number) => {
     const el = board()
@@ -101,11 +102,37 @@ export function attachMarks(node: SVGSVGElement, flipped: boolean) {
     return geom ? `<path class="${cls} bd-user-arrow" d="${geom.d}"/>` : ""
   }
   const draw = () => {
-    const live = press && press.from !== press.to && !marks.has(`${press.from}${press.to}`) ? shape(press, true) : ""
+    const preview = press ?? (anchor ? { from: anchor, to: anchor } : null)
+    const live = preview && !marks.has(`${preview.from}${preview.to}`) ? shape(preview, true) : ""
     node.innerHTML = [...marks.values()].map((m) => shape(m)).join("") + live
+  }
+  const toggle = (from: string, to: string) => {
+    const key = from + to
+    if (marks.has(key)) marks.delete(key)
+    else marks.set(key, { from, to })
+  }
+  const cancelAnchor = () => {
+    if (!anchor) return
+    anchor = null
+    draw()
+  }
+  // Native keyboard / assistive activation of a square must never submit a move in Draw.
+  const activate = (e: MouseEvent) => {
+    if (e.detail !== 0 || !document.documentElement.hasAttribute("data-drawing")) return
+    const square = (e.target as Element).closest<HTMLElement>("button[data-square]")?.dataset.square
+    if (!square) return
+    e.stopImmediatePropagation()
+    e.preventDefault()
+    if (press) return
+    if (anchor) {
+      toggle(anchor, square)
+      anchor = null
+    } else anchor = square
+    draw()
   }
   const down = (e: PointerEvent) => {
     if (press || (e.target as Element).closest(".an-promote")) return
+    cancelAnchor()
     const drawMode = document.documentElement.hasAttribute("data-drawing")
     if (e.button === 0 && !drawMode && !e.shiftKey && !e.ctrlKey) {
       if (marks.size) { marks.clear(); draw() }
@@ -118,6 +145,7 @@ export function attachMarks(node: SVGSVGElement, flipped: boolean) {
     press = { id: e.pointerId, from: square, to: square }
     board()?.setPointerCapture(e.pointerId)
     e.preventDefault()
+    draw()
   }
   const move = (e: PointerEvent) => {
     if (!press || e.pointerId !== press.id) return
@@ -128,10 +156,8 @@ export function attachMarks(node: SVGSVGElement, flipped: boolean) {
   }
   const up = (e: PointerEvent) => {
     if (!press || e.pointerId !== press.id) return
-    press.to = squareAt(e.clientX, e.clientY) ?? press.to
-    const key = `${press.from}${press.to}`
-    if (marks.has(key)) marks.delete(key)
-    else marks.set(key, { from: press.from, to: press.to })
+    const to = squareAt(e.clientX, e.clientY)
+    if (to) toggle(press.from, to)
     press = null
     draw()
   }
@@ -142,7 +168,16 @@ export function attachMarks(node: SVGSVGElement, flipped: boolean) {
   }
   const menu = (e: Event) => e.preventDefault()
   const el = node.parentElement!
-  const clear = () => { marks.clear(); press = null; draw() }
+  const clear = () => {
+    const id = press?.id
+    marks.clear()
+    press = null
+    anchor = null
+    if (id !== undefined && el.hasPointerCapture(id)) el.releasePointerCapture(id)
+    draw()
+  }
+  el.addEventListener("click", activate, true)
+  el.addEventListener("end-drawing", cancelAnchor)
   el.addEventListener("pointerdown", down, true)
   el.addEventListener("pointermove", move)
   el.addEventListener("pointerup", up)
@@ -153,6 +188,8 @@ export function attachMarks(node: SVGSVGElement, flipped: boolean) {
   return {
     clear,
     dispose() {
+      el.removeEventListener("click", activate, true)
+      el.removeEventListener("end-drawing", cancelAnchor)
       el.removeEventListener("pointerdown", down, true)
       el.removeEventListener("pointermove", move)
       el.removeEventListener("pointerup", up)

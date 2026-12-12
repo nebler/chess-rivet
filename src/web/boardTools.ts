@@ -58,12 +58,14 @@ export function boardTools() {
     tools.append(button);
     return button;
   };
-  const draw = tool("Draw", '<path d="M4 20 20 4M8 4h12v12"/>', "Drag to draw an arrow or tap to circle. Right-drag also works.");
+  const draw = tool("Draw", '<path d="M4 20 20 4M8 4h12v12"/>', "Draw an arrow by dragging or pressing Enter on two squares. Tap or choose the same square twice to circle it.");
   const clear = tool("Clear", '<path d="m3 14 10-10 8 8-8 8H9zM8 9l8 8M12 20h9"/>', "Clear drawings (Esc)");
   const speaker = tool("Sound", '<path d="M3 9h4l6-5v16l-6-5H3z"/><path class="waves" d="M16 8q4 4 0 8m3-11q6 7 0 14"/><path class="mute" d="m16 9 6 6m0-6-6 6"/>', "Toggle move and puzzle sounds");
+  draw.setAttribute("aria-description", draw.title);
   const mode = (on: boolean) => {
     draw.setAttribute("aria-pressed", String(on));
     document.documentElement.toggleAttribute("data-drawing", on);
+    if (!on) for (const board of document.querySelectorAll(".bd,.an-stage")) board.dispatchEvent(new Event("end-drawing"));
   };
   mode(false);
   draw.onclick = () => mode(draw.getAttribute("aria-pressed") !== "true");

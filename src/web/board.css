@@ -15,7 +15,8 @@
 }
 .board.bd > div:first-child { border-radius: var(--r); overflow: hidden; }
 /* Allow the held sprite above the top rank without adding horizontal page scroll. */
-.board.bd > div:first-child:has(.touch-lift) { overflow: clip visible; }
+.board.bd > div:first-child:has(.touch-lift),
+.an-stage .an-stage-pieces { overflow: clip visible; }
 .bd-light { background: var(--board-light); }
 .bd-dark { background: var(--board-dark); }
 
@@ -35,7 +36,12 @@
   transition: translate var(--m-press) var(--m-out);
 }
 /* Reserve drags that start on a movable piece. Empty squares and read-only boards still scroll. */
-.bd.playable .bd-own { touch-action: none; }
+.bd.playable .bd-own, .an-stage.is-playable .an-key[aria-pressed] { touch-action: none; }
+:root:not([data-drawing]) .an-stage.is-playable { touch-action: auto; }
+:root:not([data-drawing]) .an-stage.is-playable .an-key[aria-pressed] {
+  pointer-events: auto;
+  cursor: grab;
+}
 .bd .bd-sq .bd-piece.bd-lifted {
   z-index: 40;
   transition: none;
@@ -177,12 +183,14 @@
 /* Only the sprite lifts. The contact point stays on the intended square. */
 .bd .bd-piece.touch-lift, .an-stage .an-piece.touch-lift { transform: scale(var(--lift-scale, 1.08)); }
 .bd:has(.touch-lift) .is-target[data-over]::after,
-.an-stage:has(.touch-lift) .an-hover::after {
+.an-stage:has(.touch-lift) .an-hover::before {
   content: ""; pointer-events: none; position: absolute; z-index: 4; top: 0; left: 34%; width: 32%; height: 23%;
   background: var(--board-ink); clip-path: polygon(0 0, 100% 0, 50% 100%);
 }
 .an-stage .an-hover {
   background: color-mix(in srgb, var(--board-last) 88%, transparent);
+}
+.an-stage .an-hover:not(.cap) {
   border-radius: 0;
   box-shadow: inset 0 0 0 max(2px,.55cqw) var(--board-ink), inset 0 0 0 max(4px,1cqw) var(--board-light);
 }

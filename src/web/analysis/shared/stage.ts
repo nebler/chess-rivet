@@ -1,4 +1,4 @@
-import { boardGrip, dragging, gripOffsetY, type BoardGrip } from "../../boardGrip.ts";
+import { boardGrip, dragging, gripOffsetY, navigateBoard, type BoardGrip } from "../../boardGrip.ts";
 import { Chess, type Square } from "chess.js";
 import { attachMarks, buildArrow, pos } from "../../marks.ts";
 import { playSound } from "../../boardTools.ts";
@@ -63,8 +63,10 @@ export class Stage {
     this.el.addEventListener("pointerup", (e) => this.#up(e));
     const cancel = (e: PointerEvent) => {
       if (this.#drag?.pointer !== e.pointerId) return;
+      const destination = this.#drag.destination;
       this.#endDrag(true);
-      this.#select(null);
+      // Scrolling from a target cancels the tap, leaving the piece selected.
+      if (!destination) this.#select(null);
     };
     this.el.addEventListener("pointercancel", cancel);
     this.el.addEventListener("lostpointercapture", cancel);
@@ -247,11 +249,12 @@ export class Stage {
     this.el.setAttribute("role", options ? "group" : "img");
     this.#play = options;
     this.#selected = null;
+    this.#targets.clear();
     this.#clear(".an-dest");
     this.#clear(".an-sel");
     this.el.classList.toggle("is-playable", !!options);
     if (!options) return;
-    this.el.setAttribute("aria-label", "Chessboard. Arrow keys move, Enter selects, Escape cancels.");
+    this.el.setAttribute("aria-label", `Chessboard, ${this.#black ? "Black" : "White"} at the bottom. Arrow keys move, Enter or Space selects, Escape cancels.`);
     const chess = new Chess(this.#fen);
     const names = { p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king" };
     const squares = chess.board().flat().map((_, i) => `${FILES[i % 8]}${8 - Math.floor(i / 8)}` as Square);
@@ -263,19 +266,22 @@ export class Stage {
       button.tabIndex = i === 56 ? 0 : -1;
       const piece = chess.get(square);
       button.dataset.square = square;
+      if (piece?.color === options.color) button.setAttribute("aria-pressed", "false");
       button.dataset.label = square + (piece ? ` ${piece.color === "w" ? "white" : "black"} ${names[piece.type]}` : " empty");
       button.setAttribute("aria-label", button.dataset.label);
       this.#place(button, square);
+      button.onfocus = () => {
+        if (button.tabIndex === 0) return;
+        this.el.querySelector('.an-key[tabindex="0"]')?.setAttribute("tabindex", "-1");
+        button.tabIndex = 0;
+      };
       button.onkeydown = e => {
         if (e.key === "Escape") { this.#endDrag(true); this.#select(null); return; }
-        const offset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -8, ArrowDown: 8 }[e.key];
-        if (!offset) return;
-        e.preventDefault();
-        if (Math.abs(offset) === 1 && Math.floor(i / 8) !== Math.floor((i + offset) / 8)) return;
-        const next = keys[i + offset];
-        if (next) { button.tabIndex = -1; next.tabIndex = 0; next.focus(); }
+        navigateBoard(e, keys, button, !!this.#drag);
       };
-      button.onclick = () => {
+      button.onclick = e => {
+        // A pointer press already went through the board's capture handlers.
+        if (e.detail !== 0) return;
         if (this.#selected && this.#targets.has(square)) this.#commit(this.#selected, square, "key");
         else this.#select(piece?.color === options.color && this.#selected !== square ? square : null);
       };
@@ -332,17 +338,26 @@ export class Stage {
   }
 
   #select(square: string | null) {
+    if (square === this.#selected) return;
+    const previous = this.#targets;
     this.#selected = square;
     this.#clear(".an-dest");
     this.#clear(".an-sel");
     const targets = this.#targets = new Set(square ? this.#legal(square) : []);
     for (const key of this.el.querySelectorAll<HTMLButtonElement>(".an-key")) {
-      key.setAttribute("aria-pressed", String(key.dataset.square === square));
-      key.setAttribute("aria-label", key.dataset.label! + (targets.has(key.dataset.square!) ? " legal destination" : ""));
+      const name = key.dataset.square!;
+      if (name === square || key.ariaPressed === "true") key.ariaPressed = String(name === square);
+      if (previous.has(name) !== targets.has(name)) {
+        key.setAttribute("aria-label", key.dataset.label! + (targets.has(name) ? " legal destination" : ""));
+      }
     }
     if (!square) return;
     this.#under.append(this.#cell("an-sel", square));
-    for (const to of targets) this.#under.append(this.#cell(`an-dest${this.#at.has(to) ? " cap" : ""}`, to));
+    for (const to of targets) {
+      const marker = this.#cell(`an-dest${this.#at.has(to) ? " cap" : ""}`, to);
+      marker.dataset.dest = to;
+      this.#under.append(marker);
+    }
   }
 
   #down(e: PointerEvent) {
@@ -362,20 +377,26 @@ export class Stage {
       box, from, img, ...boardGrip(e, box, ...this.#xy(from)), moved: false, pointer: e.pointerId,
       wasSelected: this.#selected === square, destination: square === from ? null : square,
     };
-    if (from !== square) return;
+    if (from !== square) return this.#markOver(square);
     // Keep keyboard navigation and Escape on the piece that was picked up.
     const key = this.el.querySelector<HTMLButtonElement>(`.an-key[data-square="${square}"]`);
-    if (key) {
-      this.el.querySelector<HTMLButtonElement>('.an-key[tabindex="0"]')?.setAttribute("tabindex", "-1");
-      key.tabIndex = 0;
-      key.focus({ preventScroll: true });
-    }
+    key?.focus({ preventScroll: true });
     this.#select(square);
+  }
+
+  #markOver(square: string | null) {
+    if ((this.#hover?.dataset.dest ?? null) === square) return;
+    this.#hover?.classList.remove("an-hover");
+    this.#hover = square ? this.#under.querySelector(`[data-dest="${square}"]`) : null;
+    this.#hover?.classList.add("an-hover");
   }
 
   #move(e: PointerEvent) {
     const drag = this.#drag;
-    if (!drag || drag.pointer !== e.pointerId || drag.destination) return;
+    if (!drag || drag.pointer !== e.pointerId) return;
+    const box = drag.box;
+    const over = this.#squareAt(e.clientX, e.clientY, box);
+    if (drag.destination) return this.#markOver(over === drag.destination ? over : null);
     if (!drag.moved) {
       if (!dragging(drag, e)) return;
       drag.ghost = drag.img.cloneNode(false) as HTMLImageElement;
@@ -388,17 +409,7 @@ export class Stage {
       drag.img.classList.add("is-dragged");
       drag.img.classList.toggle("touch-lift", drag.touch);
     }
-    const box = drag.box;
-    const over = this.#squareAt(e.clientX, e.clientY, box);
-    const square = over && this.#targets.has(over) ? over : null;
-    if ((this.#hover?.dataset.hover ?? null) !== square) {
-      this.#hover?.remove();
-      this.#hover = square ? this.#cell("an-hover", square) : null;
-      if (this.#hover && square) {
-        this.#hover.dataset.hover = square;
-        this.#under.append(this.#hover);
-      }
-    }
+    this.#markOver(over && this.#targets.has(over) ? over : null);
     const dx = e.clientX - drag.originX, dy = gripOffsetY(drag, e.clientY, box, drag.img);
     const [x, y] = this.#xy(drag.from);
     drag.img.style.translate = `${x * box.width / 8 + dx}px ${y * box.height / 8 + dy}px`;
@@ -408,18 +419,18 @@ export class Stage {
     const drag = this.#drag;
     if (!drag || drag.pointer !== e.pointerId) return;
     const to = this.#squareAt(e.clientX, e.clientY);
-    if (!drag.moved) this.#move(e);
-    const legal = to && this.#targets.has(to) && (drag.destination ? drag.destination === to : drag.moved);
+    // A fast flick can end before the browser delivers a single pointermove.
+    const legal = to && this.#targets.has(to) &&
+      (drag.destination ? drag.destination === to : drag.moved || dragging(drag, e));
     this.#endDrag(!legal);
-    if (legal) this.#commit(drag.from, to!, drag.moved ? "drop" : "tap");
+    if (legal) this.#commit(drag.from, to!, drag.destination ? "tap" : "drop");
     else if (!drag.moved && drag.wasSelected) this.#select(null);
   }
 
   #endDrag(back: boolean) {
     const drag = this.#drag;
     if (!drag) return;
-    this.#hover?.remove();
-    this.#hover = null;
+    this.#markOver(null);
     drag.ghost?.remove();
     drag.img.style.removeProperty("--lift-scale");
     drag.img.classList.remove("is-dragged", "touch-lift");

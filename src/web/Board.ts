@@ -1,4 +1,4 @@
-import { boardGrip, dragging, gripOffsetY, type BoardGrip } from "./boardGrip.ts"
+import { boardGrip, dragging, gripOffsetY, navigateBoard, type BoardGrip } from "./boardGrip.ts"
 import { attachMarks, buildArrow, pos } from "./marks.ts"
 import { Component, Mount } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
@@ -100,11 +100,11 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
         const up = (e: PointerEvent) => {
           if (!press || e.pointerId !== press.id) return
           const p = press
-          // A fast flick can reach pointerup without an intermediate pointermove.
-          if (!p.lifted) move(e)
+          // A flick can reach pointerup without a move event. Commit it without flashing a lift.
+          const dropped = p.piece && (p.lifted || dragging(p, e))
           const to = squareAt(e.clientX, e.clientY, p.box)
           release(p)
-          if (p.lifted) Queue.offerUnsafe(queue, { _tag: "Drop", from: p.square, to })
+          if (dropped) Queue.offerUnsafe(queue, { _tag: "Drop", from: p.square, to })
           else if (!p.piece && to === p.square) Queue.offerUnsafe(queue, { _tag: "Tap", square: p.square })
           else if (p.wasSelected) Queue.offerUnsafe(queue, { _tag: "Deselect" })
         }
@@ -120,8 +120,8 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
           square.tabIndex = 0
         }
         const navigate = (e: KeyboardEvent) => {
-          const square = (e.target as HTMLElement).dataset.square
-          if (!square || e.altKey || e.ctrlKey || e.metaKey) return
+          const button = e.target as HTMLButtonElement
+          if (!button.dataset.square || e.altKey || e.ctrlKey || e.metaKey) return
           if (e.key === "Escape" && node.dataset.playable === "true") {
             e.preventDefault()
             if (press) {
@@ -132,20 +132,7 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
             Queue.offerUnsafe(queue, { _tag: "Deselect" })
             return
           }
-          const flipped = node.dataset.flipped === "true"
-          const { x, y } = pos(square, flipped)
-          const next = {
-            ArrowLeft: [x - 1, y], ArrowRight: [x + 1, y],
-            ArrowUp: [x, y - 1], ArrowDown: [x, y + 1],
-            Home: [0, y], End: [7, y],
-          }[e.key]
-          if (!next) return
-          e.preventDefault()
-          const [column, row] = next
-          if (column! < 0 || column! > 7 || row! < 0 || row! > 7) return
-          const file = FILES[flipped ? 7 - column! : column!]
-          const rank = flipped ? row! + 1 : 8 - row!
-          node.querySelector<HTMLButtonElement>(`[data-square="${file}${rank}"]`)?.focus()
+          navigateBoard(e, button.parentElement!.children, button, !!press)
         }
         node.addEventListener("keydown", navigate)
         node.addEventListener("focusin", activeSquare)
@@ -528,7 +515,7 @@ export const Board = <M>(h: Html.H<M>, o: {
             .attr("aria-pressed", playable && own ? (isSelected ? "true" : "false") : undefined)
             .attr("aria-disabled", playable ? undefined : "true")
             // Pointer input goes through TrackPointer; this is for Enter and Space only.
-            .on("click", (p) => (playable && !p.pointerType ? input.key(name) : undefined))
+            .on("click", (p) => (playable && !p.pointerType && !document.documentElement.hasAttribute("data-drawing") ? input.key(name) : undefined))
           : h.div.attr("aria-label", label)
 
         return cell
