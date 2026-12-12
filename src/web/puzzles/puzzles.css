@@ -181,7 +181,8 @@ a.puzzle-retry { justify-content: center; }
 .puzzle-review > button.tactic-replay:not(.puzzle-primary) { box-shadow: inset 0 0 0 1px var(--rule); padding-inline: 8px; }
 .puzzle-notes .line-picker { margin: 0 0 12px; }
 
-.puzzle-board .bd-through { stroke-dasharray: .13 .13; stroke: var(--board-ink); filter: drop-shadow(0 0 .04px white); }
+.puzzle-board .bd-through { stroke-dasharray: .14 .13; stroke: var(--board-ink); filter: none; }
+.puzzle-board .bd-guide { stroke: #ffffffc9; stroke-width: .105; fill: none; }
 
 .tactic-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 12px; }
 .tactic-steps button {
@@ -246,3 +247,8 @@ body:has(.puzzle-modes) .theme-switch::before {
 #puzzle-menu .app-nav a[aria-current]::after { left: auto; right: 4px; bottom: 18px; width: 8px; height: 8px; border-radius: 50%; }
 #puzzle-menu .band-end { justify-content: space-between; border-top: 1px solid var(--band-rule); flex-wrap: wrap; }
 #puzzle-menu .theme-swatch { width: 34px; }
+
+.puzzle-steps:has(.follow-hint, .follow-reveal) .control:first-child {
+  box-shadow: none; color: var(--ink-2); justify-content: start; padding-inline: 0;
+}
+.puzzle-steps:has(.follow-hint, .follow-reveal) .puzzle-meta { color: var(--ink); font-weight: 600; }

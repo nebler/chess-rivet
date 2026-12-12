@@ -138,7 +138,7 @@ try {
     assert.equal(await page.$(".puzzle-review .puzzle-primary"), null);
     await page.click(".puzzle-steps button:last-child");
     await wait(440);
-    assert.match(await page.$eval(".puzzle-heading", n => n.textContent), /Play the capture/);
+    assert.match(await page.$eval(".puzzle-heading", n => n.textContent), /White to move/);
     await shot("reply");
     assert.match(await page.$eval(".puzzle-explanation", n => n.textContent), /knight/);
     await tap(initial,"a2");

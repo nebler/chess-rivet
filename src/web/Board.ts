@@ -637,15 +637,25 @@ export const Board = <M>(h: Html.H<M>, o: {
                 h.path.key(from + to + "-cross").class("bd-break").attr("d", cross),
               ]
             }
-            return [h.path.key(from + to).class(through ? "bd-guard bd-through" : "bd-guard")
-              .attr("d", `M${point(.34)} L${point(length + (through ? .59 : -.17))}`)]
+            if (through) {
+              // Carry the clue up to the far edge of the vacated square, at any angle.
+              const end = length + .5 * length / Math.max(Math.abs(dx), Math.abs(dy))
+              const path = `M${point(.43)} L${point(end)}`
+              return [
+                h.path.key(from + to + "-guide").class("bd-guide").attr("d", path),
+                h.path.key(from + to).class("bd-guard bd-through").attr("d", path),
+              ]
+            }
+            return [h.path.key(from + to).class("bd-guard").attr("d", `M${point(.34)} L${point(length - .17)}`)]
           }),
           arrows.flatMap((a, i) => {
             const from = pos(a.from, o.flipped)
             const to = pos(a.to, o.flipped)
             const occupied = board[(8 - Number(a.to[1])) * 8 + FILES.indexOf(a.to[0]!)]
             const vacated = !board[(8 - Number(a.from[1])) * 8 + FILES.indexOf(a.from[0]!)]
-            const geom = buildArrow(from, to, Boolean(o.arrowReveal), occupied ? .36 : undefined, vacated ? 0 : undefined)
+            const ring = o.marked?.includes(a.to)
+            const inset = ring ? .52 : occupied ? (arrows.length > 1 ? .44 : .36) : undefined
+            const geom = buildArrow(from, to, Boolean(o.arrowReveal), inset, vacated ? 0 : undefined)
             if (!geom) return []
             if (o.arrowReveal) {
               const length = Math.hypot(to.x - from.x, to.y - from.y)

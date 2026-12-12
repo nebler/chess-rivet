@@ -134,6 +134,8 @@ try {
             assert.equal(await page.$(".bd-arrow"), null);
             assert(await page.$('[data-square="b4"] .bd-hint'));
             assert(await page.$(".bd-through"));
+            assert(await page.$(".bd-guide"));
+            assert.equal(heading, "Black to move");
             assert.equal(await page.$('[data-square="e1"] .bd-hint'), null);
           }
           await wait(300);
