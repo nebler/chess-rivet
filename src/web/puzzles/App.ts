@@ -521,13 +521,15 @@ const App = Def.make({
     const clue = model.followHint === 1;
     const guided = model.followHint === 2 || model.followMiss;
     const followup = exercise && (model.followMiss ? `Try again. Look for the marked capture with your ${PIECE[exercise.piece]}.`
-      : clue && combination?.skewer ? `Look through ${step!.from}, where the king just stood. What’s beyond it?`
+      : clue && combination?.skewer ? `Play your ${PIECE[exercise.piece]} along the line through ${step!.from}. What can you take?`
       : clue ? `Look at the pieces your ${PIECE[exercise.piece]} can attack from ${exercise.from}.`
       : guided ? `Look for the marked capture with your ${PIECE[exercise.piece]}.`
       : combination?.skewer ? "What did the king leave exposed? Play the capture."
       : `They had to answer the check. Try the capture with your ${PIECE[exercise.piece]}.`);
     // With a concrete refutation on the board, finish showing it before offering the next puzzle.
     const pendingReply = Boolean(loss && model.index === 1);
+    const retry = retryMoment ? h.a.class(pendingReply ? "control puzzle-retry" : "button-primary puzzle-retry")
+      .attr("href", "/drills?" + new URLSearchParams({ moment: retryMoment })).children("Try again") : null;
     const seeReply = Boolean(pendingReply || (continueLine && active && !opponentMoved));
     const showClue = (guided || clue) && exercise && !model.selected;
     const boardInput = (event: BoardEvent) => exercise
@@ -544,7 +546,7 @@ const App = Def.make({
     const verdict = stale ? "Stalemate" : mate ? "Checkmate"
       : loss ? (model.index === 1 ? "An undefended " + loss.piece : "They take your " + loss.piece)
       : idea ? idea.title : payoff ? payoff.title
-      : exercise ? "Find the follow-up" : opponentMoved ? "Their reply"
+      : exercise ? "Play the capture" : opponentMoved ? "Their reply"
       : model.index > 1 && shown?.captured ? "You take the " + PIECE[shown.captured]
       : model.index > 1 ? "Your follow-up"
       : model.line === "punishLine" ? "Game review"
@@ -586,7 +588,7 @@ const App = Def.make({
         slide, back: stepBack, previousFen: slide ? before : undefined,
         pending: !receipt && chosen && previewing < 0 ? { from: chosen.from, to: chosen.to, after: chosen.after, slide: model.tapped } : null,
         verdict: passed === null ? null : passed ? "good" : "bad",
-        hint: exercise ? guided ? exercise.to : clue && !combination?.skewer ? exercise.from : null
+        hint: exercise ? guided ? exercise.to : clue ? exercise.from : null
           : previewing >= 0 ? null : ownResult?.threatenedSquare ?? (model.hint >= 2 ? assignment.hints.square : model.square),
         formerGuard: loss && model.index === 1 ? loss.guard : null,
         rays: showClue && combination && step && (combination.skewer || guided && !"np".includes(exercise.piece)) ? [{ from: exercise.from, to: guided ? exercise.to : step.from, through: !guided }]
@@ -608,7 +610,7 @@ const App = Def.make({
       finishedLine ? null : picker,
       !finishedLine && replay.length && (!receipt || replay.length > 1) ? h.div.class("puzzle-steps").attr("role", "group")
         .attr("aria-label", receipt ? "Review the line" : "Replay your game").children(
-          button(replayIndex === 1 ? "Start position" : "Previous move", Message.Step({ delta: -1 }), "control", replayIndex === 0),
+          pendingReply && retry ? retry : button(replayIndex === 1 ? "Start position" : "Previous move", Message.Step({ delta: -1 }), "control", replayIndex === 0),
           h.span.class("puzzle-meta").children(`Move ${replayIndex}/${replay.length}`),
           exercise && guided ? button("Play for me", Message.Step({ delta: 1 }), "control follow-reveal")
           : exercise ? button(clue ? "Show target" : "Show hint", Message.FollowHint(), "control follow-hint")
@@ -654,8 +656,7 @@ const App = Def.make({
         receipt ? h.div.class("puzzle-review").children(
           finishedLine ? button(payoff ? payoff.replay : "Replay", Message.Replay({ index: payoff ? replayIndex - 2 : 0 }), "tactic-replay") : null,
           exercise && guided ? button("Hide hint", Message.FollowHint(), "puzzle-next follow-hide") : null,
-          retryMoment ? h.a.class(pendingReply ? "control puzzle-retry" : "button-primary puzzle-retry")
-            .attr("href", "/drills?" + new URLSearchParams({ moment: retryMoment })).children("Try again") : null,
+          pendingReply ? null : retry,
           exercise || pendingReply ? null : continueLine ? button("Skip to end", Message.Replay({ index: replay.length }), "puzzle-next")
           : model.summary ? button("Back to results", Message.Summary(), retryMoment ? "puzzle-next" : "puzzle-primary")
           : practice ? h.div.class("puzzle-actions").children(button("Try again", Message.Next(), "puzzle-primary"), back)

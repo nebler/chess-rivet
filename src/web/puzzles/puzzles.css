@@ -140,7 +140,7 @@ main > .page-heading:has(.puzzle-modes) { padding-block: 18px 24px; }
   background: conic-gradient(var(--board-dark) 90deg, var(--board-light) 0 180deg, var(--board-dark) 0 270deg, var(--board-light) 0) 0 0 / 25% 25%;
 }
 .puzzle-thumbnail img { width: 100%; }
-.puzzle-review a.puzzle-retry { justify-content: center; }
+a.puzzle-retry { justify-content: center; }
 .puzzle-review > button.puzzle-next:not(.puzzle-primary) { box-shadow: none; text-decoration: underline; text-underline-offset: 4px; }
 .puzzle-board:has(.playable) .bd-arrow { opacity: .58; }
 @media (max-width: 760px) {

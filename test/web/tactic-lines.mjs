@@ -99,7 +99,11 @@ try {
         if (name === "skewer" && i===2) assert.match(caption, /diagonal.*queen/);
         if (i===0) assert.equal(await page.$(".line-picker"), null);
         if (name === "miss") {
-          if (!i) assert.equal(await page.$(".puzzle-review .puzzle-next"), null);
+          if (!i) {
+            assert.equal(await page.$(".puzzle-review .puzzle-next"), null);
+            assert.equal((await page.$$(".puzzle-steps :is(a,button)")).length, 2);
+            assert.match(await page.$eval(".puzzle-steps .puzzle-retry", a => a.href), /moment=miss$/);
+          }
           if (i) assert(await page.$(".line-picker"));
           if (!i) assert(await page.$('[data-square="e1"] .bd-former-guard'));
           if (i) assert.equal(await page.$(".bd-former-guard"), null);
@@ -117,7 +121,7 @@ try {
           if (name === "skewer") {
             assert(await page.$(".bd-guard"));
             assert.equal(await page.$(".bd-arrow"), null);
-            assert.equal(await page.$(".bd-hint"), null);
+            assert(await page.$('[data-square="b4"] .bd-hint'));
             assert(await page.$(".bd-through"));
             assert.equal(await page.$('[data-square="e1"] .bd-hint'), null);
           }
