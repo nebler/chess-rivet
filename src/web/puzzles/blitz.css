@@ -160,3 +160,8 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
 .blitz-board .an-arrow.t-threat { filter: drop-shadow(0 1px 1px #0e263d99); }
 
 .blitz:not([data-state]) :is(.an-arrow, .an-ring) { transition: none; }
+
+.blitz-example-line { width:100%; margin-top:0; }
+.blitz-example-line:empty { display:none; }
+.blitz-panel:has(.blitz-example-line:not(:empty)) .blitz-status p { min-height:2lh; }
+.blitz .blitz-example-line button[aria-pressed=true] { color:var(--ink); }

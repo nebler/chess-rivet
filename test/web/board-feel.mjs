@@ -188,6 +188,23 @@ try {
     await page.waitForSelector('[data-state=correct]');
     assert.equal((await page.$$(".an-knight-arrow")).length, 2);
     await shot("blitz-fork");
+    await page.click(".blitz-example-line button:nth-child(2)");
+    await wait(400);
+    assert.match(await page.$eval(".blitz-status h2", n => n.textContent), /One reply/);
+    await shot("example");
+    assert.doesNotMatch(await page.$eval(".blitz-panel", el => el.textContent),/Nxe8/);
+    if (mobile) {
+      await tap(box, "d6");
+      await tap(box, "e8");
+    } else await page.click(".blitz-example-line button:last-child");
+    await wait(400);
+    assert.match(await page.$eval(".blitz-status p", p => p.textContent),/takes the rook/);
+    assert.match(await page.$eval(".blitz-status h2", n => n.textContent), /Nxe8/);
+    assert.equal((await page.$$(".an-knight-arrow")).length, 1);
+    assert.equal(await page.$eval(".blitz-progress strong", n => n.textContent), "1 correct");
+    await shot("take");
+    await page.click(".blitz-example-line button:first-child");
+    assert.equal((await page.$$(".an-knight-arrow")).length, 2);
     await page.click(next);
     const other = await rect();
     await tap(other,"a1");

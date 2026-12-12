@@ -7,6 +7,7 @@ import { ownerJson, puzzleUnavailable, type Credentials } from "../games/api.ts"
 import { Stage, pieceImage, type MoveRef } from "../analysis/shared/stage.ts";
 import { PIECE, moveCaption } from "../moveCaption.ts";
 import { immediate } from "../analysis/shared/lesson.ts";
+import { forkExample } from "./combination.ts";
 import { mateDiagram } from "./mate.ts";
 import { takeTurn } from "../rematch/studies.ts";
 import "./blitz.css";
@@ -187,7 +188,11 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   let expired = 0;
   const results: Result[] = [];
   const compare = node("div", "blitz-compare puzzle-actions puzzle-lines");
+  const line = node("div", "blitz-example-line tactic-steps");
+  line.setAttribute("role","group");
+  line.setAttribute("aria-label","Example line");
   panel.insertBefore(compare, button);
+  panel.insertBefore(line, button);
 
   function review(stage: Stage, { puzzle, played, result }: Result, reveal = false) {
     const expected = new Chess(puzzle.fen).move(puzzle.solution);
@@ -197,12 +202,55 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     const mine = node("button", "", "Your move · " + (played?.san ?? ""));
     const best = node("button", "", "Show solution");
     function display(own: boolean) {
+      stage.playable(null);
       const shown = own && played ? played : solution;
       if (stage.fen !== shown.after) {
         stage.set(puzzle.fen);
         void stage.play(shown);
       }
       const why = showAnswer(stage, shown, !own);
+      line.replaceChildren();
+      const example = !own && forkExample(shown);
+      if (example) {
+        const { reply, take } = example;
+        const moves = [shown, reply, take];
+        const showStep = (at: number) => {
+          stage.playable(null);
+          const step = moves[at]!;
+          title.textContent = at === 0 ? (correct ? "Correct · " : "Solution · ") + shown.san
+            : (at === 1 ? "One reply · " : "Capture · ") + step.san;
+          status.dataset.verdict = !at && correct ? "correct" : "solution";
+          if (stage.fen !== step.before) stage.set(step.before);
+          void stage.play(step);
+          stage.clear();
+          stage.wash(step.from, step.to);
+          if (!at) hint.textContent = showAnswer(stage, shown, true);
+          else if (at === 1) {
+            hint.textContent = "The king moved. Try the capture on the board, or reveal it below.";
+            stage.playable({ color: take.color, onMove: move => {
+              if (move.from === take.from && move.to === take.to) return showStep(2);
+              stage.set(reply.after);
+              stage.wash(reply.from, reply.to);
+              stage.ring(take.to, "good");
+              hint.textContent = `Look for the ${PIECE[take.captured!]} on ${take.to}. Your score stays the same.`;
+            }});
+          } else {
+            hint.textContent = `In this line your ${PIECE[take.piece]} takes the ${PIECE[take.captured!]} on ${take.to}.`;
+            if (take.piece === "n") stage.knightArrow(take.from, take.to, "good");
+            else stage.trace(take.from, take.to);
+          }
+          if (at !== 1) stage.el.setAttribute("aria-label", step.san + ". " + hint.textContent);
+          line.querySelector("button:last-child b")!.textContent = at === 2 ? take.san : "Reveal";
+          [...line.children].forEach((el, i) => el.setAttribute("aria-pressed", String(i === at)));
+        };
+        ["Fork", "King moves", "Capture"].forEach((label, i) => {
+          const part = node("button", "");
+          part.append(node("span", "", label), node("b", "", i === 2 ? "Reveal" : moves[i]!.san));
+          part.setAttribute("aria-pressed", String(!i));
+          part.onclick = () => showStep(i);
+          line.append(part);
+        });
+      }
       mine.setAttribute("aria-pressed", String(own));
       best.setAttribute("aria-pressed", String(!own));
       if (!own) best.textContent = "Solution · " + solution.san;
@@ -289,6 +337,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
           clue.disabled = true;
         };
         tools.replaceChildren(clue, retry, back);
+        line.replaceChildren();
         root.dataset.practicing = "true";
         if (tab) tab.textContent = "Blitz";
         counter.textContent = "Untimed · Puzzle " + (i + 1);
@@ -359,6 +408,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   }
 
   function start() {
+    line.replaceChildren();
     compare.replaceChildren();
     const keyboard = button.matches(":focus-visible");
     document.querySelector<HTMLButtonElement>('.board-tools button:first-child[aria-pressed="true"]')?.click();

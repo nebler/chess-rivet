@@ -1,6 +1,6 @@
 import { Chess } from "chess.js";
 import { expect, it } from "vitest";
-import { captureIdea, checkingIdea, lostGuard } from "../../src/web/puzzles/combination.ts";
+import { captureIdea, checkingIdea, forkExample, lostGuard } from "../../src/web/puzzles/combination.ts";
 import { playLine } from "../../src/domain/threats.ts";
 
 const white = "4k3/5ppp/q7/8/8/8/4BPPP/4R1K1 w - - 0 1";
@@ -45,4 +45,15 @@ it("only shows a vanished guard when the other side can take without a recapture
     if (guarded) expect(guard).toBeNull();
     else expect(guard).toMatchObject({ from: "e1", broken: true, to: "e2" });
   }
+});
+
+it("shows a legal fork example and skips immediate recaptures", () => {
+  const position = "4r3/1k6/3p4/8/2N5/8/P4PPP/6K1 w - - 0 1";
+  const game = new Chess(position);
+  const example = forkExample(game.move("Nxd6+"))!;
+  expect(game.move(example.reply.lan).piece).toBe("k");
+  expect(game.move(example.take.lan).san).toBe("Nxe8");
+  const defended = new Chess(position.replace("4r3", "4r2r"));
+  expect(forkExample(defended.move("Nxd6+"))).toBeUndefined();
+  expect(forkExample(new Chess().move("e4"))).toBeUndefined();
 });

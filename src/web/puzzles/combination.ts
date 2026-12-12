@@ -1,6 +1,7 @@
 import { Chess, type Move, type Square } from "chess.js";
 import { onRay } from "../../domain/motifs.ts";
 import type { LineStep } from "../../domain/types.ts";
+import { immediate } from "../analysis/shared/lesson.ts";
 import { PIECE } from "../moveCaption.ts";
 
 const attack = (from: Square, to: Square) => ({ from, to, tone: "good" as const });
@@ -78,4 +79,23 @@ export function captureIdea(check: LineStep | undefined, reply: LineStep | undef
     text: `Your ${piece} forked king and ${victim} from ${move.from}. You took the ${victim} on ${move.to}.` };
   return { diagram, title: "The fork pays off", skewer: false, replay: "Replay fork",
     text: `From ${move.from}, your ${piece} attacked both king and ${victim}. When the king moved, you took the ${victim} on ${move.to}.` };
+}
+
+/** Show one legal illustration, never claim a forced win or an engine line. */
+export function forkExample(move: Move) {
+  const board = new Chess(move.after);
+  if (!board.isCheck() || board.isGameOver()) return;
+  const cue = immediate(board, move, move.color);
+  const target = cue.targets[1];
+  if (!target || cue.from !== move.to || board.get(cue.targets[0]!)?.type !== "k") return;
+  for (const reply of board.moves({ verbose: true })) {
+    if (reply.piece !== "k" || reply.captured) continue;
+    const after = new Chess(reply.after);
+    const take = after.moves({ square: move.to, verbose: true }).find(m => m.to === target && m.captured);
+    if (!take) continue;
+    const finish = new Chess(take.after);
+    if (!finish.isDraw() && !finish.moves({ verbose: true }).some(m => m.to === take.to && m.captured)) {
+      return { reply, take };
+    }
+  }
 }
