@@ -5,7 +5,7 @@ import { Chess } from "chess.js"
 import { Effect, Queue, Schema, Stream } from "effect"
 import "./board.css"
 
-export type Tone = "good" | "bad" | "threat"
+export type Tone = "good" | "bad" | "threat" | "history"
 export interface Arrow { readonly from: string; readonly to: string; readonly tone: Tone }
 
 /** Board gestures and keyboard selection. */
@@ -182,7 +182,7 @@ const pieceSrc = (p: string) => `/drills/pieces/${p === p.toUpperCase() ? "w" : 
 const PIECE_NAME: Record<string, string> = { k: "king", q: "queen", r: "rook", b: "bishop", n: "knight", p: "pawn" }
 
 // Arrow colours after Chess.com's Game Review: green = better move, red = problem, orange = threat/idea.
-const TONE_COLOR: Record<Tone, string> = { good: "var(--good)", bad: "var(--mistake)", threat: "var(--s-mistake)" }
+const TONE_COLOR: Record<Tone, string> = { good: "var(--good)", bad: "var(--mistake)", threat: "var(--s-mistake)", history: "var(--board-ink)" }
 
 export type Badge = "best" | "good" | "inaccuracy" | "mistake" | "blunder"
 const BADGE: Record<Badge, { glyph: string; color: string; textColor: string; label: string }> = {

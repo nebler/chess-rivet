@@ -128,19 +128,28 @@ try {
     await page.waitForSelector('.bd-lifted');
     await page.waitForSelector('[data-square="d6"] .bd-ring', { visible: true });
     assert.notEqual(await captureColor(), idleColor, "Highlight the drop square under the pointer");
+    assert(await page.$('[data-square="d6"][data-over] .bd-ring'));
     await shot("drag");
     await watch();
     await drop();
     await trace("Daily drag capture");
     await page.waitForSelector(".puzzle-review");
+    assert(await page.$('[data-square="e8"] .bd-covered'));
     await shot("fork");
     assert.equal(await page.$(".line-picker"), null);
     assert.equal(await page.$(".puzzle-review .puzzle-primary"), null);
     await page.click(".puzzle-steps button:last-child");
     await wait(440);
     assert.match(await page.$eval(".puzzle-heading", n => n.textContent), /White to move/);
+    assert.match(await page.$eval(".puzzle-eyebrow", el => el.textContent), /Move 2\/3/);
+    assert.equal(await page.$('[data-square="e8"] .bd-covered'), null);
     await shot("reply");
+    const prompt = await page.$eval(".puzzle-explanation", n => n.textContent);
+    assert.match(prompt, /Play the capture/);
+    assert.doesNotMatch(prompt, /knight|rook|Nxe8/);
+    await page.click(".follow-hint");
     assert.match(await page.$eval(".puzzle-explanation", n => n.textContent), /knight/);
+    await shot("hint");
     await tap(initial,"a2");
     await page.waitForFunction(() => document.querySelector(".puzzle-explanation").textContent.includes("Try again"));
     if (mobile) {

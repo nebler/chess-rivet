@@ -540,10 +540,11 @@ const App = Def.make({
     const guided = model.followHint === 2 || model.followMiss;
     const followup = exercise && (model.followMiss ? `Try again. Look for the marked capture with your ${PIECE[exercise.piece]}.`
       : clue && combination?.skewer ? `Look past ${step!.from}. Play the capture with your ${PIECE[exercise.piece]}.`
-      : clue ? `Look at the pieces your ${PIECE[exercise.piece]} can attack from ${exercise.from}.`
+      : clue ? `What can your ${PIECE[exercise.piece]} take from ${exercise.from}?`
       : guided ? `Look for the marked capture with your ${PIECE[exercise.piece]}.`
       : combination?.skewer ? "What did the king leave exposed? Play the capture."
-      : `They had to answer the check. Try the capture with your ${PIECE[exercise.piece]}.`);
+      : combination ? "Finish the fork. Play the capture on the board."
+      : "They answered the check. Play the follow-up capture.");
     // With a concrete refutation on the board, finish showing it before offering the next puzzle.
     const pendingReply = Boolean(loss && model.index === 1);
     const retry = retryMoment ? h.a.class(pendingReply ? "control puzzle-retry" : "button-primary puzzle-retry")
@@ -565,9 +566,17 @@ const App = Def.make({
         .attr("aria-pressed", model.line === name ? "true" : "false")
         .on("click", () => Message.Line({ name })).children(label)),
     ) : null;
+    const forkMove = passed && !opponentMoved && !idea && !mate && cue?.targets.length === 2
+      && cue.from === shown?.to && shown && active ? shown : null;
+    const forkTarget = forkMove && cue && active?.get(cue.targets[0]!)?.type === "k"
+      ? cue.targets[1] : undefined;
+    const forkText = forkMove && cue && active ? (forkTarget
+      ? `Your ${PIECE[forkMove.promotion ?? forkMove.piece]} checks the king and attacks the ${PIECE[active.get(forkTarget)!.type]}. They must answer the check first.`
+      : cue.text.replace(/^A fork[.] /, "")) : null;
     const verdict = stale ? "Stalemate" : mate ? "Checkmate"
       : loss ? (model.index === 1 ? "An undefended " + loss.piece : "They take your " + loss.piece)
       : idea ? idea.title : payoff ? payoff.title
+      : forkMove ? "A fork"
       : exercise ? (root.turn() === "b" ? "Black" : "White") + " to move" : opponentMoved ? "Their reply"
       : model.index > 1 && shown?.captured ? "You take the " + PIECE[shown.captured]
       : model.index > 1 ? "Your follow-up"
@@ -575,7 +584,7 @@ const App = Def.make({
       : model.line === "bestLine" && !passed ? "A better move" : heading;
     const reviewText = reply ? reply.replyText : stale ? stale.text
       : loss ? (model.index === 1 ? loss.warning : loss.result)
-      : mate ? mate.text : idea ? idea.text : payoff ? payoff.text : followup ? followup : !step ? "Starting position" : cue?.text ? cue.text : model.index > 1 ? caption
+      : mate ? mate.text : idea ? idea.text : payoff ? payoff.text : followup ? followup : !step ? "Starting position" : forkText ? forkText : cue?.text ? cue.text : model.index > 1 ? caption
       : model.line === "candidateLine" && solvedReason ? solvedReason
       : model.line === "candidateLine" && arrow ? caption + " They can reply with " + arrow.san + "."
       : caption;
@@ -589,7 +598,7 @@ const App = Def.make({
         h.p.class("puzzle-meta puzzle-eyebrow").children(
           exercise ? "Their reply" : receipt ? (opponentMoved ? "Opponent" : model.line === "punishLine" ? "In your game" : model.line === "candidateLine" ? "You played" : "Solution")
             : context ? "From your game" : "Lichess",
-          exercise ? " · " + step!.san : receipt ? (step ? " · " + step.san : "") : previewing >= 0 ? " · Game replay" : ` · ${root.turn() === "b" ? "Black" : "White"} to move`,
+          exercise ? ` · ${step!.san} · Move ${replayIndex}/${replay.length}` : receipt ? (step ? " · " + step.san : "") : previewing >= 0 ? " · Game replay" : ` · ${root.turn() === "b" ? "Black" : "White"} to move`,
           context ? h.span.class("compact-origin").children(
             !receipt && model.original ? h.span.class("original-move").children(`Played ${context.playedSan}`)
               : `vs ${context.opponent} · Move ${context.moveNumber}`,
@@ -620,7 +629,7 @@ const App = Def.make({
         ) : null,
         ownResult?.squarePassed === false ? h.p.children(`The threatened square was ${ownResult.threatenedSquare}.`) : null,
       ) : null,
-      h.div.class(fork || reply || idea?.rays.length ? "puzzle-board tactic-target" : payoff ? "puzzle-board tactic-capture" : "puzzle-board").children(Board(h, {
+      h.div.class(fork || reply || forkTarget || idea?.rays.length ? "puzzle-board tactic-target" : payoff ? "puzzle-board tactic-capture" : "puzzle-board").children(Board(h, {
         fen: previewing === 0 ? leadIn!.start : previewMove?.fen ?? step?.fen ?? startFen,
         flipped: root.turn() === "b", selected: model.selected,
         targets: exercise ? model.selected ? active!.moves({ square: exercise.from, verbose: true }).map(m => m.to) : [] : targets, lastMove,
@@ -631,16 +640,17 @@ const App = Def.make({
           : previewing >= 0 ? null : ownResult?.threatenedSquare ?? (model.hint >= 2 ? assignment.hints.square : model.square),
         rays: fork ? [] : showClue && combination && step && (combination.skewer || guided && !"np".includes(exercise.piece)) ? [{ from: exercise.from, to: guided ? exercise.to : step.from, through: !guided }]
           : loss && model.index === 1 ? [loss] : stale?.rays ?? mate?.rays ?? idea?.rays ?? [],
-        marked: reply ? [reply.threat.to] : fork ? [fork.threat.to] : payoff && step && !mate ? [step.to] : mate?.marked ?? idea?.rays.map(ray => ray.to) ?? [],
+        marked: forkTarget ? [forkTarget] : reply ? [reply.threat.to] : fork ? [fork.threat.to] : payoff && step && !mate ? [step.to] : mate?.marked ?? idea?.rays.map(ray => ray.to) ?? [],
         arrows: reply ? [{ ...reply.threat, tone: "threat" }] : fork ? [...fork.checks.map(ray => ({ ...ray, tone: "good" as const })), { ...fork.threat, tone: "threat" }]
           : mate ? mate.checkers.map(from => ({from, to: mate.king, tone: active!.turn() === root.turn() ? "bad" : "good"}))
           : loss ? [loss.arrow] : idea ? idea.arrows
-          : showClue ? [] : exercise && step ? [{ from: step.from, to: step.to, tone: "threat" }]
-          : cue?.from && cue.targets.length ? cue.targets.map(to => ({ from: cue.from!, to, tone: cue.tone === "good" ? "good" : "threat" }))
+          : showClue && guided && exercise && exercise.piece === "n" ? [{ from: exercise.from, to: exercise.to, tone: "good" }]
+          : showClue ? [] : exercise && step ? [{ from: step.from, to: step.to, tone: "history" }]
+          : cue?.from && cue.targets.length ? cue.targets.map(to => ({ from: cue.from!, to, tone: to === forkTarget ? "threat" : cue.tone === "good" ? "good" : "threat" }))
           : step && !arrow && shown?.captured ? [{ from: step.from, to: step.to, tone }]
           : receipt && arrow && !followup ? [{ ...arrow, tone }] : played ? [{ from: played.from, to: played.to, tone: "bad" }] : [],
         drag: model.drag as { from: string } | null,
-        badge: idea || fork ? null : badge, readOnly: model.busy || Boolean(receipt && !exercise), squareOnly: !exercise && (naming || previewing >= 0),
+        badge: idea || fork || forkTarget ? null : badge, readOnly: model.busy || Boolean(receipt && !exercise), squareOnly: !exercise && (naming || previewing >= 0),
         input: {
           pointer: boardInput,
           key: (square) => boardInput({ _tag: "Tap", square }),
