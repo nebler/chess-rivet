@@ -30,7 +30,12 @@ it("works without a catalog and supplies only legal one-move mates", () => {
 it("uses the position after the catalog trigger and skips duplicates and broken rows", () => {
   const row = { id: "one", rating: 1000, popularity: 80, themes: [], openings: [],
     fen: new Chess().fen(), moves: ["e2e4", "e7e5"] };
-  const round = blitzRound([row, row, { ...row, fen: "broken" }]);
+  // Draw the malformed duplicate first, then a valid one.
+  const random = vi.spyOn(Math, "random").mockReturnValueOnce(0.99);
+  const round = (() => {
+    try { return blitzRound([row, row, { ...row, fen: "broken" }]); }
+    finally { random.mockRestore(); }
+  })();
   expect(round.filter(p => p.source === "lichess")).toEqual([
     { fen: new Chess().move("e4").after, solution: "e7e5", source: "lichess", rating: 1000 },
   ]);

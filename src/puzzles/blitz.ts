@@ -98,9 +98,10 @@ export function blitzRound(
     for (let tries = 0; pool.length && tries < 60; tries++) {
       const row = draw(pool);
       if (tried.has(row.id)) continue;
-      tried.add(row.id);
       try {
         const { fen, line } = preparePuzzle(row);
+        // A malformed duplicate must not suppress a playable row with the same id.
+        tried.add(row.id);
         if (add({ fen, solution: line[0]!.uci, source: "lichess", rating: row.rating,
           ...(match && { match }) })) return true;
       } catch { /* A bad catalog entry shouldn't break a round. */ }
