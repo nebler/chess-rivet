@@ -546,6 +546,7 @@ const App = Def.make({
     // Only the replay controls can enter recap. The original follow-up stays playable.
     const recap = finishedLine && (payoff || (model.recap && captureIdea(line.at(-3), line.at(-2),
       new Chess(line.at(-2)!.fen).move(line.at(-1)!.uci))));
+    const fork = recap && !recap.skewer && replayIndex === line.length - 2 ? recap.diagram : null;
     const picker = !continueLine && !pendingReply && tracks.length > 1 ? h.div.class("puzzle-actions puzzle-lines line-picker").attr("role", "group").attr("aria-label", "Choose a line").children(
       ...tracks.map(({ name, label }) => h.button.attr("type", "button")
         .attr("aria-pressed", model.line === name ? "true" : "false")
@@ -598,14 +599,14 @@ const App = Def.make({
             const index = line.length - 2 + i;
             return h.button.attr("type", "button").attr("aria-pressed", index === replayIndex ? "true" : "false")
               .on("click", () => Message.Recap({ index })).children(
-                h.span.children(i === 0 ? recap.replay : i === 1 ? "Their reply" : "Capture"),
+                h.span.children(i === 0 ? (recap.skewer ? "Skewer" : "Fork") : i === 1 ? "Their reply" : "Capture"),
                 h.b.children(move.san),
               );
           }),
         ) : null,
         ownResult?.squarePassed === false ? h.p.children(`The threatened square was ${ownResult.threatenedSquare}.`) : null,
       ) : null,
-      h.div.class(idea?.rays.length ? "puzzle-board tactic-target" : "puzzle-board").children(Board(h, {
+      h.div.class(fork || idea?.rays.length ? "puzzle-board tactic-target" : "puzzle-board").children(Board(h, {
         fen: previewing === 0 ? leadIn!.start : previewMove?.fen ?? step?.fen ?? startFen,
         flipped: root.turn() === "b", selected: model.selected,
         targets: exercise ? model.selected ? active!.moves({ square: exercise.from, verbose: true }).map(m => m.to) : [] : targets, lastMove,
@@ -614,17 +615,18 @@ const App = Def.make({
         verdict: passed === null ? null : passed ? "good" : "bad",
         hint: exercise ? guided ? exercise.to : clue ? exercise.from : null
           : previewing >= 0 ? null : ownResult?.threatenedSquare ?? (model.hint >= 2 ? assignment.hints.square : model.square),
-        rays: showClue && combination && step && (combination.skewer || guided && !"np".includes(exercise.piece)) ? [{ from: exercise.from, to: guided ? exercise.to : step.from, through: !guided }]
+        rays: fork ? [] : showClue && combination && step && (combination.skewer || guided && !"np".includes(exercise.piece)) ? [{ from: exercise.from, to: guided ? exercise.to : step.from, through: !guided }]
           : loss && model.index === 1 ? [loss] : stale?.rays ?? mate?.rays ?? idea?.rays ?? [],
-        marked: mate?.marked ?? idea?.rays.map(ray => ray.to) ?? [],
-        arrows: mate ? mate.checkers.map(from => ({from, to: mate.king, tone: active!.turn() === root.turn() ? "bad" : "good"}))
+        marked: fork ? [fork.threat.to] : mate?.marked ?? idea?.rays.map(ray => ray.to) ?? [],
+        arrows: fork ? [...fork.checks.map(ray => ({ ...ray, tone: "good" as const })), { ...fork.threat, tone: "threat" }]
+          : mate ? mate.checkers.map(from => ({from, to: mate.king, tone: active!.turn() === root.turn() ? "bad" : "good"}))
           : loss ? [loss.arrow] : idea ? idea.arrows
           : showClue ? [] : exercise && step ? [{ from: step.from, to: step.to, tone: "threat" }]
           : cue?.from && cue.targets.length ? cue.targets.map(to => ({ from: cue.from!, to, tone: cue.tone === "good" ? "good" : "threat" }))
           : step && !arrow && shown?.captured ? [{ from: step.from, to: step.to, tone }]
           : receipt && arrow && !followup ? [{ ...arrow, tone }] : played ? [{ from: played.from, to: played.to, tone: "bad" }] : [],
         drag: model.drag as { from: string } | null,
-        badge: idea ? null : badge, readOnly: model.busy || Boolean(receipt && !exercise), squareOnly: !exercise && (naming || previewing >= 0),
+        badge: idea || fork ? null : badge, readOnly: model.busy || Boolean(receipt && !exercise), squareOnly: !exercise && (naming || previewing >= 0),
         input: {
           pointer: boardInput,
           key: (square) => boardInput({ _tag: "Tap", square }),

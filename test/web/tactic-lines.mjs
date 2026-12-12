@@ -149,11 +149,12 @@ try {
         await click(".tactic-steps button:first-child");
         await page.waitForFunction(title => document.querySelector(".puzzle-heading").textContent === title,
           {}, flipped ? "A skewer" : "Double check and a fork");
-        assert(await page.$(".bd-guard"));
+        if (flipped) assert(await page.$(".bd-guard"));
         if (!flipped) {
           await page.waitForSelector('[data-square="a6"] .bd-covered');
-          assert.equal((await page.$$(".bd-arrow")).length, 2);
-          await wait(430);
+          assert.equal((await page.$$(".bd-arrow")).length, 3);
+          assert.equal(await page.$(".bd-guard"), null);
+          await wait(540);
           await page.screenshot({path:join(output,"replay-"+width+".png"),fullPage:true});
         }
         assert.equal(await page.$(".puzzle-review .puzzle-next"), null);
