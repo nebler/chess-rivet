@@ -12,7 +12,7 @@ import type { ScanMove } from "./moment.ts";
 import type { Story } from "./story.ts";
 
 /** Bump when the analysis or classification changes, so cached results are recomputed. */
-export const STREAK_VERSION = "story-v6";
+export const STREAK_VERSION = "story-v7";
 
 export interface AnalysisGame extends GameRecord {
   readonly bank?: {
@@ -208,7 +208,9 @@ export async function analyseGame(
     ? moves.find(m => m.ply > ply && m.before >= Math.max(70, after + 25))
     : undefined;
   const later = recovery && moves.find(m => m.ply >= recovery.ply && m.confirmed && m.drop >= 15);
+  if (finalCapture) replays[ply] = { ...replays[ply]!, reply: punish };
   const story: Story = { source,
+    ...(lesson && { lesson: lesson.kind }),
     ...(recovery && { recovery: { moveNumber: recovery.moveNumber, win: recovery.before,
       ...(later && { later: { ply: later.ply, moveNumber: later.moveNumber, san: later.san } }) } }),
     ...(lesson && isTrainableMoment(lesson) ? { practiceId: lesson.momentId } : {}),
@@ -236,6 +238,7 @@ export async function analyseGame(
   if (cost.kind === "piece" && cost.piece?.type !== "p") answers.add("blunder");
   if (lesson?.kind === "thrown-win" || (before >= 70 && after <= 60 && before - after >= 20)) answers.add("slip");
   if (decided.causes.includes("clock")) answers.add("clock");
+  if (!lesson) answers.clear();
   if (!answers.size) answers.add("move");
   return { streak: {
     ...base,

@@ -47,6 +47,7 @@ describe("shared analysis story", () => {
     const story = result.streak.story!;
     expect(story).toMatchObject({ ply: 5, san: "Nf6", before: 50, after: 0, kind: "mate" });
     expect(result.streak.decisive?.classification.cause).toBe("mate");
+    expect(result.decided.causes).toEqual(["move"]);
     expect(result.decided.story).toEqual(story);
     expect(result.decided.decisive).toMatchObject({ ply: story.ply + 1, san: story.san, winBefore: story.before, winAfter: story.after });
     expect(result.moves.find((move) => move.ply === story.ply)).toMatchObject({ san: story.san, before: story.before, after: story.after });
@@ -123,6 +124,7 @@ it("keeps a bishop taken on the final move visible despite a hypothetical trade"
   const result = await reviewedPosition("r3k2r/p1pqppb1/1pn1b1pp/1Q1n4/3P1B2/3BPN2/PP1N1PPP/R4RK1 w kq - 0 12",
     ["e4", "Nxf4"], "blunder", "f4g3", ["d5f4", "d4d5", "a7a6", "d5e6", "f7e6"]);
   expect(result.decided.causes).toEqual(["blunder"]);
+  expect(result.replays[0]?.reply).toEqual(["d5f4"]);
   expect(result.streak.story).toMatchObject({ kind: "removed-guard", cost: { piece: { square: "f4", type: "b" } } });
 });
 

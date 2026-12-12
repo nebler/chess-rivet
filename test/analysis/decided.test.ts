@@ -47,6 +47,13 @@ describe("decided analysis", () => {
     expect(r.causes[0]).toBe("threat");
   });
 
+  it("scales the low-clock threshold to the starting time in blitz", async () => {
+    const blitz = PGN.replace("600", "180").replaceAll("0:09:", "0:00:").replaceAll("0:00:50", "0:00:25");
+    const result = (pgn: string) => analyseDecided("g", pgn, "black", "checkmated", fakeEngine({}), winChance, { decisivePly: 6 });
+    expect((await result(blitz)).causes).not.toContain("clock");
+    expect((await result(blitz.replaceAll("0:00:25", "0:00:12"))).causes).toContain("clock");
+  });
+
   it("reads a Chess.com timeout as a loss on time", async () => {
     const r = await analyseDecided("g2", PGN, "black", "timeout", fakeEngine({}), winChance);
     expect(r.clock.lostOnTime).toBe(true);

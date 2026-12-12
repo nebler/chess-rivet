@@ -81,12 +81,13 @@ function mini(loss: StreakLoss, d: Decisive, story: Story | null | undefined, op
 }
 
 /** A story's group. A drop from a winning game is its own group: it is a different habit. */
-type Group = StoryKind | "slip";
+type Group = StoryKind | "slip" | "tactic";
 const storyGroup: Record<Group, string> = {
   "moved-into": "Moved into danger",
   "removed-guard": "Moved a defender away",
   "ignored-threat": "Missed an existing attack",
-  material: "Missed a tactic",
+  material: "Risked material",
+  tactic: "Missed a tactic",
   mate: "Missed a mate threat",
   slip: "Winning, then let it slip",
   drop: "Lost ground in one move",
@@ -94,7 +95,13 @@ const storyGroup: Record<Group, string> = {
 };
 /** The groups that all mean the same thing on the board: a piece was lost in one move. */
 const PIECE_LOSS: readonly Group[] = ["moved-into", "removed-guard", "ignored-threat", "material"];
-const groupOf = (story: Story): Group => (story.kind === "drop" && story.before >= 75 ? "slip" : story.kind);
+function groupOf(story: Story): Group {
+  if (story.kind !== "drop") return story.kind;
+  if (story.lesson === "missed-tactic" || story.lesson === "missed-mate") return "tactic";
+  if (story.lesson === "missed-threat") return "ignored-threat";
+  if (story.lesson === "thrown-win" || (story.before >= 70 && story.after <= 60 && story.before - story.after >= 20)) return "slip";
+  return "drop";
+}
 
 export const view: AnalysisView<Pick<AnalysisContext, "open" | "api">> = {
   id: "streak",

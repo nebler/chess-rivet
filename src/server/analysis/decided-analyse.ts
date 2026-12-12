@@ -264,7 +264,7 @@ export async function analyseDecided(
   // Which causes the evidence supports.
   const causes: Cause[] = [];
   const drop = decisive ? decisive.winBefore - decisive.winAfter : 0;
-  const lowAtDecision = decisive?.clockLeft != null && base !== null && decisive.clockLeft < Math.max(30, base * 0.1);
+  const lowAtDecision = decisive?.clockLeft != null && base !== null && decisive.clockLeft < base * 0.1;
   if ((lostOnTime && finalWin >= 30) || lowAtDecision) causes.push("clock");
   if (decisive && drop >= 20) {
     const t = decisive.threat;

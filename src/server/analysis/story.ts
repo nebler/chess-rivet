@@ -1,3 +1,4 @@
+import type { MomentKind } from "../../domain/types.ts";
 import type { PieceSymbol, Square } from "chess.js";
 
 /**
@@ -41,6 +42,7 @@ export interface Cost {
 
 export interface Story {
   readonly source: "review" | "preview";
+  readonly lesson?: MomentKind;
   readonly practiceId?: string;
   readonly recovery?: {
     moveNumber: number;

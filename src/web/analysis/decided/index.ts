@@ -46,7 +46,7 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", tex
 
 export const view: AnalysisView = {
   id: "decided",
-  label: "What decided it?",
+  label: "Your guess",
   open(mount, ctx) {
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -143,7 +143,7 @@ export const view: AnalysisView = {
         chips.append(chip);
       }
       const side = node("div", "an-decided-ask");
-      side.append(node("h2", "an-head", "What did you miss?"), node("p", "an-note", "Pick your read on the key move."), chips);
+      side.append(node("h2", "an-head", "What did you miss?"), node("p", "an-note", "Choose what you think happened on the key move."), chips);
       const grid = node("div", "an-decided-grid");
       grid.append(board, side);
       root.replaceChildren(grid);
@@ -178,7 +178,7 @@ export const view: AnalysisView = {
       if (story && guess !== "unsure") {
         facts.prepend(node("span", "", !gradable(r, guess)
           ? guess === "clock" && m?.clockLeft == null ? "No clock data. Ungraded." : "Ungraded. No confirmed answer."
-          : guess === "clock" ? r.clock.lostOnTime && r.causes.includes("clock") ? "You ran out of time." : r.causes.includes("clock") ? "Time pressure likely played a part." : "No sign of time pressure on this move."
+          : guess === "clock" ? r.clock.lostOnTime && r.causes.includes("clock") ? "You ran out of time." : r.causes.includes("clock") ? "You had under 10% of your starting time left." : "No sign of time pressure on this move."
           : r.causes.includes(guess) ? "Your guess matched." : `The review supports “${guessLabel(r.causes.find(c => c !== "move")!)}”.`));
       }
 
