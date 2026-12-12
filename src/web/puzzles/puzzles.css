@@ -153,3 +153,6 @@ main > .page-heading:has(.puzzle-modes) { padding-block: 18px 24px; }
 .puzzle-origin { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .puzzle-instruction { grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .puzzle-steps .step-primary { color: var(--action-ink); background: var(--action); box-shadow: none; }
+.puzzle-board .bd-arrow, .blitz-board .an-knight-arrow path {
+  stroke: color-mix(in srgb, var(--board-ink) 70%, transparent); stroke-width: .024; stroke-linejoin: round;
+}

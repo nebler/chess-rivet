@@ -23,6 +23,7 @@ const Message = UiSchema.TaggedEnum({
   Next: {}, Play: {}, Review: { at: Schema.Number }, Summary: {}, Submit: {}, Defer: {}, Hint: {}, ClearSquare: {}, Changed: { event: Schema.Unknown },
   Received: { value: Schema.Unknown }, Promote: { piece: Schema.String },
   Replay: { index: Schema.Number }, Line: { name: Schema.String }, Preview: { index: Schema.Number },
+  Follow: { event: Schema.Unknown, from: Schema.String, to: Schema.String, san: Schema.String },
   Step: { delta: Schema.Number }, ToggleLeadIn: {},
 });
 const Model = Schema.Struct({
@@ -31,7 +32,7 @@ const Model = Schema.Struct({
   selected: Schema.NullOr(Schema.String), square: Schema.NullOr(Schema.String),
   move: Schema.NullOr(Schema.String), attemptId: Schema.NullOr(Schema.String),
   promotion: Schema.NullOr(Schema.String), drag: Schema.Unknown, hint: Schema.Number,
-  index: Schema.Number, line: Schema.String, feedback: Schema.String,
+  followMiss: Schema.Boolean, index: Schema.Number, line: Schema.String, feedback: Schema.String,
   /** Lead-in replay: -1 shows the puzzle, 0 the position before the first lead-in move, k after move k. */
   preview: Schema.Number,
   /** The replay index (or lead-in preview) shown before the current one, so the board knows which way to move. */
@@ -101,10 +102,11 @@ function gameFeedback(played: string, explanations: readonly string[]) {
   return [`In the game you played ${played}.`, ...explanations];
 }
 
+const clearFollow = { selected: null, drag: null, followMiss: false };
 const fresh = {
   selected: null, square: null, move: null, attemptId: null, drag: null, promotion: null,
   error: "", indeterminate: false, hint: 0, index: 0, line: "bestLine", feedback: "", preview: -1,
-  stepFrom: -9, tapped: false, intro: false, leadInOpen: false,
+  followMiss: false, stepFrom: -9, tapped: false, intro: false, leadInOpen: false,
 };
 
 /** The answer to send once a legal move is on the board: moves submit as soon as they are made. */
@@ -266,21 +268,21 @@ const App = Def.make({
       return submission ? $.evolve({ move, attemptId, promotion: null, busy: true, error: "" })
         .run(Request.make({ submission })) : $.model;
     },
-    Replay: ($, { index }) => $.evolve({ index, stepFrom: $.model.index }),
+    Replay: ($, { index }) => $.evolve({ ...clearFollow, index, stepFrom: $.model.index }),
     Preview: ($, { index }) => $.evolve({ preview: index, selected: null, drag: null,
       stepFrom: previewStep($.model), intro: false }),
     Line: ($, { name }) => {
       const receipt = $.model.receipt as AttemptReceipt;
       const assignment = ($.model.queue as DailyQueue).assignment;
       const index = name === "bestLine" && assignment?.source === "lichess" ? assignment.step + 1 : 1;
-      return $.evolve({ line: name, index: Math.min(index, reviewLine(receipt, name).length), stepFrom: -1 });
+      return $.evolve({ ...clearFollow, line: name, index: Math.min(index, reviewLine(receipt, name).length), stepFrom: -1 });
     },
     Step: ($, { delta }) => {
       const receipt = $.model.receipt as AttemptReceipt | null;
       if (receipt) {
         const length = reviewLine(receipt, $.model.line).length;
         const index = Math.max(0, Math.min(length, $.model.index + delta));
-        return index === $.model.index ? $.model : $.evolve({ index, stepFrom: $.model.index });
+        return index === $.model.index ? $.model : $.evolve({ ...clearFollow, index, stepFrom: $.model.index });
       }
       const assignment = ($.model.queue as DailyQueue | null)?.assignment;
       const moves = assignment?.source === "own" ? assignment.context.leadIn?.moves.length ?? 0 : 0;
@@ -290,6 +292,23 @@ const App = Def.make({
       const to = Math.max(0, Math.min(moves, from + delta));
       return to === from ? $.model : $.evolve({ leadInOpen: true, preview: to === moves ? -1 : to, stepFrom: from,
         selected: null, drag: null, intro: false });
+    },
+    // A replay prompt is local practice. Never submit it as another scored attempt.
+    Follow: ($, { event, from, to, san }) => {
+      const input = event as BoardEvent;
+      if (!$.model.receipt || $.model.busy) return $.model;
+      if (input._tag === "Deselect") return $.evolve(clearFollow);
+      if (input._tag === "Lift") return input.from === from
+        ? $.evolve({ ...clearFollow, selected: from, drag: { from } }) : $.evolve(clearFollow);
+      if (input._tag === "Tap" && input.square === from) return $.evolve({ ...clearFollow, selected: from });
+      const target = input._tag === "Drop" ? input.to : input.square;
+      if (!target || target === from) return $.evolve(clearFollow);
+      if (target !== to || (input._tag === "Drop" && input.from !== from)) {
+        return $.evolve({ ...clearFollow, followMiss: true });
+      }
+      moveSound(san);
+      const index = $.model.index + 1;
+      return $.evolve({ ...clearFollow, index, stepFrom: input._tag === "Drop" ? index : index - 1 });
     },
     Changed: ($, { event }) => {
       const input = event as BoardEvent;
@@ -410,7 +429,7 @@ const App = Def.make({
     const arrow = line[model.index];
     const tone = model.line === "punishLine" || (model.line === "candidateLine" && !ownResult?.movePassed)
       ? "bad" : "good";
-    const targets = model.selected ? root.moves({ square: model.selected as Square, verbose: true }).map((move) => move.to) : [];
+    const targets = !receipt && model.selected ? root.moves({ square: model.selected as Square, verbose: true }).map((move) => move.to) : [];
     const naming = assignment.source === "own" && assignment.needsSquare && !model.square;
     const lastMove = previewing >= 0 ? previewMove ?? null
       : step ?? (receipt ? null : chosen ?? (assignment.source === "lichess" ? assignment.lastMove : leadIn?.moves.at(-1) ?? null));
@@ -480,10 +499,14 @@ const App = Def.make({
     const priorStep = line[model.index - 2];
     const nextCapture = theirTurn && arrow && priorStep?.san.endsWith("+") && arrow.from === priorStep.to
       ? new Chess(step!.fen).move(arrow.uci) : null;
-    const followup = nextCapture?.captured && !active?.isCheck()
-      ? `They had to answer the check. What can your ${PIECE[nextCapture.piece]} take now?` : null;
+    const exercise = nextCapture?.captured && !nextCapture.promotion && !active?.isCheck() && passed ? nextCapture : null;
+    const followup = exercise && (model.followMiss ? "Try again. Look for the other piece you attacked."
+      : `They had to answer the check. Try the capture with your ${PIECE[exercise.piece]}.`);
+    const boardInput = (event: BoardEvent) => exercise
+      ? Message.Follow({ event, from: exercise.from, to: exercise.to, san: exercise.san })
+      : Message.Changed({ event });
     const verdict = stale ? "Stalemate" : mate ? "Checkmate"
-      : theirTurn ? "Their reply"
+      : exercise ? "Find the follow-up" : theirTurn ? "Their reply"
       : model.index > 1 && shown?.captured ? "You take the " + PIECE[shown.captured]
       : model.index > 1 ? "Your follow-up"
       : model.line === "punishLine" ? "Game review"
@@ -519,7 +542,8 @@ const App = Def.make({
       ) : null,
       h.div.class("puzzle-board").children(Board(h, {
         fen: previewing === 0 ? leadIn!.start : previewMove?.fen ?? step?.fen ?? startFen,
-        flipped: root.turn() === "b", selected: model.selected, targets, lastMove,
+        flipped: root.turn() === "b", selected: model.selected,
+        targets: exercise ? model.selected ? active!.moves({ square: exercise.from, verbose: true }).map(m => m.to) : [] : targets, lastMove,
         slide, back: stepBack, previousFen: slide ? before : undefined,
         pending: !receipt && chosen && previewing < 0 ? { from: chosen.from, to: chosen.to, after: chosen.after, slide: model.tapped } : null,
         verdict: passed === null ? null : passed ? "good" : "bad",
@@ -531,16 +555,16 @@ const App = Def.make({
           : step && !arrow && shown?.captured ? [{ from: step.from, to: step.to, tone }]
           : receipt && arrow && !followup ? [{ ...arrow, tone }] : played ? [{ from: played.from, to: played.to, tone: "bad" }] : [],
         drag: model.drag as { from: string } | null,
-        badge, readOnly: model.busy || Boolean(receipt), squareOnly: naming || previewing >= 0,
+        badge, readOnly: model.busy || Boolean(receipt && !exercise), squareOnly: !exercise && (naming || previewing >= 0),
         input: {
-          pointer: (event) => Message.Changed({ event }),
-          key: (square) => Message.Changed({ event: { _tag: "Tap", square } }),
+          pointer: boardInput,
+          key: (square) => boardInput({ _tag: "Tap", square }),
         },
       }), replay.length && (!receipt || replay.length > 1) ? h.div.class("puzzle-steps").attr("role", "group")
         .attr("aria-label", receipt ? "Review the line" : "Replay your game").children(
           button("Previous move", Message.Step({ delta: -1 }), "control", replayIndex === 0),
           h.span.class("puzzle-meta").children(`${replayIndex} / ${replay.length}`),
-          button("Next move", Message.Step({ delta: 1 }), continueLine ? "control step-primary" : "control", replayIndex === replay.length),
+          button(exercise ? "Reveal capture" : "Next move", Message.Step({ delta: 1 }), exercise ? "control" : continueLine ? "control step-primary" : "control", replayIndex === replay.length),
           receipt ? null : h.p.attr("role", "status").children(caption),
         ) : null),
       h.div.class("puzzle-panel").attr("aria-busy", model.busy ? "true" : "false").children(

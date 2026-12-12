@@ -125,13 +125,25 @@ try {
     await shot("fork");
     await page.click(".puzzle-steps button:last-child");
     await wait(440);
-    assert.match(await page.$eval(".puzzle-heading", n => n.textContent), /Their reply/);
+    assert.match(await page.$eval(".puzzle-heading", n => n.textContent), /Find the follow-up/);
     await shot("reply");
-    assert.match(await page.$eval(".puzzle-explanation", n => n.textContent), /knight take now/);
-    await page.click(".puzzle-steps button:last-child");
-    await wait(340);
+    assert.match(await page.$eval(".puzzle-explanation", n => n.textContent), /knight/);
+    await tap(initial,"a2");
+    await page.waitForFunction(() => document.querySelector(".puzzle-explanation").textContent.includes("Try again"));
+    if (mobile) {
+      const finish = await drag("d6","e8");
+      await finish();
+    } else {
+      await tap(initial,"d6");
+      await tap(initial,"e8");
+    }
+    await wait(400);
     assert(await page.$('[data-square="e8"] img[src$="/wN.svg"]'));
     await shot("payoff");
+    await page.click(".puzzle-steps button:first-child");
+    await page.waitForSelector(".board.playable");
+    await page.click(".puzzle-steps button:last-child");
+    await page.waitForSelector('[data-square="e8"] img[src$="/wN.svg"]');
     await page.reload();
     await page.waitForSelector(".board.playable");
     await wait(330);
