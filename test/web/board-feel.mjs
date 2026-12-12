@@ -147,6 +147,7 @@ try {
     }
     await wait(400);
     assert(await page.$('[data-square="e8"] img[src$="/wN.svg"]'));
+    assert.match(await page.$eval(".puzzle-heading", n => n.textContent), /fork pays off/);
     await shot("payoff");
     await page.click(".puzzle-steps button:first-child");
     await page.waitForSelector(".board.playable");
@@ -183,10 +184,11 @@ try {
     await tap(other,"a2");
     await page.waitForSelector('[data-state=miss]');
     await wait(430);
-    await shot("miss");
-    await page.click(".blitz-compare button:first-child");
-    await wait(420);
     await shot("attempt");
+    assert.equal(await page.$eval(".blitz-compare button:first-child", el => el.ariaPressed), "true");
+    await page.click(".blitz-compare button:last-child");
+    await wait(470);
+    await shot("miss");
     assert.deepEqual(errors,[]);
     await page.close();
   }));

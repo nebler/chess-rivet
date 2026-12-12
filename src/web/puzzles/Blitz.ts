@@ -64,8 +64,7 @@ interface Result {
 }
 
 function showAnswer(stage: Stage, move: Move, solution: boolean) {
-  if (stage.fen !== move.after) stage.set(move.after);
-  else stage.clear();
+  stage.clear();
   stage.wash(move.from, move.to);
   const board = new Chess(move.after);
   const mate = mateDiagram(board);
@@ -194,6 +193,10 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     const best = node("button", "", "Solution · " + solution.san);
     function display(own: boolean) {
       const shown = own && played ? played : solution;
+      if (stage.fen !== shown.after) {
+        stage.set(puzzle.fen);
+        void stage.play(shown);
+      }
       const why = showAnswer(stage, shown, !own);
       mine.setAttribute("aria-pressed", String(own));
       best.setAttribute("aria-pressed", String(!own));
@@ -216,7 +219,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       best.onclick = () => display(false);
       compare.append(mine, best);
     }
-    display(false);
+    display(result === "miss" && Boolean(played));
   }
 
   function recap() {
@@ -234,6 +237,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       const { puzzle } = item;
       const color = new Chess(puzzle.fen).turn();
       const stage = new Stage(color === "w" ? "white" : "black", { coords: true });
+      stage.set(puzzle.fen);
       board.replaceChildren(stage.el);
       review(stage, item);
       source.textContent = sourceNote(puzzle);

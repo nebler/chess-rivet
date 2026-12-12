@@ -494,14 +494,14 @@ const App = Def.make({
       ownResult.bestLine.length === ownResult.candidateLine.length &&
       ownResult.bestLine.every((m, i) => m.uci === ownResult.candidateLine[i]?.uci);
     const tracks = [
-      { name: "candidateLine", label: "Your move" },
+      { name: "candidateLine", label: duplicateSolution ? "Puzzle line" : "Your line" },
       { name: "bestLine", label: "Solution" },
-      { name: "punishLine", label: "In game" },
+      { name: "punishLine", label: "Game line" },
     ].filter(({name}) => reviewLine(receipt, name).length && !(duplicateSolution && name === "bestLine"));
-    const theirTurn = active && active.turn() === root.turn();
+    const opponentMoved = active && active.turn() === root.turn();
     const continueLine = passed && replayIndex < replay.length && model.line !== "punishLine";
     const priorStep = line[model.index - 2];
-    const nextCapture = theirTurn && arrow && priorStep?.san.endsWith("+") && arrow.from === priorStep.to
+    const nextCapture = opponentMoved && arrow && priorStep?.san.endsWith("+") && arrow.from === priorStep.to
       ? new Chess(step!.fen).move(arrow.uci) : null;
     const exercise = nextCapture?.captured && !nextCapture.promotion && !active?.isCheck() && continueLine ? nextCapture : null;
     const followup = exercise && (model.followMiss ? "Try again. Look for the other piece you attacked."
@@ -509,14 +509,24 @@ const App = Def.make({
     const boardInput = (event: BoardEvent) => exercise
       ? Message.Follow({ event, from: exercise.from, to: exercise.to, san: exercise.san })
       : Message.Changed({ event });
+    // A check followed by a capture need not be a fork. Both targets must be
+    // attacked by this piece in the earlier frame, before the king moves.
+    const check = line[model.index - 3];
+    const fork = shown?.captured && check?.san.endsWith("+") && check.to === shown.from
+      && priorStep?.san.startsWith("K") && shown.color === root.turn()
+      ? new Chess(check.fen) : null;
+    const payoff = fork && shown?.captured && priorStep && fork.get(shown.to)?.type === shown.captured
+      && [priorStep.from, shown.to].every(target => fork.attackers(target as Square, shown.color).includes(shown.from))
+      ? `The king had to escape check. Your ${PIECE[shown.piece]} can now take the ${PIECE[shown.captured]} on ${shown.to}.` : null;
     const verdict = stale ? "Stalemate" : mate ? "Checkmate"
-      : exercise ? "Find the follow-up" : theirTurn ? "Their reply"
+      : payoff ? "The fork pays off"
+      : exercise ? "Find the follow-up" : opponentMoved ? "Their reply"
       : model.index > 1 && shown?.captured ? "You take the " + PIECE[shown.captured]
       : model.index > 1 ? "Your follow-up"
       : model.line === "punishLine" ? "Game review"
       : model.line === "bestLine" && !passed ? "A better move" : heading;
     const reviewText = stale ? stale.text
-      : mate ? mate.text : followup ? followup : !step ? "Starting position" : cue?.text ? cue.text : model.index > 1 ? caption
+      : mate ? mate.text : payoff ? payoff : followup ? followup : !step ? "Starting position" : cue?.text ? cue.text : model.index > 1 ? caption
       : model.line === "candidateLine" && solvedReason ? solvedReason
       : model.line === "candidateLine" && arrow ? caption + " They can reply with " + arrow.san + "."
       : caption;
@@ -528,7 +538,7 @@ const App = Def.make({
     return h.section.class("puzzle-layout").onMount(StepKeys().pipe(Mount.map((delta) => Message.Step({ delta })))).children(
       h.div.class("puzzle-instruction").children(
         h.p.class("puzzle-meta puzzle-eyebrow").children(
-          receipt ? (theirTurn ? "Opponent" : model.line === "punishLine" ? "In your game" : model.line === "candidateLine" ? "Your move" : "Solution")
+          receipt ? (opponentMoved ? "Opponent" : model.line === "punishLine" ? "In your game" : model.line === "candidateLine" ? "Your move" : "Solution")
             : context ? "From your game" : "Lichess",
           receipt ? (step ? " · " + step.san : "") : previewing >= 0 ? " · Game replay" : ` · ${root.turn() === "b" ? "Black" : "White"} to move`,
           h.span.class("set-n").children(`${Math.min(queue.total,queue.completed+1)} / ${queue.total}`)),
@@ -570,7 +580,8 @@ const App = Def.make({
         .attr("aria-label", receipt ? "Review the line" : "Replay your game").children(
           button("Previous move", Message.Step({ delta: -1 }), "control", replayIndex === 0),
           h.span.class("puzzle-meta").children(`${replayIndex} / ${replay.length}`),
-          button(exercise ? "Reveal capture" : continueLine && active?.turn() !== root.turn() ? "See their reply" : "Next move", Message.Step({ delta: 1 }), exercise ? "control" : continueLine ? "control step-primary" : "control", replayIndex === replay.length),
+          receipt && replayIndex === replay.length ? button("Replay", Message.Replay({ index: 0 }), "control")
+          : button(exercise ? "Reveal capture" : continueLine && active?.turn() !== root.turn() ? "See their reply" : "Next move", Message.Step({ delta: 1 }), exercise ? "control" : continueLine ? "control step-primary" : "control", replayIndex === replay.length),
           receipt ? null : h.p.attr("role", "status").children(caption),
         ) : null,
       h.div.class("puzzle-panel").attr("aria-busy", model.busy ? "true" : "false").children(
@@ -619,10 +630,10 @@ const App = Def.make({
           : model.summary ? button("Back to results", Message.Summary(), retryMoment ? "puzzle-next" : "puzzle-primary")
           : practice ? h.div.class("puzzle-actions").children(button("Try again", Message.Next(), "puzzle-primary"), back)
             : button(progress === queue.total ? "Finish daily set" : "Next puzzle", Message.Next(), retryMoment ? "puzzle-next" : "puzzle-primary"),
-          context?.origin ? h.div.class("puzzle-actions puzzle-followup").children(
+          context?.origin && !continueLine ? h.div.class("puzzle-actions puzzle-followup").children(
             button(model.busy ? "Opening game…" : "Play Nemesis from this puzzle", Message.Play(), "puzzle-nemesis", model.busy),
           ) : null,
-          h.details.key(receipt.attemptId).class("puzzle-notes").children(
+          continueLine ? null : h.details.key(receipt.attemptId).class("puzzle-notes").children(
             h.summary.children("Move details"),
             h.p.class("tag puzzle-theme").children(h.span.class("sym-slot").attr("aria-hidden", "true").onMount(SymbolMount({ key: theme })), h.b.children(symbolLabel[theme])),
             clean ? h.p.class("puzzle-meta").children("Solved unaided") : passed ? h.p.class("puzzle-meta").children("Solved with a hint") : null,

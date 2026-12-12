@@ -900,6 +900,8 @@ try {
       await choose("a1");
       await choose("a2");
       await page.waitForSelector('.blitz[data-state="miss"]');
+      assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "Missed with Ra2");
+      await page.click(".blitz-compare button:last-child");
       assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "Solution · Ra8#");
       assert.equal(await page.$$(".blitz .an-ring").then(nodes => nodes.length), 3);
       assert.equal(await page.$eval(".blitz-source", n => n.textContent), "Your Blitz loss vs Rival · In that game you played Ra3 on move 14 under time pressure.");
