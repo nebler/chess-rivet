@@ -203,7 +203,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     const correct = result === "correct";
     const solution = correct && played ? played : expected;
     const label = `Solution ${solution.san} from ${solution.from} to ${solution.to}`;
-    const mine = node("button", "", "Your move · " + (played?.san ?? ""));
+    const mine = node("button", "", "Your move");
     const best = node("button", "", "Show solution");
     function display(own: boolean) {
       stage.playable(null);
@@ -257,7 +257,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       }
       mine.setAttribute("aria-pressed", String(own));
       best.setAttribute("aria-pressed", String(!own));
-      if (!own) best.textContent = "Solution · " + solution.san;
+      if (!own) best.textContent = "Solution";
       status.dataset.verdict = correct ? "correct" : own ? "miss" : "solution";
       title.textContent = correct ? "Correct · " + solution.san
         : result === "timeout" ? "Time’s up · " + solution.san
@@ -267,7 +267,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
         const after = new Chess(played.after);
         const reason = after.isStalemate() ? "draws by stalemate"
           : after.isCheck() ? "gives check, but they can escape" : "gives no check";
-        hint.textContent = `${played.san} ${reason}. Look for a check they can’t answer.`;
+        hint.textContent = `That move ${reason}.`;
       }
       stage.el.setAttribute("aria-label", result === "miss" && played
         ? `Your answer was ${played.san} from ${played.from} to ${played.to}.${own ? "" : " " + label}` : label);
@@ -407,7 +407,8 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     marks.removeAttribute("aria-hidden");
     results.forEach(({ result, puzzle }, i) => {
       const mark = marks.children[i]!;
-      const jump = node("button", result, mark.textContent ?? "");
+      const jump = node("button", result);
+      jump.append(node("span", "", String(i + 1)), mark.textContent ?? "");
       const outcome = result === "timeout" ? "Time out" : result === "miss" ? "Miss" : "Correct";
       jump.setAttribute("aria-label", `Review puzzle ${i + 1}, ${outcome}`);
       jump.onclick = () => inspect(i);

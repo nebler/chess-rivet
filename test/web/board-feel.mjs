@@ -256,6 +256,7 @@ try {
     assert.equal(await page.$eval(".blitz-progress strong", el => el.textContent), "1 correct");
     assert.doesNotMatch(await page.$eval(".blitz-panel", n => n.textContent), /Ra8/);
     assert.match(await page.$eval(".blitz-status p", n => n.textContent), /gives no check/);
+    assert.doesNotMatch(await page.$eval(".blitz-status p", n => n.textContent), /Look for a check/);
     assert.equal(await page.$(".blitz-board .an-ring"), null, "Keep the pawn clue behind Hint");
     assert.equal(await page.$eval(".blitz-compare button:last-child", el => el.textContent), "Show solution");
     assert.equal(await page.$eval(".blitz-compare button:first-child", el => el.ariaPressed), "true");

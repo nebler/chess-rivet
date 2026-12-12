@@ -57,6 +57,8 @@ try {
     await page.waitForSelector(".board.playable");
     await page.evaluate(() => document.fonts.ready);
     const top = () => page.$eval(".board", el => el.getBoundingClientRect().top);
+    const modeLeft = () => page.$eval(".puzzle-modes", el => el.getBoundingClientRect().left);
+    const modeAnchor = await modeLeft();
     const start = await top();
     const shot = async name => {
       await wait(410);
@@ -72,6 +74,7 @@ try {
     await page.waitForSelector(".puzzle-review");
     await shot("miss");
     assert.match(await page.$eval(".puzzle-candidate", el => el.textContent), /bishop on b6/);
+    assert.match(await page.$eval(".puzzle-candidate", el => el.textContent), /safe after the check/);
     await click(".puzzle-steps button:last-child");
     await shot("punish");
     assert.match(await page.$eval(".puzzle-candidate", el => el.textContent), /bishop for a pawn/);
@@ -117,6 +120,9 @@ try {
     await click(".puzzle-review .puzzle-next");
     await page.waitForSelector(".puzzle-completed");
     await shot("finish");
+    assert.equal(await modeLeft(), modeAnchor, "Mode switch stays anchored when board tools disappear");
+    assert(await page.$('.result-diagram [data-square=b6] img[src$="wB.svg"]'));
+    assert.equal(await page.$('.result-diagram [data-square=a5] img'), null);
     assert(await page.$$eval(".puzzle-totals dd", nodes => new Set(nodes.map(el => el.offsetTop)).size === 1));
     assert.match(await page.$eval(".puzzle-completed", el => el.textContent), /You played Bxb6/);
     await click(".puzzle-completed button");
@@ -141,11 +147,19 @@ try {
     await page.evaluate(item => {
       const key = "chess-rivet:daily-reviews:v1";
       const reviews = JSON.parse(sessionStorage.getItem(key));
-      reviews.history = [item];
+      item.queue.completed = 1;
+      reviews.history.push(item);
       sessionStorage.setItem(key,JSON.stringify(reviews));
     },saved);
     await page.reload();
-    await page.waitForSelector(".missed-position");
+    await page.waitForSelector(".result-strip button");
+    assert(await page.$('.result-strip button:first-child[aria-pressed=true]'));
+    await click(".result-strip button:last-child");
+    await page.waitForSelector('.result-diagram [data-square=a8] img[src$="wN.svg"]');
+    await click(".missed-position");
+    await page.waitForSelector(".practice-controls");
+    await click(".practice-controls button:first-child");
+    await page.waitForSelector('.result-strip button:last-child[aria-pressed=true]');
     await click(".missed-position");
     await page.waitForSelector(".practice-controls");
     await play("a7","a8");

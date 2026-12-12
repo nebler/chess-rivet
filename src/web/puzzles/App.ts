@@ -11,7 +11,6 @@ import { puzzleUnavailable } from "../games/api.ts";
 import { reportUrl } from "../games/copy.ts";
 import { symbolFor, symbolLabel } from "../symbols.ts";
 import { SymbolMount } from "../symbolMount.ts";
-import { pos } from "../marks.ts";
 import { Board, type BoardEvent } from "../Board.ts";
 import { playFromGame } from "../rematch/studies.ts";
 import { immediate } from "../analysis/shared/lesson.ts";
@@ -22,6 +21,7 @@ import "../motion.css";
 import "./puzzles.css";
 
 const Message = UiSchema.TaggedEnum({
+  SelectResult: { at: Schema.Number },
   Practice: {}, FollowHint: {}, ToggleOriginal: {}, Next: {}, Play: {}, Review: { at: Schema.Number, solution: Schema.Boolean }, Summary: {}, Submit: {}, Defer: {}, Hint: {}, ClearSquare: {}, Changed: { event: Schema.Unknown },
   Received: { value: Schema.Unknown }, Promote: { piece: Schema.String },
   Recap: { index: Schema.Number }, Replay: { index: Schema.Number }, Line: { name: Schema.String }, Preview: { index: Schema.Number },
@@ -29,7 +29,7 @@ const Message = UiSchema.TaggedEnum({
   Step: { delta: Schema.Number }, ToggleLeadIn: {},
 });
 const Model = Schema.Struct({
-  history: Schema.Unknown, summary: Schema.Unknown, queue: Schema.Unknown, receipt: Schema.Unknown, busy: Schema.Boolean, error: Schema.String,
+  resultAt: Schema.Number, history: Schema.Unknown, summary: Schema.Unknown, queue: Schema.Unknown, receipt: Schema.Unknown, busy: Schema.Boolean, error: Schema.String,
   indeterminate: Schema.Boolean,
   selected: Schema.NullOr(Schema.String), square: Schema.NullOr(Schema.String),
   move: Schema.NullOr(Schema.String), attemptId: Schema.NullOr(Schema.String),
@@ -47,6 +47,9 @@ const Model = Schema.Struct({
   leadInOpen: Schema.Boolean,
 });
 type Reviewed = { queue: DailyQueue; receipt: Exclude<AttemptReceipt, {status:"continue"}> };
+function solved({ receipt }: Reviewed) {
+  return receipt.status === "graded" ? receipt.movePassed : receipt.solved;
+}
 type Reply = { queue: DailyQueue; player: string } | { receipt: AttemptReceipt; player: string } | { error: string; indeterminate?: boolean } | { deferred: true };
 type Credentials = { player: string; token: string };
 
@@ -202,7 +205,7 @@ function reviewState(receipt: Reviewed["receipt"]) {
 
 const Def = Html.component({ name: "Puzzles", model: Model, message: Message });
 const App = Def.make({
-  init: ($) => $.set({ ...fresh, history: [], summary: null, busy: true, queue: null, receipt: null })
+  init: ($) => $.set({ ...fresh, resultAt: -1, history: [], summary: null, busy: true, queue: null, receipt: null })
     .run(Request.make({ submission: null })),
   update: {
     Practice: ($) => $.evolve({ ...clearFollow, line: "practice", index: 0, stepFrom: -1 }),
@@ -213,6 +216,7 @@ const App = Def.make({
       if ($.model.busy || !$.model.receipt || a?.source !== "own" || !a.context.origin) return $.model;
       return $.evolve({busy:true, error:""}).run(Request.make({submission:{study:a.context.origin}}));
     },
+    SelectResult: ($, { at }) => $.evolve({ resultAt: at }),
     Review: ($, { at, solution }) => {
       const item = ($.model.history as Reviewed[])[at];
       if (!item || $.model.busy) return $.model;
@@ -419,15 +423,6 @@ const App = Def.make({
     const button = (label: string, message: typeof Message.Type, className = "", disabled = false) => h.button
       .attr("type", "button").class(className).attr("disabled", disabled ? "" : undefined)
       .on("click", () => message).children(label);
-    const thumbnail = (position: Chess, flipped: boolean, last?: LineStep) =>
-      h.span.class("puzzle-thumbnail").attr("aria-hidden", "true").children(
-        ...position.board().flat().map(piece => {
-          if (!piece) return null;
-          const { x, y } = pos(piece.square, flipped);
-          return h.img.class(last?.to === piece.square ? "result-last" : "").attr("src", `/drills/pieces/${piece.color}${piece.type.toUpperCase()}.svg`).attr("alt", "")
-            .attr("style", `grid-area:${y + 1} / ${x + 1}`);
-        }),
-      );
     const error = model.error ? h.p.attr("role", "alert").children(model.error) : null;
     const practice = queue?.practice;
     const history = model.history as Reviewed[];
@@ -453,11 +448,14 @@ const App = Def.make({
         : practice ? "This position is unavailable"
         : queue?.completed ? "Daily set complete" : "No puzzles available";
       const hasRetry = history.some(({ receipt }) => receipt.status === "puzzle-complete" && !receipt.solved);
-      // A single result can show the decision at board scale. Longer sets keep a compact list.
-      const single = !practice && history.length === 1 ? history[0] : null;
-      const decision = single?.queue.assignment;
-      const played = single?.receipt.status === "graded" ? single.receipt.candidateLine[0] : single?.receipt.candidate;
-      const passed = single?.receipt.status === "graded" ? single.receipt.movePassed : single?.receipt.solved;
+      // Open the first miss. Returning from a replay preserves the selected position.
+      const at = history[model.resultAt] ? model.resultAt : Math.max(0, history.findIndex(item => !solved(item)));
+      const item = !practice && queue?.completed ? history[at] : undefined;
+      const decision = item?.queue.assignment;
+      const result = item?.receipt;
+      const played = result?.status === "graded" ? result.candidateLine[0] : result?.candidate;
+      const retry = result?.status === "puzzle-complete" && !result.solved;
+      const source = decision?.source === "own" ? `vs ${decision.context.opponent} · Move ${decision.context.moveNumber}` : "Lichess";
       return h.section.class(decision ? "puzzle-finish with-diagram" : "puzzle-finish hero").attr("aria-busy", model.busy ? "true" : "false").children(
         h.h2.attr("role", "status").children(heading),
         queue?.completed ? h.dl.class("puzzle-totals").children(
@@ -466,45 +464,40 @@ const App = Def.make({
           h.div.children(h.dt.children("Current streak"), h.dd.children(String(queue.streak))),
         ) : null,
         !practice && catalogMessage ? h.p.children(catalogMessage) : null, error,
-        decision ? h.div.class("result-diagram").children(Board(h, {
-          fen: decision.fen, flipped: new Chess(decision.fen).turn() === "b", selected: null, targets: [],
-          lastMove: decision.source === "lichess" ? decision.lastMove : null,
-          arrows: played ? [{ from: played.from, to: played.to, tone: passed ? "good" : "bad" }] : [],
+        item && history.length > 1 ? h.div.class("result-strip").attr("role", "group").attr("aria-label", "Review this session").children(
+          ...history.map((entry, index) => h.button.attr("type", "button")
+            .attr("aria-pressed", index === at ? "true" : "false")
+            .attr("aria-label", `Puzzle ${entry.queue.completed + 1}, ${solved(entry) ? "solved" : "missed"}`)
+            .on("click", () => Message.SelectResult({ at: index })).children(
+              String(entry.queue.completed + 1),
+              h.span.class(solved(entry) ? "result-hit" : "result-miss").children(solved(entry) ? "✓" : "×"),
+            )),
+        ) : null,
+        decision && item ? h.div.class("result-diagram").children(Board(h, {
+          fen: played?.fen ?? decision.fen, flipped: new Chess(decision.fen).turn() === "b", selected: null, targets: [],
+          lastMove: played ?? null,
+          arrows: played ? [{ from: played.from, to: played.to, tone: solved(item) ? "good" : "bad" }] : [],
           drag: null, slide: false, badge: null, input: null,
         })) : null,
-        !practice && history.length ? h.div.class("puzzle-completed").children(
-          decision ? null : h.h3.children("Review this session"),
-          ...history.map(({queue: q, receipt: r}, at) => {
-            const a = q.assignment!;
-            const ok = r.status === "graded" ? r.movePassed : r.solved;
-            const source = a.source === "own" ? `vs ${a.context.opponent} · Move ${a.context.moveNumber}` : "Lichess";
-            const line = r.status === "graded" ? r.bestLine : r.line;
-            const retry = r.status === "puzzle-complete" && !r.solved;
-            const fen = r.status === "graded" || retry ? a.fen : r.rootFen;
-            const position = new Chess(fen);
-            const motif = lineTactics(r.status === "puzzle-complete" ? new Chess(r.rootFen) : position, line.slice(0, 5)).keys().next().value;
-            const label = motif ? symbolLabel[symbolFor(motif)] : a.source === "lichess" ? a.kind === "defend" ? "Defense" : "Attack" : "";
-            const review = h.button.attr("type", "button").class(retry ? "control missed-position" : "control")
-              .on("click", () => Message.Review({ at, solution: false })).children(
-              decision ? null : thumbnail(position, position.turn() === "b", retry && a.source === "lichess" ? a.lastMove : undefined),
-              h.span.class("result-description").children(
-                h.strong.children(decision && played ? `You played ${played.san}` : retry ? `You played ${r.candidate.san}` : label || source),
-                h.span.children([decision || source !== label ? source : null, ok ? "Solved" : "Missed"].filter(Boolean).join(" · ")),
-              ),
-              h.b.children(retry ? "Try again" : "Replay"),
-            );
-            return retry ? h.div.class("result-options").children(
-              review, h.button.attr("type", "button").class("result-solution")
-                .attr("aria-label", `Solution for puzzle ${q.completed + 1}`)
-                .on("click", () => Message.Review({ at, solution: true })).children("Solution"),
-            ) : review;
-          }),
+        decision && item ? h.div.class("puzzle-completed").children(
+          h.div.class("result-description").attr("aria-live", "polite").children(
+            h.strong.children(played ? `You played ${played.san}` : "Your position"),
+            h.span.children(`${source} · ${solved(item) ? "Solved" : "Missed"}`),
+          ),
+          h.div.class("result-options").children(
+            button(retry ? "Try again" : "Replay", Message.Review({ at, solution: false }), retry ? "button-primary missed-position" : "control"),
+            retry ? h.button.attr("type", "button").class("result-solution")
+              .attr("aria-label", `Solution for puzzle ${item.queue.completed + 1}`)
+              .on("click", () => Message.Review({ at, solution: true })).children("Solution") : null,
+          ),
         ) : null,
         !practice && !model.error ? h.div.class("puzzle-actions").children(
           h.a.class(hasRetry ? "review-link" : "button-primary").attr("href","/drills?mode=blitz").children("Play Blitz"),
           h.a.class("review-link").attr("href","/rematch").children("Play Nemesis"),
         ) : null,
-        back || (!model.busy && (model.error || !queue?.completed)) ? h.div.class("puzzle-actions").children(back, model.busy || (!model.error && queue?.completed) ? null : button("Check again", Message.Next())) : null,
+        back || (!model.busy && !queue?.completed) ? h.div.class("puzzle-actions").children(
+          back, model.busy ? null : button("Check again", Message.Next()),
+        ) : null,
       );
     }
     const root = new Chess(assignment.fen);
@@ -699,6 +692,8 @@ const App = Def.make({
         ? `${caption} You traded a ${PIECE[shown.captured]} for a ${PIECE[exchanged.captured]}.` : caption
       : cleared && !opponentMoved ? `Your ${cleared.mover} leaves ${cleared.check.from} with check, opening a path for your ${cleared.slider}.`
       : cleared && opponentMoved ? `${cleared.block ? step!.san + " stops the check." : caption} Now your ${cleared.slider} can take on ${cleared.take.to}.`
+      : missedCatalogMove && response && shown && response.to === shown.to && response.san.includes("x")
+        ? `Is your ${PIECE[shown.promotion ?? shown.piece]} on ${shown.to} safe${shown.san.endsWith("+") ? " after the check" : ""}?`
       : missedCatalogMove && explanations[0] ? explanations[0]
       : tradeStep === 0 && catalogCapture && arrow ? `You take the ${PIECE[catalogCapture.piece]} on ${catalogCapture.to}. What if they take back from ${arrow.from}?`
       : tradeStep === 1 && arrow ? `${caption} Your other ${PIECE[shown!.piece]} on ${arrow.from} can take back.`
@@ -766,7 +761,7 @@ const App = Def.make({
         rays: cleared ? (opponentMoved && cleared.block
           ? [cleared.take, { from: cleared.check.to, to: cleared.reply.to }] : [cleared.take]) : (tradeStep === 0 || tradeStep === 1) && arrow ? [{ from: arrow.from, to: arrow.to }] : fork ? [] : showClue && combination && step && (combination.skewer || guided && !"np".includes(exercise.piece)) ? [{ from: exercise.from, to: guided ? exercise.to : step.from, through: !guided }]
           : loss && model.index === 1 ? [loss] : stale?.rays ?? mate?.rays ?? idea?.rays ?? [],
-        marked: tradeStep === 0 && arrow ? [arrow.from] : tradeStep === 2 && arrow ? [arrow.to] : missedCatalogMove && response ? [response.from] : tradeStep === 1 && arrow ? [arrow.from] : forkTarget ? [forkTarget] : reply ? [reply.threat.to] : fork ? [fork.threat.to] : payoff && step && !mate ? [step.to] : mate?.marked ?? idea?.rays.map(ray => ray.to) ?? [],
+        marked: tradeStep === 0 && arrow ? [arrow.from] : tradeStep === 2 && arrow ? [arrow.to] : tradeStep === 1 && arrow ? [arrow.from] : forkTarget ? [forkTarget] : reply ? [reply.threat.to] : fork ? [fork.threat.to] : payoff && step && !mate ? [step.to] : mate?.marked ?? idea?.rays.map(ray => ray.to) ?? [],
         arrows: tradeStep === 2 && arrow && shown ? [
           { from: shown.from, to: shown.to, tone: "good" }, { from: arrow.from, to: arrow.to, tone: "bad" },
         ] : tradeStep === 3 && shown ? [{ from: shown.from, to: shown.to, tone: "bad" }]
@@ -776,7 +771,7 @@ const App = Def.make({
           : cleared && opponentMoved ? [{ from: cleared.reply.from, to: cleared.reply.to, tone: "history" }]
           : tradeStep === 1 && shown ? [{ from: shown.from, to: shown.to, tone: "history" }]
           : catalogCapture ? [{ from: catalogCapture.from, to: catalogCapture.to, tone: "good" }]
-          : response && model.index > 0 ? [{ from: response.from, to: response.to, tone: "bad" }]
+          : response && model.index === 2 ? [{ from: response.from, to: response.to, tone: "bad" }]
           : missedCatalogMove && shown ? [{ from: shown.from, to: shown.to, tone: "bad" }]
           : reply ? [{ ...reply.threat, tone: "threat" }] : fork ? [...fork.checks.map(ray => ({ ...ray, tone: "good" as const })), { ...fork.threat, tone: "threat" }]
           : mate ? mate.checkers.map(from => ({from, to: mate.king, tone: active!.turn() === root.turn() ? "bad" : "good"}))
