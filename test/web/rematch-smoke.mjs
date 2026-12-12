@@ -941,7 +941,7 @@ try {
       await choose("a8");
       await page.waitForFunction(() => document.querySelector(".blitz-status h2").textContent.startsWith("Correct"));
       assert.match(await page.$eval(".blitz-progress", n => n.textContent), /8 \/ 10/);
-      const expected = await page.$eval(".blitz-panel .drill-meta", n => n.textContent.match(/Next target (\d+)/)?.[1]);
+      const expected = await page.$eval(".blitz-progress .drill-meta", n => n.textContent.match(/Next target rating (\d+)/)?.[1]);
       assert.equal(expected, width === 1280 ? "1100" : "1200");
       const replay = page.waitForRequest(req => req.url().endsWith("/drills/blitz?level=" + expected));
       await page.click(next);

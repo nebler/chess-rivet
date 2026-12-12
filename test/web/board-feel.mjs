@@ -28,7 +28,7 @@ const assignment = {
 const blitz = [
   { fen, solution: "c4d6", source: "lichess", rating: 1050 },
   { fen: "6k1/5ppp/8/8/8/8/8/Rn4K1 w - - 0 1", solution: "a1a8", source: "lichess", rating: 1100 },
-  { fen, solution: "c4d6", source: "lichess", rating: 1050 },
+  ...Array(8).fill({ fen, solution: "c4d6", source: "lichess", rating: 1050 }),
 ];
 const submitted = [];
 const server = createServer(async (req, res) => {
@@ -238,6 +238,8 @@ try {
     await page.click(".blitz-compare button:last-child");
     await wait(470);
     await shot("miss");
+    assert(await page.$eval(".blitz-compare [aria-pressed=true]", el =>
+      getComputedStyle(el).borderRadius === getComputedStyle(el.previousElementSibling).borderRadius));
     assert(Math.abs(await actionTop() - attemptTop) < 1, "Blitz button moved on solution");
     await page.click(".blitz-retry button");
     const practice = await rect();
@@ -246,26 +248,36 @@ try {
     await page.waitForFunction(() => document.querySelector(".blitz-status h2").textContent === "Correct · Ra8#");
     assert.equal(await page.$eval(".blitz-progress strong", el => el.textContent), "1 correct");
     await page.emulateMediaFeatures([{name:"prefers-reduced-motion", value:"reduce"}]);
-    await page.click(next);
-    const final = await rect();
-    await tap(final, "c4");
-    await tap(final, "d6");
+    for (let i = 2; i < blitz.length; i++) {
+      await page.click(next);
+      await page.waitForSelector(".blitz[data-state=playing] .an-key");
+      const final = await rect();
+      await tap(final, "c4");
+      await tap(final, "d6");
+    }
     await page.waitForSelector('[data-state=complete]');
     assert.equal(await page.$(".an-stage :is(.is-moving,.is-taken)"), null);
+    const recapTop = (await rect()).y;
+    assert.equal(await page.$eval(".blitz-marks [aria-pressed=true]", el => el.ariaLabel), "Review puzzle 2, Miss");
     await shot('recap');
     await page.click('[aria-label="Retry puzzle 2 untimed"]');
     await page.waitForSelector("[data-practicing]");
     assert.equal(await page.$eval(".blitz-practice", el => el.offsetHeight), 0);
     assert(await page.$eval(next, el => el.hidden));
+    assert(Math.abs((await rect()).y - recapTop) < 1, "Board moved when starting untimed practice");
     await shot('retry');
     await page.click(".retry-clue");
     assert.equal((await page.$$(".blitz-board .an-ring")).length,3);
+    await shot("clue");
+    await page.click(".retry-clue");
+    assert.equal((await page.$$(".blitz-board .an-ring")).length,4);
+    assert.match(await page.$eval(".blitz-status p", n => n.textContent), /rook/);
     await page.click(".retry-back");
     assert.equal(await page.$("[data-practicing]"),null);
     await page.click('[aria-label="Retry puzzle 2 untimed"]');
     await page.click(".blitz-retry button:not(.retry-clue,.retry-back)");
     assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "Solution · Ra8#");
-    assert.equal(await page.$eval(".blitz-progress strong", n => n.textContent), "2 / 3");
+    assert.equal(await page.$eval(".blitz-progress strong", n => n.textContent), "9 / 10");
     assert.deepEqual(errors,[]);
     await context.close();
   }));

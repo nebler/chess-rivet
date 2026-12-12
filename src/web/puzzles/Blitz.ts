@@ -185,9 +185,10 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
 
   let index = 0;
   let solved = 0;
-  let expired = 0;
   const results: Result[] = [];
   const compare = node("div", "blitz-compare puzzle-actions puzzle-lines");
+  compare.setAttribute("role", "group");
+  compare.setAttribute("aria-label", "Compare moves");
   const line = node("div", "blitz-example-line tactic-steps");
   line.setAttribute("role","group");
   line.setAttribute("aria-label","Example line");
@@ -322,15 +323,22 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     }
     const practise = () => {
       const current = ++version;
+      const expected = new Chess(puzzle.fen).move(puzzle.solution);
       const back = node("button", "control retry-back", complete ? "Back to recap" : "Back to result");
       back.onclick = () => inspect(i);
       const clue = node("button", "control retry-clue", "Hint");
       clue.onclick = () => {
-        const expected = new Chess(puzzle.fen).move(puzzle.solution);
         const mate = mateDiagram(new Chess(expected.after));
         if (mate?.backRank) {
           for (const at of mate.marked) stage.ring(at, "played");
           hint.textContent = "The marked pawns box in the king. Can you check along the back rank?";
+          clue.textContent = "Show piece";
+          clue.onclick = () => {
+            stage.ring(expected.from, "good");
+            hint.textContent = `Where can your ${PIECE[expected.piece]} give check?`;
+            clue.disabled = true;
+          };
+          return;
         } else {
           stage.ring(expected.from, "good");
           hint.textContent = "Look for a move with the marked piece.";
@@ -359,7 +367,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
         const made = new Chess(puzzle.fen).move({ from: move.from, to: move.to, promotion: move.promotion ?? "q" });
         void stage.play(made);
         let accepted = made.lan === puzzle.solution || made.san.endsWith("#");
-        if (!accepted && !new Chess(puzzle.fen).move(puzzle.solution).san.endsWith("#")) {
+        if (!accepted && !expected.san.endsWith("#")) {
           title.textContent = "Checking your move…";
           try { accepted = await checkMove(credentials, puzzle, made); }
           catch {
@@ -373,7 +381,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
         restoreResult();
         resultTools();
         review(stage, { puzzle, played: made, result: accepted ? "correct" : "miss" });
-
+        counter.textContent = `Practice · Puzzle ${i + 1}`;
       }});
     };
     if (mode === "practice") practise();
@@ -504,7 +512,6 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
         const item = { puzzle, played, result };
         results.push(item);
         if (correct) solved++;
-        if (result === "timeout") expired++;
         mark.className = result + " current";
         mark.textContent = correct ? "✓" : result === "timeout" ? "◷" : "×";
         root.dataset.state = result;
@@ -520,12 +527,13 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
             localStorage.setItem(bestKey(), String(best));
             if (adaptive) {
               localStorage.setItem(levelKey, String(next));
-              if (level !== next) adjustment = ` · Next target ${next}`;
+              if (level !== next) adjustment = ` · Next target rating ${next}`;
             }
           } catch { /* storage disabled */ }
           counter.textContent = "Round complete";
           score.textContent = solved + " / " + index;
-          record.textContent = (index - expired - solved) + " missed · " + expired + " timed out · Best " + best + "/" + index + adjustment;
+          record.textContent = `Best ${best}/${index}${adjustment}`;
+          progress.insertBefore(record, marks);
           button.textContent = "Play again";
           recap();
           button.onclick = () => void openBlitz(mount, credentials);

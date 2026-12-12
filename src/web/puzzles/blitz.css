@@ -71,26 +71,32 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
 .blitz[data-state="complete"] .blitz-panel { align-content: start; gap: 12px; }
 .blitz[data-state="complete"] .blitz-progress { font-size: 23px; font-weight: 600; }
 .blitz[data-state="complete"] .button-primary { order: 4; }
-.blitz[data-state="complete"] .drill-meta { order: 5; }
+.blitz-progress .drill-meta { width: 100%; font-size: 14px; font-weight: 400; }
 .blitz-retry .control { font-size: 15px; padding-inline: 10px; }
 .blitz-practice button { justify-content: flex-start; text-align: left; font-size: 15px; overflow-wrap: anywhere; }
 .blitz-marks button {
   flex: 1; min-height: 40px; min-width: 0; border: 0; padding: 0; cursor: pointer; color: var(--ink);
   font: 600 16px var(--font); background: var(--hair);
 }
-.blitz-marks button[aria-pressed=true] { box-shadow: inset 0 -3px var(--ink); }
+.blitz-marks button[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--ink); }
+.blitz-marks .miss { font-size: 19px; font-weight: 700; }
 @media (max-width:760px) {
   .blitz[data-state="complete"] { grid-template-areas: "progress" "board" "panel"; grid-template-rows: auto auto auto; gap: 12px; }
 }
 .blitz .an-trace {
   position: absolute; transform-origin: left center; height: max(3px, .55cqw); margin-top: -1.5px;
   background: repeating-linear-gradient(to right, var(--board-ink) 0 1.65cqw, transparent 1.65cqw 2.85cqw);
-  opacity: .8;
+  filter: drop-shadow(0 1px 0 var(--board-light)) drop-shadow(0 -1px 0 var(--board-light));
 }
-.blitz .an-arrow.t-good { filter: drop-shadow(0 1px 1px #0e263d99); }
+.blitz .an-trace::after {
+  content: ""; position: absolute; right: 0; top: 50%; width: 3cqw; height: 3cqw;
+  transform: translateY(-50%); clip-path: polygon(0 0, 100% 50%, 0 100%); background: var(--board-ink);
+}
+.blitz .an-arrow.t-good {
+  filter: drop-shadow(0 1px 0 #0e263dc9) drop-shadow(0 -1px 0 #0e263dc9);
+}
 .blitz-practice button.quiet { width: 100%; justify-content: space-between; text-decoration: none; }
 .blitz-practice button.quiet.control { min-height: 48px; gap: 8px; padding: 8px 12px; box-shadow: inset 0 0 0 1px var(--rule); }
-.blitz-practice button span:last-child { color:var(--ink-2); font-size:14px; text-align:right; }
 .blitz-practice li + li { margin-top: 6px; }
 .blitz-retry:not(:has(> :not([hidden]))) { display: none; }
 .blitz-marks button.timeout { color: var(--ink); background: var(--hair); }
@@ -111,20 +117,24 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
   }
 }
 /* Lead a miss into the diagram while keeping the next puzzle one click away. */
-.blitz .blitz-compare.puzzle-lines { gap: 6px; border: 0; }
+.blitz .blitz-compare.puzzle-lines {
+  background: var(--hair); padding: 3px; border: none; border-radius: 24px;
+}
 .blitz .blitz-compare.puzzle-lines button {
-  min-height: 46px; border-radius: var(--r); box-shadow: inset 0 0 0 1px var(--rule); color: var(--ink);
+  min-height: 44px; border-radius: 22px; color: var(--ink-2); box-shadow: none;
 }
 .blitz .blitz-compare.puzzle-lines button[aria-pressed=true] {
-  background: color-mix(in srgb, var(--action) 22%, var(--page)); box-shadow: inset 0 -3px currentColor;
+  border-radius: 22px; color: var(--ink); background: var(--page); box-shadow: 0 1px 3px #0002;
 }
 .blitz-panel > .button-primary { width:100%; }
 .blitz[data-state="complete"]:has(.blitz-practice) .button-primary {
   background:transparent; color:var(--ink); box-shadow: inset 0 0 0 1px var(--rule);
 }
-.blitz .blitz-practice button.quiet.control { background:var(--action); color:var(--action-ink); }
-.blitz .blitz-practice button span:last-child { color:inherit; }
-.blitz-board .an-ring.t-played { border-radius:15%; scale:.89; box-shadow:inset 0 0 0 .65cqw var(--tone),0 0 0 1px var(--board-light); }
+.blitz .blitz-practice li:only-child button.quiet.control { background:var(--action); color:var(--action-ink); }
+.blitz-board .an-ring.t-played {
+  background: color-mix(in srgb, var(--board-last) 38%, transparent);
+  box-shadow: inset 0 -.9cqw var(--tone), inset 0 -1.2cqw var(--board-light);
+}
 .blitz[data-state="miss"] .blitz-status[data-verdict="miss"] ~ .button-primary {
   background: transparent; box-shadow: inset 0 0 0 1px var(--ink-3); color: var(--ink);
 }
@@ -146,7 +156,7 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
   .blitz[data-state] .blitz-track { grid-column: 1 / -1; height: 5px; }
 }
 
-.blitz[data-practicing] :is(.blitz-practice,.drill-meta) { display:none; }
+.blitz[data-practicing] .blitz-practice { display:none; }
 .blitz[data-practicing] .blitz-retry { width:100%; }
 .blitz[data-practicing] .blitz-retry button.control { flex: 1 1 auto; }
 .blitz[data-practicing] .blitz-retry button.retry-back { flex-basis:100%; box-shadow:none; text-decoration:underline; text-underline-offset:4px; }
@@ -156,7 +166,7 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
 .blitz:not([data-state]) .blitz-clock { align-items:center; }
 .blitz:not([data-state]) .blitz-clock strong::after { content: "s"; font-size: .55em; }
 .blitz[data-state]:not([data-state="complete"]) .blitz-panel > .drill-meta { display:none; }
-.blitz[data-practicing] .blitz-source { order: 2; }
+.blitz .blitz-source { order: 5; }
 .blitz-board .an-arrow.t-threat { filter: drop-shadow(0 1px 1px #0e263d99); }
 
 .blitz:not([data-state]) :is(.an-arrow, .an-ring) { transition: none; }
@@ -172,3 +182,8 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
 .blitz-panel > :is(.blitz-status, .blitz-compare, .blitz-example-line, .blitz-source) { grid-column: 1 / -1; }
 .blitz-retry:has(> button:only-child) { width:100%; }
 .blitz-retry > button:only-child { flex:1; }
+
+.blitz[data-state="miss"]:has(.blitz-status[data-verdict="miss"]):not([data-practicing]) .blitz-retry > button {
+  color: var(--action-ink); background: var(--action); box-shadow: none;
+}
+.blitz[data-state="complete"] .blitz-marks button { min-height:44px; }
