@@ -117,9 +117,15 @@ Once the bank has a reviewed game with a due mistake, run `DRILL_SMOKE_URL=http:
 
 ## Five-second Blitz puzzles
 
-Open **Puzzles → Blitz · 5s** (`/drills?mode=blitz`). Each round has ten positions. Play one move before the timer expires, then review the solution and advance when ready. The catalog supplies short tactics rated up to 1450. A built-in set of mates fills any gaps. Scoring accepts the recorded first move or any immediate checkmate.
+Open **Puzzles → Blitz · 5s** (`/drills?mode=blitz`). Each round has ten positions. Play one move before the timer expires, then review the solution and advance when ready. Scoring accepts the recorded first move or any immediate checkmate.
 
-Your best round stays in this browser for this player. Blitz leaves the daily queue, theme statistics and review schedule untouched.
+The round starts with a breakdown of the positions. Each answer reveals where the puzzle came from.
+
+- Up to four positions come from your rated Blitz losses. Reviewed mistakes under time pressure get priority.
+- Up to four short Lichess puzzles target themes flagged in at least two distinct games. The app checks your latest 50 reviewed rated Blitz games, then uses your latest 50 reviewed rated Rapid games if needed.
+- Two random tactics complete the round. Extra random tactics fill gaps when your history is short. Built-in mates cover missing catalog positions.
+
+The Lichess puzzle target starts at 1000. Rounds with catalog puzzles raise it by 100 for scores of 8–10 or lower it by 100 for 0–4, within 600–2000. Both the target and your best round stay in this browser for this player. Blitz leaves the daily queue, theme statistics and review schedule untouched.
 
 ## Verify recovery locally
 

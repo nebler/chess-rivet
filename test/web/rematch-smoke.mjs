@@ -152,8 +152,10 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
   if (path === "/analysis/moment/try") return send(res, 200, { reply: step(bestReply), win: 37 });
   if (path === "/progress") return send(res, 200, progressFixture(Number(url.searchParams.get("games"))));
   if (path === "/drills/blitz") return send(res, 200, Array.from({ length: 10 }, (_, i) => i % 2
-    ? { fen: "2r3k1/8/8/8/8/8/5PPP/6K1 b - - 0 1", solution: "c8c1", source: "starter" }
-    : { fen: "6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", solution: "a1a8", source: "starter" }));
+    ? { fen: "2r3k1/8/8/8/8/8/5PPP/6K1 b - - 0 1", solution: "c8c1", source: "lichess", rating: 1020,
+      ...(i === 9 ? {} : { match: { theme: "fork", games: 3, group: "rapid" } }) }
+    : { fen: "6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", solution: "a1a8",
+      ...(i === 8 ? { source: "lichess", rating: 990 } : { source: "own", played: "Ra3", moveNumber: 14, opponent: "Rival", pressure: true }) }));
   if (path === "/drills/next") return send(res, 200, {
     due: 1, catalog: "ready", total: 6, completed: 0, clean: 0, streak: 0,
     assignment: { source: "own", id: "smoke", fen: checkmateFen, kind: "missed-threat",
@@ -585,10 +587,13 @@ try {
       await Promise.all([page.waitForNavigation(), page.click('.puzzle-modes a[href="/drills?mode=blitz"]')]);
       const next = ".blitz-panel button";
       await page.waitForSelector(next);
+      assert.match(await page.$eval(".blitz-status", n => n.textContent), /4 from your Blitz losses · 4 on recurring themes · 2 random tactics/);
+      await screenshot("blitz-start");
       assert.equal(await page.$eval(".blitz-clock strong", n => n.textContent), "5.0");
       assert.equal(await page.$(".blitz .an-key"), null);
       await page.click(next);
       await page.waitForSelector('.blitz[data-state="playing"] .an-key');
+      assert.equal(await page.$eval(".blitz-source", n => n.textContent), "");
       await screenshot("blitz");
       const choose = async (square) => {
         await page.focus(`.blitz .an-key[data-square="${square}"]`);
@@ -604,10 +609,12 @@ try {
       }
       await page.waitForSelector('.blitz[data-state="correct"] .an-arrow');
       assert.match(await page.$eval(".blitz-progress", n => n.textContent), /1 correct/);
+      assert.match(await page.$eval(".blitz-source", n => n.textContent), /Blitz loss vs Rival.*Ra3.*under time pressure/);
       await page.click(next);
       await page.waitForSelector('.blitz[data-state="timeout"] .an-arrow', { timeout: 8000 });
       assert.equal(await page.$(".blitz .an-key"), null);
       assert.match(await page.$eval(".blitz-status", n => n.textContent), /Rc1#/);
+      assert.match(await page.$eval(".blitz-source", n => n.textContent), /Lichess 1020 · fork in 3 of your recent Rapid games/);
       await screenshot("blitz-timeout");
       await page.click(next);
       await choose("a1");
@@ -619,7 +626,11 @@ try {
         await choose(i % 2 ? "c1" : "a8");
       }
       assert.match(await page.$eval(".blitz-progress", n => n.textContent), /Round complete8 \/ 10/);
+      const expected = await page.$eval(".blitz-panel .drill-meta", n => n.textContent.match(/Next target (\d+)/)?.[1]);
+      assert.equal(expected, width === 1280 ? "1100" : "1200");
+      const replay = page.waitForRequest(req => req.url().endsWith("/drills/blitz?level=" + expected));
       await page.click(next);
+      await replay;
       await page.waitForSelector(".blitz:not([data-state])");
       assert.match(await page.$eval(".blitz-panel .drill-meta", n => n.textContent), /Best 8\/10/);
     }

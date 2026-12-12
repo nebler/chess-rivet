@@ -1,3 +1,6 @@
+import { blitzProfile } from "./blitz.ts";
+import { blitzRound } from "../../puzzles/blitz.ts";
+import { readCatalog } from "../../puzzles/catalog.ts";
 import { DrillStore } from "./drills.ts";
 import { judgeMove, type Submission } from "../../drill/judge.ts";
 import { actor, UserError, type ActorSchedule } from "rivetkit";
@@ -415,6 +418,12 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         const cfg = await ensurePlayerConfig(c);
         await storeOf(c).importGame(game, cfg.profileId, now());
         await reconcileAllFromSqlite(c, { clearRecovery: true });
+      },
+
+      nextBlitzRound: async (c, level: number) => {
+        const cfg = await ensurePlayerConfig(c);
+        const [history, catalog] = await Promise.all([blitzProfile(c.db, cfg.profileId), readCatalog()]);
+        return blitzRound(catalog.puzzles, history, level);
       },
 
       nextDrill: async (c, input?: { momentId?: string }) => {

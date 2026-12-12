@@ -1,5 +1,4 @@
-import { blitzRound } from "../puzzles/blitz.ts";
-import { readCatalog } from "../puzzles/catalog.ts";
+import { MAX_LEVEL, MIN_LEVEL, START_LEVEL } from "../puzzles/blitz-level.ts";
 import { serveDrillWeb } from "../web/serve.ts";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -309,8 +308,9 @@ export function createBankHttpHandler(
       }
 
       if (method === "GET" && rest === "drills/blitz") {
-        const catalog = await readCatalog();
-        sendJson(res, 200, blitzRound(catalog.puzzles), { "cache-control": "no-store" });
+        const level = parseBoundedIntParam("level", url.searchParams.get("level"), MIN_LEVEL, MAX_LEVEL) ?? START_LEVEL;
+        const round = await client.mistakeBank.getOrCreate([playerId]).nextBlitzRound(level);
+        sendJson(res, 200, round, { "cache-control": "no-store" });
         return;
       }
 

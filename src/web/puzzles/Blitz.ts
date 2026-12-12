@@ -1,4 +1,6 @@
 import { Chess } from "chess.js";
+import { motifLabel } from "../../domain/motifs.ts";
+import { MAX_LEVEL, MIN_LEVEL, START_LEVEL, nextLevel } from "../../puzzles/blitz-level.ts";
 import type { BlitzPuzzle } from "../../puzzles/blitz.ts";
 import { blitzTurn, MOVE_MS } from "../../puzzles/blitz-clock.ts";
 import { ownerJson, type Credentials } from "../games/api.ts";
@@ -12,14 +14,42 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
   return item;
 }
 
+function roundMix(puzzles: BlitzPuzzle[]) {
+  const own = puzzles.filter(p => p.source === "own").length;
+  const matched = puzzles.filter(p => p.source === "lichess" && p.match).length;
+  const general = puzzles.filter(p => p.source === "lichess" && !p.match).length;
+  const starter = puzzles.length - own - matched - general;
+  const parts = [own && `${own} from your Blitz losses`, matched && `${matched} on recurring themes`,
+    general && `${general} random tactics`, starter && `${starter} starter mates`];
+  return parts.filter(Boolean).join(" · ");
+}
+
+function sourceNote(puzzle: BlitzPuzzle) {
+  if (puzzle.source === "own") {
+    return `Your Blitz loss vs ${puzzle.opponent} · You played ${puzzle.played} on move ${puzzle.moveNumber}${puzzle.pressure ? " under time pressure" : ""}.`;
+  }
+  if (puzzle.source === "starter") return "Starter puzzle · Mate in one";
+  const { match } = puzzle;
+  const reason = match
+    ? `${motifLabel(match.theme)} in ${match.games} of your recent ${match.group === "blitz" ? "Blitz" : "Rapid"} games`
+    : "Random tactic";
+  return `Lichess ${puzzle.rating} · ${reason}`;
+}
+
 export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
+  const levelKey = "chess-rivet:blitz:level:" + encodeURIComponent(credentials.player);
+  let level = START_LEVEL;
+  try {
+    const saved = Number(localStorage.getItem(levelKey));
+    if (Number.isInteger(saved) && saved >= MIN_LEVEL && saved <= MAX_LEVEL) level = saved;
+  } catch { /* use the default when browser storage is disabled */ }
   const loading = node("p", "drill-meta", "Setting up Blitz…");
   loading.setAttribute("role", "status");
   mount.replaceChildren(loading);
   let puzzles: BlitzPuzzle[];
   try {
     const pieces = [..."wb"].flatMap(color => [..."pnbrqk"].map(type => pieceImage(color, type).decode()));
-    [puzzles] = await Promise.all([ownerJson<BlitzPuzzle[]>(credentials, "drills/blitz"), Promise.all(pieces)]);
+    [puzzles] = await Promise.all([ownerJson<BlitzPuzzle[]>(credentials, `drills/blitz?level=${level}`), Promise.all(pieces)]);
     if (!puzzles.length) throw new Error("No positions available.");
   } catch {
     loading.textContent = "Couldn’t load the Blitz round.";
@@ -46,7 +76,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   const status = node("div", "blitz-status");
   status.setAttribute("role", "status");
   const title = node("h2", "", "Find the best move");
-  const hint = node("p", "", "One move per position. Take your time between puzzles.");
+  const hint = node("p", "", roundMix(puzzles));
   status.append(title, hint);
   const button = node("button", "button-primary", "Start round");
   button.type = "button";
@@ -60,10 +90,16 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   const key = "chess-rivet:blitz:v1:" + encodeURIComponent(credentials.player) + ":" + puzzles.length;
   let best = 0;
   try { best = Number(localStorage.getItem(key)) || 0; } catch { /* local scores optional */ }
-  const sources = new Set(puzzles.map(p => p.source));
-  const source = sources.size > 1 ? "Lichess & starter puzzles" : sources.has("lichess") ? "Lichess puzzles" : "Starter mates";
-  const record = node("p", "drill-meta", source + (best ? " · Best " + best + "/" + puzzles.length : ""));
-  panel.append(status, button, record);
+  const adaptive = puzzles.some(p => p.source === "lichess");
+  const source = node("p", "blitz-source");
+  if (!puzzles.some(p => p.source === "own")) {
+    source.textContent = "Your Blitz positions appear once a rated loss has a playable lesson.";
+  }
+  const record = node("p", "drill-meta", [
+    adaptive && `Puzzle target ${level}`,
+    best && `Best ${best}/${puzzles.length}`,
+  ].filter(Boolean).join(" · "));
+  panel.append(status, button, source, record);
   root.append(clock, board, panel, progress);
   mount.replaceChildren(root);
 
@@ -83,6 +119,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     counter.textContent = "Puzzle " + (index + 1) + " of " + puzzles.length;
     title.textContent = "Find the best move";
     hint.textContent = "Play one move on the board.";
+    source.textContent = "";
     turn.textContent = color === "w" ? "White to move" : "Black to move";
     button.hidden = true;
     root.dataset.state = "playing";
@@ -127,14 +164,23 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       root.dataset.state = result;
       title.textContent = correct ? "Correct · " + solution.san : played ? "You played " + played.san : "Time’s up";
       hint.textContent = correct ? "Solved in " + ((MOVE_MS - timer.remaining(now)) / 1000).toFixed(2) + "s" : "Solution · " + solution.san;
+      source.textContent = sourceNote(puzzle);
       score.textContent = solved + " correct";
       index++;
       if (index === puzzles.length) {
         best = Math.max(solved, best);
-        try { localStorage.setItem(key, String(best)); } catch { /* storage disabled */ }
+        const next = nextLevel(level, solved);
+        let adjustment = "";
+        try {
+          localStorage.setItem(key, String(best));
+          if (adaptive) {
+            localStorage.setItem(levelKey, String(next));
+            if (level !== next) adjustment = ` · Next target ${next}`;
+          }
+        } catch { /* storage disabled */ }
         counter.textContent = "Round complete";
         score.textContent = solved + " / " + index;
-        record.textContent = (index - expired - solved) + " missed · " + expired + " timed out · Best " + best + "/" + index;
+        record.textContent = (index - expired - solved) + " missed · " + expired + " timed out · Best " + best + "/" + index + adjustment;
         button.textContent = "Play again";
         button.onclick = () => void openBlitz(mount, credentials);
       } else {

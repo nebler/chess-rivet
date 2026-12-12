@@ -1,0 +1,49 @@
+import type { RawAccess } from "rivetkit/db";
+import type { BlitzCandidate, BlitzProfile } from "../../puzzles/blitz.ts";
+import { eligible } from "../../puzzles/eligible-sql.ts";
+
+/** The actor's database is player-scoped. Only use the active review of each current PGN. */
+export async function blitzProfile(sql: RawAccess, profileId: string): Promise<BlitzProfile> {
+  const rows = await sql.execute(
+    `WITH recent AS (
+      SELECT g.game_id, g.pgn_hash, g.time_class, g.color, g.opponent, g.result,
+        r.profile_id, r.insights_json,
+        row_number() OVER (PARTITION BY g.time_class ORDER BY g.played_at DESC, g.game_id DESC) AS rank
+      FROM games g JOIN reviews r USING (game_id, pgn_hash)
+      WHERE g.provider = 'chesscom' AND g.rated = 1 AND g.time_class IN ('blitz', 'rapid')
+        AND r.profile_id = ? AND r.review_committed_at IS NOT NULL
+    )
+    SELECT g.game_id, g.time_class, g.color, g.opponent, g.result,
+      m.fen, m.move_number, m.played_san, m.best_uci, m.motif, (${eligible}) AS trainable,
+      EXISTS (SELECT 1 FROM json_each(g.insights_json) i
+        WHERE json_extract(i.value, '$.kind') = 'time-pressure'
+        AND json_extract(i.value, '$.ply') = m.ply) AS pressure
+    FROM recent g JOIN moments m USING (game_id, pgn_hash, profile_id)
+    WHERE g.rank <= 50 ORDER BY g.rank, m.drop_points DESC`,
+    profileId,
+  );
+
+  const own: BlitzCandidate[] = [];
+  const counts = { blitz: new Map<string, Set<string>>(), rapid: new Map<string, Set<string>>() };
+  for (const row of rows) {
+    const group = row.time_class === "blitz" ? "blitz" : "rapid";
+    const themes: string[] = JSON.parse(String(row.motif ?? "[]"));
+    for (const theme of themes) {
+      const games = counts[group].get(theme) ?? new Set<string>();
+      games.add(String(row.game_id));
+      counts[group].set(theme, games);
+    }
+    if (group !== "blitz" || row.result !== "loss" || !row.trainable) continue;
+    if (String(row.fen).split(" ")[1] !== (row.color === "white" ? "w" : "b")) continue;
+    own.push({
+      fen: String(row.fen), solution: String(row.best_uci),
+      opponent: String(row.opponent), moveNumber: Number(row.move_number),
+      played: String(row.played_san), pressure: Boolean(row.pressure),
+    });
+  }
+  const recurring = (group: keyof typeof counts) => [...counts[group]]
+    .filter(([, games]) => games.size >= 2)
+    .map(([theme, games]) => ({ theme, games: games.size, group }))
+    .sort((a, b) => b.games - a.games || a.theme.localeCompare(b.theme));
+  return { own, recurring: [...recurring("blitz"), ...recurring("rapid")] };
+}

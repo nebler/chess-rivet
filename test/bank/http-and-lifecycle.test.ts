@@ -209,11 +209,10 @@ describe("P1-9 HTTP hardening & production server lifecycle", () => {
     } as unknown as Client<ChessRegistry>;
     const server = await startHttpServer(fakeClient, { port: 0, ownerToken: "test-owner", enableNemesisGit: false });
     try {
-      const round = await fetch(`${server.url}/api/players/owner/drills/blitz`, {
+      const badLevel = await fetch(`${server.url}/api/players/owner/drills/blitz?level=9999`, {
         headers: { authorization: "Bearer test-owner" },
       });
-      expect(round.status).toBe(200);
-      expect(await round.json()).toHaveLength(10);
+      expect(badLevel.status).toBe(400);
       expect(lookups).toBe(0);
       const body = { assignmentId: "assignment", attemptId: "attempt", move: "e2e4", square: null };
       const post = (body: object) => fetch(`${server.url}/api/players/owner/drills/attempts`, {
@@ -391,6 +390,10 @@ describe("P1-9 HTTP hardening & production server lifecycle", () => {
         20_000,
         "real Stockfish review to complete and commit to nemesis",
       );
+
+      const round = await fetch(`${httpUrl}/api/players/nebleroni/drills/blitz?level=1100`, { headers: authHeaders });
+      expect(round.status).toBe(200);
+      expect(await round.json()).toHaveLength(10);
 
       // 2. Verify mounted nemesis git endpoint on the production HTTP server!
       const unauthGit = await fetch(

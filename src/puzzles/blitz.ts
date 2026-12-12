@@ -1,11 +1,36 @@
+import { Chess } from "chess.js";
+import { moveUci } from "../drill/judge.ts";
+import { START_LEVEL } from "./blitz-level.ts";
 import { positionKey, preparePuzzle } from "./catalog.ts";
 import type { CatalogPuzzle } from "./match.ts";
 
-export interface BlitzPuzzle {
+interface Position {
   fen: string;
   solution: string;
-  source: "lichess" | "starter";
 }
+
+export interface BlitzCandidate extends Position {
+  opponent: string;
+  moveNumber: number;
+  played: string;
+  pressure: boolean;
+}
+
+interface RecurringTheme {
+  theme: string;
+  games: number;
+  group: "blitz" | "rapid";
+}
+
+export interface BlitzProfile {
+  own: BlitzCandidate[];
+  recurring: RecurringTheme[];
+}
+
+export type BlitzPuzzle =
+  | (BlitzCandidate & { source: "own" })
+  | (Position & { source: "lichess"; rating: number; match?: RecurringTheme })
+  | (Position & { source: "starter" });
 
 export const ROUND_SIZE = 10;
 
@@ -33,25 +58,76 @@ function draw<T>(pool: T[]): T {
   return item;
 }
 
-export function blitzRound(catalog: readonly CatalogPuzzle[]): BlitzPuzzle[] {
+export function blitzRound(
+  catalog: readonly CatalogPuzzle[],
+  profile: BlitzProfile = { own: [], recurring: [] },
+  level = START_LEVEL,
+): BlitzPuzzle[] {
   const puzzles: BlitzPuzzle[] = [];
   const seen = new Set<string>();
   function add(puzzle: BlitzPuzzle) {
     const key = positionKey(puzzle.fen);
-    if (!seen.has(key)) puzzles.push(puzzle);
+    if (seen.has(key)) return false;
+    puzzles.push(puzzle);
     seen.add(key);
+    return true;
   }
-  const pool = catalog.filter(p => p.rating <= 1450 && p.moves.length <= 4);
-  for (let tries = 0; pool.length && puzzles.length < ROUND_SIZE && tries < 60; tries++) {
-    try {
-      const { fen, line } = preparePuzzle(draw(pool));
-      add({ fen, solution: line[0]!.uci, source: "lichess" });
-    } catch { /* Skip malformed rows in a local catalog. */ }
+
+  for (const pressure of [true, false]) {
+    const pool = profile.own.filter(p => p.pressure === pressure);
+    while (pool.length && puzzles.length < 4) {
+      const candidate = draw(pool);
+      try {
+        const board = new Chess(candidate.fen);
+        if (board.isGameOver()) continue;
+        moveUci(board, candidate.solution);
+        add({ ...candidate, source: "own" });
+      } catch { /* Skip unusable historical positions. */ }
+    }
+  }
+
+  // Reserve two general tactics even when there are plenty of recurring themes.
+  const short = catalog.filter(p => p.moves.length <= 4);
+  const nearby = short.filter(p => Math.abs(p.rating - level) <= 150);
+  const tried = new Set<string>();
+  function pick(pool: CatalogPuzzle[], match?: RecurringTheme) {
+    for (let tries = 0; pool.length && tries < 60; tries++) {
+      const row = draw(pool);
+      if (tried.has(row.id)) continue;
+      tried.add(row.id);
+      try {
+        const { fen, line } = preparePuzzle(row);
+        if (add({ fen, solution: line[0]!.uci, source: "lichess", rating: row.rating,
+          ...(match && { match }) })) return true;
+      } catch { /* A bad catalog entry shouldn't break a round. */ }
+    }
+    return false;
+  }
+
+  // Cycle through the strongest available themes. Use Rapid only when
+  // Blitz cannot fill the targeted slots, including for a new Blitz player.
+  let targeted = 0;
+  for (const group of ["blitz", "rapid"] as const) {
+    const pools = profile.recurring.filter(m => m.group === group)
+      .map(match => ({ match, pool: nearby.filter(p => p.themes.includes(match.theme)) }));
+    while (targeted < 4) {
+      const before = targeted;
+      for (const { match, pool } of pools) {
+        if (pick(pool, match)) targeted++;
+        if (targeted === 4) break;
+      }
+      if (targeted === before) break;
+    }
+    if (targeted === 4) break;
+  }
+  for (const pool of [nearby, short]) {
+    while (puzzles.length < ROUND_SIZE && pick(pool)) { /* Fill any open slots. */ }
   }
   const reserve = [...starters];
   while (puzzles.length < ROUND_SIZE) {
     const [fen, solution] = draw(reserve);
     add({ fen, solution, source: "starter" });
   }
-  return puzzles;
+  // Hide the source order until each answer is locked in.
+  return Array.from({ length: ROUND_SIZE }, () => draw(puzzles));
 }
