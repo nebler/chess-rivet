@@ -89,6 +89,7 @@ try {
     assert(await page.$eval(".puzzle-review .puzzle-primary", n => n.getBoundingClientRect().bottom <= innerHeight));
     if (!passed) {
       assert.equal(await page.$$eval(".bd-closed", nodes => nodes.length), 3);
+      assert.equal(await page.$$eval(".bd-guard", nodes => nodes.length), 3);
       assert.match(await page.$eval(".puzzle-explanation", n => n.textContent), /draw/);
       await page.click(".puzzle-lines button:nth-child(2)");
       await page.waitForFunction(() => document.querySelector(".puzzle-heading").textContent === "Checkmate");

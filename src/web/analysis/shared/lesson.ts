@@ -16,7 +16,7 @@ export interface Frame {
   cue: Cue;
 }
 
-function immediate(board: Chess, move: Move, owner: Color): Cue {
+export function immediate(board: Chess, move: Move, owner: Color): Cue {
   const tone = move.color === owner ? "good" : "threat";
   const side = move.color === owner ? "their" : "your";
   const pieces = board.board().flat().filter(p => p !== null).filter(p => p.color !== move.color);

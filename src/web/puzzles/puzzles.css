@@ -123,9 +123,13 @@ main > .page-heading:has(.puzzle-modes) { padding-block: 18px 24px; }
   .puzzle-actions button:active:not(:disabled), .puzzle-review > button:active { scale: none; }
 }
 .puzzle-board .bd-pill, main:has(.puzzle-finish) .board-tools { display: none; }
-.bd-covered { box-shadow: inset 0 0 0 3px var(--board-ink); opacity: .7; }
-.puzzle-review > button.puzzle-nemesis { box-shadow: none; padding-inline: 0; text-align: left; color: var(--ink-2); }
 .puzzle-completed { display: grid; width: 100%; gap: 4px; }
 .puzzle-completed .control { padding: 10px 0; text-align: left; box-shadow: none; border-bottom: 1px solid var(--hair); font-size: 15px; }
 .puzzle-completed h3 { font-size: 17px; }
 .puzzle-finish a.review-link { color: inherit; }
+.puzzle-board .bd-covered { box-shadow: inset 0 0 0 3px var(--board-ink), inset 0 0 0 4px #ffffffba; }
+.bd-guard { fill: none; stroke: var(--board-ink); stroke-width: .045; stroke-dasharray: .06 .09; stroke-linecap: round; }
+.puzzle-actions.puzzle-followup { gap: 8px; }
+.puzzle-followup button.puzzle-nemesis { flex: 1; padding-inline: 8px; box-shadow: inset 0 0 0 1px var(--ink-3); }
+.puzzle-completed .control { justify-content: space-between; gap: 12px; white-space: normal; }
+.puzzle-completed b { font-weight: 550; text-decoration: underline; text-underline-offset: 4px; }

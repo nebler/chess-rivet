@@ -893,24 +893,24 @@ try {
       assert.deepEqual(await page.$$eval(".blitz .an-arrow", nodes => nodes.map(n => n.className)), ["an-arrow t-good"]);
       assert.equal(await page.$eval(".blitz .an-stage", n => n.ariaLabel), "Solution Rc1# from c8 to c1");
       assert.match(await page.$eval(".blitz-status", n => n.textContent), /Rc1#/);
-      assert.match(await page.$eval(".blitz-source", n => n.textContent), /Lichess 1020 · fork in 3 of your recent Rapid games/);
+      assert.match(await page.$eval(".blitz-source", n => n.textContent), /Lichess · 1020 · Matched to your games/);
       assert.match(await page.$eval(".blitz-status p", n => n.textContent), /Back-rank mate/);
       await screenshot("blitz-timeout");
       await page.click(next);
       await choose("a1");
       await choose("a2");
       await page.waitForSelector('.blitz[data-state="miss"]');
-      assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "Solution · Ra8#");
+      assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "Missed with Ra2");
       assert.equal(await page.$$(".blitz .an-ring").then(nodes => nodes.length), 3);
       assert.equal(await page.$eval(".blitz-source", n => n.textContent), "Your Blitz loss vs Rival · In that game you played Ra3 on move 14 under time pressure.");
       assert.equal(await page.$eval(".blitz .an-stage", n => n.ariaLabel), "Your answer was Ra2 from a1 to a2. Solution Ra8# from a1 to a8");
       assert.equal(await page.$(".blitz-panel a"), null);
       await screenshot("blitz-miss");
       await page.click(".blitz-compare button:first-child");
-      assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "Your answer · Ra2");
+      assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "Missed with Ra2");
       assert.deepEqual(await page.$$eval(".blitz .an-arrow", nodes => nodes.map(n => n.className)), ["an-arrow t-threat"]);
       await page.click(".blitz-compare button:last-child");
-      assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "Solution · Ra8#");
+      assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "Missed with Ra2");
       for (let i = 3; i < 10; i++) {
         await page.click(next);
         assert.equal(await page.$(".blitz-source a"), null);
@@ -918,13 +918,16 @@ try {
         await choose(i % 2 ? "c1" : "a8");
       }
       assert.match(await page.$eval(".blitz-progress", n => n.textContent), /Round complete8 \/ 10/);
-      assert.deepEqual(await page.$$eval(".blitz-practice a", nodes => nodes.map(n => n.getAttribute("href"))), [
-        "/drills?moment=moment%2F2", "/analysis?game=game%2F2&view=moment&hash=pgn%2B2&ply=26",
-      ]);
       await screenshot("blitz-recap");
       assert.equal((await page.$$(".blitz-practice li")).length, 2);
       await page.click(".blitz-marks button:nth-child(3)");
+      await page.click('.blitz-practice [aria-label="Retry puzzle 2 untimed"]');
+      await page.waitForSelector(".blitz-board .an-key");
+      await page.click(".blitz-marks button:nth-child(3)");
       await page.waitForSelector(".blitz-retry .study-action");
+      assert.deepEqual(await page.$$eval(".blitz-retry a.review-link", nodes => nodes.map(n => n.getAttribute("href"))), [
+        "/drills?moment=moment%2F2", "/analysis?game=game%2F2&view=moment&hash=pgn%2B2&ply=26",
+      ]);
       await page.click(".blitz-retry > button");
       await choose("a1");
       await choose("a8");

@@ -358,6 +358,7 @@ export const Board = <M>(h: Html.H<M>, o: {
   readonly selected: string | null
   readonly targets: ReadonlyArray<string>
   readonly lastMove: Move | null
+  readonly rays?: ReadonlyArray<{ from: string; to: string }>
   readonly arrows: ReadonlyArray<Arrow>
   readonly arrowReveal?: string
   readonly drag: { readonly from: string } | null
@@ -597,13 +598,21 @@ export const Board = <M>(h: Html.H<M>, o: {
           )
       })
     ),
-    arrows.length === 0
+    arrows.length === 0 && !o.rays?.length
       ? null
       : h.svg
         .attr("viewBox", "0 0 8 8")
         .class("bd-arrows pointer-events-none absolute inset-0 z-20 h-full w-full")
         .attr("aria-hidden", "true")
         .children(
+          (o.rays ?? []).map(({ from, to }) => {
+            const a = pos(from, o.flipped)
+            const b = pos(to, o.flipped)
+            const dx = b.x - a.x, dy = b.y - a.y
+            const length = Math.hypot(dx, dy)
+            const point = (t: number) => `${a.x + .5 + dx * t / length} ${a.y + .5 + dy * t / length}`
+            return h.path.key(from + to).class("bd-guard").attr("d", `M${point(.34)} L${point(length - .17)}`)
+          }),
           arrows.flatMap((a, i) => {
             const from = pos(a.from, o.flipped)
             const to = pos(a.to, o.flipped)

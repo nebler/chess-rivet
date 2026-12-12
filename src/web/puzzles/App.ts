@@ -13,7 +13,8 @@ import { symbolFor, symbolLabel } from "../symbols.ts";
 import { SymbolMount } from "../symbolMount.ts";
 import { Board, type BoardEvent } from "../Board.ts";
 import { playFromGame } from "../rematch/studies.ts";
-import { mateDiagram } from "./mate.ts";
+import { immediate } from "../analysis/shared/lesson.ts";
+import { mateDiagram, stalemateDiagram } from "./mate.ts";
 import { moveCaption } from "../moveCaption.ts";
 import "../motion.css";
 import "./puzzles.css";
@@ -55,7 +56,7 @@ type ReviewLine = "candidateLine" | "bestLine" | "punishLine";
 function whyMoveWorks(root: Chess, receipt: Extract<AttemptReceipt, { status: "graded" }>, kind: string) {
   const move = receipt.candidateLine[0];
   if (!move) return "Your move passed the engine check.";
-  if (move.san.endsWith("#")) return `${move.san} works because it gives checkmate.`;
+  if (move.san.endsWith("#")) return `${move.san} works. ${mateDiagram(new Chess(move.fen))!.text}`;
   const counter = receipt.punishLine[1];
   const after = new Chess(move.fen);
   if (counter?.san.endsWith("#") && !after.moves({ verbose: true }).some((reply) => reply.san.endsWith("#"))) {
@@ -164,7 +165,7 @@ function reviewLine(receipt: AttemptReceipt | null, line: string): readonly Line
       // A miss starts from the actual decision, which may be partway through the puzzle.
       return [receipt.candidate];
     }
-    return receipt.line;
+    return line === "bestLine" ? receipt.line : [];
   }
   if (receipt?.status === "graded") return receipt[line as ReviewLine] ?? [];
   return [];
@@ -380,7 +381,14 @@ const App = Def.make({
             const a = q.assignment!;
             const ok = r.status === "graded" ? r.movePassed : r.solved;
             const source = a.source === "own" ? `vs ${a.context.opponent} · Move ${a.context.moveNumber}` : "Lichess";
-            return button(`${q.completed + 1}. ${source} · ${ok ? "Solved" : "Missed"}`, Message.Review({at}), "control");
+            const line = r.status === "graded" ? r.bestLine : r.line;
+            const fen = r.status === "graded" ? a.fen : r.rootFen;
+            const motif = lineTactics(new Chess(fen), line.slice(0, 5)).keys().next().value;
+            const label = motif ? symbolLabel[symbolFor(motif)] : a.source === "lichess" ? a.kind === "defend" ? "Defense" : "Attack" : "";
+            return h.button.attr("type", "button").class("control").on("click", () => Message.Review({ at })).children(
+              h.span.children(`${q.completed + 1}. ${[source, label, ok ? "Solved" : "Missed"].filter(Boolean).join(" · ")}`),
+              h.b.children("Replay"),
+            );
           }),
         ) : null,
         h.div.class("puzzle-actions").children(back, model.busy || (!model.error && queue?.completed) ? null : button("Check again", Message.Next())),
@@ -429,6 +437,7 @@ const App = Def.make({
       ? { square: step.to, kind: badgeKind } as const : null;
     const heading = ownResult ? ownResult.movePassed ? "Good move" : "Review this mistake"
       : catalogResult ? catalogResult.solved ? "Puzzle solved" : "Review the solution"
+      : model.feedback ? "Your move again"
       : naming ? "Select the threatened square first"
       : assignment.kind === "thrown-win" ? "Keep the win"
       : assignment.kind === "missed-tactic" ? "Find the tactic"
@@ -448,18 +457,22 @@ const App = Def.make({
     const answer = ownResult && !ownResult.movePassed ? ownResult.bestLine[0]
       : catalogResult && !catalogResult.solved ? catalogResult.line[assignment.source === "lichess" ? assignment.step : 0] : null;
     const active = step && new Chess(step.fen);
-    const stale = active?.isStalemate();
+    const stale = active && stalemateDiagram(active);
+    const cue = active && before && replayMove && !stale
+      ? immediate(active, new Chess(before).move(replayMove.uci), root.turn()) : null;
     const mate = active && mateDiagram(active);
     const tracks = [
       { name: "candidateLine", label: "Your move" },
       { name: "bestLine", label: "Solution" },
       { name: "punishLine", label: "In game" },
     ].filter(({name}) => reviewLine(receipt, name).length && !(catalogResult?.solved && name === "candidateLine"));
-    const verdict = stale ? "Stalemate" : mate ? "Checkmate" : heading;
-    const reviewText = stale ? "The king has no legal move and isn’t in check. That makes it a draw."
-      : mate ? mate.text : !step ? "Starting position" : model.index > 1 ? caption
+    const verdict = stale ? "Stalemate" : mate ? "Checkmate"
+      : model.line === "punishLine" ? "Game review"
+      : model.line === "bestLine" && !passed ? "A better move" : heading;
+    const reviewText = stale ? stale.text
+      : mate ? mate.text : !step ? "Starting position" : cue?.text ? cue.text : model.index > 1 ? caption
       : model.line === "candidateLine" && solvedReason ? solvedReason
-      : model.line === "candidateLine" && arrow ? caption + " Try their reply."
+      : model.line === "candidateLine" && arrow ? caption + " They can reply with " + arrow.san + "."
       : caption;
     // The puzzle's theme: the tactic in the line that solves it, else the kind of moment it came from.
     const solution = ownResult ? (ownResult.movePassed ? ownResult.candidateLine : ownResult.bestLine)
@@ -489,8 +502,10 @@ const App = Def.make({
         pending: !receipt && chosen && previewing < 0 ? { from: chosen.from, to: chosen.to, after: chosen.after, slide: model.tapped } : null,
         verdict: passed === null ? null : passed ? "good" : "bad",
         hint: previewing >= 0 ? null : ownResult?.threatenedSquare ?? (model.hint >= 2 ? assignment.hints.square : model.square),
+        rays: stale?.rays ?? mate?.rays ?? [],
         marked: mate?.marked ?? [],
         arrows: mate ? mate.checkers.map(from => ({from, to: mate.king, tone: active!.turn() === root.turn() ? "bad" : "good"}))
+          : cue?.from && cue.targets.length ? cue.targets.map(to => ({ from: cue.from!, to, tone: cue.tone === "good" ? "good" : "threat" }))
           : receipt && arrow ? [{ ...arrow, tone }] : [],
         drag: model.drag as { from: string } | null,
         badge, readOnly: model.busy || Boolean(receipt), squareOnly: naming || previewing >= 0,
@@ -530,7 +545,7 @@ const App = Def.make({
         ) : null,
         !receipt && model.busy ? h.p.class("puzzle-meta puzzle-checking").attr("role", "status").children("Checking your move…") : null,
         !receipt && !model.busy && model.hint < shownHints.length ? h.div.class("puzzle-actions").children(
-          button(["Show hint", "Show square hint", "Show answer"][model.hint]!, Message.Hint(), "puzzle-quiet"),
+          button(model.hint === 0 ? "Show hint" : shownHints[model.hint]?.label === "Square" ? "Show square hint" : "Show answer", Message.Hint(), "puzzle-quiet"),
         ) : null,
         !receipt && model.hint ? h.dl.class("puzzle-hints").attr("aria-live", "polite").children(
           shownHints.slice(0, model.hint).map(({ label, text }) =>
@@ -545,7 +560,11 @@ const App = Def.make({
           model.summary ? button("Back to results", Message.Summary(), "puzzle-primary")
           : practice ? h.div.class("puzzle-actions").children(button("Try again", Message.Next(), "puzzle-primary"), back)
             : button(progress === queue.total ? "Finish daily set" : "Next puzzle", Message.Next(), "puzzle-primary"),
-          context?.origin ? button(model.busy ? "Opening game…" : "Play Nemesis from the start position", Message.Play(), "puzzle-nemesis", model.busy) : null,
+          context?.origin ? h.div.class("puzzle-actions puzzle-followup").children(
+            !passed && !practice && context.momentId ? h.a.class("review-link")
+              .attr("href", "/drills?" + new URLSearchParams({ moment: context.momentId })).children("Try again") : null,
+            button(model.busy ? "Opening game…" : "Play Nemesis from this puzzle", Message.Play(), "puzzle-nemesis", model.busy),
+          ) : null,
           h.details.key(receipt.attemptId).class("puzzle-notes").children(
             h.summary.children("Move details"),
             h.p.class("tag puzzle-theme").children(h.span.class("sym-slot").attr("aria-hidden", "true").onMount(SymbolMount({ key: theme })), h.b.children(symbolLabel[theme])),

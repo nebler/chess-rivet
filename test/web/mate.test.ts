@@ -1,6 +1,6 @@
 import { Chess } from "chess.js";
 import { expect, it } from "vitest";
-import { mateDiagram } from "../../src/web/puzzles/mate.ts";
+import { mateDiagram, stalemateDiagram } from "../../src/web/puzzles/mate.ts";
 
 it("marks only the king's actual back-rank blockers for either colour", () => {
   for (const [fen, move, marked] of [
@@ -22,4 +22,16 @@ it("distinguishes a stalemate from a queen supported by her king", () => {
   board.undo();
   board.move("Qe8");
   expect(mateDiagram(board)).toMatchObject({ king:"h8", checkers:["e8"], marked:["g7","h7"] });
+});
+
+it("shows guards only for escape squares they actually attack", () => {
+  const board = new Chess("7k/5Q2/6K1/8/8/8/8/8 w - - 0 1");
+  board.move("Qe6");
+  const diagram = stalemateDiagram(board)!;
+  expect(diagram.rays.map(r => r.to).sort()).toEqual(["g7", "g8", "h7"]);
+  for (const ray of diagram.rays) expect(board.attackers(ray.to, "w")).toContain(ray.from);
+  board.undo();
+  board.move("Qe8");
+  expect(stalemateDiagram(board)).toBeNull();
+  expect(mateDiagram(board)?.text).toContain("rank 8");
 });

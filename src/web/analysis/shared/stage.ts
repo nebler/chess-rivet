@@ -174,13 +174,13 @@ export class Stage {
   }
 
   /** An arrow from square to square. `thin` is for supporting arrows (guards, other options). */
-  arrow(from: string, to: string, tone: Tone, options: { thin?: boolean; delay?: number } = {}) {
+  arrow(from: string, to: string, tone: Tone, options: { thin?: boolean; delay?: number; stopShort?: boolean } = {}) {
     const [x1, y1] = this.#xy(from).map((v) => v + 0.5) as [number, number];
     const [x2, y2] = this.#xy(to).map((v) => v + 0.5) as [number, number];
     const length = Math.hypot(x2 - x1, y2 - y1);
     if (!length) return;
     const ux = (x2 - x1) / length, uy = (y2 - y1) / length;
-    const start = 0.3, end = 0.12;
+    const start = 0.3, end = options.stopShort ? 0.4 : 0.12;
     const el = document.createElement("div");
     el.className = `an-arrow t-${tone}${options.thin ? " thin" : ""}`;
     el.style.left = `${((x1 + ux * start) / 8) * 100}%`;
