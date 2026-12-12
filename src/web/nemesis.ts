@@ -54,6 +54,11 @@ export function openNemesis(credentials: Credentials, mount: HTMLElement) {
       if (html !== next) {
         const doc = new DOMParser().parseFromString(next, "text/html");
         for (const script of doc.querySelectorAll("script")) script.remove();
+        const play = doc.querySelector("a.nem-play");
+        if (play && location.pathname === "/rematch") {
+          play.setAttribute("href", location.pathname + location.search + "#app");
+          play.textContent = "Back to board";
+        }
         if (frame.contentDocument?.querySelector(".nem-extra[open]")) doc.querySelector(".nem-extra")?.setAttribute("open", "");
         frame.srcdoc = withTheme(`<!doctype html>${doc.documentElement.outerHTML}`);
         html = next;

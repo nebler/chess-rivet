@@ -10,8 +10,10 @@ import { db, type RawAccess } from "rivetkit/db";
 import { hashPgn, makeGameId } from "../../domain/game-identity.ts";
 import type { BotInput, BotMove, Color, ImportedGame, MatchState, NemesisCommitInfo } from "../../domain/types.ts";
 
+type BotReply = Pick<BotMove, "uci" | "reason" | "planId">;
+
 export interface MatchDeps {
-  choose?: (input: BotInput) => Promise<Pick<BotMove, "uci" | "reason" | "planId">>;
+  choose?: (input: BotInput) => Promise<BotReply>;
   internalToken?: string;
 }
 
@@ -23,7 +25,7 @@ type StartInput = { playerId: string; ownerColor: Color | "random"; initialFen?:
 type Context = {
   key: string[];
   db: RawAccess;
-  vars: { work: Promise<void> | null };
+  vars: { work: { fence: number; job: Promise<void> } | null };
   schedule: ActorSchedule;
   broadcast: (event: string, state: MatchState) => void;
   client: () => {
@@ -89,6 +91,7 @@ async function load(sql: RawAccess, matchId: string) {
     matchId, playerId: String(row.player_id), ownerColor, fen: chess.fen(), history, status,
     ...(row.result ? { result: row.result as NonNullable<MatchState["result"]> } : {}),
     nemesisCommit: row.nemesis_commit == null ? null : String(row.nemesis_commit),
+    ...(row.bot_retry_at ? { botRetry: { failures: Number(row.bot_failures), retryAt: Number(row.bot_retry_at) } } : {}),
     botThinking: status === "ongoing" && chess.turn() !== ownerColor[0],
   };
   return { state, chess, moves, imported: Boolean(row.imported), finishedAt: Number(row.finished_at),
@@ -104,7 +107,8 @@ async function requireMatch(c: Context, sql: RawAccess, input: Lookup) {
 }
 
 async function saveStatus(tx: RawAccess, state: MatchState, status: Pick<MatchState, "status" | "result">) {
-  await tx.execute("UPDATE matches SET status = ?, result = ?, finished_at = ?, fence = fence + 1 WHERE id = ?",
+  await tx.execute(`UPDATE matches SET status = ?, result = ?, finished_at = ?,
+    fence = fence + 1, bot_failures = 0, bot_retry_at = NULL WHERE id = ?`,
     status.status, status.result ?? null, status.result ? Date.now() : null, state.matchId);
 }
 
@@ -119,34 +123,50 @@ function publish(c: Context, state: MatchState, move: boolean) {
 
 export function createMatchActor(deps: MatchDeps = {}) {
   let bot: ReturnType<typeof createBotSession> | undefined;
-  async function advance(c: Context) {
-    const matchId = c.key[0]!;
-    let match = await load(c.db, matchId);
-    if (!match) return;
+  async function advance(c: Context, match: NonNullable<Awaited<ReturnType<typeof load>>>) {
+    const matchId = match.state.matchId;
+    await wake(c);
     if (match.state.botThinking) {
       const { state, fence, botInput } = match;
       const ply = state.history.length;
       const seed = `${matchId}:${ply}`;
-      const choose = deps.choose ?? (bot ??= createBotSession()).choose;
-      const reply = await choose({
-        ...botInput, fen: state.fen, history: state.history.map(({ uci }) => uci), seed,
-        deadlineMs: Date.now() + 8_000,
-      });
+      let reply: BotReply;
+      try {
+        const choose = deps.choose ?? (bot ??= createBotSession()).choose;
+        reply = await choose({
+          ...botInput, fen: state.fen, history: state.history.map(({ uci }) => uci), seed,
+          deadlineMs: Date.now() + 8_000,
+        });
+        play(match.chess, reply.uci);
+      } catch {
+        const failures = (state.botRetry?.failures ?? 0) + 1;
+        const retryAt = Date.now() + Math.min(60_000, 2_000 * 2 ** (failures - 1));
+        // Arm recovery before writing the deadline so a restart cannot strand the turn.
+        await c.schedule.at(retryAt, "recover");
+        const updated = await c.db.transaction(async (tx) => {
+          const current = await load(tx, matchId);
+          if (!current?.state.botThinking || current.fence !== fence) return null;
+          await tx.execute("UPDATE matches SET bot_failures = ?, bot_retry_at = ? WHERE id = ?",
+            failures, retryAt, matchId);
+          return { ...current.state, botRetry: { failures, retryAt } };
+        });
+        if (updated) c.broadcast("state", updated);
+        return;
+      }
       const committed = await c.db.transaction(async (tx) => {
         const current = await load(tx, matchId);
         if (!current?.state.botThinking || current.fence !== fence) return null;
-        play(current.chess, reply.uci);
         const decision = reply.planId && reply.reason ? JSON.stringify({ planId: reply.planId, reason: reply.reason }) : null;
         await tx.execute("INSERT INTO moves (ply, uci, side, at, seed, decision) VALUES (?, ?, 'bot', ?, ?, ?)",
           ply, reply.uci, Date.now(), seed, decision);
-        await saveStatus(tx, state, terminal(current.chess));
+        await saveStatus(tx, state, terminal(match.chess));
         return load(tx, matchId);
       });
       if (committed) publish(c, committed.state, true);
-      match = await load(c.db, matchId);
+      if (committed?.state.result) await runPending(c);
+      return;
     }
-    if (!match?.state.result) return;
-    if (match.imported) return;
+
     const { state, chess, finishedAt, botInput } = match;
     const externalId = state.matchId;
     chess.setHeader("White", state.ownerColor === "white" ? state.playerId : "Nemesis");
@@ -165,15 +185,16 @@ export function createMatchActor(deps: MatchDeps = {}) {
     await c.db.execute("UPDATE matches SET imported = 1 WHERE id = ?", matchId);
   }
 
-  function runPending(c: Context): Promise<void> {
-    if (c.vars.work) return c.vars.work;
-    const job = (async () => {
-      const match = await load(c.db, c.key[0]!);
-      if (!match || (!match.state.botThinking && (!match.state.result || match.imported))) return;
-      await wake(c);
-      await advance(c);
-    })().finally(() => { c.vars.work = null; });
-    c.vars.work = job;
+  async function runPending(c: Context): Promise<void> {
+    const match = await load(c.db, c.key[0]!);
+    if (!match || (!match.state.botThinking && (!match.state.result || match.imported))) return;
+    if (match.state.botRetry && match.state.botRetry.retryAt > Date.now()) return;
+    // A resignation can start importing immediately even while the obsolete bot turn runs.
+    if (c.vars.work && c.vars.work.fence >= match.fence) return c.vars.work.job;
+    const job = advance(c, match).finally(() => {
+      if (c.vars.work?.job === job) c.vars.work = null;
+    });
+    c.vars.work = { fence: match.fence, job };
     return job;
   }
 
@@ -184,11 +205,18 @@ export function createMatchActor(deps: MatchDeps = {}) {
         id TEXT PRIMARY KEY, player_id TEXT NOT NULL, owner_color TEXT NOT NULL,
         initial_fen TEXT NOT NULL, bot_input TEXT NOT NULL, status TEXT NOT NULL,
         result TEXT, finished_at INTEGER, fence INTEGER NOT NULL DEFAULT 0,
-        imported INTEGER NOT NULL DEFAULT 0, nemesis_commit TEXT
+        imported INTEGER NOT NULL DEFAULT 0, nemesis_commit TEXT,
+        bot_failures INTEGER NOT NULL DEFAULT 0, bot_retry_at INTEGER
       )`);
       const columns = await sql.execute("PRAGMA table_info(matches)");
       if (!columns.some(({ name }) => name === "nemesis_commit")) {
         await sql.execute("ALTER TABLE matches ADD COLUMN nemesis_commit TEXT");
+      }
+      if (!columns.some(({ name }) => name === "bot_failures")) {
+        await sql.execute("ALTER TABLE matches ADD COLUMN bot_failures INTEGER NOT NULL DEFAULT 0");
+      }
+      if (!columns.some(({ name }) => name === "bot_retry_at")) {
+        await sql.execute("ALTER TABLE matches ADD COLUMN bot_retry_at INTEGER");
       }
       await sql.execute(`CREATE TABLE IF NOT EXISTS moves (
         ply INTEGER PRIMARY KEY, uci TEXT NOT NULL, side TEXT NOT NULL, at INTEGER NOT NULL,
@@ -271,7 +299,10 @@ export function createMatchActor(deps: MatchDeps = {}) {
             nemesisCommit);
           return { state: (await requireMatch(c, tx, { matchId })).state, created: true };
         });
-        if (created) publish(c, state, false);
+        if (created) {
+          publish(c, state, false);
+          if (state.botThinking || state.result) raw.waitUntil(runPending(c));
+        }
         return state;
       },
       get: async (raw, input: Lookup) => {
@@ -324,7 +355,10 @@ export function createMatchActor(deps: MatchDeps = {}) {
           await saveStatus(tx, state, { status: "resigned", result: state.ownerColor === "white" ? "0-1" : "1-0" });
           return { state: (await requireMatch(c, tx, input)).state, changed: true };
         });
-        if (changed) publish(c, state, false);
+        if (changed) {
+          publish(c, state, false);
+          raw.waitUntil(runPending(c));
+        }
         return state;
       },
       recover: async (raw) => {

@@ -273,6 +273,8 @@ export interface MatchState {
   status: "ongoing" | "checkmate" | "stalemate" | "draw" | "resigned";
   result?: "1-0" | "0-1" | "1/2-1/2";
   botThinking: boolean;
+  /** Failed attempts on this turn and the next scheduled attempt in epoch milliseconds. */
+  botRetry?: { failures: number; retryAt: number };
 }
 
 // Build 2 · Rules

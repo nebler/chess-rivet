@@ -235,9 +235,16 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
     endIfTerminal(chess, state);
     if (state.status !== "ongoing") return send(res, 200, state);
     state.botThinking = true;
+    if (state.ownerColor === "black") setTimeout(() => {
+      if (!state.botThinking) return;
+      const stale = snapshot();
+      state.botRetry = { failures: 1, retryAt: Date.now() + 1000 };
+      for (const listener of listeners) listener.write(snapshot() + stale);
+    }, 400);
     setTimeout(() => {
       if (state.status !== "ongoing") return;
       play(state.ownerColor === "white" ? "e7e5" : "g1f3", "bot");
+      delete state.botRetry;
       state.botThinking = false;
       for (const listener of listeners) listener.write(snapshot());
     }, 1400);
@@ -300,7 +307,7 @@ try {
       await signIn(freshPlayer);
       const empty = await (await page.waitForSelector("iframe[srcdoc]")).contentFrame();
       await empty.waitForSelector("h1");
-      assert.match(await empty.$eval("main", (node) => node.textContent), /No profile commits yet/);
+      assert.match(await empty.$eval("main", (node) => node.textContent), /After your first game review/);
       await screenshot("nemesis-empty");
       await page.goto(origin + "/progress");
       await page.waitForSelector(".progress-intro");
@@ -363,6 +370,10 @@ try {
     }
     await play();
     if (mock) await status("Nemesis is thinking…");
+    if (mock && width === 390) {
+      await status("Retrying Nemesis…");
+      assert.match(await page.$eval(".rematch-score", n => n.textContent), /Game saved · Retry 1/);
+    }
     await page.waitForFunction((mobile) => {
       const rows = document.querySelectorAll(".rematch-moves li");
       if (mobile) return rows[0]?.children[2]?.textContent === "e5" && !!rows[1]?.children[1]?.textContent;
@@ -370,6 +381,9 @@ try {
     }, {}, width === 390);
     await status("Your move");
     if (mock) {
+      const embedded = await (await page.waitForSelector("#profile iframe[srcdoc]")).contentFrame();
+      await embedded.waitForSelector("a.nem-play");
+      assert.equal(await embedded.$eval("a.nem-play", n => n.getAttribute("href")), "/rematch#app");
       const match = matches.get(openingId);
       assert.equal(match.polls > 0, width === 1280);
     }
@@ -472,6 +486,9 @@ try {
       const example = await profileFrame.$eval('.nem-head a[href*="/analysis"]', (node) => node.textContent);
       assert.match(example, /Move 14/);
       assert.doesNotMatch(example, /Move 4\b/);
+      assert.match(await profileFrame.$eval(".nem-counter", n => n.textContent), /Guard it or move a target/);
+      assert.equal(await profileFrame.$eval("a.nem-play", n => n.getAttribute("href")), "/rematch");
+      assert.equal(await profileFrame.$eval('.nem-actions a[href="/drills?moment=smoke"]', n => n.target), "_top");
       await profileFrame.click(".nem-extra > summary");
       learnedGames++;
       assert(profileStreams.size);
@@ -644,7 +661,7 @@ try {
       assert.equal(await page.$eval(".blitz .an-stage", n => n.ariaLabel), "You played Ra2 from a1 to a2. Solution Ra8# from a1 to a8");
       assert.deepEqual(await page.$$eval(".blitz .an-arrow", nodes => nodes.map(n => n.className)), ["an-arrow t-good", "an-arrow t-threat thin"]);
       assert.equal(await page.$eval(".blitz .an-arrow.thin", n => getComputedStyle(n).transitionDuration), "0s");
-      assert.equal(await page.$eval(".blitz-source a", n => n.getAttribute("href")), "/analysis?game=game%2F2&view=moment&hash=pgn%2B2&ply=26");
+      assert.equal(await page.$(".blitz-panel a"), null);
       await screenshot("blitz-miss");
       for (let i = 3; i < 10; i++) {
         await page.click(next);
@@ -653,7 +670,10 @@ try {
         await choose(i % 2 ? "c1" : "a8");
       }
       assert.match(await page.$eval(".blitz-progress", n => n.textContent), /Round complete8 \/ 10/);
-      assert.deepEqual(await page.$$eval(".blitz-practice a", nodes => nodes.map(n => n.getAttribute("href"))), ["/drills?moment=moment%2F2"]);
+      assert.deepEqual(await page.$$eval(".blitz-practice a", nodes => nodes.map(n => n.getAttribute("href"))), [
+        "/drills?moment=moment%2F2", "/analysis?game=game%2F2&view=moment&hash=pgn%2B2&ply=26",
+      ]);
+      await screenshot("blitz-recap");
       const expected = await page.$eval(".blitz-panel .drill-meta", n => n.textContent.match(/Next target (\d+)/)?.[1]);
       assert.equal(expected, width === 1280 ? "1100" : "1200");
       const replay = page.waitForRequest(req => req.url().endsWith("/drills/blitz?level=" + expected));

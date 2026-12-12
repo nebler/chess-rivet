@@ -51,6 +51,13 @@ const query = (match: MatchState) => `?gameId=${encodeURIComponent(`rematch:${ma
 const refresh = (match: MatchState, revision: number) => match.status === "ongoing"
   ? request("get", matchPath(match), null, true, revision)
   : request("review", "/review" + query(match), null, true, revision);
+// A reconnect snapshot can race with a newer retry on the same board.
+function olderSnapshot(match: MatchState, current: MatchState) {
+  return match.history.length < current.history.length ||
+    (match.status === "ongoing" && match.history.length === current.history.length &&
+      (match.botRetry?.failures ?? 0) < (current.botRetry?.failures ?? 0));
+}
+
 const canPlay = (match: MatchState, model: typeof Model.Type) =>
   match.status === "ongoing" && !match.botThinking && !model.busy && !model.confirming && !model.reconcile && !model.syncError
   && match.fen.split(" ")[1] === match.ownerColor[0];
@@ -196,7 +203,7 @@ export function rematchApp(credentials: Credentials) {
         const current = $.model.match as MatchState | null;
         const match = value as MatchState;
         if ($.model.busy || revision !== $.model.revision || current?.status !== "ongoing" ||
-          match.matchId !== current.matchId || match.history.length < current.history.length) return $.model;
+          match.matchId !== current.matchId || olderSnapshot(match, current)) return $.model;
         const next = $.evolve({ ...(match.fen !== current.fen || match.status !== current.status ? clearInput : {}),
           match, syncError: "", reconcile: false });
         return match.status !== "ongoing" && match.history.length ? next.run(refresh(match, revision)) : next;
@@ -240,7 +247,7 @@ export function rematchApp(credentials: Credentials) {
           if (current.status !== "ongoing" || (reply && reply.matchId !== current.matchId)) return $.model;
           if (error) return $.evolve({ syncError: "Connection interrupted. Retrying…" }).run(refresh(current, $.model.revision));
           const match = value as MatchState;
-          if (match.history.length < current.history.length) return $.evolve({}).run(refresh(current, revision));
+          if (olderSnapshot(match, current)) return $.evolve({}).run(refresh(current, revision));
           const next = $.evolve({ ...(match.fen !== current.fen || match.status !== current.status ? clearInput : {}),
             match, syncError: "", reconcile: false });
           return match.status === "ongoing" || match.history.length ? next.run(refresh(match, revision)) : next;
@@ -294,7 +301,8 @@ export function rematchApp(credentials: Credentials) {
         ? model.restoreId ? model.busy ? "Restoring match…" : "Could not restore match"
           : model.busy ? "Starting match…" : "Choose your side"
         : finished ? result : optimistic ? "Sending move…" : model.reconcile || model.syncError ? "Syncing game…"
-        : model.busy ? "Resigning…" : match.botThinking || chess.turn() !== match.ownerColor[0] ? "Nemesis is thinking…"
+        : model.busy ? "Resigning…" : match.botRetry ? "Retrying Nemesis…"
+        : match.botThinking || chess.turn() !== match.ownerColor[0] ? "Nemesis is thinking…"
         : chess.inCheck() ? "Your move · Check" : "Your move";
       // The other side is working: a move in flight or the nemesis choosing its reply.
       const waiting = statusText === "Sending move…" || statusText === "Nemesis is thinking…" || statusText === "Starting match…";
@@ -317,6 +325,9 @@ export function rematchApp(credentials: Credentials) {
             finished ? h.div.class("rematch-replay").children(h.h3.children("Play again"), choices) : null,
             error,
             model.restoreId && !model.busy ? button("Retry restore", Message.RetryRestore()) : null,
+            match?.botRetry && !finished && !model.syncError ? h.p.class("drill-meta").children(
+              `Game saved · Retry ${match.botRetry.failures} scheduled for ${new Date(match.botRetry.retryAt).toLocaleTimeString()}`,
+            ) : null,
             model.syncError ? h.p.attr("role", "status").children(model.syncError) : null,
             weakness || decision ? h.div.class("plan").children(
               h.span.class("sym-slot").attr("aria-hidden", "true").onMount(SymbolMount({ key: plan ? planSymbol(plan.id, plan.behavior) : model.focusSymbol })),

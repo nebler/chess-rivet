@@ -57,6 +57,40 @@ it("deduplicates owner moves and recovers exactly one bot reply after a runner k
   expect(games[0]).toMatchObject({ nemesisCommit: commitHash });
 }, 60_000);
 
+it("starts a Black owner's game and imports resignation without a read or a recovery alarm", async () => {
+  const matchId = "resign-thinking";
+  const playerId = "resign-owner";
+  const match = client.match.getOrCreate([matchId]);
+  await match.start({ playerId, ownerColor: "black" });
+  await harness.waitForEvent(event => event.seed === "resign-thinking:0", 1_500, "first bot move");
+  expect(await match.resign({ matchId })).toMatchObject({ status: "resigned", history: [] });
+  const bank = client.mistakeBank.get([playerId]);
+  await expect.poll(async () => (await bank.listGames()).games.map(game => game.gameId),
+    { timeout: 1_500 }).toEqual(["rematch:resign-thinking"]);
+}, 15_000);
+
+it("backs off failed bot turns across reads and recovery calls, then replies autonomously", async () => {
+  const matchId = "retry";
+  const match = client.match.getOrCreate([matchId]);
+  const attempts = () => harness.events.filter(event => event.seed === "retry:0");
+  await match.start({ playerId: "retry-owner", ownerColor: "black" });
+  for (const failures of [1, 2]) {
+    await expect.poll(async () => (await match.get({ matchId })).botRetry?.failures,
+      { timeout: 8_000 }).toBe(failures);
+    const { botRetry, botThinking } = await match.get({ matchId });
+    expect(botThinking).toBe(true);
+    expect(botRetry!.retryAt - Number(attempts()[failures - 1]!.at)).toBeGreaterThanOrEqual(failures * 2_000);
+    await match.recover();
+    expect((await match.get({ matchId })).botRetry).toEqual(botRetry);
+    expect(attempts()).toHaveLength(failures);
+    await expect.poll(() => attempts().length, { timeout: 9_000 }).toBe(failures + 1);
+    expect(Number(attempts()[failures]!.at)).toBeGreaterThanOrEqual(botRetry!.retryAt);
+  }
+  await expect.poll(async () => (await match.get({ matchId })).history.length).toBe(1);
+  expect((await match.get({ matchId })).botRetry).toBeUndefined();
+  expect(attempts()).toHaveLength(3);
+}, 25_000);
+
 it("publishes checkmate to the mistake bank and completes its review", async () => {
   const matchId = "mate";
   const playerId = "owner";

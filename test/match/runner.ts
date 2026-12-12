@@ -4,6 +4,7 @@ import { Chess } from "chess.js";
 import { createChessRegistry } from "../../src/registry.ts";
 import { startHttpServer } from "../../src/server/http.ts";
 
+let retryAttempts = 0;
 const registry = createChessRegistry({
   startEngine: true,
   startServices: false,
@@ -16,7 +17,9 @@ const registry = createChessRegistry({
   },
   match: {
     choose: async ({ fen, seed }) => {
-      process.send?.({ event: "choosing", seed });
+      process.send?.({ event: "choosing", seed, at: Date.now() });
+      if (seed === "retry:0" && ++retryAttempts <= 2) throw new Error("Temporary engine failure");
+      if (seed === "resign-thinking:0") await new Promise((resolve) => setTimeout(resolve, 4_000));
       if (seed === "recovery:1" && process.env.TEST_PAUSE_REPLY === "1") await new Promise<void>(() => {});
       if (seed.startsWith("repetition:")) {
         return { uci: Number(seed.split(":")[1]) % 4 === 1 ? "g8f6" : "f6g8" };

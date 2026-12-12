@@ -24,6 +24,12 @@ a disconnect. The GET route also returns the current state and can be polled
 while `botThinking` is true. When combining POST responses and stream messages,
 keep the state with more moves. At equal move counts, prefer a finished state.
 
+If a bot turn fails, a `state` snapshot includes `botRetry` with the consecutive
+`failures` and `retryAt` (epoch milliseconds). The bot remains on move. The actor
+retries after 2 seconds, doubling the delay up to 60 seconds. Reads respect that
+deadline. At equal ply for an ongoing game, prefer the higher failure count.
+A committed move or resignation clears `botRetry`.
+
 The final position is available immediately. Import and review run asynchronously
 under game ID `rematch:<matchId>`.
 

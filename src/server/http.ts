@@ -680,6 +680,7 @@ async function handleMatchRoute(
     if (res.destroyed) return true;
     const connection = match.connect();
     const send = openEventStream(res, () => connection.dispose());
+    connection.on("state", (state: import("../domain/types.ts").MatchState) => send("state", state));
     connection.on("movePlayed", (state: import("../domain/types.ts").MatchState) => send("movePlayed", state));
     connection.on("finished", (state: import("../domain/types.ts").MatchState) => send("finished", state));
     connection.onOpen(() => {

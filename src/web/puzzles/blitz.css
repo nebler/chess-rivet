@@ -22,13 +22,13 @@
 .blitz-status h2 { font-size: clamp(25px, 2.3vw, 34px); font-weight: 550; line-height: 1.2; letter-spacing: -.03em; }
 .blitz-status p { color: var(--ink-2); margin-top: 6px; }
 .blitz-source { color: var(--ink-2); font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
-.blitz-source a { display: flex; width: fit-content; color: var(--ink); }
 .blitz[data-state="miss"] h2 { color: var(--mistake); }
 .blitz[data-state="miss"] .blitz-status p { color: var(--good); font-weight: 600; }
 /* Keep both arrows visible when a rook or bishop stopped short on the solution line. */
 .blitz .an-arrow.thin { transform: translateY(2cqw); }
 .blitz-practice { width: 100%; overflow-wrap: anywhere; }
 .blitz-practice ul { list-style: none; padding: 0; margin: 0; }
+.blitz-practice li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; font-size: 15px; border-bottom: 1px solid var(--hair); }
 .blitz-practice h3 { font-size: 16px; }
 .blitz-panel p:empty { display: none; }
 .blitz-progress { grid-area: progress; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; font-size: 15px; }

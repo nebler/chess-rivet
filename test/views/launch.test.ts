@@ -46,11 +46,13 @@ describe("owner launch views", () => {
     }
   });
 
-  it("links a verified missed capture from a stored review and keeps unsupported plan examples off the board", async () => {
+  it.each([true, false])("links only the matching missed capture when trainable=%s, never the opening", async (trainable) => {
     const gameId = "chesscom:live/123";
+    const opening = { name: "King’s Pawn", color: "white", moves: ["e2e4"], lost: true };
     const getReview = vi.fn(async () => ({
-      game: { gameId, pgnHash: "revision", color: "white", opponent: "Opponent <3", playedAt: 1700000000 },
+      game: { gameId, pgn: "1. e4 e5", pgnHash: "revision", color: "white", opponent: "Opponent <3", playedAt: 1700000000 },
       moments: [{
+        momentId: "capture/34", playedUci: "d1d2", evidence: { bestLine: [{ uci: trainable ? "d1d5" : "d1d3" }], threat: { uci: "d5d1" } },
         kind: "missed-threat", side: "attack", patternKey: "missed-threat:hangingPiece",
         moveNumber: 18, ply: 34, fen: "4k3/8/8/3r4/8/8/8/3QK3 w - - 0 18", bestUci: "d1d5",
       }],
@@ -59,11 +61,11 @@ describe("owner launch views", () => {
       nemesis: { get: () => ({
         log: async () => [{ oid: "tip", message: `Review\n\nNemesis-Game: ${gameId}` }],
         readFile: async (path: string) => JSON.stringify(path === "style.json" ? {
-          generation: 99,
+          generation: 99, openingTargets: [opening],
           targetPatterns: [{ exploit: "missed-capture" }, { exploit: "rookEndgame" }],
         } : {
           gamesAnalyzed: 5,
-          recentGames: [{ gameId, exploits: [["missed-capture", "missed-threat", 1]] }],
+          recentGames: [{ gameId, opening, exploits: [["missed-capture", "missed-threat", 1]] }],
         }),
       }) },
       mistakeBank: { get: () => ({ getReview, listGames: async () => ({ games: [{ gameId, result: "loss" }] }) }) },
@@ -75,7 +77,12 @@ describe("owner launch views", () => {
     expect(html).toContain("arrow from d1 to d5");
     expect(html).toContain("Opponent &lt;3");
     expect(html).toContain("You missed a capture you could make.");
-    expect(html.match(/class="nem-board"/g)).toHaveLength(1);
+    expect(html.match(/class="nem-board"/g)).toHaveLength(2);
+    expect(html.match(/class="nem-counter"/g)).toHaveLength(3);
+    expect(html).toContain('href="/rematch" target="_top"');
+    expect(html.match(/Practise this position/g) ?? []).toHaveLength(trainable ? 1 : 0);
+    if (trainable) expect(html).toContain('href="/drills?moment=capture%2F34" target="_top"');
+    expect(html.slice(html.indexOf("</header>"))).not.toContain("/drills?moment=");
     expect(getReview).toHaveBeenCalledTimes(1);
   });
 

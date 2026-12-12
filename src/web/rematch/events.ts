@@ -7,7 +7,9 @@ export async function watchMatch(
   signal: AbortSignal,
   onState: (match: MatchState) => void,
 ): Promise<void> {
-  return watchEvents(url, token, signal, (_, data) => onState(data as MatchState));
+  return watchEvents(url, token, signal, (event, data) => {
+    if (event === "state" || event === "movePlayed" || event === "finished") onState(data as MatchState);
+  });
 }
 
 export async function watchEvents(

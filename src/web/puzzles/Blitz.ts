@@ -38,8 +38,8 @@ function sourceNote(puzzle: BlitzPuzzle) {
 
 type OwnPuzzle = Extract<BlitzPuzzle, { source: "own" }>;
 
-function analysisLink(puzzle: OwnPuzzle, last: boolean) {
-  const link = node("a", "review-link", last ? "Analyse this move" : "Leave round to analyse this move");
+function analysisLink(puzzle: OwnPuzzle) {
+  const link = node("a", "review-link", "Analyse");
   link.href = "/analysis?" + new URLSearchParams({
     game: puzzle.gameId, view: "moment", hash: puzzle.pgnHash, ply: String(puzzle.ply),
   });
@@ -52,9 +52,13 @@ function practiceList(missed: OwnPuzzle[]) {
   section.append(node("h3", "", "Practise without the clock"), list);
   for (const puzzle of missed) {
     const item = node("li", "");
-    const link = node("a", "review-link", `vs ${puzzle.opponent} · Move ${puzzle.moveNumber}`);
+    const label = `vs ${puzzle.opponent} · Move ${puzzle.moveNumber}`;
+    const link = node("a", "review-link", "Practise");
     link.href = "/drills?" + new URLSearchParams({ moment: puzzle.momentId });
-    item.append(link);
+    const analysis = analysisLink(puzzle);
+    link.setAttribute("aria-label", "Practise " + label);
+    analysis.setAttribute("aria-label", "Analyse " + label);
+    item.append(node("span", "", label), link, analysis);
     list.append(item);
   }
   return section;
@@ -195,10 +199,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       title.textContent = correct ? "Correct · " + solution.san : played ? "You played " + played.san : "Time’s up";
       hint.textContent = correct ? "Solved in " + ((MOVE_MS - timer.remaining(now)) / 1000).toFixed(2) + "s" : "Solution · " + solution.san;
       source.textContent = sourceNote(puzzle);
-      if (!correct && puzzle.source === "own") {
-        missed.push(puzzle);
-        source.append(analysisLink(puzzle, index === puzzles.length - 1));
-      }
+      if (!correct && puzzle.source === "own") missed.push(puzzle);
       score.textContent = solved + " correct";
       index++;
       if (index === puzzles.length) {
