@@ -1,4 +1,5 @@
-import { resolveMatchStyle } from "../../actors/match/style.ts";
+import { focusName, type Focus } from "../../domain/study.ts";
+import { practiceStyle, resolveMatchStyle } from "../../actors/match/style.ts";
 import { readFileSync } from "node:fs";
 import { Chess } from "chess.js";
 import type { Client } from "rivetkit";
@@ -253,7 +254,7 @@ function openingPosition(game: GameRecord, opening: OpeningTarget): Example | nu
   } catch { return null; }
 }
 
-export async function renderNemesis(client: Client<ChessRegistry>, player: string) {
+export async function renderNemesis(client: Client<ChessRegistry>, player: string, training?: Focus) {
   const nemesis = client.nemesis.get([player]);
   const history = await nemesis.log(5).catch(emptyIfActorMissing) ?? [];
   const tip = history[0];
@@ -264,10 +265,10 @@ export async function renderNemesis(client: Client<ChessRegistry>, player: strin
     tip ? nemesis.readFile("style.json", tip.oid).then(parseFile<NemesisStyle>) : null,
     bank.listGames({ limit: 300 }).catch(emptyIfActorMissing),
   ]);
-  const { style, openingSource, patternSource } = resolveMatchStyle({
+  const { style, openingSource, patternSource } = practiceStyle(resolveMatchStyle({
     style: committed, weaknesses, bankGames: listed?.games.slice(0, 60) ?? [],
-  });
-  if (!tip && !style.openingTargets?.length) return page(title, player, "", `<header class="nem-head hero"><div><h1>${title}</h1>
+  }), training);
+  if (!tip && !training && !style.openingTargets?.length) return page(title, player, "", `<header class="nem-head hero"><div><h1>${title}</h1>
     <p class="context">After your first game review, you’ll see what your nemesis learned.</p>
     <div class="nem-actions">${playLink}</div></div></header>`);
 
@@ -367,7 +368,7 @@ export async function renderNemesis(client: Client<ChessRegistry>, player: strin
       ${others.length > 2 ? list(others.slice(2)) : ""}
       ${rows.some(Boolean) ? `<ul class="nem-updates">${rows.join("")}</ul>` : ""}
     </details>` : ""}`,
-  `<header class="nem-head hero"><div><p class="context">Latest profile</p>
+  `<header class="nem-head hero"><div><p class="context">${training ? "Your training plan · " + focusName[training] : "Latest profile"}</p>
     <h1>${escapeHtml(first?.text ?? "Your nemesis is learning how you play.")}</h1>
     ${first ? `<p class="nem-counter">${escapeHtml(first.counter)}</p>` : ""}
     ${summary ? `<p class="context nem-evidence">${escapeHtml(summary)}</p>` : ""}

@@ -265,7 +265,7 @@ export interface BotMove {
 export interface PlanEvidence {
   patternKey?: string;
   gamesSeen?: number;
-  source?: "commit" | "legacy" | "bank";
+  source?: "commit" | "legacy" | "bank" | "practice";
 }
 
 export type MatchImportStatus =
@@ -273,6 +273,8 @@ export type MatchImportStatus =
   | { state: "retrying"; failures: number; retryAt: number };
 
 export interface MatchState {
+  study?: { studyId: string; slot: number };
+  repetition?: true;
   matchId: string;
   playerId: string;
   ownerColor: Color;

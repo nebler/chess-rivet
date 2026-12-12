@@ -1,3 +1,4 @@
+import type { Focus } from "../../domain/study.ts";
 import { openingSample } from "../../bot/openings.ts";
 import { behaviors, deriveOpeningTargets, exploitFor, openingPreferences, type Exploit } from "../../bot/strategy.ts";
 import type { BotMove, Color, ImportedGame, MatchState } from "../../domain/types.ts";
@@ -40,7 +41,7 @@ export function resolveMatchStyle({ style, weaknesses, bankGames }: {
 // Earlier saved games have the exact style but no reliable record of its source.
 export type PinnedStyle = {
   style: NemesisStyle;
-  patternSource?: "legacy" | "commit";
+  patternSource?: "legacy" | "commit" | "practice";
   openingSource?: "bank" | "commit";
 };
 
@@ -69,4 +70,12 @@ export function matchPlan(input: PinnedStyle, ownerColor: Color, move?: {
     id: "opening", behavior: opening.behavior, gamesSeen: opening.gamesSeen,
     ...(input.openingSource && { source: input.openingSource }),
   } : null;
+}
+
+/** A deliberate training preference is separate from evidence of actual mistakes. */
+export function practiceStyle<T extends PinnedStyle>(input: T, focus?: Focus): T {
+  if (!focus) return input;
+  const target: StyleTargetPattern = { exploit: focus, kind: "missed-threat", patternKey: "practice:" + focus,
+    behavior: behaviors[focus], gamesSeen: 0, occurrences: 0, weight: 1 };
+  return { ...input, patternSource: "practice", style: { ...input.style, targetPatterns: [target], openingTargets: [] } };
 }

@@ -178,6 +178,7 @@ export async function createLocalRivetHarness(
         env: {
           ...cleanRivetEnv(process.env),
           RIVETKIT_STORAGE_PATH: storage,
+          CHESS_STUDY_DIR: join(storage, "studies"),
           RIVET_LOG_LEVEL: process.env.RIVET_LOG_LEVEL ?? "error",
           TEST_ENGINE_PORT: String(port),
           TEST_STORAGE_DIR: storage,

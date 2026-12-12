@@ -504,9 +504,14 @@ try {
       await centerBoard();
       const empty = await center("a4");
       const scroll = await page.evaluate(() => scrollY);
+      // Deliver a gesture over multiple frames so Chrome does not coalesce
+      // both moves into the end event on a busy runner.
+      assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("[data-square]")?.dataset.square, empty), "a4");
       const swipe = await page.touchscreen.touchStart(empty.x, empty.y);
-      await swipe.move(empty.x, empty.y - 40);
-      await swipe.move(empty.x, empty.y - 100);
+      for (let distance = 20; distance <= 120; distance += 20) {
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+        await swipe.move(empty.x, empty.y - distance);
+      }
       await swipe.end();
       await page.waitForFunction(before => scrollY > before, {}, scroll);
       assert.deepEqual(await boardAndMoves(), position);

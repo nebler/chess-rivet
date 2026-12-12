@@ -7,6 +7,7 @@ import { openAnalysis } from "./analysis/App.ts";
 import { rematchApp } from "./rematch/App.ts";
 import { openBlitz } from "./puzzles/Blitz.ts";
 import { puzzlesApp } from "./puzzles/App.ts";
+import { openStudy, recentStudies } from "./rematch/studies.ts";
 import { openNemesis } from "./nemesis.ts";
 import { mountThemeSwitch } from "./theme.ts";
 import { BrowserHost } from "@effect/ui/html";
@@ -57,13 +58,27 @@ window.addEventListener("pageshow", (event) => {
 
 /** Nemesis: the practice game first, then what the nemesis has learned about you, on one page. */
 function openRematch(credentials: Credentials) {
+  const preview = Effect.runSync(SubscriptionRef.make({ weakness: "", symbol: "mistake" }));
+  const query = new URLSearchParams(location.search);
+  const study = query.get("study");
+  if (study) {
+    document.querySelector("h1")!.textContent = "Take my turn";
+    void openStudy(credentials, mount, study, Number(query.get("line")), (game, matchId, update) => {
+      Layer.launch(BrowserHost.mount(rematchApp(credentials, preview, { matchId, update }), {}, game)).pipe(Effect.runFork);
+    }).catch(error => {
+      const note = document.createElement("p");
+      note.setAttribute("role", "alert");
+      note.textContent = errorText(error);
+      mount.replaceChildren(note, recentStudies(credentials));
+    });
+    return;
+  }
   const game = document.createElement("div");
   const profile = document.createElement("section");
   profile.className = "nemesis-profile";
   profile.id = "profile";
   profile.setAttribute("aria-label", "Nemesis profile");
-  mount.replaceChildren(game, profile);
-  const preview = Effect.runSync(SubscriptionRef.make({ weakness: "", symbol: "mistake" }));
+  mount.replaceChildren(game, recentStudies(credentials), profile);
   Layer.launch(BrowserHost.mount(rematchApp(credentials, preview), {}, game)).pipe(Effect.runFork);
   openNemesis(credentials, profile, value => Effect.runFork(SubscriptionRef.set(preview, value)));
 }

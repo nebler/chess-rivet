@@ -1,3 +1,4 @@
+import { takeTurn } from "../../rematch/studies.ts";
 import { isTrainableMoment } from "../../../puzzles/eligibility.ts";
 import { Chess } from "chess.js";
 import { scanDelay } from "../shared/scan.ts";
@@ -159,6 +160,7 @@ export const view: AnalysisView = {
       const index = ctx.losses.findIndex((g) => g.gameId === ctx.game.gameId);
       const next = ctx.losses[index + 1];
       const actions = node("div", "an-actions");
+      actions.append(takeTurn(ctx.credentials, { gameId: ctx.game.gameId, pgnHash: ctx.game.pgnHash, ply }));
       const lesson = ctx.review.moments.find(m => m.ply === ply && m.fen === detail.fenBefore && isTrainableMoment(m));
       if (lesson) {
         const practice = node("a", "button-primary", "Practise this position");

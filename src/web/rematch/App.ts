@@ -54,7 +54,7 @@ const query = (match: MatchState) => `?gameId=${encodeURIComponent(`rematch:${ma
 // Finish following the actor before asking the bank for the review.
 const following = (match: MatchState) => match.status === "ongoing" ||
   match.importStatus?.state === "pending" || match.importStatus?.state === "retrying";
-const readyForReview = (match: MatchState) => !following(match) &&
+const readyForReview = (match: MatchState) => !match.study && !following(match) &&
   match.importStatus?.state !== "failed" && match.history.length > 0;
 const refresh = (match: MatchState, revision: number) => following(match)
   ? request("get", matchPath(match), null, true, revision)
@@ -95,10 +95,11 @@ const FollowMoves = Mount.make("FollowMoves", { args: { count: Schema.Number } }
 const reviewLimit = 45;
 const promotions = { q: "Queen", r: "Rook", b: "Bishop", n: "Knight" } as const;
 
-export function rematchApp(credentials: Credentials, preview: SubscriptionRef.SubscriptionRef<ProfilePreview>) {
+export function rematchApp(credentials: Credentials, preview: SubscriptionRef.SubscriptionRef<ProfilePreview>,
+  study?: { matchId: string; update: (match: MatchState) => void }) {
   const base = `/api/players/${encodeURIComponent(credentials.player)}`;
   const savedMatchKey = `chess-rivet:rematch:${credentials.player}`;
-  const restoreId = sessionStorage.getItem(savedMatchKey);
+  const restoreId = study?.matchId ?? sessionStorage.getItem(savedMatchKey);
   const restore = (id: string) => request("restore", `/matches/${encodeURIComponent(id)}`);
   const layer = Request.toLayer(({ operation, path, body, delay, revision }) => Effect.promise(async (signal) => {
     try {
@@ -113,7 +114,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
         return Message.Reply({ operation, revision, value: null, error: "" });
       }
       if (operation === "restore" && response.status === 404) {
-        sessionStorage.removeItem(savedMatchKey);
+        if (!study) sessionStorage.removeItem(savedMatchKey);
         return Message.Reply({ operation, revision, value: null, error: "" });
       }
       if (!response.ok) {
@@ -122,6 +123,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
           : reply?.error ?? "Request failed. Try again.");
       }
       const value = isView ? await response.text() : await response.json();
+      if (study && !isView && value?.study) study.update(value);
       if (operation === "start") sessionStorage.setItem(savedMatchKey, (value as MatchState).matchId);
       return Message.Reply({ operation, revision, value, error: "" });
     } catch (error) {
@@ -134,6 +136,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
     () => Stream.callback<typeof Message.Type>((queue) => Effect.promise(async (signal) => {
       try {
         await watchMatch(base + matchPath(match) + "/events", credentials.token, signal, (value) => {
+          study?.update(value);
           Queue.offerUnsafe(queue, Message.Live({ value, revision }));
         });
       } catch {
@@ -152,7 +155,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
     },
     subscriptions: ({ model }) => {
       const match = model.match as MatchState | null;
-      if (!match) return [previewUpdates];
+      if (!match) return study ? [] : [previewUpdates];
       return following(match) && !model.busy && !model.polling ? [subscribe(match, model.revision)] : [];
     },
     update: {
@@ -282,6 +285,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
       const finished = match !== null && match.status !== "ongoing";
       const reason = match?.status === "resigned" ? "You resigned" : match?.status === "checkmate" ? "Checkmate"
         : match?.status === "stalemate" ? "Stalemate"
+        : match?.repetition ? "Threefold repetition"
         : chess.isInsufficientMaterial() ? "Insufficient material"
         : chess.isDrawByFiftyMoves() ? "Fifty-move rule" : "Drawn position";
       const won = match?.result === (match?.ownerColor === "white" ? "1-0" : "0-1");
@@ -320,15 +324,15 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
                 .children(h.i.children(), h.i.children(), h.i.children()) : null),
               finished ? h.p.class("match-result").children(reason, h.strong.children(match.result === "1/2-1/2" ? "½–½" : (match.result ?? "").replace("-", "–"))) : null,
             ),
-            !match && !model.restoreId ? choices : null,
-            finished ? h.div.class("rematch-replay").children(h.h3.children("Play again"), choices) : null,
+            !match && !model.restoreId ? study ? h.p.children("This line is no longer available.") : choices : null,
+            finished && !study ? h.div.class("rematch-replay").children(h.h3.children("Play again"), choices) : null,
             error,
             model.restoreId && !model.busy ? button("Retry restore", Message.RetryRestore()) : null,
             retrying && match?.botRetry ? h.p.attr("role", "status").class("drill-meta retry-status").children(
               `Game saved · Retry ${match.botRetry.failures} is automatic`,
             ) : null,
             model.syncError ? h.p.attr("role", "status").children(model.syncError) : null,
-            weakness || decision ? h.div.class("plan").children(
+            !study && (weakness || decision) ? h.div.class("plan").children(
               h.span.class("sym-slot").attr("aria-hidden", "true").onMount(SymbolMount({ key: plan ? planSymbol(plan.id, plan.behavior) : model.focusSymbol })),
               h.div.children(h.p.class("plan-k").children(copy?.label ?? (match ? "Last move" : "Profile preview")),
                 h.p.class("plan-v").children(copy?.text ?? plainPlan(weakness || decision!.reason)),
@@ -389,11 +393,12 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
               ? h.p.attr("role", "alert").class("drill-meta").children("The game couldn’t be added to your reviews.")
               : finished && following(match) ? h.p.attr("role", "status").class("drill-meta import-status").children(
                 match.importStatus?.state === "retrying" ? "Game saved. Retrying the review import…" : "Adding game to your reviews…")
-              : finished && history.length > 0 ? model.reviewed ? viewLink("/views/timeline" + query(match), "Review this game")
+              : finished && !study && history.length > 0 ? model.reviewed ? viewLink("/views/timeline" + query(match), "Review this game")
               : model.reviewChecks >= reviewLimit ? h.div.children(
                 h.p.class("drill-meta").children("This review is taking longer than usual."),
                 button("Check for review", Message.RetryReview()),
               ) : h.p.class("drill-meta").children("Waiting for game review…") : null,
+            study ? h.p.class("profile-link").children(h.a.attr("href", "#coach").children("Review this line"), " · Practice only") :
             h.p.class("profile-link").children(h.a.attr("href", "#profile").children("Latest profile"),
               plan ? h.span.children(" · Updates apply to future games.") : null),
             model.opening ? h.p.attr("role", "status").children("Opening view…") : null,

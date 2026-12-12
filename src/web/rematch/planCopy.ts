@@ -62,5 +62,5 @@ export function matchCopy(plan: NonNullable<MatchState["plan"]>) {
   const { id, behavior, source, gamesSeen } = plan;
   const copy = id === "opening" ? openingCopy(behavior) : { text: planCopy[id] ?? behavior, counter: counters[id] };
   const origin = planOrigin(gamesSeen, source);
-  return { ...copy, label: origin ? `This game · ${origin}` : "This game" };
+  return { ...copy, label: source === "practice" ? "Your training plan" : origin ? `This game · ${origin}` : "This game" };
 }

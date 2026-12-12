@@ -1,6 +1,7 @@
 import { randomInt } from "node:crypto";
 import { createBotSession } from "../../bot/index.ts";
-import { matchPlan, resolveMatchStyle, type PinnedStyle } from "./style.ts";
+import type { Focus, Takeover } from "../../domain/study.ts";
+import { practiceStyle, matchPlan, resolveMatchStyle, type PinnedStyle } from "./style.ts";
 import { loadMatchStrength, type ListStrengthGames } from "./strength.ts";
 import { Chess } from "chess.js";
 import { actor, UserError, type ActorSchedule } from "rivetkit";
@@ -16,11 +17,14 @@ export interface MatchDeps {
   importRematch?: (game: ImportedGame, send: (game: ImportedGame) => Promise<void>) => Promise<void>;
 }
 
-type PinnedBotInput = PinnedStyle & { targetElo: number; ownerRating?: number };
+type PinnedBotInput = PinnedStyle & { takeover?: Takeover; targetElo: number; ownerRating?: number };
 
 type Lookup = { matchId: string; playerId?: string };
 type MoveInput = Lookup & { ply: number; uci: string; clientMoveId: string };
-type StartInput = { playerId: string; ownerColor: Color | "random"; initialFen?: string };
+type StartInput = { playerId: string; ownerColor: Color | "random"; initialFen?: string; focus?: Focus;
+  study?: { takeover: Takeover; opponent: Opponent };
+};
+export type Opponent = { nemesisCommit: string | null; botInput: PinnedBotInput };
 type Context = {
   key: string[];
   db: RawAccess;
@@ -38,6 +42,30 @@ type Context = {
     } };
   };
 };
+
+export async function pinOpponent(client: ReturnType<Context["client"]>, playerId: string, focus?: Focus): Promise<Opponent> {
+  const nemesis = client.nemesis.getOrCreate([playerId]);
+  const bank = client.mistakeBank.getOrCreate([playerId]);
+  const [[tip], recent, strength] = await Promise.all([
+    nemesis.log(1),
+    bank.listGames({ limit: 60 }),
+    loadMatchStrength((query) => bank.listGames(query)),
+  ]);
+  const nemesisCommit = tip?.oid ?? null;
+  const [styleFile, weaknessesFile] = nemesisCommit
+    ? await Promise.all([
+        nemesis.readFile("style.json", nemesisCommit),
+        nemesis.readFile("weaknesses.json", nemesisCommit),
+      ])
+    : [null, null];
+  const resolved = resolveMatchStyle({
+    style: styleFile ? JSON.parse(styleFile) : null,
+    weaknesses: weaknessesFile ? JSON.parse(weaknessesFile) : null,
+    bankGames: recent.games,
+  });
+  const botInput: PinnedBotInput = { ...strength, ...resolved };
+  return { nemesisCommit, botInput: practiceStyle(botInput, focus) };
+}
 
 function play(chess: Chess, uci: string) {
   if (!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(uci)) {
@@ -72,6 +100,10 @@ async function load(sql: RawAccess, matchId: string) {
   if (!row) return null;
   const moves = rows.filter((entry) => entry.ply != null);
   const chess = new Chess(String(row.initial_fen));
+  const botInput = JSON.parse(String(row.bot_input)) as PinnedBotInput;
+  const { takeover } = botInput;
+  // Replay the actual game before the attempt to preserve repetition and opening context.
+  for (const uci of takeover?.prefix ?? []) play(chess, uci);
   const history: MatchState["history"] = moves.map((move) => {
     const uci = String(move.uci);
     const san = play(chess, uci).san;
@@ -80,14 +112,16 @@ async function load(sql: RawAccess, matchId: string) {
   });
   const ownerColor = row.owner_color as Color;
   const status = row.status as MatchState["status"];
-  const botInput = JSON.parse(String(row.bot_input)) as PinnedBotInput;
   const importStatus: MatchImportStatus = row.imported ? { state: "imported" }
     : row.import_retry_at ? { state: "retrying", failures: Number(row.import_failures), retryAt: Number(row.import_retry_at) }
     : row.import_failures ? { state: "failed" } : { state: "pending" };
   const state: MatchState = {
     plan: matchPlan(botInput, ownerColor),
     matchId, playerId: String(row.player_id), ownerColor, fen: chess.fen(), history, status,
-    ...(row.result ? { importStatus, result: row.result as NonNullable<MatchState["result"]> } : {}),
+    ...(status === "draw" && chess.isThreefoldRepetition() ? { repetition: true as const } : {}),
+    ...(takeover ? { study: { studyId: takeover.studyId, slot: takeover.slot } } : {}),
+    ...(row.result && !takeover ? { importStatus } : {}),
+    ...(row.result ? { result: row.result as NonNullable<MatchState["result"]> } : {}),
     nemesisCommit: row.nemesis_commit == null ? null : String(row.nemesis_commit),
     ...(row.bot_retry_at ? { botRetry: { failures: Number(row.bot_failures), retryAt: Number(row.bot_retry_at) } } : {}),
     botThinking: status === "ongoing" && chess.turn() !== ownerColor[0],
@@ -140,12 +174,13 @@ export function createMatchActor(deps: MatchDeps = {}) {
     if (match.state.botThinking) {
       const { state, fence, botInput } = match;
       const ply = state.history.length;
-      const seed = `${matchId}:${ply}`;
+      const seed = `${botInput.takeover?.studyId ?? matchId}:${ply}`;
+      const history = [...(botInput.takeover?.prefix ?? []), ...state.history.map(move => move.uci)];
       let reply: BotReply;
       try {
         const choose = deps.choose ?? (bot ??= createBotSession()).choose;
         reply = await choose({
-          ...botInput, fen: state.fen, history: state.history.map(({ uci }) => uci), seed,
+          ...botInput, fen: state.fen, history, seed,
           deadlineMs: Date.now() + 8_000,
         });
         play(match.chess, reply.uci);
@@ -168,7 +203,7 @@ export function createMatchActor(deps: MatchDeps = {}) {
         let decision: string | null = null;
         if (reply.planId && reply.reason) {
           const plan = matchPlan(botInput, state.ownerColor, {
-            planId: reply.planId, history: state.history.map(move => move.uci), uci: reply.uci,
+            planId: reply.planId, history, uci: reply.uci,
           });
           decision = JSON.stringify({
             planId: reply.planId, reason: reply.reason, patternKey: plan?.patternKey,
@@ -290,27 +325,13 @@ export function createMatchActor(deps: MatchDeps = {}) {
         const existing = await load(c.db, matchId);
         if (existing) return (await requireMatch(c, c.db, { matchId, playerId: input.playerId })).state;
         const ownerColor = input.ownerColor === "random" ? (randomInt(2) ? "white" : "black") : input.ownerColor;
-        const client = c.client();
-        const nemesis = client.nemesis.getOrCreate([input.playerId]);
-        const bank = client.mistakeBank.getOrCreate([input.playerId]);
-        const [[tip], recent, strength] = await Promise.all([
-          nemesis.log(1),
-          bank.listGames({ limit: 60 }),
-          loadMatchStrength((query) => bank.listGames(query)),
-        ]);
-        const nemesisCommit = tip?.oid ?? null;
-        const [styleFile, weaknessesFile] = nemesisCommit
-          ? await Promise.all([
-              nemesis.readFile("style.json", nemesisCommit),
-              nemesis.readFile("weaknesses.json", nemesisCommit),
-            ])
-          : [null, null];
-        const resolved = resolveMatchStyle({
-          style: styleFile ? JSON.parse(styleFile) : null,
-          weaknesses: weaknessesFile ? JSON.parse(weaknessesFile) : null,
-          bankGames: recent.games,
-        });
-        const botInput: PinnedBotInput = { ...strength, ...resolved };
+        const { nemesisCommit, botInput: pinned } = input.study?.opponent ?? await pinOpponent(c.client(), input.playerId, input.focus);
+        const botInput = input.study ? { ...pinned, takeover: input.study.takeover } : pinned;
+        const initialFen = chess.fen();
+        if (input.study) {
+          for (const move of input.study.takeover.prefix) play(chess, move);
+          if (chess.isGameOver() || chess.turn() !== ownerColor[0]) throw new UserError("Invalid takeover", { code: "invalid_match" });
+        }
         await wake(c);
         const outcome = terminal(chess);
         const { state, created } = await c.db.transaction(async (tx) => {
@@ -323,7 +344,7 @@ export function createMatchActor(deps: MatchDeps = {}) {
           }
           await tx.execute(`INSERT INTO matches
             (id, player_id, owner_color, initial_fen, bot_input, status, result, finished_at, nemesis_commit)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, matchId, input.playerId, ownerColor, chess.fen(),
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, matchId, input.playerId, ownerColor, initialFen,
             JSON.stringify(botInput), outcome.status, outcome.result ?? null, outcome.result ? Date.now() : null,
             nemesisCommit);
           return { state: (await requireMatch(c, tx, { matchId })).state, created: true };

@@ -4,6 +4,10 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Chess } from "chess.js";
+import { Studies, StudyError } from "./studies/index.ts";
+import type { Focus } from "../domain/study.ts";
+import { join } from "node:path";
+import { existsSync } from "node:fs";
 import type { Client } from "rivetkit";
 import {
   createMountableNemesisGitHandler,
@@ -26,6 +30,7 @@ export const MAX_PROFILE_ID_LENGTH = 128;
 const PLAYER_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 export interface HttpServerOptions {
+  readonly studyDir?: string;
   readonly defaultPlayerId?: string;
   readonly host?: string;
   readonly port?: number;
@@ -216,7 +221,11 @@ export function createBankHttpHandler(
       )
     : null;
 
-  return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+  const dir = options.studyDir ?? process.env.CHESS_STUDY_DIR ?? join(process.env.RIVETKIT_STORAGE_PATH || ".data", "studies");
+  let studies: Studies | undefined;
+  const store = () => studies ??= new Studies(client, dir);
+  const focus = (player: string) => (studies || existsSync(join(dir, "index.sqlite"))) ? store().focus(player)?.focus : undefined;
+  const handler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const method = req.method ?? "GET";
     try {
       let url: URL;
@@ -295,6 +304,13 @@ export function createBankHttpHandler(
         return;
       }
       const rest = playerMatch[2] ?? "";
+
+      if (rest === "studies" || rest.startsWith("studies/")) {
+        const input = method === "POST" ? await readBoundedJsonBody(req, maxBodyBytes) : {};
+        const result = await store().request(playerId, rest, method, input);
+        sendJson(res, 200, result, { "cache-control": "no-store" });
+        return;
+      }
 
       if (method === "GET" && rest === "nemesis/events") {
         // Subscribe even before the first review creates a profile.
@@ -494,7 +510,7 @@ export function createBankHttpHandler(
       if (method === "GET" && (rest === "views/nemesis" || rest === "views/timeline")) {
         const gameId = parseBoundedString("gameId", url.searchParams.get("gameId"), MAX_GAME_ID_LENGTH);
         const html = rest === "views/nemesis"
-          ? await renderNemesis(client, playerId)
+          ? await renderNemesis(client, playerId, focus(playerId))
           : await renderTimeline(client, playerId, gameId);
         res.writeHead(200, {
           "content-type": "text/html; charset=utf-8",
@@ -529,10 +545,10 @@ export function createBankHttpHandler(
         sendJson: (status, body) => sendJson(res, status, body, { "cache-control": "no-store" }),
         body: () => readBoundedJsonBody(req, maxBodyBytes),
       })) return;
-      if (await handleMatchRoute(client, req, res, playerId, rest, maxBodyBytes)) return;
+      if (await handleMatchRoute(client, req, res, playerId, rest, maxBodyBytes, rest === "matches" ? focus(playerId) : undefined)) return;
       sendJson(res, 404, { error: "Not found", path });
     } catch (err) {
-      if (err instanceof HttpRequestError) {
+      if (err instanceof HttpRequestError || err instanceof StudyError) {
         sendJson(res, err.status, { error: err.message },
           err.status === 413 ? { connection: "close" } : undefined);
         return;
@@ -544,6 +560,7 @@ export function createBankHttpHandler(
       if (!res.destroyed) sendJson(res, 500, { error: "Internal server error" });
     }
   };
+  return Object.assign(handler, { close: async () => studies?.close() });
 }
 
 const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
@@ -593,6 +610,7 @@ export async function startHttpServer(
     close: async () => {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
+      await handler.close();
     },
   };
 }
@@ -628,6 +646,7 @@ async function handleMatchRoute(
   playerId: string,
   path: string,
   maxBodyBytes: number,
+  focus?: Focus,
 ): Promise<boolean> {
   const matchRoute = /^matches\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?:\/(moves|resign|events))?$/.exec(path);
   try {
@@ -645,7 +664,7 @@ async function handleMatchRoute(
         throw new HttpRequestError(400, "Invalid initial FEN");
       }
       const state = await client.match.getOrCreate([randomUUID()]).start({
-        playerId, ownerColor, ...(initialFen !== undefined ? { initialFen } : {}),
+        playerId, ownerColor, ...(focus && { focus }), ...(initialFen !== undefined ? { initialFen } : {}),
       });
       sendJson(res, 201, state);
       return true;

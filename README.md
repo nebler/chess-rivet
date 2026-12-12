@@ -6,7 +6,7 @@ Each player has two durable Rivet actors and each rematch has its own actor. Eac
 
 1. **`mistakeBank[playerId]`** — polls Chess.com monthly archives on a durable schedule (default every 5 minutes), deduplicates games by canonical external ID + PGN hash, reviews new games in resumable fenced slices using Stockfish, and publishes moment summaries to the player's nemesis actor.
 2. **`nemesis[playerId]`** — embeds `grove-store` (`new Repository(sql)`) in its own SQLite database, commits one Git commit per reviewed game (`weaknesses.json`, `openings.json`, `style.json`, `README.md`, plus durable per-revision receipts under `receipts/`), and serves read-only `git clone` over smart HTTP behind an owner token.
-3. **`match[matchId]`** pins a Nemesis profile, stores moves and the bot’s choice of plan, and resumes unfinished turns after a restart. Finished games flow back into the bank for review.
+3. **`match[matchId]`** pins a Nemesis profile, stores moves and the bot’s choice of plan, and resumes unfinished turns after a restart. Finished rematches flow back into the bank for review. Study lines stay separate.
 
 Run `pnpm test:rivet` after setup to see [how the actors recover](#verify-recovery-locally) when a process stops during a review, publication or turn.
 
@@ -86,7 +86,7 @@ pnpm test    # Full Vitest suite (unit, engine, grove/nemesis, HTTP/lifecycle, c
 pnpm test:browser
 ```
 
-`pnpm test:browser` builds the web app and runs the Rematch, Games onboarding, Analysis, Progress, catalog puzzle, and drill feedback browser checks with local fixtures. Drill feedback uses Stockfish. Set `CHROME_PATH` to your Chrome executable if Chrome is outside the standard macOS location.
+`pnpm test:browser` builds the web app and runs the Rematch, Take my turn, Games onboarding, Analysis, Progress, catalog puzzle, and drill feedback browser checks with local fixtures. Drill feedback uses Stockfish. Set `CHROME_PATH` to your Chrome executable if Chrome is outside the standard macOS location.
 
 ### Run the live browser checks
 
@@ -118,6 +118,38 @@ Once the bank has a reviewed game with a due mistake, run `DRILL_SMOKE_URL=http:
 4. Play **Nemesis** to test a defense against the plan saved at the start of the match. The profile below the board updates as reviews finish. A plan with a playable example links to the original position.
 5. In **Progress**, choose a time class or Nemesis practice. **After practice** compares equal numbers of rated games immediately before and after the first graded puzzle for a theme. Each game counts at most once per theme. The comparison uses game end times and excludes games ending in the same second as the attempt. With fewer than five games per group, it shows counts only.
 
+## Take my turn
+
+Open a loss in **Analysis → The moment**, pick one of your moves, then choose **Take my turn**. Play the position against Nemesis. Return through **Nemesis → Saved lines**.
+
+- **Line A**, **B** and **C** start immediately before the same move. They share the original moves, including repetition history, and one saved opponent profile. Each continuation has its own Rivet match and recovery schedule.
+- **Compare lines** scrubs through the original game and your attempts together. Shorter lines stop at their last position. Practice results stay out of your game history, ratings and mistake counts.
+- **Review this line** opens the coaching journal. The three lines focus on loose pieces, forks and king safety respectively. Stockfish supplies a short continuation for live positions. Notes are private annotations. There is no remote language model.
+- **+ Line** starts with the shared position and review. **Start line … with these notes** forks the current Durable Pi conversation including prior analysis. Later entries stay independent. The view shows up to 30 recent entries.
+- **Train Nemesis on this plan** applies one focus to future rematches. **Return to learned plans** removes that preference. Each study has one permanent choice. Another study can set a new preference. Games already in progress keep their original opponent.
+
+The self-hosted HTTP process stores its study index, Pi conversations and selection ledger in `CHESS_STUDY_DIR` (default `studies` under `RIVETKIT_STORAGE_PATH` or `.data`). Back these files up with the actor data. Use one HTTP process per study directory.
+
+### Optional Jom integration
+
+Historical play, comparison and journals work without Jom. Plan selection requires access to a separate Jom checkout containing revision `0a72634bc174e5585ae65c69a6be3d89cb15b8f3` and Node 24.22 or later in the 24.x series.
+
+```bash
+# JOM_DIR defaults to ../jom
+pnpm setup:jom
+pnpm test:rivet
+```
+
+Setup extracts the pinned packages into ignored local storage. Sekali records the winning plan and fences the others. Chess Rivet saves the decision receipt and practice preference together in SQLite. An interrupted selection is retried on the next study request. Without the ledger, choosing a plan returns HTTP 503 and leaves the profile unchanged.
+
+### Live engine fork experiment
+
+With the same checkout and the matching Alpine image at `$JOM_DIR/kunang/.cache/alpine.erofs` (or set `KUNANG_DISTRO`), run `pnpm test:jom`. The script checks the image digest, installs the guest harness dependencies under `.data` and starts an isolated local Kunang test runner with RivetKit 3.1.3.
+
+The [recorded run](docs/experiments/rook-fork.json) starts one king-and-rook versus king search process. After a 542-node search it forks the live guest while the process waits for input. Both copies answer a different cached position without searching more nodes. Deeper searches diverge to 608 and 707 nodes. The test waits for both saves, restarts the runner and engine, and verifies that the process marker, PID, counters and cached answers survive independently.
+
+This experiment tests a small search engine between commands. Stockfish and Maia still run on the host. Forking either engine during an active search remains untested.
+
 ## Five-second Blitz puzzles
 
 Open **Puzzles → Blitz · 5s** (`/drills?mode=blitz`). Each round has ten positions. Play one move before the timer expires, then review the solution and advance when ready. Scoring accepts the recorded first move or any immediate checkmate.
@@ -144,6 +176,7 @@ Run `pnpm test:rivet` from the repository root. The tests start local Rivet runn
 | The bot fails twice | The match stores a retry deadline, ignores early retries and finishes the turn on its own. |
 | A finished match fails to import twice before a restart | The actor waits for its deadline, then imports the game once without an open browser. An invalid game stops retrying. |
 | The bank saves the game but its reply is lost | The retry keeps the original game, import time and pinned profile even if a new review has arrived. |
+| A study restarts after a repetition draw and independent continuations | The boards, forked journals and selected plan survive. With Jom installed, competing plan choices yield one winner. |
 
 To see the live profile in the app, keep **Nemesis** open while a new game finishes review. The profile updates in place. A game already in progress keeps the opponent it started with.
 
