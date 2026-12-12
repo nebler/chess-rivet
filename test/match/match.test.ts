@@ -78,6 +78,45 @@ it.each([
     .toMatchObject({ status, result: "1/2-1/2", botThinking: false });
 });
 
+it("streams only new Nemesis commits for the subscribed player", async () => {
+  const url = harness.events.findLast((event) => event.event === "http")!.url;
+  const path = `${url}/api/players/profile-owner/nemesis/events`;
+  expect((await fetch(path)).status).toBe(401);
+  const controller = new AbortController();
+  try {
+    const response = await fetch(path, {
+      headers: { authorization: "Bearer test-owner-token" },
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]),
+    });
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    async function nextEvent() {
+      while (!buffer.includes("\n\n")) {
+        const { done, value } = await reader.read();
+        if (done) throw new Error("Profile stream closed early");
+        buffer += decoder.decode(value, { stream: true });
+      }
+      const end = buffer.indexOf("\n\n");
+      const [event, data] = buffer.slice(0, end).split("\n");
+      buffer = buffer.slice(end + 2);
+      return [event, JSON.parse(data!.slice("data: ".length))];
+    }
+    expect(await nextEvent()).toEqual(["event: ready", {}]);
+    const profile = client.nemesis.getOrCreate(["profile-owner"]);
+    const meta = { authToken: "test-internal" };
+    await client.nemesis.getOrCreate(["other-profile"]).applyGame("other", "v1", [], meta);
+    const first = await profile.applyGame("first", "v1", [], meta);
+    expect(await nextEvent()).toEqual(["event: profileUpdated", { gameId: "first", commitHash: first.commitHash }]);
+    expect((await profile.applyGame("first", "v1", [], meta)).alreadyApplied).toBe(true);
+    const second = await profile.applyGame("second", "v1", [], meta);
+    expect(await nextEvent()).toEqual(["event: profileUpdated", { gameId: "second", commitHash: second.commitHash }]);
+  } finally {
+    controller.abort();
+  }
+}, 15_000);
+
 it("authenticates match routes and streams live match events", async () => {
   const url = harness.events.findLast((event) => event.event === "http")!.url;
   const base = `${url}/api/players/web-owner/matches`;

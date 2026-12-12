@@ -54,6 +54,7 @@ it("accepts a single answer strictly before five seconds, even if a frame runs l
 it("draws four personal positions, four recurring themes and two general tactics near the target", () => {
   const starts = new Chess().moves({ verbose: true });
   const own = starts.slice(0, 7).map((move, i) => ({
+    gameId: "game" + i, pgnHash: "v", ply: 1, momentId: "moment" + i,
     fen: move.after, solution: "e7e5", pressure: i === 6, opponent: "rival", moveNumber: 1, played: "c5",
   }));
   const catalog = starts.slice(7).map((move, i) => ({
@@ -101,7 +102,8 @@ it("uses the current profile, counts distinct games, and prioritizes pressure on
     }
     const profile = await blitzProfile(sql, "profile");
     expect(profile.own).toHaveLength(2);
-    expect(profile.own.find(p => p.pressure)).toMatchObject({ opponent: "Rival", moveNumber: 2 });
+    expect(profile.own.find(p => p.pressure)).toMatchObject({ opponent: "Rival", moveNumber: 2,
+      gameId: "loss", pgnHash: "hash", ply: 3, momentId: "loss3" });
     expect(profile.recurring).toEqual([{ theme: "fork", games: 2, group: "blitz" }, { theme: "pin", games: 2, group: "rapid" }]);
     expect(blitzRound([], profile).filter(p => p.source === "own")).toEqual([expect.objectContaining({ pressure: true })]);
     await sql.execute("UPDATE moments SET best_uci = played_uci");

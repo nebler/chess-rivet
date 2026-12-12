@@ -14,7 +14,7 @@ export async function blitzProfile(sql: RawAccess, profileId: string): Promise<B
         AND r.profile_id = ? AND r.review_committed_at IS NOT NULL
     )
     SELECT g.game_id, g.time_class, g.color, g.opponent, g.result,
-      m.fen, m.move_number, m.played_san, m.best_uci, m.motif, (${eligible}) AS trainable,
+      m.pgn_hash, m.ply, m.moment_id, m.fen, m.move_number, m.played_san, m.best_uci, m.motif, (${eligible}) AS trainable,
       EXISTS (SELECT 1 FROM json_each(g.insights_json) i
         WHERE json_extract(i.value, '$.kind') = 'time-pressure'
         AND json_extract(i.value, '$.ply') = m.ply) AS pressure
@@ -36,6 +36,8 @@ export async function blitzProfile(sql: RawAccess, profileId: string): Promise<B
     if (group !== "blitz" || row.result !== "loss" || !row.trainable) continue;
     if (String(row.fen).split(" ")[1] !== (row.color === "white" ? "w" : "b")) continue;
     own.push({
+      gameId: String(row.game_id), pgnHash: String(row.pgn_hash),
+      ply: Number(row.ply), momentId: String(row.moment_id),
       fen: String(row.fen), solution: String(row.best_uci),
       opponent: String(row.opponent), moveNumber: Number(row.move_number),
       played: String(row.played_san), pressure: Boolean(row.pressure),

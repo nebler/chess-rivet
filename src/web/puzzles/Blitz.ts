@@ -36,6 +36,30 @@ function sourceNote(puzzle: BlitzPuzzle) {
   return `Lichess ${puzzle.rating} · ${reason}`;
 }
 
+type OwnPuzzle = Extract<BlitzPuzzle, { source: "own" }>;
+
+function analysisLink(puzzle: OwnPuzzle, last: boolean) {
+  const link = node("a", "review-link", last ? "Analyse this move" : "Leave round to analyse this move");
+  link.href = "/analysis?" + new URLSearchParams({
+    game: puzzle.gameId, view: "moment", hash: puzzle.pgnHash, ply: String(puzzle.ply),
+  });
+  return link;
+}
+
+function practiceList(missed: OwnPuzzle[]) {
+  const section = node("section", "blitz-practice");
+  const list = node("ul", "");
+  section.append(node("h3", "", "Practise without the clock"), list);
+  for (const puzzle of missed) {
+    const item = node("li", "");
+    const link = node("a", "review-link", `vs ${puzzle.opponent} · Move ${puzzle.moveNumber}`);
+    link.href = "/drills?" + new URLSearchParams({ moment: puzzle.momentId });
+    item.append(link);
+    list.append(item);
+  }
+  return section;
+}
+
 export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   const levelKey = "chess-rivet:blitz:level:" + encodeURIComponent(credentials.player);
   let level = START_LEVEL;
@@ -106,14 +130,15 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   let index = 0;
   let solved = 0;
   let expired = 0;
+  const missed: OwnPuzzle[] = [];
 
   function start() {
+    const keyboard = button.matches(":focus-visible");
     button.disabled = true;
     const puzzle = puzzles[index]!;
     const color = new Chess(puzzle.fen).turn();
     const stage = new Stage(color === "w" ? "white" : "black", { coords: true });
     stage.set(puzzle.fen);
-    const keyboard = button.matches(":focus-visible");
     const mark = marks.children[index]!;
     mark.className = "current";
     counter.textContent = "Puzzle " + (index + 1) + " of " + puzzles.length;
@@ -160,11 +185,20 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       mark.textContent = correct ? "✓" : result === "timeout" ? "–" : "×";
       stage.wash(solution.from, solution.to);
       stage.arrow(solution.from, solution.to, "good");
-      stage.el.setAttribute("aria-label", "Solution " + solution.san + " from " + solution.from + " to " + solution.to);
+      let label = `Solution ${solution.san} from ${solution.from} to ${solution.to}`;
+      if (result === "miss" && played) {
+        stage.arrow(played.from, played.to, "threat", { thin: true });
+        label = `You played ${played.san} from ${played.from} to ${played.to}. ${label}`;
+      }
+      stage.el.setAttribute("aria-label", label);
       root.dataset.state = result;
       title.textContent = correct ? "Correct · " + solution.san : played ? "You played " + played.san : "Time’s up";
       hint.textContent = correct ? "Solved in " + ((MOVE_MS - timer.remaining(now)) / 1000).toFixed(2) + "s" : "Solution · " + solution.san;
       source.textContent = sourceNote(puzzle);
+      if (!correct && puzzle.source === "own") {
+        missed.push(puzzle);
+        source.append(analysisLink(puzzle, index === puzzles.length - 1));
+      }
       score.textContent = solved + " correct";
       index++;
       if (index === puzzles.length) {
@@ -182,6 +216,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
         score.textContent = solved + " / " + index;
         record.textContent = (index - expired - solved) + " missed · " + expired + " timed out · Best " + best + "/" + index + adjustment;
         button.textContent = "Play again";
+        if (missed.length) panel.append(practiceList(missed));
         button.onclick = () => void openBlitz(mount, credentials);
       } else {
         button.textContent = "Next puzzle";

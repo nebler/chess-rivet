@@ -1,0 +1,104 @@
+import { themeFrame, withTheme } from "./theme.ts";
+import type { Credentials } from "./games/api.ts";
+import { watchEvents } from "./rematch/events.ts";
+
+/** The live profile is independent of the opponent pinned to the current match. */
+export function openNemesis(credentials: Credentials, mount: HTMLElement) {
+  const base = "/api/players/" + encodeURIComponent(credentials.player);
+  const lifecycle = new AbortController();
+  const { signal } = lifecycle;
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  status.textContent = "Loading view…";
+  mount.replaceChildren(status);
+  const frame = document.createElement("iframe");
+  frame.title = "Nemesis profile";
+  frame.className = "owner-frame";
+  frame.setAttribute("sandbox", "allow-same-origin allow-top-navigation-by-user-activation");
+  let observer: ResizeObserver | undefined;
+  frame.addEventListener("load", () => {
+    themeFrame(frame);
+    observer?.disconnect();
+    const body = frame.contentDocument?.querySelector("main");
+    if (!body) return;
+    const fit = () => { frame.style.height = Math.ceil(body.getBoundingClientRect().height) + 2 + "px"; };
+    fit();
+    observer = new ResizeObserver(fit);
+    observer.observe(body);
+  });
+
+  let updating = false;
+  let queued = false;
+  let html = "";
+  let refreshTimer: number | undefined;
+  let reconnectTimer: number | undefined;
+  function refreshSoon() {
+    if (signal.aborted || refreshTimer !== undefined) return;
+    refreshTimer = window.setTimeout(() => {
+      refreshTimer = undefined;
+      void refresh();
+    }, 350);
+  }
+  async function refresh() {
+    if (updating) { queued = true; return; }
+    updating = true;
+    try {
+      const response = await fetch(base + "/views/nemesis", {
+        headers: { authorization: `Bearer ${credentials.token}` },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error(response.status === 401 ? "Check your owner token." : "Could not load the view.");
+      const next = await response.text();
+      if (signal.aborted) return;
+      if (html !== next) {
+        const doc = new DOMParser().parseFromString(next, "text/html");
+        for (const script of doc.querySelectorAll("script")) script.remove();
+        if (frame.contentDocument?.querySelector(".nem-extra[open]")) doc.querySelector(".nem-extra")?.setAttribute("open", "");
+        frame.srcdoc = withTheme(`<!doctype html>${doc.documentElement.outerHTML}`);
+        html = next;
+      }
+      if (!frame.isConnected) mount.replaceChildren(frame);
+      status.remove();
+    } catch (error) {
+      if (signal.aborted) return;
+      status.setAttribute("role", "alert");
+      status.textContent = frame.isConnected ? "Couldn’t refresh the profile. " :
+        error instanceof Error ? error.message : "Could not load the view.";
+      const retry = document.createElement("button");
+      retry.className = "control";
+      retry.textContent = "Try again";
+      retry.onclick = () => void refresh();
+      status.append(retry);
+      mount.append(status);
+    } finally {
+      updating = false;
+      if (queued) { queued = false; refreshSoon(); }
+    }
+  }
+
+  let backoff = 1000;
+  async function subscribe() {
+    try {
+      await watchEvents(base + "/nemesis/events", credentials.token, signal, (event) => {
+        // Re-read after subscribing to cover commits made while disconnected.
+        if (event === "ready" || event === "profileUpdated") {
+          backoff = 1000;
+          refreshSoon();
+        }
+      });
+    } catch { /* Reconnect after an interrupted stream. */ }
+    if (signal.aborted) return;
+    reconnectTimer = window.setTimeout(subscribe, backoff);
+    backoff = Math.min(30000, backoff * 2);
+  }
+
+  window.addEventListener("pagehide", () => {
+    lifecycle.abort();
+    observer?.disconnect();
+    clearTimeout(refreshTimer);
+    clearTimeout(reconnectTimer);
+  }, { once: true });
+  void refresh();
+  void subscribe();
+}

@@ -60,13 +60,15 @@ const demoGame = {
   gameId: "demo", opponent: longName, playedAt: 1, importedAt: 2000, color: "black",
   result: "loss", myRating: 1500, opening: longName, reviewPhase: "completed", momentCount: 1,
 };
+let learnedGames = 500;
+const profileStreams = new Set();
 const ownerFixture = {
   nemesis: { get: () => ({
     log: async () => [{ oid: "1234567890", parents: ["parent"], message: "Reviewed the game\n\nNemesis-Game: demo\n" }],
     diff: async () => Array.from({ length: 500 }, (_, i) =>
       ({ path: i === 0 ? "weaknesses.json" : i === 1 ? "openings.json" : `receipts/${i}.json`, status: "modified" })),
     readFile: async (path, commit) => ({
-      "weaknesses.json": JSON.stringify({ gamesAnalyzed: commit === "parent" ? 499 : 500,
+      "weaknesses.json": JSON.stringify({ gamesAnalyzed: commit === "parent" ? 499 : learnedGames,
         patterns: { [weakness.patternKey]: { ...weakness, count: commit === "parent" ? 39 : 40 } },
         history: "long".repeat(55_000) }),
       "openings.json": JSON.stringify({ white: { [longName]: { ...stats, games: commit === "parent" ? 499 : 500 } } }),
@@ -121,6 +123,13 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
     return send(res, 401, { error: "Unauthorized" });
   }
   const path = url.pathname.slice(api.length);
+  if (path === "/nemesis/events") {
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    profileStreams.add(res);
+    res.on("close", () => profileStreams.delete(res));
+    res.write("event: ready\ndata: {}\n\n");
+    return;
+  }
   if (path === "/views/nemesis" || path === "/views/timeline") {
     const html = path.endsWith("nemesis") ? await renderNemesis(ownerFixture, player)
       : await renderTimeline(ownerFixture, player, url.searchParams.get("gameId") ?? undefined);
@@ -155,7 +164,8 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
     ? { fen: "2r3k1/8/8/8/8/8/5PPP/6K1 b - - 0 1", solution: "c8c1", source: "lichess", rating: 1020,
       ...(i === 9 ? {} : { match: { theme: "fork", games: 3, group: "rapid" } }) }
     : { fen: "6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", solution: "a1a8",
-      ...(i === 8 ? { source: "lichess", rating: 990 } : { source: "own", played: "Ra3", moveNumber: 14, opponent: "Rival", pressure: true }) }));
+      ...(i === 8 ? { source: "lichess", rating: 990 } : { source: "own", played: "Ra3", moveNumber: 14, opponent: "Rival", pressure: true,
+        gameId: "game/" + i, pgnHash: "pgn+" + i, ply: 26, momentId: "moment/" + i }) }));
   if (path === "/drills/next") return send(res, 200, {
     due: 1, catalog: "ready", total: 6, completed: 0, clean: 0, streak: 0,
     assignment: { source: "own", id: "smoke", fen: checkmateFen, kind: "missed-threat",
@@ -463,6 +473,14 @@ try {
       assert.match(example, /Move 14/);
       assert.doesNotMatch(example, /Move 4\b/);
       await profileFrame.click(".nem-extra > summary");
+      learnedGames++;
+      assert(profileStreams.size);
+      for (const stream of profileStreams) stream.write('event: profileUpdated\ndata: {"gameId":"demo","commitHash":"new"}\n\n');
+      await page.waitForFunction(count => {
+        const profile = document.querySelector(".owner-frame")?.contentDocument;
+        return profile?.querySelector(".nem-extra[open]") && profile.body.textContent.includes("Learned from " + count);
+      }, {}, learnedGames);
+      learnedGames = 500;
       assert(await profileFrame.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     }
     await screenshot("nemesis");
@@ -610,9 +628,12 @@ try {
       await page.waitForSelector('.blitz[data-state="correct"] .an-arrow');
       assert.match(await page.$eval(".blitz-progress", n => n.textContent), /1 correct/);
       assert.match(await page.$eval(".blitz-source", n => n.textContent), /Blitz loss vs Rival.*Ra3.*under time pressure/);
+      assert.equal(await page.$(".blitz-source a"), null);
       await page.click(next);
       await page.waitForSelector('.blitz[data-state="timeout"] .an-arrow', { timeout: 8000 });
       assert.equal(await page.$(".blitz .an-key"), null);
+      assert.deepEqual(await page.$$eval(".blitz .an-arrow", nodes => nodes.map(n => n.className)), ["an-arrow t-good"]);
+      assert.equal(await page.$eval(".blitz .an-stage", n => n.ariaLabel), "Solution Rc1# from c8 to c1");
       assert.match(await page.$eval(".blitz-status", n => n.textContent), /Rc1#/);
       assert.match(await page.$eval(".blitz-source", n => n.textContent), /Lichess 1020 · fork in 3 of your recent Rapid games/);
       await screenshot("blitz-timeout");
@@ -620,12 +641,19 @@ try {
       await choose("a1");
       await choose("a2");
       await page.waitForSelector('.blitz[data-state="miss"]');
+      assert.equal(await page.$eval(".blitz .an-stage", n => n.ariaLabel), "You played Ra2 from a1 to a2. Solution Ra8# from a1 to a8");
+      assert.deepEqual(await page.$$eval(".blitz .an-arrow", nodes => nodes.map(n => n.className)), ["an-arrow t-good", "an-arrow t-threat thin"]);
+      assert.equal(await page.$eval(".blitz .an-arrow.thin", n => getComputedStyle(n).transitionDuration), "0s");
+      assert.equal(await page.$eval(".blitz-source a", n => n.getAttribute("href")), "/analysis?game=game%2F2&view=moment&hash=pgn%2B2&ply=26");
+      await screenshot("blitz-miss");
       for (let i = 3; i < 10; i++) {
         await page.click(next);
+        assert.equal(await page.$(".blitz-source a"), null);
         await choose(i % 2 ? "c8" : "a1");
         await choose(i % 2 ? "c1" : "a8");
       }
       assert.match(await page.$eval(".blitz-progress", n => n.textContent), /Round complete8 \/ 10/);
+      assert.deepEqual(await page.$$eval(".blitz-practice a", nodes => nodes.map(n => n.getAttribute("href"))), ["/drills?moment=moment%2F2"]);
       const expected = await page.$eval(".blitz-panel .drill-meta", n => n.textContent.match(/Next target (\d+)/)?.[1]);
       assert.equal(expected, width === 1280 ? "1100" : "1200");
       const replay = page.waitForRequest(req => req.url().endsWith("/drills/blitz?level=" + expected));

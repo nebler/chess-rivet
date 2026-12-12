@@ -589,6 +589,7 @@ export function createNemesisActor(options: NemesisActorOptions = {}) {
           }
 
           await recordGameReceipt(c.db, receipt, committed.commit);
+          c.broadcast("profileUpdated", { commitHash: committed.commit, gameId });
           return { commitHash: committed.commit, alreadyApplied: false };
         }),
 

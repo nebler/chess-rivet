@@ -10,6 +10,10 @@ interface Position {
 }
 
 export interface BlitzCandidate extends Position {
+  gameId: string;
+  pgnHash: string;
+  ply: number;
+  momentId: string;
   opponent: string;
   moveNumber: number;
   played: string;

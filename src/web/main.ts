@@ -7,7 +7,8 @@ import { openAnalysis } from "./analysis/App.ts";
 import { rematchApp } from "./rematch/App.ts";
 import { openBlitz } from "./puzzles/Blitz.ts";
 import { puzzlesApp } from "./puzzles/App.ts";
-import { mountThemeSwitch, themeFrame, withTheme } from "./theme.ts";
+import { openNemesis } from "./nemesis.ts";
+import { mountThemeSwitch } from "./theme.ts";
 import { BrowserHost } from "@effect/ui/html";
 import { Effect, Layer } from "effect";
 
@@ -53,47 +54,6 @@ switchAccount.addEventListener("click", () => {
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) location.reload();
 });
-
-async function openNemesis(credentials: Credentials, mount: HTMLElement) {
-  mount.replaceChildren();
-  const status = document.createElement("p");
-  status.setAttribute("role", "status");
-  status.textContent = "Loading view…";
-  mount.append(status);
-  try {
-    const response = await fetch(`/api/players/${encodeURIComponent(credentials.player)}/views/nemesis`, {
-      headers: { authorization: `Bearer ${credentials.token}` },
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!response.ok) throw new Error(response.status === 401 ? "Check your owner token." : "Could not load the view.");
-    const frame = document.createElement("iframe");
-    frame.title = "Nemesis profile";
-    frame.className = "owner-frame";
-    // Scripts stay disabled. The parent can measure this view so it scrolls
-    // with the page when the profile or a disclosure grows.
-    frame.setAttribute("sandbox", "allow-same-origin allow-top-navigation-by-user-activation");
-    frame.addEventListener("load", () => {
-      themeFrame(frame);
-      const body = frame.contentDocument?.querySelector("main");
-      if (!body) return;
-      const fit = () => { frame.style.height = `${Math.ceil(body.getBoundingClientRect().height) + 2}px`; };
-      fit();
-      new ResizeObserver(fit).observe(body);
-    });
-    const doc = new DOMParser().parseFromString(await response.text(), "text/html");
-    for (const script of doc.querySelectorAll("script")) script.remove();
-    frame.srcdoc = withTheme(`<!doctype html>${doc.documentElement.outerHTML}`);
-    mount.replaceChildren(frame);
-  } catch (error) {
-    status.setAttribute("role", "alert");
-    status.textContent = error instanceof Error ? error.message : "Could not load the view.";
-    const retry = document.createElement("button");
-    retry.className = "control";
-    retry.textContent = "Try again";
-    retry.addEventListener("click", () => { void openNemesis(credentials, mount); });
-    mount.append(retry);
-  }
-}
 
 /** Nemesis: the practice game first, then what the nemesis has learned about you, on one page. */
 function openRematch(credentials: Credentials) {

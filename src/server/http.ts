@@ -296,6 +296,18 @@ export function createBankHttpHandler(
       }
       const rest = playerMatch[2] ?? "";
 
+      if (method === "GET" && rest === "nemesis/events") {
+        // Subscribe even before the first review creates a profile.
+        const connection = client.nemesis.getOrCreate([playerId]).connect();
+        const send = openEventStream(res, () => connection.dispose());
+        connection.on("profileUpdated", (update: { commitHash: string; gameId: string }) =>
+          send("profileUpdated", update));
+        connection.onOpen(() => send("ready", {}));
+        connection.onClose(() => res.end());
+        connection.onError(() => res.end());
+        return;
+      }
+
       if (method === "POST" && rest === "import") {
         await readBoundedJsonBody(req, maxBodyBytes);
         sendJson(res, 202, await client.mistakeBank.getOrCreate([playerId]).startImport(), { "cache-control": "no-store" });
@@ -585,6 +597,30 @@ export async function startHttpServer(
   };
 }
 
+function openEventStream(res: ServerResponse, dispose: () => Promise<unknown>) {
+  res.writeHead(200, {
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-store",
+    "x-accel-buffering": "no",
+  });
+  const send = (event: string, data: unknown) => {
+    if (res.destroyed || res.writableEnded) return;
+    if (res.writableNeedDrain) {
+      res.end();
+      return;
+    }
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+  const heartbeat = setInterval(() => {
+    if (!res.destroyed && !res.writableEnded && !res.writableNeedDrain) res.write(": heartbeat\n\n");
+  }, 15_000);
+  res.once("close", () => {
+    clearInterval(heartbeat);
+    void dispose().catch(() => {});
+  });
+  return send;
+}
+
 async function handleMatchRoute(
   client: Client<ChessRegistry>,
   req: IncomingMessage,
@@ -642,20 +678,8 @@ async function handleMatchRoute(
     }
     const initial = await match.get(lookup);
     if (res.destroyed) return true;
-    res.writeHead(200, {
-      "content-type": "text/event-stream; charset=utf-8",
-      "cache-control": "no-store",
-      "x-accel-buffering": "no",
-    });
     const connection = match.connect();
-    const send = (event: string, state: import("../domain/types.ts").MatchState) => {
-      if (res.destroyed || res.writableEnded) return;
-      if (res.writableNeedDrain) {
-        res.end();
-        return;
-      }
-      res.write(`event: ${event}\ndata: ${JSON.stringify(state)}\n\n`);
-    };
+    const send = openEventStream(res, () => connection.dispose());
     connection.on("movePlayed", (state: import("../domain/types.ts").MatchState) => send("movePlayed", state));
     connection.on("finished", (state: import("../domain/types.ts").MatchState) => send("finished", state));
     connection.onOpen(() => {
@@ -663,13 +687,6 @@ async function handleMatchRoute(
     });
     connection.onClose(() => res.end());
     connection.onError(() => res.end());
-    const heartbeat = setInterval(() => {
-      if (!res.destroyed && !res.writableEnded && !res.writableNeedDrain) res.write(": heartbeat\n\n");
-    }, 15_000);
-    res.once("close", () => {
-      clearInterval(heartbeat);
-      void connection.dispose().catch(() => {});
-    });
     send("state", initial);
     return true;
   } catch (err) {
