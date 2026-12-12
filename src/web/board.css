@@ -14,6 +14,8 @@
   box-shadow: 0 4px 0 var(--board-frame);
 }
 .board.bd > div:first-child { border-radius: var(--r); overflow: hidden; }
+/* Allow the held sprite above the top rank without adding horizontal page scroll. */
+.board.bd > div:first-child:has(.touch-lift) { overflow: clip visible; }
 .bd-light { background: var(--board-light); }
 .bd-dark { background: var(--board-dark); }
 
@@ -45,7 +47,8 @@
   from { translate: calc(var(--dx) * 100%) calc(var(--dy) * 100%); }
   to { translate: 0 0; }
 }
-.bd .bd-slide { z-index: 10; animation: bd-slide var(--m-move) var(--m-travel) both; }
+/* A finished slide must yield translate to the next drag of this same sprite. */
+.bd .bd-slide { z-index: 10; animation: bd-slide var(--m-move) var(--m-travel) backwards; }
 .bd .bd-reappear { animation: m-fade-in 160ms ease-out 90ms both; }
 .bd .bd-ghost { opacity: 0.3; filter: none; transition: none; }
 
@@ -62,17 +65,17 @@
     inset 0 0 0 max(4px, .98cqw) var(--board-light), 0 0 0 1px var(--board-light);
 }
 .bd-dot { transition: scale var(--m-press) var(--m-out); }
-.bd-sq[data-pressed] .bd-dot, .bd.is-dragging .bd-sq[data-over] .bd-dot { scale: 1.3; }
+.bd-sq:is([data-pressed], :focus-visible) .bd-dot { scale: 1.3; }
+.bd-sq:is([data-pressed], :focus-visible) .bd-ring { background: var(--sq-sel); }
 @media (hover: hover) and (pointer: fine) {
   .bd.playable:not(.is-dragging) .is-target:hover .bd-dot { scale: 1.3; }
   .bd.playable:not(.is-dragging) .is-target:hover .bd-ring { background: var(--sq-last); }
 }
 .bd.is-dragging .is-target[data-over] .bd-dot { visibility: hidden; }
-.bd.is-dragging .is-target[data-over]:has(.bd-ring) { background: var(--sq-sel); }
-.bd.is-dragging .is-target[data-over]:has(.bd-dot)::after {
-  content: ""; position: absolute; inset: 0; pointer-events: none;
-  background: color-mix(in srgb, var(--board-last) 18%, transparent);
-  box-shadow: inset 0 0 0 2px var(--board-ink);
+.bd.is-dragging .is-target[data-over] { background: var(--sq-sel); }
+/* Keep the round capture marker visible even when the held piece covers its victim. */
+.bd.is-dragging .is-target[data-over]:has(.bd-dot) {
+  box-shadow: inset 0 0 0 max(2px,.55cqw) var(--board-ink), inset 0 0 0 max(4px,1cqw) var(--board-light);
 }
 
 /* Check: the square takes the mistake colour from the centre out. */
@@ -111,7 +114,11 @@
 @keyframes bd-breathe { 0%, 100% { opacity: 0.1; } 50% { opacity: 0.32; } }
 .bd-loading::before { content: ""; position: absolute; inset: 0; z-index: 5; background: var(--page); animation: bd-breathe 2.4s ease-in-out infinite; }
 
-.square:focus-visible { outline: 3px solid var(--board-frame); outline-offset: -3px; z-index: 1; }
+.square:focus-visible {
+  outline: 3px solid var(--board-ink); outline-offset: -3px;
+  box-shadow: inset 0 0 0 5px white;
+  z-index: 1;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .bd .bd-slide, .bd.bd-shake { animation: none; }
@@ -168,10 +175,10 @@
   .bd-taken { animation: none; display: none; }
 }
 /* Only the sprite lifts. The contact point stays on the intended square. */
-.bd .bd-piece.touch-lift, .an-stage .an-piece.touch-lift { transform: translateY(-60%) scale(1.08); }
-.an-stage .an-hover { background: color-mix(in srgb, var(--board-last) 88%, transparent); box-shadow: inset 0 0 0 2px var(--board-ink); }
-
-.bd.is-dragging .is-target[data-over] .bd-ring, .an-stage .an-hover {
+.bd .bd-piece.touch-lift { transform: translateY(-82%) scale(1.08); }
+.an-stage .an-piece.touch-lift { transform: translateY(-60%) scale(1.08); }
+.an-stage .an-hover {
+  background: color-mix(in srgb, var(--board-last) 88%, transparent);
   border-radius: 0;
   box-shadow: inset 0 0 0 max(2px,.55cqw) var(--board-ink), inset 0 0 0 max(4px,1cqw) var(--board-light);
 }

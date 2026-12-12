@@ -106,7 +106,9 @@ try {
     await page.click(".puzzle-original");
     const drag = async (from,to) => {
       if (mobile) {
-        const touch = await page.touchscreen.touchStart(...point(initial,from));
+        // A finger rarely lands on the exact center of a piece.
+        const [x, y] = point(initial,from);
+        const touch = await page.touchscreen.touchStart(x + initial.width / 32, y + initial.height / 32);
         await touch.move(...point(initial,to));
         return () => touch.end();
       }
@@ -121,6 +123,15 @@ try {
     await page.waitForSelector(".bd-lifted",{hidden:true});
     await wait(170);
     assert(await page.$('[data-square="c4"] .bd-piece'));
+    if (!mobile) {
+      await page.focus('[data-square="c4"]');
+      await page.keyboard.press("Enter");
+      await page.waitForSelector('[data-square="c4"][aria-pressed=true]');
+      for (const key of ["ArrowUp", "ArrowUp", "ArrowRight"]) await page.keyboard.press(key);
+      assert(await page.$('[data-square="d6"]:focus-visible .bd-ring'));
+      await page.keyboard.press("Escape");
+      await page.waitForSelector(".bd-ring", {hidden:true});
+    }
     const captureSquare = '[data-square="d6"]';
     const captureColor = () => page.$eval(captureSquare, n => getComputedStyle(n).backgroundColor);
     const idleColor = await captureColor();
@@ -129,6 +140,13 @@ try {
     await page.waitForSelector('[data-square="d6"] .bd-ring', { visible: true });
     assert.notEqual(await captureColor(), idleColor, "Highlight the drop square under the pointer");
     assert(await page.$('[data-square="d6"][data-over] .bd-ring'));
+    assert(await page.$('[data-square="c4"] .bd-ghost'));
+    if (mobile) {
+      const [x,y] = point(initial,"d6");
+      const held = await page.$eval(".bd-lifted", n => n.getBoundingClientRect().toJSON());
+      assert(Math.abs(held.x + held.width / 2 - x) < 2, "Touch lift centered over contact");
+      assert(held.bottom < y - initial.height / 32, "Leave the capture visible beneath the lift");
+    }
     await shot("drag");
     await watch();
     await drop();
@@ -154,6 +172,10 @@ try {
     await page.waitForFunction(() => document.querySelector(".puzzle-explanation").textContent.includes("Try again"));
     if (mobile) {
       const finish = await drag("d6","e8");
+      await page.waitForSelector('[data-square="e8"][data-over]');
+      assert.equal(await page.$eval(".bd-lifted", n => getComputedStyle(n.closest(".bd-sq").parentElement).overflowY),
+        "visible", "Keep a touch lift visible above the last rank");
+      await shot("edge-drag");
       await finish();
     } else {
       await tap(initial,"d6");

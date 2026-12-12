@@ -23,6 +23,7 @@ export interface BoardInput<M> {
 
 /** Pixels the pointer must travel before a press becomes a drag. */
 const DRAG_SLOP = 4
+const TOUCH_SLOP = 8
 
 /**
  * Pointer handling for the board, in one place. The board captures the pointer on press, so every
@@ -33,7 +34,7 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
   Stream.callback<BoardEvent>((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {
-        const squareAt = (x: number, y: number, r = node.getBoundingClientRect()) => {
+        const squareAt = (x: number, y: number, r: DOMRect) => {
           const col = Math.floor(((x - r.left) / r.width) * 8)
           const row = Math.floor(((y - r.top) / r.height) * 8)
           if (col < 0 || col > 7 || row < 0 || row > 7) return null
@@ -44,6 +45,7 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
         }
         type Press = {
           id: number; x: number; y: number; square: string; box: DOMRect
+          originX: number; originY: number; touch: boolean
           cell: HTMLElement; piece: HTMLImageElement | null; wasSelected: boolean; lifted: boolean
         }
         let press: Press | null = null
@@ -72,13 +74,18 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
           if (!square) return
           const cell = node.querySelector<HTMLButtonElement>(`[data-square="${square}"]`)
           if (!cell) return
-          const piece = cell.dataset.own === "true" ? cell.querySelector<HTMLImageElement>(".bd-piece") : null
+          const piece = cell.dataset.own === "true" ? cell.querySelector<HTMLImageElement>(".bd-piece:not(.bd-ghost)") : null
+          const touch = e.pointerType === "touch"
+          const { x, y } = pos(square, node.dataset.flipped === "true")
+          // Keep the mouse grip, but center a touch lift above the finger even for a corner press.
+          const originX = touch ? box.left + (x + .5) * box.width / 8 : e.clientX
+          const originY = touch ? box.top + (y + .5) * box.height / 8 : e.clientY
           // Keep the roving tab stop on the touched square without painting the keyboard focus ring.
           cell.focus({ preventScroll: true, focusVisible: false } as FocusOptions)
           // Press feedback lands on pointer-down, straight in the DOM, before any model round trip.
           cell.setAttribute("data-pressed", "")
           const wasSelected = cell.getAttribute("aria-pressed") === "true"
-          press = { id: e.pointerId, x: e.clientX, y: e.clientY, square, piece, wasSelected, lifted: false, box, cell }
+          press = { id: e.pointerId, x: e.clientX, y: e.clientY, originX, originY, touch, square, piece, wasSelected, lifted: false, box, cell }
           node.setPointerCapture(e.pointerId)
           e.preventDefault()
           // Show legal moves on contact. Only a destination or square answer waits for release.
@@ -86,17 +93,16 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
         }
         const move = (e: PointerEvent) => {
           if (!press || e.pointerId !== press.id || !press.piece) return
-          const dx = e.clientX - press.x
-          const dy = e.clientY - press.y
-          if (!press.lifted && Math.hypot(dx, dy) < DRAG_SLOP) return
           if (!press.lifted) {
+            const distance = Math.hypot(e.clientX - press.x, e.clientY - press.y)
+            if (distance < (press.touch ? TOUCH_SLOP : DRAG_SLOP)) return
             press.lifted = true
             press.piece.classList.add("bd-lifted")
-            press.piece.classList.toggle("touch-lift", e.pointerType === "touch")
+            press.piece.classList.toggle("touch-lift", press.touch)
             Queue.offerUnsafe(queue, { _tag: "Lift", from: press.square })
           }
           // Lift and drop change chess state. Pointer motion only moves one sprite.
-          press.piece.style.translate = `${dx}px ${dy}px`
+          press.piece.style.translate = `${e.clientX - press.originX}px ${e.clientY - press.originY}px`
           markOver(squareAt(e.clientX, e.clientY, press.box))
         }
         const up = (e: PointerEvent) => {
@@ -104,7 +110,7 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
           const p = press
           // A fast flick can reach pointerup without an intermediate pointermove.
           if (!p.lifted) move(e)
-          const to = squareAt(e.clientX, e.clientY)
+          const to = squareAt(e.clientX, e.clientY, p.box)
           release(p)
           if (p.lifted) Queue.offerUnsafe(queue, { _tag: "Drop", from: p.square, to })
           else if (!p.piece && to === p.square) Queue.offerUnsafe(queue, { _tag: "Tap", square: p.square })
@@ -571,7 +577,7 @@ export const Board = <M>(h: Html.H<M>, o: {
                 ? h.span.key("ring").attr("aria-hidden", "true").class("bd-ring pointer-events-none absolute")
                 : h.span.key("dot").attr("aria-hidden", "true").class("bd-dot pointer-events-none absolute")
               : null,
-            ghost && piece
+            (ghost || lifted) && piece
               ? h.img
                 .key(`ghost-${piece}`)
                 .attr("src", pieceSrc(piece))
