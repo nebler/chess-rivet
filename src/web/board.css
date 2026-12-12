@@ -35,6 +35,8 @@
   filter: drop-shadow(0 1px 1px color-mix(in srgb, var(--board-frame) 45%, transparent));
   transition: translate 180ms var(--m-out), scale var(--m-press) var(--m-out);
 }
+/* Reserve drags that start on a movable piece. Empty squares and read-only boards still scroll. */
+.bd.playable .bd-own { touch-action: none; }
 .bd-own[data-pressed] .bd-piece { scale: 1.07; }
 @media (hover: hover) and (pointer: fine) {
   .bd.playable:not(.is-dragging) .bd-own:hover .bd-piece:not(.bd-slide) { scale: 1.045; }

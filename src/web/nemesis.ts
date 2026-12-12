@@ -2,8 +2,10 @@ import { themeFrame, withTheme } from "./theme.ts";
 import type { Credentials } from "./games/api.ts";
 import { watchEvents } from "./rematch/events.ts";
 
+export type ProfilePreview = { weakness: string; symbol: string };
+
 /** The live profile is independent of the opponent pinned to the current match. */
-export function openNemesis(credentials: Credentials, mount: HTMLElement) {
+export function openNemesis(credentials: Credentials, mount: HTMLElement, onPreview?: (preview: ProfilePreview) => void) {
   const base = "/api/players/" + encodeURIComponent(credentials.player);
   const lifecycle = new AbortController();
   const { signal } = lifecycle;
@@ -54,6 +56,11 @@ export function openNemesis(credentials: Credentials, mount: HTMLElement) {
       if (html !== next) {
         const doc = new DOMParser().parseFromString(next, "text/html");
         for (const script of doc.querySelectorAll("script")) script.remove();
+        const focus = doc.querySelector<HTMLElement>("[data-nemesis-focus]");
+        onPreview?.({
+          weakness: focus ? doc.querySelector(".nem-head h1")?.textContent?.trim() || "" : "",
+          symbol: focus?.dataset.symbol || "mistake",
+        });
         const play = doc.querySelector("a.nem-play");
         if (play && location.pathname === "/rematch") {
           play.setAttribute("href", location.pathname + location.search + "#app");

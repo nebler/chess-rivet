@@ -10,7 +10,7 @@ import { puzzlesApp } from "./puzzles/App.ts";
 import { openNemesis } from "./nemesis.ts";
 import { mountThemeSwitch } from "./theme.ts";
 import { BrowserHost } from "@effect/ui/html";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, SubscriptionRef } from "effect";
 
 const sessionKey = "chess-rivet:owner";
 
@@ -63,8 +63,9 @@ function openRematch(credentials: Credentials) {
   profile.id = "profile";
   profile.setAttribute("aria-label", "Nemesis profile");
   mount.replaceChildren(game, profile);
-  Layer.launch(BrowserHost.mount(rematchApp(credentials), {}, game)).pipe(Effect.runFork);
-  void openNemesis(credentials, profile);
+  const preview = Effect.runSync(SubscriptionRef.make({ weakness: "", symbol: "mistake" }));
+  Layer.launch(BrowserHost.mount(rematchApp(credentials, preview), {}, game)).pipe(Effect.runFork);
+  openNemesis(credentials, profile, value => Effect.runFork(SubscriptionRef.set(preview, value)));
 }
 
 function openApp(credentials: Credentials, initial?: ImportProgress) {

@@ -264,6 +264,7 @@ const App = Def.make({
       const input = event as BoardEvent;
       const assignment = ($.model.queue as DailyQueue | null)?.assignment;
       if (!assignment || $.model.busy || $.model.receipt) return $.model;
+      if (input._tag === "Deselect") return $.evolve({ selected: null, drag: null });
       // Touching the board while replaying the game goes back to the puzzle.
       if ($.model.preview >= 0) return input._tag === "Lift" || input._tag === "Tap"
         ? $.evolve({ preview: -1, stepFrom: previewStep($.model) }) : $.model;

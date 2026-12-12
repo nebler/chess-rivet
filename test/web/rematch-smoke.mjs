@@ -340,11 +340,38 @@ try {
     const button = (label) => page.locator(`::-p-xpath(//button[normalize-space(.)=${JSON.stringify(label)}])`);
     const status = (label) => page.waitForFunction((text) => document.querySelector(".rematch-score h2")?.textContent === text, {}, label);
     const cell = (square) => `[data-square="${square}"]`;
+    const assertDeselect = async () => {
+      await page.focus(cell("f7"));
+      await page.keyboard.press("Enter");
+      await page.waitForSelector(`${cell("g7")}.is-target`);
+      assert.equal(await page.$eval(cell("f7"), n => n.ariaPressed), "true");
+      await page.keyboard.press("ArrowRight");
+      assert.match(await page.$eval(`${cell("g7")}:focus`, n => n.ariaLabel), /legal destination/);
+      await page.keyboard.press("Escape");
+      await page.waitForSelector('.board .is-target, .board .bd-sel, .board [aria-pressed="true"]', { hidden: true });
+      assert.equal(await page.$eval(cell("f7"), n => n.ariaPressed), "false");
+      assert.equal(await page.$eval(`${cell("g7")}:focus`, n => n.ariaLabel), "g7");
+      assert.deepEqual(await page.$$eval('.board [tabindex="0"]', nodes => nodes.map(n => n.dataset.square)), ["g7"]);
+    };
+    const center = async (square) => page.$eval(cell(square), n => {
+      const box = n.getBoundingClientRect();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    });
+    const centerBoard = () => page.$eval(".board", n => n.scrollIntoView({ block: "center", behavior: "instant" }));
     const play = async () => {
       await page.waitForSelector(".board.playable");
       if (width === 390) {
-        await page.tap(cell("e7"));
-        await page.tap(cell("e5"));
+        await centerBoard();
+        const from = await center("e7");
+        const to = await center("e5");
+        const scroll = await page.evaluate(() => scrollY);
+        const touch = await page.touchscreen.touchStart(from.x, from.y);
+        await touch.move(from.x, (from.y + to.y) / 2);
+        await touch.move(to.x, to.y);
+        await page.waitForSelector(`${cell("e7")} .bd-lifted`);
+        await page.waitForSelector(`${cell("e5")}[data-over]`);
+        assert.equal(await page.evaluate(() => scrollY), scroll);
+        await touch.end();
       } else {
         const from = await (await page.$(cell("e2"))).boundingBox();
         const to = await (await page.$(cell("e4"))).boundingBox();
@@ -426,6 +453,18 @@ try {
       assert(await page.$eval("#login", (node) => node.hidden));
       assert(await page.$eval("#switch-account", (node) => !node.hidden));
     }
+    if (mock && width === 390) {
+      // Swiping from empty board space should still scroll the page on a playable turn.
+      await centerBoard();
+      const empty = await center("a4");
+      const scroll = await page.evaluate(() => scrollY);
+      const swipe = await page.touchscreen.touchStart(empty.x, empty.y);
+      await swipe.move(empty.x, empty.y - 40);
+      await swipe.move(empty.x, empty.y - 100);
+      await swipe.end();
+      await page.waitForFunction(before => scrollY > before, {}, scroll);
+      assert.deepEqual(await boardAndMoves(), position);
+    }
     await page.goto(origin + "/nemesis");
     await page.waitForSelector('.owner-frame[srcdoc]');
     assert(await page.$eval("#login", (node) => node.hidden));
@@ -452,6 +491,7 @@ try {
     initialFen = checkmateFen;
     await button("White").click();
     await page.waitForSelector(".board.playable");
+    await assertDeselect();
     await page.focus(cell("f7"));
     await page.keyboard.press("Enter");
     await page.waitForSelector(`${cell("g7")}.is-target`);
@@ -576,6 +616,12 @@ try {
       await page.goBack();
       await page.waitForSelector(".an-moment .an-beats");
       assert.equal(new URL(page.url()).searchParams.get("ply"), "0");
+      await page.goto(origin + "/analysis?view=moment&game=demo");
+      await page.waitForSelector(".an-moment-picker");
+      assert.equal(await page.$eval(".an-moment .an-head", n => n.textContent), "No turning point was confirmed.");
+      assert.equal(await page.$(".an-moment .an-beats"), null);
+      await page.select(".an-moment-picker", "0");
+      await page.waitForSelector(".an-moment .an-beats");
     }
 
     await page.goto(origin + "/timeline");
@@ -652,6 +698,7 @@ try {
       [], "Puzzles should load without an alert");
     await screenshot("puzzles");
     if (mock) {
+      await assertDeselect();
       await Promise.all([page.waitForNavigation(), page.click('.puzzle-modes a[href="/drills?mode=blitz"]')]);
       const next = ".blitz-panel button";
       await page.waitForSelector(next);

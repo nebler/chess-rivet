@@ -7,8 +7,9 @@ import "./board.css"
 export type Tone = "good" | "bad" | "threat"
 export interface Arrow { readonly from: string; readonly to: string; readonly tone: Tone }
 
-/** What the pointer did on the board, worked out from coordinates rather than event targets. */
+/** Board gestures and keyboard selection. */
 export type BoardEvent =
+  | { readonly _tag: "Deselect" }
   | { readonly _tag: "Tap"; readonly square: string }
   | { readonly _tag: "Lift"; readonly from: string }
   | { readonly _tag: "Drag"; readonly dx: number; readonly dy: number }
@@ -104,6 +105,17 @@ const TrackPointer = Mount.makeStream("TrackPointer", {}, (node: HTMLElement) =>
         const navigate = (e: KeyboardEvent) => {
           const square = (e.target as HTMLElement).dataset.square
           if (!square || e.altKey || e.ctrlKey || e.metaKey) return
+          if (e.key === "Escape" && node.dataset.playable === "true") {
+            e.preventDefault()
+            if (press) {
+              const { id } = press
+              press = null
+              release()
+              if (node.hasPointerCapture(id)) node.releasePointerCapture(id)
+            }
+            Queue.offerUnsafe(queue, { _tag: "Deselect" })
+            return
+          }
           const flipped = node.dataset.flipped === "true"
           const { x, y } = pos(square, flipped)
           const next = {
@@ -576,7 +588,7 @@ export const Board = <M>(h: Html.H<M>, o: {
     )
     .attr("data-flipped", o.flipped ? "true" : "false")
     .attr("role", input ? "group" : "img")
-    .attr("aria-label", o.loading ? "Loading position" : `Chessboard, ${o.flipped ? "Black" : "White"} at the bottom${input ? ". Use arrow keys to navigate, Enter or Space to select." : ""}`)
+    .attr("aria-label", o.loading ? "Loading position" : `Chessboard, ${o.flipped ? "Black" : "White"} at the bottom${input ? ". Use arrow keys to navigate." : ""}${playable ? " Enter or Space selects, Escape clears the selection." : ""}`)
     .attr("aria-busy", o.loading ? "true" : undefined)
     .attr("data-playable", playable ? "true" : "false")
   const mounted = input ? root.onMount(TrackPointer().pipe(Mount.map(input.pointer))) : root
@@ -622,7 +634,7 @@ export const Board = <M>(h: Html.H<M>, o: {
             .attr("type", "button")
             .attr("tabindex", x === 0 && y === 0 ? "0" : "-1")
             .attr("aria-label", `${label}${isTarget ? ", legal destination" : ""}${isLast ? ", last move" : ""}${isChecked ? ", in check" : ""}`)
-            .attr("aria-pressed", isSelected ? "true" : undefined)
+            .attr("aria-pressed", playable && own ? (isSelected ? "true" : "false") : undefined)
             .attr("aria-disabled", playable ? undefined : "true")
             // Pointer input goes through TrackPointer; this is for Enter and Space only.
             .on("click", (p) => (playable && !p.pointerType ? input.key(name) : undefined))

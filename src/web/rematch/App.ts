@@ -1,8 +1,9 @@
 import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Chess, type Square } from "chess.js";
-import { Effect, Queue, Schema, Stream } from "effect";
-import type { MatchState, NemesisStyle } from "../../domain/types.ts";
+import { Effect, Queue, Schema, Stream, SubscriptionRef } from "effect";
+import type { ProfilePreview } from "../nemesis.ts";
+import type { MatchState } from "../../domain/types.ts";
 import { Board, type BoardEvent } from "../Board.ts";
 import { matchCopy } from "./planCopy.ts";
 import { plainPlan, planHit } from "./plan.ts";
@@ -14,7 +15,7 @@ import "../motion.css";
 import "./rematch.css";
 
 type Credentials = { player: string; token: string };
-type Operation = "start" | "restore" | "move" | "resign" | "get" | "review" | "profile" | "open";
+type Operation = "start" | "restore" | "move" | "resign" | "get" | "review" | "open";
 type Drag = { from: string; dx: number; dy: number };
 /** A move shown before the server confirms it. `slide` is off for a piece the user dropped in place. */
 type Optimistic = { fen: string; uci: string; san: string; slide: boolean };
@@ -22,6 +23,7 @@ const Message = UiSchema.TaggedEnum({
   Start: { color: Schema.String }, Resign: {}, ConfirmResign: {}, Cancel: {},
   Board: { event: Schema.Unknown }, Promote: { piece: Schema.String },
   Reply: { operation: Schema.String, value: Schema.Unknown, error: Schema.String, revision: Schema.Number },
+  Profile: { weakness: Schema.String, symbol: Schema.String },
   Live: { value: Schema.Unknown, revision: Schema.Number },
   Disconnected: { revision: Schema.Number }, RetryReview: {}, RetryRestore: {},
   Open: { path: Schema.String }, Close: {},
@@ -69,25 +71,6 @@ function optimisticMove(match: MatchState, uci: string, slide: boolean): Optimis
   return { fen: chess.fen(), uci, san: move.san, slide };
 }
 
-const weaknessLabels: Readonly<Record<string, string>> = {
-  "missed-threat": "missed threats", "thrown-win": "trouble converting winning positions",
-  "hung-material": "Attack loose pieces", "allowed-mate": "missed mating threats", "missed-mate": "missed mates",
-};
-
-function weaknessFromProfile(html: string): { weakness: string; symbol: string } {
-  const doc = new DOMParser().parseFromString(html, "text/html");
-  const focusNode = doc.querySelector<HTMLElement>("[data-nemesis-focus]");
-  const focus = focusNode?.textContent?.trim();
-  if (focus) return { weakness: doc.querySelector(".nem-head h1")?.textContent?.trim() || focus, symbol: focusNode?.dataset.symbol || planSymbol(null, focus) };
-  const section = Array.from(doc.querySelectorAll("section"))
-    .find((item) => item.querySelector("h2")?.textContent === "style.json");
-  const json = section?.querySelector("pre")?.textContent;
-  if (!json) return { weakness: "", symbol: "mistake" };
-  const style = JSON.parse(json) as NemesisStyle | null;
-  const target = style?.targetPatterns?.[0];
-  return { weakness: target ? target.behavior ?? weaknessLabels[target.kind] ?? "" : "", symbol: planSymbol(target?.exploit ?? target?.kind, target?.behavior) };
-}
-
 const OpenDialog = Mount.make("RematchDialog", {}, (node: HTMLDialogElement) =>
   Effect.sync(() => {
     node.showModal();
@@ -100,14 +83,14 @@ const FollowMoves = Mount.make("FollowMoves", { args: { count: Schema.Number } }
 const reviewLimit = 45;
 const promotions = { q: "Queen", r: "Rook", b: "Bishop", n: "Knight" } as const;
 
-export function rematchApp(credentials: Credentials) {
+export function rematchApp(credentials: Credentials, preview: SubscriptionRef.SubscriptionRef<ProfilePreview>) {
   const base = `/api/players/${encodeURIComponent(credentials.player)}`;
   const savedMatchKey = `chess-rivet:rematch:${credentials.player}`;
   const restoreId = sessionStorage.getItem(savedMatchKey);
   const restore = (id: string) => request("restore", `/matches/${encodeURIComponent(id)}`);
   const layer = Request.toLayer(({ operation, path, body, delay, revision }) => Effect.promise(async (signal) => {
     try {
-      const isView = operation === "profile" || operation === "open";
+      const isView = operation === "open";
       const response = await fetch(base + path, {
         method: body === null ? "GET" : "POST",
         headers: { authorization: `Bearer ${credentials.token}`, "content-type": "application/json" },
@@ -128,7 +111,7 @@ export function rematchApp(credentials: Credentials) {
       }
       const value = isView ? await response.text() : await response.json();
       if (operation === "start") sessionStorage.setItem(savedMatchKey, (value as MatchState).matchId);
-      return Message.Reply({ operation, revision, value: operation === "profile" ? weaknessFromProfile(value) : value, error: "" });
+      return Message.Reply({ operation, revision, value, error: "" });
     } catch (error) {
       return Message.Reply({ operation, revision, value: null, error: error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError")
         ? "Could not reach the server. Try again." : error instanceof Error ? error.message : "Request failed." });
@@ -147,17 +130,21 @@ export function rematchApp(credentials: Credentials) {
       if (!signal.aborted) Queue.offerUnsafe(queue, Message.Disconnected({ revision }));
     })));
 
+  const previewUpdates = Subscription.make("profile", [], () =>
+    SubscriptionRef.changes(preview).pipe(Stream.map(value => Message.Profile(value))));
   let lastEvidence: { key: string; hit: ReturnType<typeof planHit> } | undefined;
   return Html.component({ name: "Rematch", model: Model, message: Message }).make({
     init: ($) => {
-      const state = $.set({ ...initial, restoreId, busy: Boolean(restoreId) }).run(request("profile", "/views/nemesis"));
+      const state = $.set({ ...initial, restoreId, busy: Boolean(restoreId) });
       return restoreId ? state.run(restore(restoreId)) : state;
     },
     subscriptions: ({ model }) => {
       const match = model.match as MatchState | null;
-      return match?.status === "ongoing" && !model.busy && !model.polling ? [subscribe(match, model.revision)] : [];
+      if (!match) return [previewUpdates];
+      return match.status === "ongoing" && !model.busy && !model.polling ? [subscribe(match, model.revision)] : [];
     },
     update: {
+      Profile: ($, { weakness, symbol }) => $.model.match ? $.model : $.evolve({ weakness, focusSymbol: symbol }),
       Start: ($, { color }) => $.model.busy || $.model.restoreId || ($.model.match as MatchState | null)?.status === "ongoing"
         ? $.model
         : $.evolve({ ...initial, busy: true, revision: $.model.revision + 1, weakness: $.model.weakness, focusSymbol: $.model.focusSymbol })
@@ -173,6 +160,7 @@ export function rematchApp(credentials: Credentials) {
         const match = $.model.match as MatchState | null;
         if (!match || !canPlay(match, $.model) || $.model.promotion) return $.model;
         const input = event as BoardEvent;
+        if (input._tag === "Deselect") return $.evolve({ selected: null, drag: null });
         if (input._tag === "Lift") return $.evolve({ selected: input.from, drag: { from: input.from, dx: 0, dy: 0 } });
         if (input._tag === "Drag") {
           const drag = $.model.drag as Drag | null;
@@ -226,10 +214,6 @@ export function rematchApp(credentials: Credentials) {
       Close: ($) => $.evolve({ document: "" }),
       Reply: ($, { operation, value, error, revision }) => {
         const current = $.model.match as MatchState | null;
-        if (operation === "profile") {
-          const focus = value as { weakness: string; symbol: string } | null;
-          return error || !focus ? $.model : $.evolve({ weakness: focus.weakness, focusSymbol: focus.symbol });
-        }
         if (operation === "open") return $.evolve({ opening: false, document: value ? withTheme(value as string) : "", error });
         if (operation === "restore") {
           if (error || !value) return $.evolve({ busy: false, restoreId: error ? $.model.restoreId : null, error });
