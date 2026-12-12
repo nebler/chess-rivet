@@ -85,6 +85,14 @@ try {
         await wait(430);
         const heading = await page.$eval(".puzzle-heading", n => n.textContent);
         const caption = await page.$eval(".puzzle-candidate", n => n.textContent);
+        if (!i && name === "double") {
+          assert.match(heading, /Double check/);
+          assert.equal((await page.$$(".bd-arrow")).length, 3);
+        }
+        if (!i && name === "skewer") {
+          assert.match(heading, /skewer/i);
+          assert(await page.$(".bd-guard"));
+        }
         console.log(width,name,i+1,heading,caption);
         assert(Math.abs(await top()-initial)<1, "Board moved in " + name);
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

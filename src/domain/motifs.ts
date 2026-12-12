@@ -37,7 +37,7 @@ export function endingTheme(fen: string): MomentMotif | null {
   }
 }
 
-function onRay(from: Square, through: Square, to: Square): boolean {
+export function onRay(from: Square, through: Square, to: Square): boolean {
   const dx = to.charCodeAt(0) - from.charCodeAt(0);
   const dy = Number(to[1]) - Number(from[1]);
   if (dx !== 0 && dy !== 0 && Math.abs(dx) !== Math.abs(dy)) return false;
