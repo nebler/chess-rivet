@@ -267,3 +267,13 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
     from { opacity: .6; transform: translateY(3px); }
   }
 }
+
+/* Keep all three modes and the annotation controls on a single row. */
+@media (max-width: 420px) {
+  main > .page-heading:has(.puzzle-modes) { gap: 4px; }
+  main .puzzle-modes a { padding-inline: 7px; font-size: 14px; }
+}
+@media (max-width: 359px) {
+  main .puzzle-modes a { padding-inline: 5px; }
+  main .page-heading:has(.puzzle-modes) .board-tools button:first-child { font-size: 0; gap: 0; width: 40px; }
+}

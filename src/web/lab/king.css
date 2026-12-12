@@ -1,0 +1,29 @@
+.lab-king .king-board { position: relative; }
+.lab-king .king-hold {
+  position: absolute;
+  width: 12.5%;
+  height: 12.5%;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: inset 0 0 0 3px var(--board-ink), inset 0 0 0 5px var(--board-light);
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  cursor: grab;
+}
+.lab-king .king-hold:focus-visible { outline: 3px solid var(--focus); }
+.lab-king .king-hold.is-held { cursor: grabbing; box-shadow: none; outline: none; }
+.lab-king .an-ring {
+  scale: .9;
+  box-shadow: none;
+  border: max(2px, .55cqw) solid var(--board-ink);
+  outline: 1px solid var(--board-light);
+  outline-offset: -1px;
+  transition: none;
+}
+.lab-king .an-ring.t-threat { border-style: dashed; }
+.lab-king .an-ring.t-good { border-color: var(--good); }
+
+.lab-king .an-tag b { transition: none; }

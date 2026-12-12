@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Chess } from "chess.js";
 import puppeteer from "puppeteer-core";
 import { createClient } from "rivetkit/client";
+import { example } from "../../src/web/lab/fork.ts";
 import { hashPgn } from "../../src/domain/game-identity.ts";
 import { hasLedger } from "../../src/server/studies/selection.ts";
 import { createLocalRivetHarness } from "../bank/rivet-harness.ts";
@@ -82,6 +83,43 @@ try {
   await page.waitForSelector(".coach-log article");
   assert.match(await page.$eval(".coach-log", el => el.innerText), /Line A · Ng8[\s\S]*I repeated/);
   assert.equal(await page.evaluate(() => sessionStorage.getItem("chess-rivet:rematch:student")), null);
+  // Test a real saved line. The runner picks a different reply to Bd3.
+  const old = new Chess(example.fen);
+  for (const lan of [example.mistake, example.check, "e1d1", "c2a1"]) old.move(lan);
+  const oldPgn = old.pgn();
+  const oldHash = hashPgn(oldPgn);
+  await client.mistakeBank.get(["student"]).importRematch({
+    gameId: "rematch:old-fork", pgnHash: oldHash, pgn: oldPgn, color: "white", externalId: "old-fork", provider: "rematch",
+    result: "loss", termination: "resigned", rated: false, timeControl: "-", timeClass: null,
+    playedAt: 124, myRating: 1300, opponentRating: 1450, opponent: "Nemesis", opening: "", url: "",
+  }, "test-internal");
+  await page.goto(url + "/analysis?" + new URLSearchParams({ game: "rematch:old-fork", hash: oldHash, view:"moment", ply:"0" }));
+  await page.waitForSelector(".an-actions .study-action button");
+  await page.click(".an-actions .study-action button");
+  await move("f1", "d3");
+  await page.waitForSelector(".lab-nemesis-offer > button");
+  await page.waitForSelector(".bd.playable");
+  const board = () => page.$$eval(".bd [data-square]", squares => squares.map(s => s.getAttribute("aria-label")));
+  const before = await board();
+  assert.equal(before.length, 64);
+  const writes = [];
+  page.on("request", req => { if (req.method() !== "GET") writes.push(req.method()); });
+  await page.click(".lab-nemesis-offer > button");
+  const dialog = "dialog.lab-nemesis[open]";
+  await page.waitForSelector(dialog);
+  for (const square of ["b4", "c2", "d3", "c2"]) {
+    await page.focus(`${dialog} .an-key[data-square="${square}"]`);
+    await page.keyboard.press("Enter");
+  }
+  await page.waitForFunction(() => document.querySelector("dialog.lab-nemesis h2")?.innerText === "The defense worked");
+  await page.click(dialog + " .button-primary");
+  await page.waitForSelector(dialog, { hidden: true });
+  assert.deepEqual(await board(), before);
+  assert.deepEqual(writes, []);
+  await page.reload();
+  await page.waitForSelector(".lab-nemesis-offer > button");
+  await page.waitForSelector(".bd.playable");
+  assert.deepEqual(await board(), before);
   assert.deepEqual(errors, []);
   console.log("Historical takeover, independent lines, journal and comparison passed.");
 } catch (error) {

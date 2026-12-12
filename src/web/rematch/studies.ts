@@ -155,6 +155,21 @@ export async function openStudy(owner: Credentials, mount: HTMLElement, id: stri
     }
   }
   const game = el("div");
+  const practice = el("div", game);
+  let checkFork: (() => void) | undefined;
+  if (view.original.some((san, ply) => ply % 2 && san.startsWith("N") && san.endsWith("+"))) {
+    // Keep the optional exercise off the path to restoring a match.
+    void import("../lab/nemesis.ts").then(({ savedFork, offerFork }) => {
+      checkFork = () => {
+        const fork = savedFork(view.fen, view.original, line.moves);
+        if (fork) {
+          practice.prepend(offerFork(fork));
+          checkFork = undefined;
+        }
+      };
+      checkFork();
+    }).catch(error => console.warn("Couldn’t load the fork exercise.", error));
+  }
   const compare = comparison(view, slot);
   compare.section.id = "compare";
   const notes = el("div");
@@ -213,7 +228,7 @@ export async function openStudy(owner: Credentials, mount: HTMLElement, id: stri
   displayChoice();
   const below = el("div", compare.section, coach);
   below.className = "study-tools";
-  mount.replaceChildren(header, switcher, game, below);
+  mount.replaceChildren(header, switcher, practice, below);
   const history = api<CoachingEntry[]>(owner, branch + "/coach");
   play(game, line.matchId, match => {
     if (match.matchId !== line.matchId || match.history.length < line.moves.length ||
@@ -225,6 +240,7 @@ export async function openStudy(owner: Credentials, mount: HTMLElement, id: stri
     line.moves = match.history.map(m => m.san);
     line.status = match.status;
     if (match.result) line.result = match.result;
+    checkFork?.();
     if (first) displayChoice();
     compare.draw();
   });

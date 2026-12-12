@@ -31,8 +31,11 @@ const routes = {
 };
 const pathname = location.pathname.replace(/\/+$/, "");
 const path = (Object.hasOwn(routes, pathname) ? pathname : "/games") as keyof typeof routes;
-const blitz = path === "/drills" && new URLSearchParams(location.search).get("mode") === "blitz";
-const route = blitz ? { title: "Blitz puzzles", action: "Open Blitz" } : routes[path];
+const mode = path === "/drills" ? new URLSearchParams(location.search).get("mode") : null;
+const blitz = mode === "blitz";
+const lab = mode === "lab";
+const route = blitz ? { title: "Blitz puzzles", action: "Open Blitz" }
+  : lab ? { title: "Puzzle lab", action: "Open lab" } : routes[path];
 const nav = path === "/timeline" ? "/games" : path === "/nemesis" ? "/rematch" : path;
 document.querySelector(`.app-nav a[href="${nav}"]`)?.setAttribute("aria-current", "page");
 document.title = `${route.title} · Chess Rivet`;
@@ -139,10 +142,16 @@ function openApp(credentials: Credentials, initial?: ImportProgress) {
     const modes = document.createElement("nav");
     modes.className = "puzzle-modes";
     modes.setAttribute("aria-label", "Puzzle mode");
-    for (const [name, href, active] of [["Daily", "/drills", !blitz], [`Blitz · ${moveSeconds(credentials.player)}s`, "/drills?mode=blitz", blitz]] as const) {
+    for (const [name, href, active] of [
+      ["Daily", "/drills", !blitz && !lab],
+      [`Blitz · ${moveSeconds(credentials.player)}s`, "/drills?mode=blitz", blitz],
+      ["Lab", "/drills?mode=lab", lab],
+    ] as const) {
       const link = document.createElement("a");
       link.innerHTML = href === "/drills"
         ? '<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="2" y="4" width="16" height="14" rx="2"/><path d="M6 2v4m8-4v4M2 9h16M6 13l2 2 4-4"/></svg>'
+        : name === "Lab"
+        ? '<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M6 2h8M8 2v6L3 16q-1 2 2 2h10q3 0 2-2l-5-8V2M6 12h8"/></svg>'
         : '<svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor"><path d="M12 0 3 11h6L8 20l9-12h-6z"/></svg>';
       const label = document.createElement("span");
       label.textContent = name;
@@ -152,6 +161,18 @@ function openApp(credentials: Credentials, initial?: ImportProgress) {
       modes.append(link);
     }
     document.querySelector(".page-heading")!.append(modes);
+    if (lab) {
+      mount.textContent = "Loading exercises…";
+      void import("./lab/index.ts").then(({ openLab }) =>
+        openLab(mount, credentials, new URLSearchParams(location.search).get("lesson"))
+      ).catch(error => {
+        const retry = document.createElement("a");
+        retry.href = "/drills?mode=lab";
+        retry.textContent = "Return to exercises";
+        mount.replaceChildren(errorText(error), " ", retry);
+      });
+      return;
+    }
     if (blitz) void openBlitz(mount, credentials);
     else Layer.launch(BrowserHost.mount(puzzlesApp(credentials), {}, mount)).pipe(Effect.runFork);
   }

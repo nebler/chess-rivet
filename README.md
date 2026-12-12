@@ -154,6 +154,18 @@ This experiment tests a small search engine between commands. Stockfish and Maia
 
 Drag a piece or select it and then its destination. Right-drag to draw an arrow or right-click to circle a square. On touchscreens, toggle **Draw**, drag or tap, then toggle it off to play. Repeat a mark to remove it. **Clear** or Escape removes all drawings. **Sound** toggles move, capture and puzzle feedback sounds and remembers the setting in this browser.
 
+## Puzzle lab
+
+Open **Puzzles → Lab** (`/drills?mode=lab`). All five exercises work with examples, even without the Lichess catalog. They leave Daily results, Blitz scores and live game moves untouched.
+
+- **Mate or exit** gives you five seconds to tap the mating square or the king’s escape. You can learn untimed and replay misses.
+- **Change one move** lets you try a pinned recapture, rewind the king move and try again.
+- **Rebuild the diagonal** lets you watch the line, restore two blockers in reverse order and play the bishop capture. Up to two lines from your latest 16 games can follow the three examples.
+- **The move Nemesis didn’t play** lets you test a defense against an old knight fork. In qualifying saved **Take my turn** lines, choose **Try the old check** and then **Resume line** to return to the real game.
+- **Hold the king** asks you to find mate in a later rated Blitz game. Hold the opposing king or use **Show lesson**, then release or choose **Show game** to see what happened. It uses a labeled demo until it finds both a practiced mate from your games and a later opportunity.
+
+See [how the exercises use game history](docs/ux-round/chess-experiments.md#puzzle-lab) for sampling limits.
+
 ## Timed Blitz puzzles
 
 Open **Puzzles → Blitz** (`/drills?mode=blitz`). Choose 1–60 seconds per move before the round. The default is five seconds. Each of the ten positions gets a fresh clock. Your time preference and personal best for each duration are stored locally per player.

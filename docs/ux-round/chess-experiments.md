@@ -8,21 +8,25 @@ Open **Analysis → The moment → Play their side** at the start of a reviewed 
 
 If the replay identifies a fork involving two targets among your king, queens and rooks, find them yourself. Each tap draws one attack. For example, after Black promotes to a knight on h1, the game continuation in the test fixture is Nd6+. White can also play Nf6+, attacking the king on e8 and queen on d7. Tap the two targets to see why the move matters. Comparing Black’s queen promotion shows how giving check first prevents the knight jump. The exercise uses saved moves, changes no score and sends no new move for evaluation.
 
-This combines **Their turn** and **Steal both pieces** from the opponent round. It is the only experiment from this list added to the app in this pass.
+This combines **Their turn** and **Steal both pieces** from the opponent round.
 
-## What to build next
+## Puzzle lab
 
-Try the [two-position Mate or exit prototype](mate-or-exit.html) in a browser from this checkout. It is untimed to isolate the decision. Both positions start with the same pieces, with only Black’s last move changed. The full five-second drill would need more position pairs and a test for guessing.
+Open **Puzzles → Lab** to play these exercises. Each has a direct URL under `/drills?mode=lab&lesson=` followed by the name in the first column. No Lab attempt changes your practice history or scores.
 
-| Priority | What you do | What the exercise tests |
+| Lesson | Exercise | What to try |
 | --- | --- | --- |
-| 1 · Mate or exit | See two nearly identical back ranks. Play mate or tap the king’s escape. | Can you spot the one pawn move that changes the answer under time pressure? |
-| 2 · Change one move | Try to recapture with a pinned knight. Change the king’s preceding move and try again. | Can you point to the piece making a move illegal? |
-| 3 · Rebuild the diagonal | Tap the squares a knight and pawn vacated. Each tap rewinds to the exact earlier position. | Can you explain which quiet moves opened a bishop’s line? |
-| 4 · The move I didn’t play | Defend a familiar fork, then try the old check even when Nemesis chooses something else. | Can you demonstrate that the defense actually stops the tactic? |
-| 5 · Hold the king | Revisit the pattern at a later opportunity in your own game. Predict the finish before revealing your actual move. | Are you noticing the same idea in new positions? |
+| `mate` | Mate or exit | Watch one pawn move. Tap the rook’s mating destination or the king’s escape. Each round uses four pairs of positions. Retry misses without a clock. |
+| `pin` | Change one move | Try to recapture with a pinned knight. Change the king’s preceding move and try the same recapture. |
+| `diagonal` | Rebuild the diagonal | Watch the moves, then tap the squares two pieces vacated, starting with the last one. Step through the line and play the bishop capture. |
+| `nemesis` | The move Nemesis didn’t play | Defend a fork, then try the old knight check yourself and prove you can capture the knight. |
+| `king` | Hold the king | Find mate before seeing your game move. Hold the opposing king or press Space on it to revisit the lesson. Release to reveal the game. |
 
-Start with a small set of legal positions and reserve unfamiliar positions for evaluation. Compare unassisted first attempts with ordinary replay. Track timeouts, correct defensive choices and missed tactics separately. For real games, count verified opportunities and report how many you converted. Keep retries, hints and moves you saw in advance out of that count.
+**Personal positions.** Rebuild the diagonal searches the latest 16 games for up to two additional lines. The Nemesis exercise in Lab is an example. A saved **Take my turn** line offers the same exercise when your first different move permits the original knight fork but makes a legal recapture possible, and Nemesis chose a different reply. The temporary board replays that hypothetical check without changing the saved line.
+
+**Mate opportunities.** Hold the king starts with a verified, graded mate-in-one lesson from your own games. It checks up to 24 candidate games on each side of practice for up to 16 reviewed rated Chess.com Blitz games per period. The scan skips ambiguous timing, unreadable games and PGNs over 8 KiB. Only your first opportunity per game counts, and any immediate mate counts as a conversion. Later positions are playable even if there are no earlier games to compare. When there are earlier games, the displayed counts use equal numbers of games from each period. A labeled example is available when a personal pair is missing.
+
+These counts describe the games sampled. They do not measure the effect of Lab practice. To test learning, compare unassisted first attempts on unfamiliar positions with ordinary replay. The [original untimed prototype](mate-or-exit.html) is still available for comparison.
 
 ## All 80 proposals
 
