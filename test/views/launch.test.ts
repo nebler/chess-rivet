@@ -11,7 +11,7 @@ describe("owner launch views", () => {
       log: async () => [{ oid: "123456789", parents: ["parent"], message: "one\nbody" }],
       readFile,
     }));
-    const server = await startHttpServer({ nemesis: { get } } as unknown as Client<ChessRegistry>,
+    const server = await startHttpServer({ nemesis: { get }, mistakeBank: { get: () => ({ listGames: async () => ({ games: [] }) }) } } as unknown as Client<ChessRegistry>,
       { ownerToken: "test-owner", port: 0, enableNemesisGit: false });
     try {
       const url = `${server.url}/api/players/Player/views/nemesis`;
@@ -33,7 +33,8 @@ describe("owner launch views", () => {
 
   it("renders a fresh player's empty profile without creating an actor", async () => {
     const log = vi.fn().mockRejectedValue({ group: "actor", code: "not_found" });
-    const client = { nemesis: { get: () => ({ log }) } };
+    const client = { nemesis: { get: () => ({ log }) },
+      mistakeBank: { get: () => ({ listGames: async () => ({ games: [] }) }) } };
     const server = await startHttpServer(client as unknown as Client<ChessRegistry>,
       { ownerToken: "test-owner", port: 0, enableNemesisGit: false });
     try {
@@ -44,6 +45,17 @@ describe("owner launch views", () => {
     } finally {
       await server.close();
     }
+  });
+
+  it("explains an opening learned from imports before the first review", async () => {
+    const games = ["a", "b"].map(gameId => ({ gameId, provider: "chesscom", result: "loss",
+      pgn: "1. e4 e5 2. Nf3 Nc6", opening: "Open Game", color: "white" }));
+    const client = { nemesis: { get: () => ({ log: async () => [] }) },
+      mistakeBank: { get: () => ({ listGames: async () => ({ games }) }) } };
+    const html = await renderNemesis(client as unknown as Client<ChessRegistry>, "player");
+    expect(html).toContain("Open Game");
+    expect(html).toContain("From 2 imported games");
+    expect(html).not.toContain("Practise this position");
   });
 
   it.each([true, false])("links only the matching missed capture when trainable=%s, never the opening", async (trainable) => {

@@ -22,12 +22,22 @@ it("deduplicates owner moves and recovers exactly one bot reply after a runner k
   const matchId = "recovery";
   const playerId = "pinned-owner";
   const nemesis = client.nemesis.getOrCreate([playerId]);
-  const { commitHash } = await nemesis.applyGame("first-profile", "v1", [], { authToken: "test-internal" });
+  const review = (gameId: string, playedAt: number) => nemesis.applyGame(gameId, "v1", [{
+    gameId, momentId: gameId, ply: 2, moveNumber: 2, kind: "missed-threat", tags: ["missed-threat"],
+    patternKey: "missed-threat:fork", beforeWin: 50, afterWin: 15, drop: 35,
+    fen: "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",
+    playedUci: "a2a3", playedSan: "a3", bestUci: "g1f3", bestSan: "Nf3", opening: "King's Pawn",
+    color: "white", result: "loss", playedAt, opponent: "rival",
+  }], { authToken: "test-internal" });
+  await review("first", 1);
+  const { commitHash } = await review("second", 2);
   const match = client.match.getOrCreate([matchId]);
-  expect(await match.start({ playerId, ownerColor: "white" })).toMatchObject({ nemesisCommit: commitHash });
-  const latest = await nemesis.applyGame("new-profile", "v1", [], { authToken: "test-internal" });
+  const evidence = { patternKey: "fork", source: "commit", gamesSeen: 2 };
+  const pinned = { nemesisCommit: commitHash, plan: { id: "fork", ...evidence } };
+  expect(await match.start({ playerId, ownerColor: "white" })).toMatchObject(pinned);
+  const latest = await review("third", 3);
   expect(latest.commitHash).not.toBe(commitHash);
-  expect(await match.start({ playerId, ownerColor: "white" })).toMatchObject({ nemesisCommit: commitHash });
+  expect(await match.start({ playerId, ownerColor: "white" })).toMatchObject(pinned);
   const input = { matchId, ply: 0, uci: "e2e4", clientMoveId: "first" };
   await expect(match.move({ ...input, uci: "e2e4q" })).rejects.toThrow("Illegal promotion");
   expect(await match.move(input)).toMatchObject({ botThinking: true, history: [{ uci: "e2e4" }] });
@@ -40,12 +50,12 @@ it("deduplicates owner moves and recovers exactly one bot reply after a runner k
   await harness.restart({ TEST_PAUSE_REPLY: "0" });
   client = createClient<ChessRegistry>({ endpoint: harness.endpoint });
   const resumed = client.match.get([matchId]);
-  expect(await resumed.get({ matchId })).toMatchObject({ nemesisCommit: commitHash });
+  expect(await resumed.get({ matchId })).toMatchObject(pinned);
   await harness.waitForEvent((event) => event.seed === "recovery:1" &&
     harness.events.indexOf(event) >= restartEventCursor, 15_000, "bot computation after restart");
   await expect.poll(async () => (await resumed.get({ matchId })).history.length, { timeout: 15_000 }).toBe(2);
   await resumed.recover();
-  expect((await resumed.get({ matchId })).history[1]?.decision).toEqual({ planId: "fork", reason: "Test fork plan" });
+  expect((await resumed.get({ matchId })).history[1]?.decision).toEqual({ planId: "fork", reason: "Test fork plan", ...evidence });
   expect((await resumed.move(input)).history.map(({ by }) => by)).toEqual(["owner", "bot"]);
   expect(harness.events.filter((event) => event.seed === "recovery:1")).toHaveLength(2);
   await resumed.resign({ matchId });

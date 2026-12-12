@@ -262,14 +262,20 @@ export interface BotMove {
   candidates: Array<{ uci: string; prior: number; safetyCp: number; exploit: number }>;
 }
 
+export interface PlanEvidence {
+  patternKey?: string;
+  gamesSeen?: number;
+  source?: "commit" | "legacy" | "bank";
+}
+
 export interface MatchState {
   matchId: string;
   playerId: string;
   ownerColor: Color;
   fen: string;
-  plan?: { id: NonNullable<BotMove["planId"]>; behavior: string } | null;
+  plan?: ({ id: NonNullable<BotMove["planId"]>; behavior: string } & PlanEvidence) | null;
   history: { uci: string; san: string; by: "owner" | "bot"; at: number;
-    decision?: { planId: NonNullable<BotMove["planId"]>; reason: string } }[];
+    decision?: { planId: NonNullable<BotMove["planId"]>; reason: string } & PlanEvidence }[];
   status: "ongoing" | "checkmate" | "stalemate" | "draw" | "resigned";
   result?: "1-0" | "0-1" | "1/2-1/2";
   botThinking: boolean;

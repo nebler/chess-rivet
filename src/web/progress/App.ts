@@ -153,6 +153,7 @@ function afterPractice(data: PlayerProgress, previous?: string) {
   if (previous && rows.some(r => r.theme === previous)) themes.value = previous;
   const body = el("div");
   body.setAttribute("aria-live", "polite");
+  body.setAttribute("aria-atomic", "true");
   section.append(el("label", "Theme ", themes), body);
   function draw() {
     const row = rows![themes.selectedIndex]!;
@@ -172,11 +173,22 @@ function afterPractice(data: PlayerProgress, previous?: string) {
       meter.setAttribute("aria-label", name);
       return el("div", el("span", name), meter, el("strong", `${count} of ${n}`));
     }
-    const change = 100 * (row.afterAffected - row.beforeAffected) / n;
-    const delta = change === 0 ? "No change" : `${rateNumber.format(Math.abs(change))} percentage points ${change < 0 ? "lower" : "higher"}`;
-    body.append(bar("Before", row.beforeAffected), bar("After", row.afterAffected),
-      el("p", el("strong", delta), n < 10 ? " · Small sample" : "", " · Other factors can affect the result."));
-    const note = el("small", `Counts each game once, using the closest ${n} reviewed on each side (limit ${data.lastGames.limit}). `);
+    if (n < 5) {
+      body.append(
+        el("p", `Before ${row.beforeAffected} of ${n} · After ${row.afterAffected} of ${n}`),
+        el("p", "Too few games to compare. Each group needs at least 5 reviewed games."),
+      );
+    } else {
+      const change = 100 * (row.afterAffected - row.beforeAffected) / n;
+      const direction = change === 0 ? "Flagged in the same number of games before and after practice."
+        : `Flagged in ${change < 0 ? "fewer" : "more"} games after practice.`;
+      const points = Math.abs(change);
+      const delta = change === 0 ? "" : ` The share ${change < 0 ? "fell" : "rose"} by ${rateNumber.format(points)} percentage ${points === 1 ? "point" : "points"}.`;
+      body.append(bar("Before", row.beforeAffected), bar("After", row.afterAffected),
+        el("p", el("strong", direction), delta),
+        el("small", n < 10 ? "This is a small sample. " : "", "Opponents and game conditions can also affect these counts."));
+    }
+    const note = el("small", `Each game counts once. We compare the nearest reviewed games on each side, up to ${data.lastGames.limit} per group. `);
     const target = data.practiceTargets?.[row.theme];
     if (target) note.append(puzzleLink("Practise this theme", target));
     body.append(note);

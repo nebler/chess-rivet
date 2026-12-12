@@ -72,7 +72,7 @@ const ownerFixture = {
         patterns: { [weakness.patternKey]: { ...weakness, count: commit === "parent" ? 39 : 40 } },
         history: "long".repeat(55_000) }),
       "openings.json": JSON.stringify({ white: { [longName]: { ...stats, games: commit === "parent" ? 499 : 500 } } }),
-      "style.json": JSON.stringify({ generation: 4, targetPatterns: [{ ...weakness, gamesSeen: 38 }] }),
+      "style.json": JSON.stringify({ generation: 4, targetPatterns: [{ ...weakness, exploit: "fork", behavior: behaviors.fork, gamesSeen: 38 }] }),
       "README.md": "# Nemesis",
     })[path],
   }) },
@@ -107,6 +107,9 @@ function progressFixture(games) {
     lastGames: { limit: games, ...count(games, Math.round(games / 2), Math.round(games / 4)) },
     recurrence: [
       { theme: "fork", startedAt: Date.now(), gamesPerSide: 20, availableBefore: 40, availableAfter: 20, beforeAffected: 8, afterAffected: 3 },
+      { theme: "pin", startedAt: Date.now(), gamesPerSide: 10, availableBefore: 10, availableAfter: 10, beforeAffected: 3, afterAffected: 3 },
+      { theme: "promotion", startedAt: Date.now(), gamesPerSide: 5, availableBefore: 5, availableAfter: 8, beforeAffected: 0, afterAffected: 1 },
+      { theme: "skewer", startedAt: Date.now(), gamesPerSide: 1, availableBefore: 20, availableAfter: 1, beforeAffected: 1, afterAffected: 0 },
       { theme: "endgame", startedAt: Date.now(), gamesPerSide: 0, availableBefore: 100, availableAfter: 0, beforeAffected: 0, afterAffected: 0 },
     ],
     practiceByTheme: [{ theme: "fork", attempts: 80, clean: 60 }, { theme: "endgame", attempts: 30, clean: 12 }] };
@@ -187,7 +190,7 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
     const chess = new Chess(input.initialFen);
     const state = {
       matchId, playerId: player, ownerColor: input.ownerColor === "random" ? "black" : input.ownerColor, fen: chess.fen(),
-      nemesisCommit: "1234567890", plan: { id: "fork", behavior: behaviors.fork }, history: [], status: "ongoing", botThinking: false,
+      nemesisCommit: "1234567890", plan: { id: "fork", behavior: behaviors.fork, gamesSeen: 38, source: "commit" }, history: [], status: "ongoing", botThinking: false,
     };
     endIfTerminal(chess, state);
     if (!input.initialFen && state.ownerColor === "black") {
@@ -296,8 +299,9 @@ try {
       await page.click("#login button");
     };
     const screenshot = async (name) => {
-      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} overflow at ${width}px`);
-      const path = join(output, `${name}-${width}.png`);
+      const currentWidth = page.viewport().width;
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} overflow at ${currentWidth}px`);
+      const path = join(output, `${name}-${currentWidth}.png`);
       await page.screenshot({ path, fullPage: true });
       console.log(path);
     };
@@ -372,7 +376,7 @@ try {
     if (mock) await status("Nemesis is thinking…");
     if (mock && width === 390) {
       await status("Retrying Nemesis…");
-      assert.match(await page.$eval(".rematch-score", n => n.textContent), /Game saved · Retry 1/);
+      assert.match(await page.$eval('.thinking .retry-status[role="status"]', n => n.textContent), /Game saved · Retry 1 is automatic/);
     }
     await page.waitForFunction((mobile) => {
       const rows = document.querySelectorAll(".rematch-moves li");
@@ -384,6 +388,17 @@ try {
       const embedded = await (await page.waitForSelector("#profile iframe[srcdoc]")).contentFrame();
       await embedded.waitForSelector("a.nem-play");
       assert.equal(await embedded.$eval("a.nem-play", n => n.getAttribute("href")), "/rematch#app");
+      assert.equal(await page.$eval(".plan-k", n => n.textContent), "This game · From 38 of your games");
+      assert.equal(await page.$eval(".plan-v", n => n.textContent), await embedded.$eval(".nem-head h1", n => n.textContent));
+      assert.equal(await page.$eval(".plan-counter", n => n.textContent), await embedded.$eval(".nem-counter", n => n.textContent));
+      assert.match(await page.$eval(".profile-link", n => n.textContent), /Latest profile · Updates apply to future games/);
+      if (width === 390) {
+        const viewport = page.viewport();
+        await page.setViewport({ ...viewport, width: 360 });
+        await screenshot("rematch-playing");
+        assert(await embedded.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await page.setViewport(viewport);
+      }
       const match = matches.get(openingId);
       assert.equal(match.polls > 0, width === 1280);
     }
@@ -584,7 +599,25 @@ try {
     }
     await page.waitForSelector(".progress-grid");
     if (mock) {
-      assert.match(await page.$eval(".practice-effect", n => n.textContent), /8 of 20.*3 of 20.*25 percentage points lower/);
+      const viewport = page.viewport();
+      if (width === 390) await page.setViewport({ ...viewport, width: 360 });
+      const comparison = () => page.$eval('.practice-effect [aria-live="polite"]', n => n.textContent);
+      assert.match(await comparison(), /8 of 20.*3 of 20.*Flagged in fewer games after practice.*fell by 25 percentage points.*Opponents/);
+      assert.deepEqual(await page.$$eval(".practice-effect meter", meters => meters.map(m => m.ariaLabel)), ["Before", "After"]);
+      if (width === 390) await screenshot("comparison");
+      await page.select(".practice-effect select", "pin");
+      assert.match(await comparison(), /same number of games before and after practice/);
+      assert.doesNotMatch(await comparison(), /percentage points/);
+      await page.select(".practice-effect select", "promotion");
+      assert.match(await comparison(), /Flagged in more games after practice.*rose by 20 percentage points.*small sample/);
+      await page.select(".practice-effect select", "skewer");
+      assert.match(await comparison(), /Before 1 of 1 · After 0 of 1.*Too few games/);
+      assert.doesNotMatch(await comparison(), /percentage|%|more games|fewer games/);
+      assert.equal(await page.$(".practice-effect meter"), null);
+      if (width === 390) {
+        await screenshot("small-sample");
+        await page.setViewport(viewport);
+      }
       await page.select(".practice-effect select", "endgame");
       assert.match(await page.$eval(".practice-effect", n => n.textContent), /Waiting for reviews/);
       await page.select(".progress-filter select", "fork");

@@ -4,6 +4,7 @@ import { Chess, type Square } from "chess.js";
 import { Effect, Queue, Schema, Stream } from "effect";
 import type { MatchState, NemesisStyle } from "../../domain/types.ts";
 import { Board, type BoardEvent } from "../Board.ts";
+import { matchCopy } from "./planCopy.ts";
 import { plainPlan, planHit } from "./plan.ts";
 import { watchMatch } from "./events.ts";
 import { planSymbol } from "../symbols.ts";
@@ -77,7 +78,7 @@ function weaknessFromProfile(html: string): { weakness: string; symbol: string }
   const doc = new DOMParser().parseFromString(html, "text/html");
   const focusNode = doc.querySelector<HTMLElement>("[data-nemesis-focus]");
   const focus = focusNode?.textContent?.trim();
-  if (focus) return { weakness: focus, symbol: focusNode?.dataset.symbol || planSymbol(null, focus) };
+  if (focus) return { weakness: doc.querySelector(".nem-head h1")?.textContent?.trim() || focus, symbol: focusNode?.dataset.symbol || planSymbol(null, focus) };
   const section = Array.from(doc.querySelectorAll("section"))
     .find((item) => item.querySelector("h2")?.textContent === "style.json");
   const json = section?.querySelector("pre")?.textContent;
@@ -273,7 +274,8 @@ export function rematchApp(credentials: Credentials) {
       const last = optimistic ?? history.at(-1);
       const chess = new Chess(optimistic?.fen ?? match?.fen);
       const plan = match?.plan;
-      const weakness = plan === undefined ? model.weakness : plan?.behavior ?? "";
+      const copy = plan && matchCopy(plan);
+      const weakness = match ? plan?.behavior ?? "" : model.weakness;
       const decision = !optimistic && history.at(-1)?.by === "bot" ? history.at(-1)?.decision : undefined;
       const evidenceKey = match ? JSON.stringify([match.matchId, match.fen, history.length, weakness, decision]) : "";
       if (lastEvidence?.key !== evidenceKey) {
@@ -305,7 +307,8 @@ export function rematchApp(credentials: Credentials) {
         : match.botThinking || chess.turn() !== match.ownerColor[0] ? "Nemesis is thinking…"
         : chess.inCheck() ? "Your move · Check" : "Your move";
       // The other side is working: a move in flight or the nemesis choosing its reply.
-      const waiting = statusText === "Sending move…" || statusText === "Nemesis is thinking…" || statusText === "Starting match…";
+      const retrying = statusText === "Retrying Nemesis…";
+      const waiting = retrying || statusText === "Sending move…" || statusText === "Nemesis is thinking…" || statusText === "Starting match…";
       const yourColor = match?.ownerColor ?? "white";
       const seat = (who: "nemesis" | "you") => {
         const color = who === "you" ? yourColor : yourColor === "white" ? "black" : "white";
@@ -325,16 +328,17 @@ export function rematchApp(credentials: Credentials) {
             finished ? h.div.class("rematch-replay").children(h.h3.children("Play again"), choices) : null,
             error,
             model.restoreId && !model.busy ? button("Retry restore", Message.RetryRestore()) : null,
-            match?.botRetry && !finished && !model.syncError ? h.p.class("drill-meta").children(
-              `Game saved · Retry ${match.botRetry.failures} scheduled for ${new Date(match.botRetry.retryAt).toLocaleTimeString()}`,
+            retrying && match?.botRetry ? h.p.attr("role", "status").class("drill-meta retry-status").children(
+              `Game saved · Retry ${match.botRetry.failures} is automatic`,
             ) : null,
             model.syncError ? h.p.attr("role", "status").children(model.syncError) : null,
             weakness || decision ? h.div.class("plan").children(
               h.span.class("sym-slot").attr("aria-hidden", "true").onMount(SymbolMount({ key: plan ? planSymbol(plan.id, plan.behavior) : model.focusSymbol })),
-              h.div.children(h.p.class("plan-k").children("What Nemesis looks for"),
-                h.p.class("plan-v").children(plainPlan(weakness || decision!.reason)),
+              h.div.children(h.p.class("plan-k").children(copy?.label ?? (match ? "Last move" : "Profile preview")),
+                h.p.class("plan-v").children(copy?.text ?? plainPlan(weakness || decision!.reason)),
+                copy?.counter ? h.p.class("plan-counter").children(copy.counter) : null,
                 h.div.class("plan-feedback").attr("role", "status").children(
-                  hit ? h.p.key(evidenceKey).class("plan-hit").children(hit.caption) : decision
+                  hit ? h.p.key(evidenceKey).class("plan-hit").children(hit.caption) : decision && weakness
                     ? h.p.class("plan-hit").children(`${history.at(-1)!.san} · ${plainPlan(decision.reason)}`) : null,
                 )),
             ) : null,
@@ -390,7 +394,8 @@ export function rematchApp(credentials: Credentials) {
                 h.p.class("drill-meta").children("This review is taking longer than usual."),
                 button("Check for review", Message.RetryReview()),
               ) : h.p.class("drill-meta").children("Waiting for game review…") : null,
-            h.p.children(h.a.attr("href", "#profile").children("What your nemesis knows about you")),
+            h.p.class("profile-link").children(h.a.attr("href", "#profile").children("Latest profile"),
+              plan ? h.span.children(" · Updates apply to future games.") : null),
             model.opening ? h.p.attr("role", "status").children("Opening view…") : null,
           ),
         ),

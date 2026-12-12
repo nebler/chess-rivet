@@ -1,9 +1,7 @@
 import { randomInt } from "node:crypto";
 import { createBotSession } from "../../bot/index.ts";
-import { openingSample } from "../../bot/openings.ts";
-import { behaviors, exploitFor, deriveOpeningTargets } from "../../bot/strategy.ts";
+import { matchPlan, resolveMatchStyle, type PinnedStyle } from "./style.ts";
 import { loadMatchStrength, type ListStrengthGames } from "./strength.ts";
-import { legacyStyleTargets, type NemesisWeaknesses } from "../nemesis/update.ts";
 import { Chess } from "chess.js";
 import { actor, UserError, type ActorSchedule } from "rivetkit";
 import { db, type RawAccess } from "rivetkit/db";
@@ -17,7 +15,7 @@ export interface MatchDeps {
   internalToken?: string;
 }
 
-type PinnedBotInput = Pick<BotInput, "style" | "targetElo"> & { ownerRating?: number };
+type PinnedBotInput = PinnedStyle & { targetElo: number; ownerRating?: number };
 
 type Lookup = { matchId: string; playerId?: string };
 type MoveInput = Lookup & { ply: number; uci: string; clientMoveId: string };
@@ -25,7 +23,7 @@ type StartInput = { playerId: string; ownerColor: Color | "random"; initialFen?:
 type Context = {
   key: string[];
   db: RawAccess;
-  vars: { work: { fence: number; job: Promise<void> } | null };
+  vars: { work: { fence: number; importing: boolean; job: Promise<void> } | null };
   schedule: ActorSchedule;
   broadcast: (event: string, state: MatchState) => void;
   client: () => {
@@ -82,12 +80,8 @@ async function load(sql: RawAccess, matchId: string) {
   const ownerColor = row.owner_color as Color;
   const status = row.status as MatchState["status"];
   const botInput = JSON.parse(String(row.bot_input)) as PinnedBotInput;
-  const target = botInput.style?.targetPatterns?.[0];
-  const id = target && (target.exploit ?? exploitFor(target.kind, target.patternKey.split(":").at(-1)));
-  const opening = botInput.style?.openingTargets?.find(o => o.color === ownerColor);
   const state: MatchState = {
-    plan: id ? { id, behavior: target?.behavior ?? behaviors[id] }
-      : opening ? { id: "opening", behavior: opening.behavior } : null,
+    plan: matchPlan(botInput, ownerColor),
     matchId, playerId: String(row.player_id), ownerColor, fen: chess.fen(), history, status,
     ...(row.result ? { result: row.result as NonNullable<MatchState["result"]> } : {}),
     nemesisCommit: row.nemesis_commit == null ? null : String(row.nemesis_commit),
@@ -156,7 +150,16 @@ export function createMatchActor(deps: MatchDeps = {}) {
       const committed = await c.db.transaction(async (tx) => {
         const current = await load(tx, matchId);
         if (!current?.state.botThinking || current.fence !== fence) return null;
-        const decision = reply.planId && reply.reason ? JSON.stringify({ planId: reply.planId, reason: reply.reason }) : null;
+        let decision: string | null = null;
+        if (reply.planId && reply.reason) {
+          const plan = matchPlan(botInput, state.ownerColor, {
+            planId: reply.planId, history: state.history.map(move => move.uci), uci: reply.uci,
+          });
+          decision = JSON.stringify({
+            planId: reply.planId, reason: reply.reason, patternKey: plan?.patternKey,
+            gamesSeen: plan?.gamesSeen, source: plan?.source,
+          });
+        }
         await tx.execute("INSERT INTO moves (ply, uci, side, at, seed, decision) VALUES (?, ?, 'bot', ?, ?, ?)",
           ply, reply.uci, Date.now(), seed, decision);
         await saveStatus(tx, state, terminal(match.chess));
@@ -194,7 +197,7 @@ export function createMatchActor(deps: MatchDeps = {}) {
     const job = advance(c, match).finally(() => {
       if (c.vars.work?.job === job) c.vars.work = null;
     });
-    c.vars.work = { fence: match.fence, job };
+    c.vars.work = { fence: match.fence, importing: Boolean(match.state.result), job };
     return job;
   }
 
@@ -262,26 +265,12 @@ export function createMatchActor(deps: MatchDeps = {}) {
               nemesis.readFile("weaknesses.json", nemesisCommit),
             ])
           : [null, null];
-        const parsedStyle: BotInput["style"] = styleFile ? JSON.parse(styleFile) : {
-          version: 1, generation: 0, minGamesForStyleChange: 2, aggression: 0, targetPatterns: [],
-        };
-        // Old profiles have only coarse targets. The stored pattern keys still carry
-        // some motif detail and can personalize the next match before a new review lands.
-        const weaknesses: NemesisWeaknesses | null = weaknessesFile ? JSON.parse(weaknessesFile) : null;
-        const legacyTargets = weaknesses?.patterns && !weaknesses.recentGames?.some(({ exploits }) => exploits)
-          ? legacyStyleTargets(weaknesses) : [];
-        const openingTargets = parsedStyle.openingTargets ?? (weaknesses?.recentGames?.some(({ opening }) => opening)
-          ? []
-          : deriveOpeningTargets(recent.games.filter(({ provider }) => provider === "chesscom").slice(0, 12)
-            .flatMap(({ pgn, opening, color, result }) => {
-              const sample = openingSample(pgn, opening, color, result);
-              return sample ? [sample] : [];
-            })));
-        const style = {
-          ...parsedStyle, openingTargets,
-          targetPatterns: legacyTargets.length ? legacyTargets : parsedStyle.targetPatterns,
-        };
-        const botInput: PinnedBotInput = { ...strength, style };
+        const resolved = resolveMatchStyle({
+          style: styleFile ? JSON.parse(styleFile) : null,
+          weaknesses: weaknessesFile ? JSON.parse(weaknessesFile) : null,
+          bankGames: recent.games,
+        });
+        const botInput: PinnedBotInput = { ...strength, ...resolved };
         await wake(c);
         const outcome = terminal(chess);
         const { state, created } = await c.db.transaction(async (tx) => {
@@ -364,7 +353,9 @@ export function createMatchActor(deps: MatchDeps = {}) {
       recover: async (raw) => {
         const c = raw as unknown as Context;
         if (c.vars.work) {
+          const { importing, job } = c.vars.work;
           await wake(c);
+          if (importing) await job;
           return;
         }
         await runPending(c);

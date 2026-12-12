@@ -1,3 +1,4 @@
+import { resolveMatchStyle } from "../../actors/match/style.ts";
 import { readFileSync } from "node:fs";
 import { Chess } from "chess.js";
 import type { Client } from "rivetkit";
@@ -6,6 +7,7 @@ import type { NemesisStyle, NemesisWeaknesses } from "../../actors/nemesis/updat
 import { behaviors, exploitFor, momentExploit, type Exploit, type OpeningTarget } from "../../bot/strategy.ts";
 import { insightLabel, momentLabel } from "../../web/games/copy.ts";
 import { isTrainableMoment } from "../../puzzles/eligibility.ts";
+import { counters, openingCopy, planCopy, planOrigin } from "../../web/rematch/planCopy.ts";
 import { planSymbol } from "../../web/symbols.ts";
 import type { ChessRegistry } from "../../registry.ts";
 
@@ -68,6 +70,7 @@ code,time{font-variant-numeric:tabular-nums}
 .nem-extra h2{margin-top:16px;font-size:18px}
 .nem-updates li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:10px 0;border-bottom:1px solid var(--hair)}
 .nem-updates time{white-space:nowrap}
+.nem-updates li>:first-child,.nem-board .meta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nem-updates .meta{grid-column:1/-1}
 @media(max-width:580px){.nem-head{grid-template-columns:minmax(0,1fr);gap:18px;--board-size:17rem}.nem-plans li{padding:12px}.nem-plans h2{font-size:17px}}
 summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:10px;color:var(--ink-2);font-weight:550;list-style:none}
@@ -162,50 +165,6 @@ export async function renderTimeline(client: Client<ChessRegistry>, player: stri
     </details>`, `<header class="view-head hero"><p class="context">${escapeHtml(player)} · ${when}</p><h1>Game review</h1></header>`);
 }
 
-const planCopy: Record<Exploit, string> = {
-  blunder: "It gives checks and looks for pieces you leave unguarded.",
-  "missed-threat": "It gives checks and threatens to take your pieces.",
-  "hung-material": "It takes pieces you leave unguarded.",
-  "allowed-mate": "It gives checks that can lead to checkmate.",
-  "thrown-win": "It looks for chances to trade pieces.",
-  fork: "It attacks two of your pieces at once.",
-  hangingPiece: "It takes pieces you leave unguarded.",
-  discoveredAttack: "It moves one piece aside to attack with another.",
-  doubleCheck: "It looks for ways to check your king with two pieces at once.",
-  promotion: "It tries to get a pawn to the last rank.",
-  rookEndgame: "It trades down to positions with rooks and pawns.",
-  pawnEndgame: "It trades down to positions with only kings and pawns.",
-  queenEndgame: "It trades down to positions with queens and pawns.",
-  bishopEndgame: "It trades down to positions with bishops and pawns.",
-  knightEndgame: "It trades down to positions with knights and pawns.",
-  queenRookEndgame: "It trades down to positions with a queen facing a rook.",
-  "missed-fork": "It gives you chances to attack two pieces at once, betting you won’t see them.",
-  "missed-capture": "It leaves pieces you could take, betting you won’t see them.",
-  "time-pressure": "It looks for checks and capture threats because you rushed moves in past games.",
-};
-
-const counters: Record<Exploit, string> = {
-  blunder: "Before you move, look for the strongest check or capture in reply.",
-  "missed-threat": "Ask what the last move attacks and whether you can defend it.",
-  "hung-material": "Check what your piece stops defending when it moves.",
-  "allowed-mate": "Find a safe escape square for your king before the next check.",
-  "thrown-win": "Before a trade, count the material that would remain.",
-  fork: "Look for a square where one piece could attack two of yours. Guard it or move a target.",
-  hangingPiece: "Check what your piece stops defending when it moves.",
-  discoveredAttack: "Look past the piece that moved. Did it uncover a line to your king or queen?",
-  doubleCheck: "Keep an escape square open. Only a king move can answer double check.",
-  promotion: "Try to block the passed pawn before it reaches the seventh rank.",
-  rookEndgame: "Look for a way to put your rook behind a passed pawn.",
-  pawnEndgame: "Count the moves each side needs to promote before trading your last piece.",
-  queenEndgame: "Check for perpetual checks before pushing a passed pawn.",
-  bishopEndgame: "Look for pawns on the colour your bishop can attack.",
-  knightEndgame: "Check for knight forks before advancing your king.",
-  queenRookEndgame: "Look for checks that attack the rook at the same time.",
-  "missed-fork": "Start with checks. Can the checking piece attack another target too?",
-  "missed-capture": "Scan for loose pieces and count the recaptures before you take.",
-  "time-pressure": "Even with seconds left, check what the last move threatens.",
-};
-
 const playLink = '<a class="nem-play" href="/rematch" target="_top">Play Nemesis</a>';
 
 function practiceLink(moment: MomentRecord) {
@@ -299,33 +258,35 @@ export async function renderNemesis(client: Client<ChessRegistry>, player: strin
   const history = await nemesis.log(5).catch(emptyIfActorMissing) ?? [];
   const tip = history[0];
   const title = "Nemesis profile";
-  if (!tip) return page(title, player, "", `<header class="nem-head hero"><div><h1>${title}</h1>
+  const bank = client.mistakeBank.get([player]);
+  const [weaknesses, committed, listed] = await Promise.all([
+    tip ? nemesis.readFile("weaknesses.json", tip.oid).then(parseFile<NemesisWeaknesses>) : null,
+    tip ? nemesis.readFile("style.json", tip.oid).then(parseFile<NemesisStyle>) : null,
+    bank.listGames({ limit: 300 }).catch(emptyIfActorMissing),
+  ]);
+  const { style, openingSource, patternSource } = resolveMatchStyle({
+    style: committed, weaknesses, bankGames: listed?.games.slice(0, 60) ?? [],
+  });
+  if (!tip && !style.openingTargets?.length) return page(title, player, "", `<header class="nem-head hero"><div><h1>${title}</h1>
     <p class="context">After your first game review, you’ll see what your nemesis learned.</p>
     <div class="nem-actions">${playLink}</div></div></header>`);
 
-  const [weaknesses, style] = await Promise.all([
-    nemesis.readFile("weaknesses.json", tip.oid).then(parseFile<NemesisWeaknesses>),
-    nemesis.readFile("style.json", tip.oid).then(parseFile<NemesisStyle>),
-  ]);
   const patterns = Object.values(weaknesses?.patterns ?? {});
   const reviews = new Map<string, ReturnType<ReturnType<typeof client.mistakeBank.get>["getReview"]>>();
   const reviewFor = (gameId: string) => {
-    const review = reviews.get(gameId) ?? client.mistakeBank.get([player]).getReview({ gameId }).catch(emptyIfActorMissing);
+    const review = reviews.get(gameId) ?? bank.getReview({ gameId }).catch(emptyIfActorMissing);
     reviews.set(gameId, review);
     return review;
   };
   const plans = new Map<string, Exploit[]>();
-  for (const target of style?.targetPatterns ?? []) {
-    const key = target.exploit ?? (Object.hasOwn(planCopy, target.patternKey) ? target.patternKey as Exploit
-      : exploitFor(target.kind, target.patternKey.split(":").at(-1)));
+  for (const target of style.targetPatterns) {
+    const key = target.exploit;
     if (!key || !Object.hasOwn(planCopy, key)) continue;
     const text = planCopy[key];
     plans.set(text, [...new Set([...(plans.get(text) ?? []), key])]);
   }
 
   // Keep the example pool aligned with the loss picker.
-  const bank = plans.size || style?.openingTargets?.length ? client.mistakeBank.get([player]) : null;
-  const listed = bank ? await bank.listGames({ limit: 300 }).catch(emptyIfActorMissing) : null;
   const analysisGames = new Set(listed?.games.filter((game) => game.result === "loss").map((game) => game.gameId));
   const entries = await Promise.all([...plans].map(async ([text, keys]) => {
     const plan = { text, counter: counters[keys[0]!], practice: "", board: "" };
@@ -354,8 +315,7 @@ export async function renderNemesis(client: Client<ChessRegistry>, player: strin
     return plan;
   }));
   entries.push(...await Promise.all((style?.openingTargets ?? []).map(async (opening) => {
-    const text = `It replays the early moves from your ${opening.name} games as ${opening.color}.`;
-    const plan = { text, counter: "Before repeating the line, look for a way to develop a piece and protect your king.", practice: "", board: "" };
+    const plan = { ...openingCopy(opening.behavior || `Replay the early moves from your ${opening.name} games as ${opening.color}`), practice: "", board: "" };
     for (const game of weaknesses?.recentGames ?? []) {
       const sample = game.opening;
       if (!analysisGames.has(game.gameId) || !sample || sample.color !== opening.color || !(sample.lost || sample.missedInOpening)
@@ -388,6 +348,8 @@ export async function renderNemesis(client: Client<ChessRegistry>, player: strin
       ${practice ? `<div class="nem-actions">${practice}</div>` : ""}</li>`).join("")}</ul>`;
   const count = weaknesses?.gamesAnalyzed ?? 0;
   const recent = weaknesses?.recentGames?.length ?? 0;
+  const evidence = firstKey ? style.targetPatterns.find(t => t.exploit === firstKey) : style.openingTargets?.[0];
+  const origin = planOrigin(evidence?.gamesSeen, firstKey ? patternSource : openingSource);
   return page(title, player, `
     ${focus ? `<span data-nemesis-focus data-symbol="${planSymbol(firstKey ?? "opening", focus)}" hidden>${escapeHtml(focus)}</span>` : ""}
     ${others.length ? list(others.slice(0, 2)) : ""}
@@ -396,10 +358,11 @@ export async function renderNemesis(client: Client<ChessRegistry>, player: strin
       ${others.length > 2 ? list(others.slice(2)) : ""}
       ${rows.some(Boolean) ? `<ul class="nem-updates">${rows.join("")}</ul>` : ""}
     </details>` : ""}`,
-  `<header class="nem-head hero"><div><p class="context">${title}</p>
+  `<header class="nem-head hero"><div><p class="context">Latest profile</p>
     <h1>${escapeHtml(first?.text ?? "Your nemesis is learning how you play.")}</h1>
     ${first ? `<p class="nem-counter">${escapeHtml(first.counter)}</p>` : ""}
-    ${count ? `<p class="context">Learned from ${count.toLocaleString("en")} of your games${recent && recent < count ? ` · current plan based on the latest ${recent}` : ""}</p>` : ""}
+    ${count ? `<p class="context">Learned from ${count.toLocaleString("en")} of your games${recent && recent < count ? ` · latest ${recent} in focus` : ""}</p>` : ""}
+    ${origin ? `<p class="context">${origin}</p>` : ""}
     <div class="nem-actions">${playLink}${first?.practice ?? ""}</div></div>
     ${first?.board ?? ""}</header>`);
 }
