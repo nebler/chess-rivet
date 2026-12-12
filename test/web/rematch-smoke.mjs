@@ -945,6 +945,7 @@ try {
       await page.waitForSelector(".blitz:not([data-state])");
       assert.match(await page.$eval(".blitz-panel .drill-meta", n => n.textContent), /Best 8\/10/);
     }
+    if (await page.$(".puzzle-menu-toggle")) await page.click(".puzzle-menu-toggle");
     await Promise.all([page.waitForNavigation(), page.click("#switch-account")]);
     await page.waitForSelector("#login", { visible: true });
     await page.goto(origin + "/rematch");

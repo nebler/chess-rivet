@@ -86,6 +86,35 @@ function openRematch(credentials: Credentials) {
   openNemesis(credentials, profile, value => Effect.runFork(SubscriptionRef.set(preview, value)));
 }
 
+// Keep the site links and settings in one place when a phone is used as a chessboard.
+function puzzleMenu() {
+  if (!("popover" in HTMLElement.prototype)) return;
+  const header = document.querySelector<HTMLElement>(".band-inner")!;
+  const nav = header.querySelector<HTMLElement>(".app-nav")!;
+  const settings = header.querySelector<HTMLElement>(".band-end")!;
+  const menu = document.createElement("div");
+  menu.id = "puzzle-menu";
+  menu.popover = "auto";
+  const toggle = document.createElement("button");
+  toggle.className = "puzzle-menu-toggle";
+  toggle.type = "button";
+  toggle.textContent = "Menu";
+  toggle.popoverTargetElement = menu;
+  const phone = matchMedia("(max-width: 760px)");
+  const layout = () => {
+    if (phone.matches) {
+      menu.append(nav, settings);
+      header.append(toggle, menu);
+    } else {
+      header.append(nav, settings);
+      toggle.remove();
+      menu.remove();
+    }
+  };
+  layout();
+  phone.addEventListener("change", layout);
+}
+
 function openApp(credentials: Credentials, initial?: ImportProgress) {
   login.hidden = true;
   switchAccount.hidden = false;
@@ -97,6 +126,7 @@ function openApp(credentials: Credentials, initial?: ImportProgress) {
   else if (path === "/timeline") void openGameReport(mount, credentials);
   else if (path === "/nemesis") void openNemesis(credentials, mount);
   else {
+    puzzleMenu();
     const modes = document.createElement("nav");
     modes.className = "puzzle-modes";
     modes.setAttribute("aria-label", "Puzzle mode");
