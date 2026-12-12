@@ -359,7 +359,7 @@ export const Board = <M>(h: Html.H<M>, o: {
   readonly selected: string | null
   readonly targets: ReadonlyArray<string>
   readonly lastMove: Move | null
-  readonly rays?: ReadonlyArray<{ from: string; to: string }>
+  readonly rays?: ReadonlyArray<{ from: string; to: string; through?: boolean }>
   readonly arrows: ReadonlyArray<Arrow>
   readonly arrowReveal?: string
   readonly drag: { readonly from: string } | null
@@ -627,13 +627,14 @@ export const Board = <M>(h: Html.H<M>, o: {
         .class("bd-arrows pointer-events-none absolute inset-0 z-20 h-full w-full")
         .attr("aria-hidden", "true")
         .children(
-          (o.rays ?? []).map(({ from, to }) => {
+          (o.rays ?? []).map(({ from, to, through }) => {
             const a = pos(from, o.flipped)
             const b = pos(to, o.flipped)
             const dx = b.x - a.x, dy = b.y - a.y
             const length = Math.hypot(dx, dy)
             const point = (t: number) => `${a.x + .5 + dx * t / length} ${a.y + .5 + dy * t / length}`
-            return h.path.key(from + to).class("bd-guard").attr("d", `M${point(.34)} L${point(length - .17)}`)
+            return h.path.key(from + to).class(through ? "bd-guard bd-through" : "bd-guard")
+              .attr("d", `M${point(.34)} L${point(length + (through ? .59 : -.17))}`)
           }),
           arrows.flatMap((a, i) => {
             const from = pos(a.from, o.flipped)

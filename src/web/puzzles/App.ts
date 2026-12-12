@@ -586,7 +586,7 @@ const App = Def.make({
         hint: exercise ? guided ? exercise.to : clue ? (combination?.skewer ? step!.from : exercise.from) : null
           : previewing >= 0 ? null : ownResult?.threatenedSquare ?? (model.hint >= 2 ? assignment.hints.square : model.square),
         formerGuard: loss && model.index === 1 ? loss.guard : null,
-        rays: showClue && combination?.skewer && step ? [{ from: exercise.from, to: guided ? exercise.to : step.from }]
+        rays: showClue && combination?.skewer && step ? [{ from: exercise.from, to: guided ? exercise.to : step.from, through: !guided }]
           : loss && model.index === 1 ? [loss] : stale?.rays ?? mate?.rays ?? idea?.rays ?? [],
         marked: mate?.marked ?? idea?.rays.map(ray => ray.to) ?? [],
         arrows: mate ? mate.checkers.map(from => ({from, to: mate.king, tone: active!.turn() === root.turn() ? "bad" : "good"}))
@@ -649,7 +649,7 @@ const App = Def.make({
             h.div.key(label).children(h.dt.children(label), h.dd.children(text))),
         ) : null,
         receipt ? h.div.class("puzzle-review").children(
-          finishedLine ? button(payoff ? "Replay tactic" : "Replay", Message.Replay({ index: payoff ? replayIndex - 2 : 0 }), "tactic-replay") : null,
+          finishedLine ? button(payoff ? payoff.replay : "Replay", Message.Replay({ index: payoff ? replayIndex - 2 : 0 }), "tactic-replay") : null,
           exercise && guided ? button("Hide hint", Message.FollowHint(), "puzzle-next follow-hide") : null,
           retryMoment ? h.a.class(pendingReply ? "control puzzle-retry" : "button-primary puzzle-retry")
             .attr("href", "/drills?" + new URLSearchParams({ moment: retryMoment })).children("Try again") : null,

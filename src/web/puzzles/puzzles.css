@@ -178,3 +178,7 @@ main > .page-heading:has(.puzzle-modes) { padding-block: 18px 24px; }
 .puzzle-review:has(.tactic-replay) > :is(.puzzle-notes, .puzzle-followup) { grid-column: 1 / -1; }
 .puzzle-review > button.tactic-replay:not(.puzzle-primary) { box-shadow: inset 0 0 0 1px var(--rule); padding-inline: 8px; }
 .puzzle-notes .line-picker { margin: 0 0 12px; }
+
+/* A path through a vacated square is a clue, not a destination. */
+.puzzle-board .bd:has(.bd-through) .bd-hint { box-shadow: none; background: transparent; animation: none; }
+.puzzle-board .bd-through { stroke-dasharray: .13 .13; }

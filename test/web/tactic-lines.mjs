@@ -117,6 +117,8 @@ try {
             assert(await page.$(".bd-guard"));
             assert.equal(await page.$(".bd-arrow"), null);
             assert(await page.$('[data-square="d2"] .bd-hint'));
+            assert(await page.$(".bd-through"));
+            assert.equal(await page.$('[data-square="e1"] .bd-hint'), null);
           }
           await wait(300);
           assert(Math.abs(controls - await controlTop()) < 1, "Hint shifted controls");
