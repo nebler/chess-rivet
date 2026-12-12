@@ -368,6 +368,7 @@ export const Board = <M>(h: Html.H<M>, o: {
   /** A move-quality badge on a square, as Game Review shows on the destination square */
   readonly badge: { readonly square: string; readonly kind: Badge } | null
   /** A square to point out with a subtle ring, such as the piece a hint says to move */
+  readonly formerGuard?: { square: string; piece: string } | null
   readonly marked?: readonly string[]
   readonly hint?: string | null
   /** Keep square focus while waiting for the server or showing a result. */
@@ -570,6 +571,11 @@ export const Board = <M>(h: Html.H<M>, o: {
               ? piece
                 ? h.span.key("ring").attr("aria-hidden", "true").class("bd-ring pointer-events-none absolute")
                 : h.span.key("dot").attr("aria-hidden", "true").class("bd-dot pointer-events-none absolute")
+              : null,
+            !piece && o.formerGuard?.square === name
+              ? h.img.key("former-guard").attr("src", pieceSrc(o.formerGuard.piece)).attr("alt", "")
+                .attr("aria-hidden", "true").attr("draggable", "false")
+                .class("bd-former-guard pointer-events-none absolute inset-0 w-full h-full")
               : null,
             ghost && piece
               ? h.img

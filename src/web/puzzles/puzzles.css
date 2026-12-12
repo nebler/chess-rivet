@@ -160,3 +160,7 @@ main > .page-heading:has(.puzzle-modes) { padding-block: 18px 24px; }
 .puzzle-actions .puzzle-original { padding-inline: 8px; box-shadow: none; order: 1; text-decoration: underline; text-underline-offset: 4px; }
 .puzzle-actions .puzzle-original[aria-pressed=true], .original-move { color: var(--mistake); }
 .puzzle-actions:has(.puzzle-original) { column-gap: 8px; }
+
+.bd-former-guard { opacity: .38; padding: 11%; }
+.puzzle-board:has(.bd-former-guard) .bd-guard { stroke-width: .075; stroke-dasharray: .09 .12; }
+.puzzle-board .bd-covered { inset: 5%; border-radius: 50%; }

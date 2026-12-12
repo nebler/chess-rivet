@@ -45,7 +45,8 @@ export function lostGuard(root: Chess, played?: LineStep, reply?: LineStep) {
       position.moves({verbose:true}).some(m => m.to === to && m.captured)) return null;
   const piece = PIECE[victim.type], attacker = PIECE[capture.piece];
   return { from, to, piece,
-    warning: `Moving your ${PIECE[mover.type]} leaves the ${piece} on ${to} undefended. Their ${attacker} can take it.`,
+    guard: { square: from, piece: mover.color === "w" ? mover.type.toUpperCase() : mover.type },
+    warning: `Moving your ${PIECE[mover.type]} from ${from} leaves the ${piece} on ${to} undefended. Their ${attacker} can take it.`,
     result: `Their ${attacker} took your ${piece} on ${to}. You can’t take back.`,
     arrow: { from: capture.from, to, tone: "bad" as const } };
 }

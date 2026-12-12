@@ -97,6 +97,8 @@ try {
         if (name === "skewer" && i===1) assert(await page.$(".bd-guard"));
         if (name === "skewer" && i===2) assert.match(caption, /diagonal.*queen/);
         if (name === "miss") {
+          if (!i) assert(await page.$('[data-square="e1"] .bd-former-guard'));
+          if (i) assert.equal(await page.$(".bd-former-guard"), null);
           assert.match(caption, i ? /bishop.*take back/ : /rook.*bishop.*undefended/);
         }
         console.log(width,name,i+1,heading,caption);
