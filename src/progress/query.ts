@@ -1,6 +1,6 @@
 import type { RawAccess } from "rivetkit/db";
 import { eligible } from "../puzzles/eligible-sql.ts";
-import type { MomentKind, MomentMotif, TimeClass } from "../domain/types.ts";
+import { MOMENT_MOTIFS, type MomentKind, type MomentMotif, type TimeClass } from "../domain/types.ts";
 
 export const DEFAULT_PROGRESS_GAMES = 30;
 export const MAX_PROGRESS_GAMES = 500;
@@ -164,7 +164,9 @@ export async function getPlayerProgress(
     // Pair the nearest games on either side of the first graded attempt.
     // played_at is in seconds, so the boundary second is ambiguous. Import
     // and review times can be much later than the actual game.
-    const trained = practice.filter(row => row.started != null && row.theme !== "untagged");
+    // Catalog tags such as "advantage" have no corresponding review
+    // classifier. They cannot meaningfully be reported as zero recurrence.
+    const trained = practice.filter(row => row.started != null && MOMENT_MOTIFS.some(name => name === row.theme));
     const rated = selection && selection !== "rematch";
     const history = rated && trained.length ? await tx.execute(
       `SELECT g.played_at, json_group_array(DISTINCT tag.value) FILTER (WHERE tag.value IS NOT NULL) AS themes

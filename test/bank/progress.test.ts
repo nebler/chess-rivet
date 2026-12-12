@@ -454,7 +454,7 @@ it("pairs rated games by play time around first practice, counting a theme once 
     await migratePuzzles(sql);
     const store = new BankStore(sql);
     await recordResult(sql, "other", ["fork"], true, now - 90000, "other");
-    await recordResult(sql, "first", ["fork"], false, now + 250, profileId);
+    await recordResult(sql, "first", ["fork", "advantage"], false, now + 250, profileId);
     await recordResult(sql, "next", ["fork"], true, now + 50000, profileId);
     const input = { ...settings, selection: "blitz" as const };
     for (const i of [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4]) {

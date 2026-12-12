@@ -146,7 +146,7 @@ function afterPractice(data: PlayerProgress, previous?: string) {
   const section = card(heading);
   section.classList.add("practice-effect");
   if (!rows.length) {
-    section.append(el("p", "Finish a themed puzzle to track how often it comes up in your rated games. ", puzzleLink()));
+    section.append(el("p", "Practise a theme from a game review to track it in later rated games. ", puzzleLink()));
     return section;
   }
   const themes = el("select", ...rows.map(row => new Option(label(row.theme), row.theme)));

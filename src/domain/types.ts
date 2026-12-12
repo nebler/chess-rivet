@@ -279,30 +279,32 @@ export interface MatchState {
 export type MomentRuleKind = "missed-threat" | "missed-tactic" | "thrown-win" | "blunder";
 export type MomentSide = "defend" | "attack";
 export type MomentPhase = "opening" | "middlegame" | "endgame";
-export type MomentMotif =
-  | "fork"
-  | "pin"
-  | "skewer"
-  | "hangingPiece"
-  | "discoveredAttack"
-  | "recapture"
-  | "doubleCheck"
-  | "backRankMate"
-  | "mateIn1"
-  | "mateIn2"
-  | "mateIn3"
-  | "trappedPiece"
-  | "deflection"
-  | "capturingDefender"
-  | "promotion"
-  | "rookEndgame"
-  | "pawnEndgame"
-  | "queenEndgame"
-  | "queenRookEndgame"
-  | "bishopEndgame"
-  | "knightEndgame"
-  | "defensiveMove"
-  | "endgame";
+export const MOMENT_MOTIFS = [
+  "fork",
+  "pin",
+  "skewer",
+  "hangingPiece",
+  "discoveredAttack",
+  "recapture",
+  "doubleCheck",
+  "backRankMate",
+  "mateIn1",
+  "mateIn2",
+  "mateIn3",
+  "trappedPiece",
+  "deflection",
+  "capturingDefender",
+  "promotion",
+  "rookEndgame",
+  "pawnEndgame",
+  "queenEndgame",
+  "queenRookEndgame",
+  "bishopEndgame",
+  "knightEndgame",
+  "defensiveMove",
+  "endgame",
+] as const;
+export type MomentMotif = typeof MOMENT_MOTIFS[number];
 
 export interface MomentRuleTags {
   readonly motif: ReadonlyArray<MomentMotif>;
