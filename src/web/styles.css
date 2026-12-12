@@ -57,10 +57,8 @@ button, [role="button"], summary { user-select: none; -webkit-user-select: none;
   max-width: 1200px; margin: 0 auto; padding: 0 var(--gutter);
   display: flex; align-items: center; gap: 12px 48px; min-height: 72px;
 }
-.wordmark { display: inline-flex; align-items: center; gap: 12px; text-decoration: none; font-weight: 650; font-size: 17px; letter-spacing: -.015em; white-space: nowrap; min-height: 44px; }
-.mark { width: 20px; height: 20px; flex: none; }
-.mark rect { fill: none; stroke: currentColor; stroke-width: 1.5; }
-.mark path { fill: var(--band-accent); }
+.wordmark { display: inline-flex; align-items: center; gap: 9px; text-decoration: none; font-weight: 700; font-size: 19px; letter-spacing: -.035em; white-space: nowrap; min-height: 44px; }
+.mark { width: 30px; height: 30px; flex: none; }
 .app-nav { display: flex; gap: 28px; align-self: stretch; }
 .app-nav a {
   position: relative; display: inline-flex; align-items: center;
@@ -75,22 +73,19 @@ button, [role="button"], summary { user-select: none; -webkit-user-select: none;
 #switch-account { color: var(--band-ink-2); font-size: 15px; font-weight: 500; min-height: 44px; }
 @media (hover: hover) and (pointer: fine) { #switch-account:hover { color: var(--band-ink); } }
 
-/* The theme switcher: light and dark swatches, each a tiny header band over its page with the action colour. */
-.theme-switch { display: flex; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
-.theme-swatch { position: relative; display: grid; place-items: center; width: 28px; height: 32px; cursor: pointer; }
+/* Keep the native radio group for keyboard and screen-reader access. */
+.theme-switch { display: flex; margin: 0; padding: 0; border: 0; min-width: 0; color: var(--band-ink); }
+.theme-swatch { position: relative; display: grid; place-items: center; width: 40px; height: 44px; cursor: pointer; }
 .theme-swatch input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
 .theme-swatch .swatch {
-  width: 18px; height: 18px; border-radius: var(--r); overflow: hidden;
-  background: linear-gradient(var(--band) 0 40%, var(--panel) 40% 100%);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--band-ink) 35%, transparent);
-  position: relative; transition: transform var(--dur-press) var(--ease-out);
+  display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;
+  transition: transform var(--dur-press) var(--ease-out);
 }
-.theme-swatch .swatch::after { content: ""; position: absolute; right: 3px; bottom: 3px; width: 6px; height: 6px; background: var(--action); border-radius: 1px; }
-.theme-swatch input:checked + .swatch { box-shadow: 0 0 0 3.5px transparent, 0 0 0 5px currentColor; }
-.theme-swatch input:focus-visible + .swatch { outline: 2px solid currentColor; outline-offset: 6px; }
-.theme-swatch:active .swatch { transform: scale(.92); }
-/* Swatch colours come from their own theme's tokens; the ring is the live band ink (inherited). */
-.theme-switch { color: var(--band-ink); }
+.theme-swatch svg { width: 19px; height: 19px; }
+.theme-swatch input:checked + .swatch { background: color-mix(in srgb, currentColor 14%, transparent); }
+.theme-swatch input:focus-visible + .swatch { outline: 2px solid currentColor; outline-offset: 2px; }
+@media (hover: hover) { .theme-swatch:hover .swatch { box-shadow: inset 0 0 0 1px currentColor; } }
+@media (prefers-reduced-motion: no-preference) { .theme-swatch:active .swatch { transform: scale(.92); } }
 
 /* === Shell === */
 main { max-width: 1200px; margin: 0 auto; padding: 0 var(--gutter) 120px; }
@@ -270,12 +265,10 @@ main:has(#login:not([hidden])) > #login { margin: 48px auto 0; padding: 0 var(--
 @media (max-width: 480px) {
   .band-inner { column-gap: 8px; }
   .band-end { gap: 8px; }
-  .theme-switch { gap: 0; }
-  .theme-swatch { width: 21px; height: 44px; }
-  .theme-swatch .swatch { width: 15px; height: 15px; }
-  .theme-swatch .swatch::after { width: 5px; height: 5px; right: 2px; bottom: 2px; }
-  .wordmark { gap: 8px; font-size: 15px; }
-  .mark { width: 16px; height: 16px; }
+  .theme-swatch { width: 30px; }
+  .theme-swatch .swatch { width: 28px; height: 28px; }
+  .wordmark { gap: 6px; font-size: 17px; }
+  .mark { width: 25px; height: 25px; }
   #switch-account { font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) {

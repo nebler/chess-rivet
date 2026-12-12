@@ -23,7 +23,7 @@ const login = document.querySelector<HTMLFormElement>("#login")!;
 const mount = document.querySelector<HTMLElement>("#app")!;
 const routes = {
   "/games": { title: "About your games", action: "Import games" },
-  "/drills": { title: "Puzzles from your mistakes", action: "Open puzzles" },
+  "/drills": { title: "Puzzle training", action: "Open puzzles" },
   "/rematch": { title: "Your nemesis", action: "Open nemesis" },
   "/progress": { title: "Training progress", action: "Open progress" },
   "/nemesis": { title: "How your nemesis changed", action: "Open nemesis" },
@@ -132,7 +132,12 @@ function openApp(credentials: Credentials, initial?: ImportProgress) {
     modes.setAttribute("aria-label", "Puzzle mode");
     for (const [name, href, active] of [["Daily", "/drills", !blitz], [`Blitz · ${moveSeconds(credentials.player)}s`, "/drills?mode=blitz", blitz]] as const) {
       const link = document.createElement("a");
-      link.textContent = name;
+      link.innerHTML = href === "/drills"
+        ? '<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="2" y="4" width="16" height="14" rx="2"/><path d="M6 2v4m8-4v4M2 9h16M6 13l2 2 4-4"/></svg>'
+        : '<svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor"><path d="M12 0 3 11h6L8 20l9-12h-6z"/></svg>';
+      const label = document.createElement("span");
+      label.textContent = name;
+      link.append(label);
       link.href = href;
       if (active) link.setAttribute("aria-current", "page");
       modes.append(link);

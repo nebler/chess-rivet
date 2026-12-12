@@ -133,10 +133,11 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   let duration = moveSeconds(credentials.player);
   const seconds = node("strong", "", duration.toFixed(1));
   seconds.setAttribute("role", "timer");
+  seconds.setAttribute("aria-label", "Seconds per move");
   const track = node("div", "blitz-track");
   const fill = node("div", "");
   track.append(fill);
-  const turn = node("span", "");
+  const turn = node("span", "blitz-turn");
   const settings = node("label", "blitz-duration", "Time per move");
   const select = node("select", "");
   select.setAttribute("aria-label", "Seconds per move");
@@ -177,7 +178,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     duration = Number(select.value);
     seconds.textContent = duration.toFixed(1);
     try { localStorage.setItem("chess-rivet:blitz:seconds:" + encodeURIComponent(credentials.player), select.value); } catch { /* optional */ }
-    const tab = document.querySelector('.puzzle-modes a[href="/drills?mode=blitz"]');
+    const tab = document.querySelector('.puzzle-modes a[href="/drills?mode=blitz"] span');
     if (tab) tab.textContent = `Blitz · ${duration}s`;
     showBest();
   };
@@ -298,7 +299,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   function inspect(i: number, mode: "review" | "practice" | "solution" = "review") {
     ++version;
     const item = results[i]!;
-    const tab = document.querySelector('.puzzle-modes a[aria-current]');
+    const tab = document.querySelector('.puzzle-modes a[aria-current] span');
     const complete = root.dataset.state === "complete";
     const restoreResult = () => {
       if (tab) tab.textContent = `Blitz · ${duration}s`;
@@ -449,7 +450,10 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     title.textContent = "Find the best move";
     hint.textContent = "Play one move on the board.";
     source.textContent = "";
-    turn.textContent = color === "w" ? "White to move" : "Black to move";
+    const pawn = pieceImage(color, "p");
+    pawn.className = "blitz-pawn";
+    turn.replaceChildren(pawn, color === "w" ? "White to move" : "Black to move");
+    seconds.setAttribute("aria-label", "Seconds remaining");
     button.hidden = true;
     root.dataset.state = "playing";
     board.replaceChildren(stage.el);
@@ -458,6 +462,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     root.scrollIntoView({ block: "nearest", behavior: "instant" });
     const durationMs = duration * 1000;
     const timer = blitzTurn(puzzle, performance.now(), durationMs);
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
     let lastTenth = -1;
     let frame = 0;
     function draw(now: number) {
@@ -467,7 +472,9 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
         seconds.textContent = (tenth / 10).toFixed(1);
         lastTenth = tenth;
       }
-      fill.style.transform = "scaleX(" + ms / durationMs + ")";
+      // Keep the deadline exact even when the dial advances in whole seconds.
+      const displayMs = reducedMotion.matches ? Math.ceil(ms / 1000) * 1000 : ms;
+      fill.style.transform = "scaleX(" + displayMs / durationMs + ")";
       clock.classList.toggle("urgent", ms <= 1500);
     }
     function tick() {
@@ -493,13 +500,14 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
         const check = async () => {
           root.dataset.state = "checking";
           button.hidden = true;
+          turn.textContent = "Clock stopped";
           title.textContent = "Checking " + candidate.san + "…";
-          hint.textContent = "Clock stopped";
+          hint.textContent = "";
           try {
             finish(await checkMove(credentials, puzzle, candidate) ? "correct" : "miss");
           } catch {
             title.textContent = "Couldn’t check your move";
-            hint.textContent = "Clock stopped · No point lost";
+            hint.textContent = "No point lost. Retry to check this move.";
             button.textContent = "Retry check";
             button.onclick = check;
             button.hidden = false;
