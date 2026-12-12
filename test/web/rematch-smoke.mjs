@@ -900,17 +900,19 @@ try {
       await choose("a1");
       await choose("a2");
       await page.waitForSelector('.blitz[data-state="miss"]');
-      assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "Missed with Ra2");
+      assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "Solution · Ra8#");
       assert.equal(await page.$$(".blitz .an-ring").then(nodes => nodes.length), 3);
       assert.equal(await page.$eval(".blitz-source", n => n.textContent), "Your Blitz loss vs Rival · In that game you played Ra3 on move 14 under time pressure.");
       assert.equal(await page.$eval(".blitz .an-stage", n => n.ariaLabel), "Your answer was Ra2 from a1 to a2. Solution Ra8# from a1 to a8");
       assert.equal(await page.$(".blitz-panel a"), null);
       await screenshot("blitz-miss");
+      assert.match(await page.$eval(".blitz-status p", n => n.textContent), /Ra2 leaves the king out of check/);
+      assert(await page.$(".blitz .an-trace"));
       await page.click(".blitz-compare button:first-child");
       assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "Missed with Ra2");
       assert.deepEqual(await page.$$eval(".blitz .an-arrow", nodes => nodes.map(n => n.className)), ["an-arrow t-threat"]);
       await page.click(".blitz-compare button:last-child");
-      assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "Missed with Ra2");
+      assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "Solution · Ra8#");
       for (let i = 3; i < 10; i++) {
         await page.click(next);
         assert.equal(await page.$(".blitz-source a"), null);
@@ -928,7 +930,7 @@ try {
       assert.deepEqual(await page.$$eval(".blitz-retry a.review-link", nodes => nodes.map(n => n.getAttribute("href"))), [
         "/drills?moment=moment%2F2", "/analysis?game=game%2F2&view=moment&hash=pgn%2B2&ply=26",
       ]);
-      await page.click(".blitz-retry > button");
+      await page.click('.blitz-practice [aria-label="Retry puzzle 3 untimed"]');
       await choose("a1");
       await choose("a8");
       await page.waitForFunction(() => document.querySelector(".blitz-status h2").textContent.startsWith("Correct"));

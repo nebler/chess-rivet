@@ -44,8 +44,22 @@ const Model = Schema.Struct({
   leadInOpen: Schema.Boolean,
 });
 type Reviewed = { queue: DailyQueue; receipt: Exclude<AttemptReceipt, {status:"continue"}> };
-type Reply = { queue: DailyQueue } | { receipt: AttemptReceipt } | { error: string; indeterminate?: boolean } | { deferred: true };
+type Reply = { queue: DailyQueue; player: string } | { receipt: AttemptReceipt; player: string } | { error: string; indeterminate?: boolean } | { deferred: true };
 type Credentials = { player: string; token: string };
+
+// A trip to a practice position or Nemesis reloads the document. Save only
+// completed reviews for the active tab. The server still owns scores and turns.
+export const reviewKey = "chess-rivet:daily-reviews:v1";
+function savedReviews(player: string, day: string): Reviewed[] {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(reviewKey) ?? "null");
+    if (saved?.player === player && saved.day === day && Array.isArray(saved.history)) {
+      return saved.history.filter((item: Reviewed) => item?.queue?.assignment && item.queue.day === day
+        && (item.receipt?.status === "graded" || item.receipt?.status === "puzzle-complete"));
+    }
+  } catch { /* Tab storage is optional. */ }
+  return [];
+}
 
 class Request extends Command.Service<Request>()("puzzles/Request", {
   args: { submission: Schema.Unknown }, success: Message,
@@ -211,7 +225,12 @@ const App = Def.make({
       .run(Request.make({ submission: null })),
     Received: ($, { value }) => {
       const reply = value as Reply;
-      if ("queue" in reply) return $.evolve({ queue: reply.queue, busy: false, hint: savedHint(reply.queue.assignment), intro: true });
+      if ("queue" in reply) return $.evolve({
+        queue: reply.queue, busy: false, hint: savedHint(reply.queue.assignment), intro: true,
+        history: $.model.queue === null && !($.model.history as Reviewed[]).length
+          ? savedReviews(reply.player, reply.queue.day)
+          : ($.model.history as Reviewed[]).filter(item => item.queue.day === reply.queue.day),
+      });
       if ("deferred" in reply) return $.evolve({ ...fresh, busy: true, queue: null, receipt: null })
         .run(Request.make({ submission: null }));
       if ("error" in reply) return $.evolve({ busy: false, error: reply.error,
@@ -231,9 +250,15 @@ const App = Def.make({
       const passed = reply.receipt.status === "graded" ? reply.receipt.movePassed
         : reply.receipt.status === "puzzle-complete" && reply.receipt.solved;
       playSound(passed ? "correct" : "miss");
-      const history = $.model.history as Reviewed[];
+      let history = $.model.history as Reviewed[];
+      if (!queue.practice) {
+        history = [...history.filter(item => item.receipt.attemptId !== reply.receipt.attemptId), { queue, receipt: reply.receipt }];
+        try {
+          sessionStorage.setItem(reviewKey, JSON.stringify({ player: reply.player, day: queue.day, history }));
+        } catch { /* In-memory review still works. */ }
+      }
       return $.evolve({ ...reviewState(reply.receipt), busy: false, error: "", indeterminate: false, intro: false,
-        history: queue.practice ? history : [...history.filter(item => item.queue.day === queue.day), {queue, receipt:reply.receipt}],
+        history,
       });
     },
     Hint: ($) => {
@@ -371,10 +396,6 @@ const App = Def.make({
           h.div.children(h.dt.children("Current streak"), h.dd.children(String(queue.streak))),
         ) : null,
         !practice && catalogMessage ? h.p.children(catalogMessage) : null, error,
-        !practice && !model.error ? h.div.class("puzzle-actions").children(
-          h.a.class("button-primary").attr("href","/drills?mode=blitz").children("Play Blitz"),
-          h.a.class("review-link").attr("href","/rematch").children("Play Nemesis"),
-        ) : null,
         !practice && history.length ? h.div.class("puzzle-completed").children(
           h.h3.children("Review this session"),
           ...history.map(({queue: q, receipt: r}, at) => {
@@ -383,13 +404,26 @@ const App = Def.make({
             const source = a.source === "own" ? `vs ${a.context.opponent} · Move ${a.context.moveNumber}` : "Lichess";
             const line = r.status === "graded" ? r.bestLine : r.line;
             const fen = r.status === "graded" ? a.fen : r.rootFen;
-            const motif = lineTactics(new Chess(fen), line.slice(0, 5)).keys().next().value;
+            const position = new Chess(fen);
+            const motif = lineTactics(position, line.slice(0, 5)).keys().next().value;
             const label = motif ? symbolLabel[symbolFor(motif)] : a.source === "lichess" ? a.kind === "defend" ? "Defense" : "Attack" : "";
             return h.button.attr("type", "button").class("control").on("click", () => Message.Review({ at })).children(
+              h.span.class("puzzle-thumbnail").attr("aria-hidden", "true").children(
+                ...position.board().flat().map((piece, i) => {
+                  if (!piece) return null;
+                  const square = position.turn() === "w" ? i : 63 - i;
+                  return h.img.attr("src", `/drills/pieces/${piece.color}${piece.type.toUpperCase()}.svg`).attr("alt", "")
+                    .attr("style", `grid-area:${1 + Math.floor(square / 8)} / ${1 + square % 8}`);
+                }),
+              ),
               h.span.children(`${q.completed + 1}. ${[source, label, ok ? "Solved" : "Missed"].filter(Boolean).join(" · ")}`),
               h.b.children("Replay"),
             );
           }),
+        ) : null,
+        !practice && !model.error ? h.div.class("puzzle-actions").children(
+          h.a.class("button-primary").attr("href","/drills?mode=blitz").children("Play Blitz"),
+          h.a.class("review-link").attr("href","/rematch").children("Play Nemesis"),
         ) : null,
         h.div.class("puzzle-actions").children(back, model.busy || (!model.error && queue?.completed) ? null : button("Check again", Message.Next())),
       );
@@ -450,6 +484,9 @@ const App = Def.make({
     ];
     const progress = queue.completed + (receipt ? 1 : 0);
     const context = assignment.source === "own" ? assignment.context : null;
+    const retryMoment = context?.momentId && !practice && !passed ? context.momentId : null;
+    const played = !receipt && context && previewing < 0 && !model.selected && !chosen && !model.hint && !naming
+      ? root.moves({ verbose: true }).find(m => m.san === context.playedSan) : null;
     const explanations = ownResult?.explanation ?? catalogResult?.explanation ?? [];
     const solvedReason = catalogResult?.alternative ? `Your move works too. The puzzle line used ${catalogResult.alternative}.`
       : ownResult?.movePassed ? whyMoveWorks(root, ownResult, assignment.kind) : null;
@@ -506,7 +543,7 @@ const App = Def.make({
         marked: mate?.marked ?? [],
         arrows: mate ? mate.checkers.map(from => ({from, to: mate.king, tone: active!.turn() === root.turn() ? "bad" : "good"}))
           : cue?.from && cue.targets.length ? cue.targets.map(to => ({ from: cue.from!, to, tone: cue.tone === "good" ? "good" : "threat" }))
-          : receipt && arrow ? [{ ...arrow, tone }] : [],
+          : receipt && arrow ? [{ ...arrow, tone }] : played ? [{ from: played.from, to: played.to, tone: "bad" }] : [],
         drag: model.drag as { from: string } | null,
         badge, readOnly: model.busy || Boolean(receipt), squareOnly: naming || previewing >= 0,
         input: {
@@ -557,12 +594,12 @@ const App = Def.make({
               .attr("aria-pressed", model.line === name ? "true" : "false")
               .on("click", () => Message.Line({ name })).children(label)),
           ) : null,
-          model.summary ? button("Back to results", Message.Summary(), "puzzle-primary")
+          retryMoment ? h.a.class("button-primary puzzle-retry")
+            .attr("href", "/drills?" + new URLSearchParams({ moment: retryMoment })).children("Try again") : null,
+          model.summary ? button("Back to results", Message.Summary(), retryMoment ? "puzzle-next" : "puzzle-primary")
           : practice ? h.div.class("puzzle-actions").children(button("Try again", Message.Next(), "puzzle-primary"), back)
-            : button(progress === queue.total ? "Finish daily set" : "Next puzzle", Message.Next(), "puzzle-primary"),
+            : button(progress === queue.total ? "Finish daily set" : "Next puzzle", Message.Next(), retryMoment ? "puzzle-next" : "puzzle-primary"),
           context?.origin ? h.div.class("puzzle-actions puzzle-followup").children(
-            !passed && !practice && context.momentId ? h.a.class("review-link")
-              .attr("href", "/drills?" + new URLSearchParams({ moment: context.momentId })).children("Try again") : null,
             button(model.busy ? "Opening game…" : "Play Nemesis from this puzzle", Message.Play(), "puzzle-nemesis", model.busy),
           ) : null,
           h.details.key(receipt.attemptId).class("puzzle-notes").children(
@@ -610,13 +647,13 @@ export function puzzlesApp(credentials: Credentials) {
       if (response.status === 503) throw new Error(puzzleUnavailable);
       if (!response.ok) throw new Error(response.status === 401 ? "Check your owner token." : "Request failed. Try again.");
       const result = await response.json();
-      if (!submission) return Message.Received({ value: { queue: result } });
+      if (!submission) return Message.Received({ value: { queue: result, player: credentials.player } });
       if (result.status === "deferred") return Message.Received({ value: { deferred: true } });
       if ("defer" in (submission as Submission | Deferral)) {
         return Message.Received({ value: { error: "Could not defer this position. Try again." } });
       }
       if (["graded", "continue", "puzzle-complete"].includes(result.status)) {
-        return Message.Received({ value: { receipt: result } });
+        return Message.Received({ value: { receipt: result, player: credentials.player } });
       }
       const error = result.status === "illegal" ? "That move is illegal."
         : result.status === "expired" || result.status === "consumed" || result.status === "conflict"

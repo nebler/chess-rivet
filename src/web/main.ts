@@ -8,7 +8,7 @@ import { openProgress } from "./progress/App.ts";
 import { openAnalysis } from "./analysis/App.ts";
 import { rematchApp } from "./rematch/App.ts";
 import { openBlitz } from "./puzzles/Blitz.ts";
-import { puzzlesApp } from "./puzzles/App.ts";
+import { puzzlesApp, reviewKey } from "./puzzles/App.ts";
 import { openStudy, recentStudies } from "./rematch/studies.ts";
 import { openNemesis } from "./nemesis.ts";
 import { mountThemeSwitch } from "./theme.ts";
@@ -50,6 +50,7 @@ const signedOutKey = "chess-rivet:signed-out";
 switchAccount.addEventListener("click", () => {
   try {
     sessionStorage.removeItem(sessionKey);
+    sessionStorage.removeItem(reviewKey);
     sessionStorage.setItem(signedOutKey, "1");
   } catch { /* Storage blocked: the form below still shows. */ }
   location.reload();

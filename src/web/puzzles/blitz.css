@@ -24,7 +24,7 @@
 .blitz-source { color: var(--ink-2); font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
 .blitz-practice { width: 100%; overflow-wrap: anywhere; }
 .blitz-practice ul { list-style: none; padding: 0; margin: 0; }
-.blitz-practice li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; font-size: 15px; border-bottom: 1px solid var(--hair); }
+.blitz-practice li { font-size: 15px; border-bottom: 1px solid var(--hair); }
 .blitz-practice h3 { font-size: 16px; }
 .blitz-panel p:empty { display: none; }
 .blitz[data-state="playing"] .drill-meta { display: none; }
@@ -70,4 +70,18 @@
 .blitz-marks button[aria-pressed=true] { box-shadow: inset 0 -3px var(--ink); }
 @media (max-width:760px) {
   .blitz[data-state="complete"] { grid-template-areas: "progress" "board" "panel"; grid-template-rows: auto auto auto; gap: 12px; }
+}
+.blitz .an-trace {
+  position: absolute; transform-origin: left center; border-top: .54cqw dotted var(--board-ink);
+}
+.blitz .an-arrow.t-good { filter: drop-shadow(0 1px 1px #0e263d99); }
+.blitz-practice button.quiet { width: 100%; justify-content: space-between; text-decoration: none; }
+.blitz-practice button span:last-child { text-decoration: underline; text-underline-offset: 4px; }
+.blitz-retry:not(:has(> :not([hidden]))) { display: none; }
+.blitz-marks button.timeout { color: var(--ink); background: var(--hair); }
+@media (min-width: 761px) {
+  .blitz:is([data-state="miss"], [data-state="timeout"], [data-state="correct"]) {
+    grid-template-areas: "board panel" "board progress"; grid-template-rows: auto 1fr;
+  }
+  .blitz-progress { align-self: start; }
 }

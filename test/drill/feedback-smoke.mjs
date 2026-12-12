@@ -86,7 +86,7 @@ try {
     await page.waitForSelector(".puzzle-review");
     const more = await page.$(".puzzle-notes summary");
     assert(more);
-    assert(await page.$eval(".puzzle-review .puzzle-primary", n => n.getBoundingClientRect().bottom <= innerHeight));
+    assert(await page.$eval(".puzzle-review :is(.puzzle-primary, .puzzle-retry)", n => n.getBoundingClientRect().bottom <= innerHeight));
     if (!passed) {
       assert.equal(await page.$$eval(".bd-closed", nodes => nodes.length), 3);
       assert.equal(await page.$$eval(".bd-guard", nodes => nodes.length), 3);
@@ -109,7 +109,8 @@ try {
     assert(await page.evaluate(() => document.querySelector(".puzzle-explanation").getBoundingClientRect().bottom
       < document.querySelector(".puzzle-replay").getBoundingClientRect().top));
     await page.screenshot({ path: join(output, `notes-${width}.png`), fullPage: true });
-    await page.click(".puzzle-review .puzzle-primary");
+    if (!passed) assert.match(await page.$eval(".puzzle-retry", n => n.href), /drills\?moment=/);
+    await page.click(".puzzle-review :is(.puzzle-primary, .puzzle-next)");
     await page.waitForSelector(".puzzle-completed button");
     await page.click(".puzzle-completed button");
     await page.waitForSelector(".puzzle-review .puzzle-nemesis");

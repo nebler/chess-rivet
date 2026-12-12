@@ -78,6 +78,20 @@ try {
   await page.waitForFunction(() => document.querySelector(".puzzle-finish h2")?.textContent === "Daily set complete");
   assert.deepEqual(await page.$$eval(".puzzle-totals dd", (nodes) => nodes.map((node) => node.textContent)), ["1", "1", "1"]);
   await page.screenshot({ path: join(output, "finish-390.png"), fullPage: true });
+  await page.reload();
+  await page.waitForSelector(".puzzle-completed button");
+  await page.setViewport({ width: 1280, height: 900 });
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.all(document.getAnimations().filter(a => a.effect.getTiming().iterations !== Infinity)
+      .map(a => a.finished.catch(() => {})));
+  });
+  await page.screenshot({ path: join(output, "finish-1280.png"), fullPage: true });
+  await page.click(".puzzle-completed button");
+  await page.waitForSelector(".puzzle-review");
+  assert.equal(await page.$(".puzzle-lines"), null, "Catalog solutions do not have a game line");
+  await button("Back to results").click();
+  await page.waitForSelector(".puzzle-completed");
   const retried = await fetch(api + "/attempts", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },

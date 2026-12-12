@@ -69,6 +69,7 @@ function showAnswer(stage: Stage, move: Move, solution: boolean) {
   const mate = mateDiagram(new Chess(move.after));
   const tone = solution ? "good" : "threat";
   if (mate) {
+    stage.trace(move.from, move.to);
     for (const at of mate.checkers) stage.arrow(at, mate.king, tone, { stopShort: true });
     for (const at of mate.marked) stage.ring(at, "played");
   } else stage.arrow(move.from, move.to, tone);
@@ -180,8 +181,15 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       mine.setAttribute("aria-pressed", String(own));
       best.setAttribute("aria-pressed", String(!own));
       title.textContent = correct ? "Correct · " + solution.san
-        : result === "timeout" ? "Time’s up · " + solution.san : "Missed with " + played?.san;
-      hint.textContent = own && expected.san.endsWith("#") && !new Chess(shown.after).isGameOver() ? moveCaption(shown, shown.color) + " They can still move." : why;
+        : result === "timeout" ? "Time’s up · " + solution.san
+        : own ? "Missed with " + shown.san : "Solution · " + solution.san;
+      hint.textContent = why;
+      if (played && result === "miss" && expected.san.endsWith("#")) {
+        const after = new Chess(played.after);
+        const reason = after.isStalemate() ? "draws by stalemate"
+          : after.isCheck() ? "gives check, but they can escape" : "leaves the king out of check";
+        hint.textContent = `${played.san} ${reason}.${own ? "" : " " + why}`;
+      }
       stage.el.setAttribute("aria-label", result === "miss" && played
         ? `Your answer was ${played.san} from ${played.from} to ${played.to}. ${label}` : label);
     }
@@ -198,7 +206,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     root.dataset.state = "complete";
     const list = node("section", "blitz-practice");
     const rows = node("ul", "");
-    list.append(node("h3", "", "Practise without the clock"), rows);
+    list.append(node("h3", "", "Retry without the clock"), rows);
     const retry = node("button", "control", "Retry untimed");
     const tools = node("div", "blitz-retry");
     panel.append(tools, list);
@@ -214,6 +222,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       source.textContent = sourceNote(puzzle);
       for (const [j, mark] of [...marks.children].entries()) mark.setAttribute("aria-pressed", String(i === j));
       tools.replaceChildren(retry);
+      retry.hidden = item.result !== "correct";
       if (puzzle.source === "own") {
         const practice = node("a", "review-link", "Daily drill");
         practice.href = "/drills?" + new URLSearchParams({ moment: puzzle.momentId });
@@ -225,6 +234,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
         title.textContent = color === "w" ? "White to move" : "Black to move";
         hint.textContent = "Untimed · Your score stays the same";
         stage.el.setAttribute("aria-label", title.textContent);
+        retry.hidden = false;
         retry.textContent = "Show solution";
         retry.onclick = () => inspect(i);
         stage.playable({ color, onMove: async move => {
@@ -258,16 +268,15 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       if (result === "correct") return;
       const row = node("li", "");
       const label = puzzle.source === "own" ? "vs " + puzzle.opponent : puzzle.source === "lichess" ? "Lichess" : "Starter";
-      const select = node("button", "quiet control", `${i + 1} · ${outcome} · ${label}`);
-      select.onclick = () => inspect(i);
-      const again = node("button", "quiet control", "Retry");
+      const again = node("button", "quiet control");
+      again.append(node("span", "", `${i + 1} · ${outcome} · ${label}`), node("span", "", "Retry"));
       again.setAttribute("aria-label", `Retry puzzle ${i + 1} untimed`);
       again.onclick = () => {
         inspect(i, true);
         board.scrollIntoView({ block: "nearest" });
         board.querySelector<HTMLElement>('.an-key[tabindex="0"]')?.focus({ preventScroll: true });
       };
-      row.append(select, again);
+      row.append(again);
       rows.append(row);
     });
     if (!rows.childElementCount) list.remove();
@@ -362,7 +371,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
         if (correct) solved++;
         if (result === "timeout") expired++;
         mark.className = result;
-        mark.textContent = correct ? "✓" : result === "timeout" ? "–" : "×";
+        mark.textContent = correct ? "✓" : result === "timeout" ? "◷" : "×";
         root.dataset.state = result;
         review(stage, item);
         source.textContent = sourceNote(puzzle);

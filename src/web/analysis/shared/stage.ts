@@ -173,6 +173,20 @@ export class Stage {
     this.#over.append(ghost);
   }
 
+  /** A dotted move path under the pieces, separate from a tactical arrow. */
+  trace(from: string, to: string) {
+    const [x, y] = this.#xy(from);
+    const [endX, endY] = this.#xy(to);
+    const dx = endX! - x!, dy = endY! - y!;
+    const path = document.createElement("div");
+    path.className = "an-trace";
+    path.style.left = `${(x! + .5) * 12.5}%`;
+    path.style.top = `${(y! + .5) * 12.5}%`;
+    path.style.width = `${(Math.hypot(dx, dy) - .4) * 12.5}%`;
+    path.style.rotate = `${Math.atan2(dy, dx)}rad`;
+    this.#under.append(path);
+  }
+
   /** An arrow from square to square. `thin` is for supporting arrows (guards, other options). */
   arrow(from: string, to: string, tone: Tone, options: { thin?: boolean; delay?: number; stopShort?: boolean } = {}) {
     const [x1, y1] = this.#xy(from).map((v) => v + 0.5) as [number, number];
