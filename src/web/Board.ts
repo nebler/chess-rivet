@@ -543,6 +543,11 @@ export const Board = <M>(h: Html.H<M>, o: {
             o.hint === name
               ? h.span.key("hint").class("bd-hint pointer-events-none absolute inset-[4%] rounded-full")
               : null,
+            target
+              ? target === "capture"
+                ? h.span.key("ring").attr("aria-hidden", "true").class("bd-ring pointer-events-none absolute")
+                : h.span.key("dot").attr("aria-hidden", "true").class("bd-dot pointer-events-none absolute")
+              : null,
             x === 0
               ? h.span.key("rank").class("bd-coord bd-rank pointer-events-none absolute leading-none").children(name[1]!)
               : null,
@@ -552,11 +557,6 @@ export const Board = <M>(h: Html.H<M>, o: {
             o.marked?.includes(name) ? h.span.key("covered").attr("aria-hidden", "true")
               .class("bd-covered pointer-events-none absolute inset-0") : null,
             closed ? h.span.key("closed").class("bd-closed pointer-events-none absolute").attr("aria-hidden", "true") : null,
-            target
-              ? target === "capture"
-                ? h.span.key("ring").attr("aria-hidden", "true").class("bd-ring pointer-events-none absolute")
-                : h.span.key("dot").attr("aria-hidden", "true").class("bd-dot pointer-events-none absolute")
-              : null,
             (ghost || lifted) && piece
               ? h.img
                 .key(`ghost-${piece}`)

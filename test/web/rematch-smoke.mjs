@@ -401,9 +401,9 @@ try {
       assert(dot.width >= 10 && capture.width > dot.width);
       assert.equal(dot.color, "rgb(16, 32, 51)");
       assert(dot.opacity >= .55 && dot.opacity < 1 && dot.shadow === "none");
-      assert(capture.opacity >= dot.opacity && capture.width > 3 * dot.width);
+      assert(capture.opacity >= .35 && capture.opacity < dot.opacity && capture.width > 4 * dot.width);
       assert(capture.fill.includes("radial-gradient") && capture.fill.includes(dot.color));
-      assert(capture.clip.startsWith("inset(") && capture.shadow === "none");
+      assert(capture.clip === "none" && capture.shadow === "none");
     };
     const assertDeselect = async () => {
       await page.focus(cell("f7"));
