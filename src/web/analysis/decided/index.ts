@@ -224,9 +224,13 @@ export const view: AnalysisView = {
         const detail = await loadDetail(ctx, ply);
         if (!alive || !slot.isConnected) return;
         playing?.stop();
-        const film = reviewFilm(ctx, detail, { lead, drillThreat, onReveal: () => { head.textContent = bold; } });
+        // The heading follows the board: concealed while the drill hides the threat, a defense once one is explained.
+        const refresh = () => { head.textContent = film.solved() ?? (drillThreat && film.concealed() ? film.heading()! : bold); };
+        const film = reviewFilm(ctx, detail, {
+          lead, drillThreat, onHeading: refresh, protectedPosition: Boolean(drill && isTrainableMoment(drill)),
+        });
         playing = film;
-        if (drillThreat) head.textContent = film.concealed() ? film.heading()! : bold;
+        refresh();
         slot.replaceChildren(playing.el);
         // One rule per moment: the film's own, so the page never gives two different rules.
         if (!story) ruleLine.lastChild!.textContent = detail.finding.rule;

@@ -45,7 +45,7 @@ export function loading(text: string, done = 0, total = 0) {
 }
 
 /** Both review views compare the same estimates shown by the replay meter. */
-export function reviewFilm(ctx: AnalysisContext, detail: MomentReplay, place: Pick<FilmOptions, "lead" | "tail" | "drillThreat" | "onReveal"> = {}) {
+export function reviewFilm(ctx: AnalysisContext, detail: MomentReplay, place: Pick<FilmOptions, "lead" | "tail" | "drillThreat" | "onHeading" | "protectedPosition"> = {}) {
   return film(detail, {
     ...place,
     onAttempt: attempt => rememberAnalysisPractice(ctx.credentials.player, ctx.game, detail, attempt),
@@ -176,7 +176,8 @@ export const view: AnalysisView = {
       const film = reviewFilm(ctx, detail, {
         tail: [rule, actions],
         drillThreat: lesson?.kind === "missed-threat" ? lesson.evidence.threat?.uci : undefined,
-        onReveal: () => { head.textContent = film.heading() ?? detail.finding.headline; },
+        protectedPosition: Boolean(lesson),
+        onHeading: () => { head.textContent = film.heading() ?? detail.finding.headline; },
       });
       playing = film;
       head.textContent = film.heading() ?? detail.finding.headline;

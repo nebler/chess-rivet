@@ -8,7 +8,7 @@ import { formatCount, gameDate, historyOffset, historyUrl, insightLabel, momentL
 import { symbolFor, symbolNode } from "../symbols.ts";
 import { annotation, button, el, errorText, link, message, resultMark, swing } from "./dom.ts";
 import { storyBoard } from "./replay.ts";
-import { gameMoves, headline, readStory, revealsReply, type GameMoves, type Story } from "./story.ts";
+import { gameMoves, headline, readStory, revealsReply, swingNote, type Story } from "./story.ts";
 import "./games.css";
 
 export function playedCaption(moment: MomentRecord) {
@@ -21,7 +21,17 @@ export function playedCaption(moment: MomentRecord) {
   }
 }
 
-function momentCard(moment: MomentRecord, game: GameRecord, moves: GameMoves | undefined, index: number, takeaways: ReadonlySet<string>) {
+/** Takeaways held back until every practice position they would give away has been revealed. */
+interface Withheld { readonly node: HTMLElement; readonly waiting: Set<string>; readonly cue?: HTMLElement }
+
+interface Guarded { readonly id: string; readonly ply: number; readonly story: Story }
+
+/** The practice positions a sentence would give away: its own (when guarded) and any whose reply it names. */
+const givesAway = (guarded: readonly Guarded[], text: string, own?: string) =>
+  new Set(guarded.filter((entry) => entry.id === own || revealsReply(entry.story, text)).map((entry) => entry.id));
+
+function momentCard(moment: MomentRecord, game: GameRecord, story: Story | null, index: number,
+  takeaways: ReadonlySet<string>, withheld: Withheld[], guarded: readonly Guarded[]) {
   // The threat type rides on the category line, so the board's actions follow the board directly.
   const themes = (moment.motif ?? []).map((motif) => motifLabel(motif).toLowerCase());
   const category = el("p", symbolNode(symbolFor(moment.kind)), el("b", momentLabel(moment.kind)),
@@ -30,18 +40,22 @@ function momentCard(moment: MomentRecord, game: GameRecord, moves: GameMoves | u
   const mark = el("span", annotation(moment.kind));
   mark.className = "ann";
   const heading = el("h3", `You played ${moment.playedSan}`, mark);
-  const story = readStory(moment, game.color, moves);
-  // On a practice position, sentences that name the reply wait for "Show threat".
-  const explanation = (moment.evidence.explanation ?? [])
+  // On a practice position the engine's free text waits for "Show threat": it can name the reply
+  // in more ways than any pattern can catch. So does any sentence naming another position's
+  // reply, and a practice position that can't be drawn (so can't be revealed) keeps its text back.
+  const unreadablePractice = !story && isTrainableMoment(moment);
+  const explanation = unreadablePractice ? [] : (moment.evidence?.explanation ?? [])
     .filter((sentence) => !takeaways.has(sentence)).map((sentence) => {
       const node = el("p", sentence);
-      if (story && revealsReply(story, sentence)) {
+      const waiting = givesAway(guarded, sentence, story?.guarded ? moment.momentId : undefined);
+      if (waiting.size) {
         node.hidden = true;
         node.dataset.afterReveal = "";
+        withheld.push({ node, waiting });
       }
       return node;
     });
-  const scores = swing(moment.beforeWin, moment.afterWin);
+  const scores = swing(moment.beforeWin, moment.afterWin, undefined, story ? swingNote(story) : undefined);
   const header = el("header", category, heading);
   header.className = "moment-heading";
   header.id = `ply-${moment.ply}`;
@@ -73,7 +87,12 @@ function momentCard(moment: MomentRecord, game: GameRecord, moves: GameMoves | u
   details.append(...explanation);
   const onReveal = (shown: Story) => {
     line.textContent = headline(shown);
-    for (const node of details.querySelectorAll<HTMLElement>("[data-after-reveal]")) node.hidden = false;
+    for (const item of withheld) {
+      item.waiting.delete(moment.momentId);
+      if (item.waiting.size) continue;
+      item.node.hidden = false;
+      if (item.cue) item.cue.hidden = true;
+    }
   };
   const card = el("article", header, storyBoard(story, game.color, { onReveal }), details);
   card.id = `moment-${index + 1}`;
@@ -124,17 +143,33 @@ function showReview(data: GameReview) {
   summary.className = "review-insights";
   const moves = moments.length ? gameMoves(game.pgn) : undefined;
   const takeaways = new Set<string>();
+  const withheld: Withheld[] = [];
+  // Every practice position in the game, whatever ply a takeaway claims: a takeaway with a
+  // missing or mismatched ply can still name another position's reply.
+  const stories = moments.map(moment => readStory(moment, game.color, moves));
+  const guarded: Guarded[] = moments.flatMap((moment, index) => {
+    const story = stories[index];
+    return story?.guarded ? [{ id: moment.momentId, ply: moment.ply, story }] : [];
+  });
   if (insights?.length) {
     const items = el("ul", ...insights.map((insight) => {
       const index = insight.ply === undefined ? -1 : moments.findIndex((moment) => moment.ply === insight.ply);
       const label = insightLabel[insight.kind] ?? "Takeaway";
-      // A takeaway that names a practice position's reply would give the answer away: the card says it after the reveal.
-      const story = index >= 0 ? readStory(moments[index]!, game.color, moves) : null;
-      const withheld = story !== null && revealsReply(story, insight.explanation);
-      if (!withheld) takeaways.add(insight.explanation);
-      const text = withheld ? [] : [el("p", insight.explanation)];
-      return el("li", index >= 0 ? link(`${label} · Move ${moments[index]!.moveNumber}`, `#moment-${index + 1}`, "review-link") : el("strong", label),
-        ...text);
+      // A takeaway about a practice position, or one naming any practice position's reply, would
+      // give the answer away: it shows once those threats have been revealed.
+      const waiting = givesAway(guarded, insight.explanation, guarded.find((entry) => entry.ply === insight.ply)?.id);
+      const text = el("p", insight.explanation);
+      const title = index >= 0 ? link(`${label} · Move ${moments[index]!.moveNumber}`, `#moment-${index + 1}`, "review-link") : el("strong", label);
+      if (!waiting.size) {
+        takeaways.add(insight.explanation);
+        return el("li", title, text);
+      }
+      text.hidden = true;
+      text.dataset.afterReveal = "";
+      const cue = el("small", " · after Show threat");
+      cue.className = "takeaway-wait";
+      withheld.push({ node: text, waiting, cue });
+      return el("li", title, cue, text);
     }));
     summary.append(items);
   } else if (!reviewReady(review?.phase)) {
@@ -147,7 +182,7 @@ function showReview(data: GameReview) {
   pointsHead.className = "ledger-head";
   const turningPoints = el("section", pointsHead);
   moments.forEach((moment, index) => {
-    const card = momentCard(moment, game, moves, index, takeaways);
+    const card = momentCard(moment, game, stories[index] ?? null, index, takeaways, withheld, guarded);
     const previous = moments[index - 1];
     const next = moments[index + 1];
     const nav = el("nav");

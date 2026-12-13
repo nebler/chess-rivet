@@ -8,7 +8,7 @@ import { symbolFor, symbolLabel, symbolNode } from "../symbols.ts";
 import { annotatedMove, annotation, button, el, errorText, link, message, moveNumberText, swing, winTrace } from "./dom.ts";
 import { playedCaption } from "./Report.ts";
 import { storyBoard } from "./replay.ts";
-import { headline, readStory, revealsReply } from "./story.ts";
+import { gameMoves, headline, readStory, revealsReply, swingNote } from "./story.ts";
 import "./games.css";
 
 const reviewsPending = (progress: ImportProgress) =>
@@ -75,7 +75,7 @@ function summary(data: ImportProgress) {
 
 const symbolTitle = (key: string) => symbolLabel[symbolFor(key)];
 
-/** "What keeps happening": one row per pattern, one square per time it happened, recent ones marked. */
+/** "What keeps happening": one row per pattern, exact counts for all reviews and the recent window. */
 function patterns(data: PlayerProgress) {
   const { totals, lastGames } = data;
   const head = el("div", el("h2", "What keeps happening"));
@@ -90,33 +90,20 @@ function patterns(data: PlayerProgress) {
     section.append(empty);
     return section;
   }
-  const unit = Math.max(1, Math.ceil(Math.max(...leading.map(([, count]) => count)) / 40));
   const recentGames = lastGames.gamesReviewed === 1 ? "game" : `${formatCount(lastGames.gamesReviewed)} games`;
-  const lede = el("p", `${formatCount(totals.moments)} turning ${totals.moments === 1 ? "point" : "points"} in ${formatCount(totals.gamesReviewed)} reviewed ${totals.gamesReviewed === 1 ? "game" : "games"}. Each square represents ${unit === 1 ? "one occurrence" : `up to ${unit} occurrences`}. `);
-  const recentWord = el("span", "Coloured");
-  recentWord.className = "recent-word";
-  lede.append(recentWord, ` squares mark examples from your last ${recentGames}.`);
+  const lede = el("p", `${formatCount(totals.moments)} turning ${totals.moments === 1 ? "point" : "points"} in ${formatCount(totals.gamesReviewed)} reviewed ${totals.gamesReviewed === 1 ? "game" : "games"}.`);
   lede.className = "lede";
   const rows = el("ol", ...leading.map(([motif, count], index) => {
     const recent = Math.min(count, lastGames.byMotif[motif as keyof typeof lastGames.byMotif] ?? 0);
-    const shown = Math.ceil(count / unit);
-    const cells = el("span", ...Array.from({ length: shown }, (_, i) => {
-      const cell = el("i");
-      if (i >= shown - Math.ceil(recent / unit)) cell.className = "recent";
-      cell.style.setProperty("--i", String(i));
-      return cell;
-    }));
-    cells.className = "cells";
-    cells.setAttribute("aria-hidden", "true");
     const name = el("span", motifLabel(motif).replace(/^./, (letter) => letter.toUpperCase()));
     name.className = "name";
-    const total = el("strong", formatCount(count));
+    const total = el("strong", formatCount(count), el("small", " total"));
     total.className = "count";
     total.setAttribute("aria-label", count === 1 ? "Once" : `${formatCount(count)} times`);
     const recentLine = el("span", ...(recent ? [el("b", formatCount(recent)), ` in your last ${recentGames}`]
       : [`None in your last ${recentGames}`]));
     recentLine.className = "recent-line";
-    const row = el("li", symbolNode(symbolFor(motif)), name, total, cells, recentLine);
+    const row = el("li", symbolNode(symbolFor(motif)), name, total, recentLine);
     row.dataset.motif = motif;
     if (index === 0) row.className = "lead";
     return row;
@@ -174,15 +161,22 @@ function takeaway(review: GameReview) {
   copy.append(context);
   if (example) {
     copy.append(annotatedMove(example.moveNumber, game.color, example.playedSan, annotation(example.kind)));
-    const story = readStory(example, game.color, game.pgn);
+    const moves = gameMoves(game.pgn);
+    const story = readStory(example, game.color, moves);
+    // A line naming another practice position's reply stays hidden: this reveal doesn't answer that one.
+    const leaksOther = !!detail && review.moments.some((moment) => {
+      const other = moment === example ? null : readStory(moment, game.color, moves);
+      return other !== null && revealsReply(other, detail);
+    });
     const statement = el("h2", story ? headline(story) : playedCaption(example) ?? `You played ${example.playedSan}.`);
     statement.className = "statement";
     statement.setAttribute("aria-live", "polite");
     board = storyBoard(story, game.color, { onReveal: (shown) => {
       statement.textContent = headline(shown);
-      if (lead) lead.hidden = false;
+      if (lead && !leaksOther) lead.hidden = false;
     } });
-    if (story && detail && revealsReply(story, detail)) withheld = true;
+    // Free text about a practice position waits for the reveal.
+    if (detail && (story?.guarded || leaksOther)) withheld = true;
     copy.append(statement);
     const key = symbolFor(example.motif?.[0] ?? example.kind);
     const kindKey = symbolFor(example.kind);
@@ -191,7 +185,7 @@ function takeaway(review: GameReview) {
     tag.className = "tag";
     copy.append(tag);
     const points = review.moments.map((moment) => ({ ply: moment.ply, before: moment.beforeWin, after: moment.afterWin }));
-    copy.append(swing(example.beforeWin, example.afterWin, points.length > 1 ? winTrace(points, example.ply) : undefined));
+    copy.append(swing(example.beforeWin, example.afterWin, points.length > 1 ? winTrace(points, example.ply) : undefined, swingNote(story)));
   } else if (insight) {
     const statement = el("h2", insightLabel[insight.kind] ?? "Takeaway");
     statement.className = "statement";

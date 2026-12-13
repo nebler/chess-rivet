@@ -103,6 +103,14 @@ function method(key: string, open: OpenState, hint: string, ...items: string[]) 
   return details;
 }
 
+/** What one game is worth in the share, and that the counts carry no cause. Always visible, one line. */
+function caveat(n: number, small: boolean) {
+  const step = rateNumber.format(100 / n);
+  const note = meta(`${small ? "Small sample. " : ""}With ${plural(n, "game")} a side, one game moves the share ${step} percentage ${step === "1" ? "point" : "points"}. Counts don’t show what caused a change.`);
+  note.classList.add("practice-caveat");
+  return note;
+}
+
 /** Before/after counts for one theme, in plain words. Shared by the summary and the all-themes view. */
 function comparisonNodes(row: ThemeRecurrence, limit: number, group: string, open: OpenState, key: string): Node[] {
   const result = compare(row);
@@ -148,7 +156,7 @@ function comparisonNodes(row: ThemeRecurrence, limit: number, group: string, ope
   return [
     bars,
     verdict,
-    ...(result.small ? [meta(`Small sample: ${sides} on each side.`)] : []),
+    caveat(n, result.small),
     notes,
   ];
 }

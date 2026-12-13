@@ -13,7 +13,7 @@ export const pieceName = (type: PieceSymbol) => PIECE[type];
 
 /** Short cause names for the ranked list and the rows. */
 export const causeName: Record<StreakCause, string> = {
-  threat: "You missed a threat that was already there",
+  threat: "Missed threat",
   hung: "You left a piece hanging",
   mate: "You missed their checkmate",
   slip: "You were winning and let it slip",

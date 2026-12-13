@@ -97,16 +97,23 @@ try {
       await page.waitForFunction(() => !document.querySelector(".progress-page > [role=status]") && document.querySelector(".progress-hero"));
     };
 
-    // The last Analysis try of this session, as the board stores it.
-    await page.evaluateOnNewDocument(() => sessionStorage.setItem("chess-rivet:last-analysis:v2", JSON.stringify({
-      player: "fixture", game: "g1", hash: "rev", opponent: "AnExtremelyLongOpponentHandle42", ply: 27, number: 14,
-      san: "h1=N", hinted: true, verdict: "failed",
-    })));
+    // The last Analysis try of this session, as the board stores it for a position still open for practice:
+    // no move. Seeded once, so a later reload can show an explicitly unprotected try.
+    await page.evaluateOnNewDocument(() => {
+      if (sessionStorage.getItem("smoke-seeded")) return;
+      sessionStorage.setItem("smoke-seeded", "1");
+      sessionStorage.setItem("chess-rivet:last-analysis:v3", JSON.stringify({
+        player: "fixture", game: "g1", hash: "rev", opponent: "AnExtremelyLongOpponentHandle42", ply: 27, number: 14,
+        san: null, hinted: true, verdict: "failed",
+      }));
+    });
     await page.goto(origin + "/progress");
     await page.waitForSelector(".progress-hero");
 
-    // The breadcrumb names the real verdict, says it is the last try and unscored, and links back to that moment.
-    assert.equal(await text(".recent-analysis .recent-analysis-result"), "Last try: h1=N didn’t hold · Hint used · Unscored analysis");
+    // The breadcrumb names the real verdict, says it is the last try and unscored, and links back to that moment,
+    // without the move that would answer the practice position anywhere in the page.
+    assert.equal(await text(".recent-analysis .recent-analysis-result"), "Last defense didn’t hold · Hint used · Unscored analysis");
+    assert.doesNotMatch(await page.$eval(".recent-analysis", n => n.outerHTML), /h1=|Last try:/);
     assert.deepEqual(await page.$eval(".recent-analysis a", a => [a.textContent, a.getAttribute("href"), a.title]),
       ["Review move 14 vs AnExtremelyLongOppone…", "/analysis?view=moment&game=g1&ply=27&hash=rev", "AnExtremelyLongOpponentHandle42"]);
 
@@ -117,6 +124,9 @@ try {
     assert.match(hero, /375 of 750 flagged moments in 1,000 reviewed rated rapid games/);
     assert.match(hero, /In real games after practice/);
     assert.match(hero, /8 of 20.*3 of 20.*Flagged in fewer games after practice\..*fell by 25 percentage points.*What counts 20 games each side/);
+    // One plain caveat: what a single game is worth, and no cause.
+    assert.equal(await text(".progress-hero .practice-caveat"),
+      "With 20 games a side, one game moves the share 5 percentage points. Counts don’t show what caused a change.");
     assert.doesNotMatch(hero, /small sample/i);
     assert.deepEqual(await page.$$eval(".progress-hero a", links => links.map(a => [a.textContent, a.getAttribute("href")])),
       [["Practice Fork", "/drills?moment=m-fork"]]);
@@ -235,6 +245,15 @@ try {
       const note = await page.$eval(".recent-analysis", n => n.getBoundingClientRect().right);
       assert(note <= 320, `breadcrumb ends at ${note}px`);
     }
+
+    // A try on a position that is not a practice answer keeps its move.
+    await page.evaluate(() => sessionStorage.setItem("chess-rivet:last-analysis:v3", JSON.stringify({
+      player: "fixture", game: "g1", hash: "rev", opponent: "Marin", ply: 27, number: 14,
+      san: "h1=N", hinted: false, verdict: "failed",
+    })));
+    await page.reload();
+    await page.waitForSelector(".progress-hero");
+    assert.equal(await text(".recent-analysis .recent-analysis-result"), "Last try: h1=N didn’t hold · Unscored analysis");
 
     assert.deepEqual(errors, []);
     await page.close();

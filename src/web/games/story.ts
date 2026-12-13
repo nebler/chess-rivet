@@ -1,5 +1,5 @@
-import { canTradeAttacker } from "../recapture.ts";
-import { Chess, type Move, type Square } from "chess.js";
+import { canTradeAttacker, threatenedSquares } from "../recapture.ts";
+import { Chess, type Move } from "chess.js";
 import type { Color, MomentRecord } from "../../domain/types.ts";
 import { isTrainableMoment } from "../../puzzles/eligibility.ts";
 import { PIECE, moveCaption } from "../moveCaption.ts";
@@ -8,6 +8,8 @@ import { PIECE, moveCaption } from "../moveCaption.ts";
  * Why a turning point mattered, read only from the saved review: the played move and the
  * engine's first reply, each replayed with chess.js before anything is drawn or said.
  */
+
+export type GameRecordState = "followed" | "differs" | "ended" | "unknown";
 
 export type Consequence = "mate" | "fork" | "capture" | "attack" | "check" | "quiet";
 
@@ -26,6 +28,12 @@ export interface Story {
   readonly capturable?: boolean;
   /** Whether the reply was also the move played in the game; undefined when the game can't be matched. */
   readonly happened?: boolean;
+  /**
+   * What the game record says about the reply: "followed" (the game played it), "differs" (another
+   * move was played, see `actual`), "ended" (no move after yours) or "unknown" (no readable record).
+   * Only "followed" lets the copy say the reply happened.
+   */
+  readonly record: GameRecordState;
   /** The move actually played in the game, when it differs from the engine reply. */
   readonly actual?: Move;
   /** The reply would give away a practice answer: keep its route behind a click. */
@@ -58,11 +66,13 @@ function gameReply(moves: GameMoves | undefined, moment: MomentRecord): Move | n
   return moves[index + 1] ?? null;
 }
 
-function hits(after: Chess, reply: Move): Target[] {
-  const victims = after.board().flat().flatMap(piece =>
-    piece && piece.color !== reply.color && after.attackers(piece.square, reply.color).includes(reply.to as Square) ? [piece] : []);
+function hits(after: Chess, move: Move): Target[] {
+  const targets = threatenedSquares(after, move);
+  const victims = after.board().flat().flatMap(piece => piece && targets.has(piece.square) ? [piece] : []);
   return victims.sort((a, b) => VALUE[b.type]! - VALUE[a.type]!).map(piece => ({ square: piece.square, piece: piece.type }));
 }
+
+const takenSquare = (move: Move) => move.isEnPassant() ? move.to[0]! + move.from[1] : move.to;
 
 /**
  * Read one turning point. `game` is the game's parsed moves (see gameMoves); a PGN string
@@ -76,13 +86,16 @@ export function readStory(moment: MomentRecord, owner: Color, game?: GameMoves |
   if (played.color !== owner[0]) return null;
   const trainable = isTrainableMoment(moment);
   const base = { owner, fen: moment.fen, played, targets: [] as Target[] };
+  const actualMove = gameReply(typeof game === "string" ? gameMoves(game) : game, moment);
   const step = moment.evidence?.punishLine?.[0];
   let reply: Move | undefined;
   try {
     if (step?.uci) reply = new Chess(played.after).move(step.uci);
   } catch { reply = undefined; }
-  const actualMove = gameReply(typeof game === "string" ? gameMoves(game) : game, moment);
-  if (!reply) return { ...base, guarded: false, ...(actualMove ? { actual: actualMove } : {}) };
+  if (!reply) {
+    const record: GameRecordState = actualMove ? "differs" : actualMove === null ? "ended" : "unknown";
+    return { ...base, guarded: false, record, ...(actualMove ? { actual: actualMove } : {}) };
+  }
 
   const after = new Chess(reply.after);
   const attacked = hits(after, reply);
@@ -99,7 +112,7 @@ export function readStory(moment: MomentRecord, owner: Color, game?: GameMoves |
   else if (forkTargets) { consequence = "fork"; targets = forkTargets; }
   else if (reply.captured) {
     consequence = "capture";
-    targets = [{ square: reply.isEnPassant() ? reply.to[0]! + reply.from[1] : reply.to, piece: reply.captured }];
+    targets = [{ square: takenSquare(reply), piece: reply.captured }];
   } else if (!capturable && pieces[0] && VALUE[pieces[0].piece]! > VALUE[reply.piece]! && pieces[0].piece !== "k") {
     consequence = "attack"; targets = [pieces[0]];
   } else if (after.inCheck()) consequence = "check";
@@ -109,8 +122,9 @@ export function readStory(moment: MomentRecord, owner: Color, game?: GameMoves |
   // Missed-threat drills ask for the threatened square, so the reply's route stays hidden until asked.
   const guarded = trainable && (moment.kind === "missed-threat" || threat === reply.lan);
   const happened = actualMove === undefined ? undefined : actualMove?.lan === reply.lan;
+  const record: GameRecordState = actualMove === undefined ? "unknown" : actualMove === null ? "ended" : happened ? "followed" : "differs";
   return {
-    ...base, reply, consequence, targets, guarded, capturable,
+    ...base, reply, consequence, targets, guarded, capturable, record,
     ...(happened === undefined ? {} : { happened }),
     ...(actualMove && !happened ? { actual: actualMove } : {}),
   };
@@ -121,8 +135,26 @@ const named = (target: Target) => `${pieceWord(target.piece)} on ${target.square
 const both = (targets: readonly Target[], name: (target: Target) => string) => targets.map(name).join(" and ");
 const plainSan = (san: string) => san.replace(/[+#]$/, "");
 
-/** The reply wasn't played in the game: everything about it is "would", never "did". */
-export const hypothetical = (story: Story) => story.actual !== undefined && story.happened !== true;
+/**
+ * The reply isn't positively matched to the game record: everything about it is "would", never
+ * "did". That covers a different move, a game that ended there, and a record that can't be read.
+ */
+export const hypothetical = (story: Story) => story.record !== "followed";
+
+/** Under the win-chance bar when the threat isn't the recorded reply: the drop doesn't prove it happened. */
+export function swingNote(story: Story | null): string | undefined {
+  if (!story?.reply || story.consequence === "quiet" || !hypothetical(story)) return undefined;
+  return "Estimate after your move, not proof the threat was played.";
+}
+
+/** Why a reply is only a threat, for labels: "not played in the game" and its siblings. */
+export function threatNote(story: Story): string {
+  switch (story.record) {
+    case "differs": return "not played in the game";
+    case "ended": return "the game ended before any reply";
+    default: return "not checked against the game record";
+  }
+}
 
 /**
  * One short line for a headline: what the move allowed, naming both sides. On a guarded practice
@@ -143,7 +175,7 @@ export function headline(story: Story): string {
       default: return moveCaption(story.played, story.owner[0] as "w" | "b");
     }
   }
-  if (consequence === "mate") return `That allowed checkmate: ${reply.san}.`;
+  if (consequence === "mate") return hypothetical(story) ? `That allowed checkmate: ${reply.san}.` : `That let them checkmate: ${reply.san}.`;
   if (hypothetical(story)) {
     // Said as the threat it was: the game went another way.
     switch (consequence) {
@@ -176,21 +208,51 @@ export function detail(story: Story): string {
     }
     return `Outlined: your ${both(targets, named)}. Find the move that hits ${targets.length > 1 ? "both" : "it"}, then show the threat.`;
   }
-  const done = story.happened === true;
+  const done = story.record === "followed";
   const would = (past: string, verb: string) => done ? past : `would ${verb}`;
   const check = consequence !== "mate" && /\+$/.test(reply.san) ? " with check" : "";
-  const taken = reply.isEnPassant() ? reply.to[0]! + reply.from[1] : reply.to;
   let sentence: string;
   switch (consequence) {
     case "mate": sentence = `${reply.san} from ${reply.from} ${done ? "was" : "would be"} checkmate.`; break;
     case "fork": sentence = `${reply.san} from ${reply.from} ${would("forked", "fork")} your ${both(targets, named)}.`; break;
-    case "capture": sentence = `${reply.san} ${would("took", "take")} your ${pieceWord(reply.captured!)} on ${taken}${check}.`; break;
+    case "capture": sentence = `${reply.san} ${would("took", "take")} your ${pieceWord(reply.captured!)} on ${takenSquare(reply)}${check}.`; break;
     case "attack": sentence = `${reply.san} from ${reply.from} ${would("attacked", "attack")} your ${named(targets[0]!)}${check}.`; break;
     case "check": sentence = `${reply.san} from ${reply.from} ${would("checked", "check")} your king${story.capturable ? ", though you could take that piece" : ""}.`; break;
     default: sentence = `The engine’s reply ${done ? "was" : "would be"} ${reply.san}.`;
   }
-  if (story.actual) sentence += ` In the game they played ${story.actual.san} instead.`;
+  if (story.record === "differs" && story.actual) sentence += ` ${actualSentence(story, story.actual)}`;
+  else if (story.record === "ended") sentence += " The game ended before they replied.";
+  else if (story.record === "unknown") sentence += " Their actual reply couldn’t be checked against the game record.";
   return sentence;
+}
+
+/**
+ * What the move actually played did, in one sentence, checked by replaying it: what it took or
+ * checked, and which of the threat's targets it left alone ("checked your king but did not fork
+ * your queen").
+ */
+function actualSentence(story: Story, actual: Move): string {
+  const lead = `In the game they played ${actual.san} instead`;
+  let after: Chess;
+  try { after = new Chess(actual.after); } catch { return `${lead}.`; }
+  if (after.isCheckmate()) return `${lead}, which was checkmate.`;
+  const did: string[] = [];
+  if (actual.captured) did.push(`took your ${pieceWord(actual.captured)}`);
+  if (after.inCheck()) did.push("checked your king");
+  const hit = new Set(hits(after, actual).map(target => target.square));
+  const took = actual.captured ? takenSquare(actual) : undefined;
+  const verb: Partial<Record<Consequence, string>> = { fork: "fork", attack: "attack", capture: "take" };
+  let missed = "";
+  if (story.consequence === "mate") missed = "did not give checkmate";
+  else if (story.consequence === "check" && !after.inCheck()) missed = "did not check your king";
+  else if (story.consequence && verb[story.consequence]) {
+    const left = story.targets.filter(target => story.consequence === "capture" ? target.square !== took : !hit.has(target.square));
+    if (left.length) missed = `did not ${verb[story.consequence]} your ${left.map(target => pieceWord(target.piece)).join(" and ")}`;
+  }
+  const done = did.join(" and ");
+  if (done && missed) return `${lead}, which ${done} but ${missed}.`;
+  if (done || missed) return `${lead}, which ${done || missed}.`;
+  return `${lead}.`;
 }
 
 /**
@@ -200,9 +262,12 @@ export function detail(story: Story): string {
 export function revealsReply(story: Story, text: string): boolean {
   const reply = story.reply;
   if (!story.guarded || !reply) return false;
-  const squares = new RegExp(`\\b(?:${reply.from}|${reply.to})\\b`);
-  const piece = new RegExp(`\\b(?:their|opponent[’']s|enemy|a|the) ${pieceWord(reply.piece)}\\b`, "i");
-  return text.includes(plainSan(reply.san)) || squares.test(text) || piece.test(text);
+  // Squares also count inside coordinate notation such as "e4f6" or "e4-f6".
+  const squares = new RegExp(`(?<![a-h])(?:${reply.from}|${reply.to})(?![0-9])`);
+  // Any mention of the attacking piece's kind that isn't one of your own pieces: "White’s knight", "knight-fork", "Knights".
+  const piece = new RegExp(`(?<!\\byour )\\b${pieceWord(reply.piece)}`, "i");
+  const san = plainSan(reply.san);
+  return text.includes(san) || text.includes(san.replace(/x/, "")) || squares.test(text) || piece.test(text);
 }
 
 /** Board text for screen readers, one state at a time. */
@@ -217,7 +282,7 @@ export function describe(story: Story, step: Step): string {
       ...(story.reply ? [outlined].filter(Boolean) : [])];
     return `${parts.join(". ")}.`;
   }
-  const after = hypothetical(story) ? `After the threat ${story.reply?.san ?? ""}, not played in the game`
+  const after = hypothetical(story) ? `After the threat ${story.reply?.san ?? ""}, ${threatNote(story)}`
     : `After their ${story.reply?.san ?? ""}`;
   return `${after}, ${side} at the bottom${outlined ? `. ${outlined}` : ""}.`;
 }

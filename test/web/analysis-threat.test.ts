@@ -2,7 +2,7 @@ import { Chess } from "chess.js";
 import { describe, expect, it } from "vitest";
 import type { MomentReplay } from "../../src/server/analysis/moment.ts";
 import { playLine, threatOf } from "../../src/server/analysis/moment-story.ts";
-import { explainReply, immediate, judgeAttempt, lesson, threatBefore } from "../../src/web/analysis/shared/lesson.ts";
+import { defenseStory, explainReply, immediate, judgeAttempt, lesson, threatBefore, threatStands } from "../../src/web/analysis/shared/lesson.ts";
 
 function replay(fenBefore: string, playedUci: string, replies: string[], alternative?: string): MomentReplay {
   const played = playLine(fenBefore, [playedUci])[0]!;
@@ -20,6 +20,13 @@ function replay(fenBefore: string, playedUci: string, replies: string[], alterna
 const forkFen = "4k3/3q4/8/8/4N3/8/7p/4K3 b - - 0 14";
 
 describe("the threat on the first board", () => {
+  it("agrees with Games when a bishop blocking check is pinned to its king", () => {
+    const board = new Chess("r5k1/1q5r/8/8/8/5P2/2B5/4K3 b - - 0 1");
+    board.move("Re8+");
+    const block = board.move("Be4");
+    expect(immediate(board, block, "b").targets).toEqual([]);
+  });
+
   it("names who threatens what when the same fork was already there before the move", () => {
     const { game, danger } = lesson(replay(forkFen, "h2h1n", ["e4f6"], "h2h1q"));
     expect(danger).toMatchObject({
@@ -191,5 +198,64 @@ describe("the verdict for a first practice move", () => {
     // Stalemate: White has no legal move after Qg3.
     expect(judgeAttempt({ before: 50, best: null }, "7K/8/5q2/8/8/8/8/k7 b - - 0 1", "f6g6",
       { reply: null, win: 50, ended: true })).toBe("draw");
+  });
+});
+
+describe("a practice defense that worked", () => {
+  const danger = () => lesson(replay(forkFen, "h2h1n", ["e4f6"], "h2h1q")).danger!;
+  const play = (...moves: string[]) => {
+    const board = new Chess(forkFen);
+    return moves.map(m => board.move(m));
+  };
+
+  it("says the check forced an answer before the fork, checked against their legal moves", () => {
+    const [made, response] = play("h2h1q", "Ke2");
+    const story = defenseStory(danger(), made!, response, "b", true)!;
+    expect(story.heading).toBe("Your check came before their fork.");
+    expect(story.heading).not.toMatch(/danger|ready/);
+    expect(story.lead).toBe("h1=Q+ gave check, so they had to answer it instead of playing Nf6+.");
+    // After Ke2 the knight still forks from f6, so the board says so instead of calling the position safe.
+    expect(story.follow).toBe("Nf6+ is still there. Deal with it on this move.");
+    expect(story.cue).toEqual({ good: "h1", route: { from: "e4", to: "f6" }, targets: ["e8", "d7"] });
+    expect(new Chess(response!.after).get("e4")).toMatchObject({ type: "n", color: "w" });
+  });
+
+  it("names neither the attacker nor its move while the drill keeps the threat hidden", () => {
+    const [made, response] = play("h2h1q", "Ke2");
+    const story = defenseStory(danger(), made!, response, "b", false)!;
+    const words = story.heading + " " + story.lead + " " + story.follow;
+    expect(words).not.toMatch(/knight|Nf6|f6|e4/);
+    expect(story.lead).toBe("h1=Q+ gave check, so they had to answer it instead of playing their fork.");
+    expect(story.cue.route).toBeNull();
+    expect(story.cue.targets).toEqual(["e8", "d7"]);
+  });
+
+  it("credits no check that the threat move itself survives", () => {
+    // Kd2 checks nothing; a check from h1=Q+ is credited only because Nf6 is illegal while in check.
+    const board = new Chess(forkFen);
+    board.move("h2h1q");
+    expect(board.isCheck()).toBe(true);
+    expect(board.moves({ verbose: true }).some(m => m.from === "e4" && m.to === "f6")).toBe(false);
+  });
+
+  it("credits a quiet move only when the fork no longer works after the reply", () => {
+    const [made, response] = play("Qd8", "Kf2");
+    const story = defenseStory(danger(), made!, response, "b", true)!;
+    expect(story.heading).toBe("Your move stopped their fork.");
+    expect(story.lead).toBe("After Qd8, Nf6+ no longer forks two pieces.");
+    expect(story.cue).toEqual({ good: "d8", route: null, targets: [] });
+    expect(threatStands(response!.after, danger(), "b")).toBeNull();
+    // A move that leaves the fork in place gets no credit.
+    const [pawn, king] = play("h2h1q", "Ke2");
+    expect(threatStands(king!.after, danger(), "b")).toEqual(["e8", "d7"]);
+    // An underpromotion without check leaves the fork where it was.
+    const [stay, wait] = play("h1=B", "Kf1");
+    expect(defenseStory(danger(), stay!, wait, "b", true)).toBeNull();
+    expect(pawn).toBeTruthy();
+  });
+
+  it("does not credit a defense when the reply leaves you in check", () => {
+    const [made, response] = play("Qd8", "Nf6+");
+    expect(defenseStory(danger(), made!, response, "b", true)).toBeNull();
   });
 });

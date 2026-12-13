@@ -1,4 +1,4 @@
-import { canTradeAttacker } from "../../recapture.ts";
+import { canTradeAttacker, threatenedSquares } from "../../recapture.ts";
 import type { PracticeVerdict } from "../../analysisPractice.ts";
 import { Chess, type Color, type Move, type PieceSymbol, type Square } from "chess.js";
 import type { MomentReplay } from "../../../server/analysis/moment.ts";
@@ -28,7 +28,8 @@ export function immediate(board: Chess, move: Move, owner: Color): Cue {
   if (board.isCheckmate()) return { text: move.color === owner ? "Checkmate. They have no legal reply." : "Checkmate. You have no legal reply.",
     tone, from: board.attackers(king.square, move.color)[0], targets: [king.square] };
   if (board.isDraw()) return { text: "The position is drawn.", tone, targets: [] };
-  const major = pieces.filter(p => "kqr".includes(p.type) && board.attackers(p.square, move.color).includes(move.to))
+  const threats = threatenedSquares(board, move);
+  const major = pieces.filter(p => "kqr".includes(p.type) && threats.has(p.square))
     .sort((a, b) => "kqr".indexOf(a.type) - "kqr".indexOf(b.type));
   const [a, b] = major;
   if (a && b && !canTradeAttacker(board, move.to)) {
@@ -266,4 +267,68 @@ export function explainReply(board: Chess, reply: Move, owner: Color): { text: s
   const attacker = PIECE[reply.promotion ?? reply.piece];
   const after = canAlwaysTake ? " Whatever you play, the " + attacker + " can still take your " + PIECE[b] + "." : "";
   return { text: reply.san + " forks " + pair + "." + after, cue };
+}
+
+/**
+ * The squares the danger move would still hit from this position, with the owner to move, or null
+ * when it no longer works: the same piece must still stand on its square and still fork or mate.
+ */
+export function threatStands(fen: string, danger: Danger, owner: Color): Square[] | null {
+  try {
+    const board = new Chess(fen);
+    if (board.turn() !== owner || board.isCheck() || board.isGameOver()) return null;
+    const piece = board.get(danger.from);
+    if (piece?.type !== danger.piece || piece.color === owner) return null;
+    const fields = fen.split(" ");
+    fields[1] = piece.color;
+    fields[3] = "-";
+    const flipped = new Chess(fields.join(" "));
+    const promotion = danger.piece === "p" && /[18]$/.test(danger.to) ? { promotion: "q" } : {};
+    const move = flipped.move({ from: danger.from, to: danger.to, ...promotion });
+    if (danger.kind === "mate") return flipped.isCheckmate() ? [board.findPiece({ type: "k", color: owner })[0]!] : null;
+    const cue = immediate(flipped, move, owner);
+    return cue.from === danger.to && cue.targets.length > 1 ? cue.targets : null;
+  } catch { return null; }
+}
+
+/** Why a defense worked, checked on the real positions: a check they had to answer, or a threat that no longer works. */
+export interface DefenseStory {
+  /** For the page heading, in place of the warning. */
+  readonly heading: string;
+  /** Before the engine's reply is described. */
+  readonly lead: string;
+  /** After it: whether the threat is still waiting. */
+  readonly follow: string;
+  /** Only pieces on the board after the reply. The threat's route is drawn only when `named`. */
+  readonly cue: { readonly good: Square | null; readonly route: { from: Square; to: Square } | null; readonly targets: readonly Square[] };
+}
+
+export function defenseStory(danger: Danger, made: Move, response: Move | undefined, owner: Color, named: boolean): DefenseStory | null {
+  const word = danger.kind === "mate" ? "checkmate" : "fork";
+  const name = named ? danger.san : "their " + word;
+  const after = new Chess(made.after);
+  // Forced only when the check really took the threat away: the danger move must be illegal now.
+  const forced = after.isCheck() && !after.moves({ verbose: true }).some(m => m.from === danger.from && m.to === danger.to);
+  const stands = response ? threatStands(response.after, danger, owner) : null;
+  // In check, or with the game over, nothing can be said about the threat yet.
+  const known = Boolean(response) && !new Chess(response!.after).isCheck() && !new Chess(response!.after).isGameOver();
+  if (!forced && (stands || !known)) return null;
+  const survived = response?.to !== made.to;
+  const good = survived ? made.to : null;
+  if (forced) {
+    const verb = stands ? "is still there. Deal with it on this move." : "no longer works.";
+    return {
+      heading: "Your check came before their " + word + ".",
+      lead: made.san + " gave check, so they had to answer it instead of playing " + name + ".",
+      follow: known ? (named ? danger.san : "Their " + word) + " " + verb : "",
+      cue: { good, route: stands && named ? { from: danger.from, to: danger.to } : null, targets: stands ?? [] },
+    };
+  }
+  return {
+    heading: "Your move stopped their " + word + ".",
+    lead: named ? "After " + made.san + ", " + danger.san + " no longer " + (danger.kind === "mate" ? "gives checkmate." : "forks two pieces.")
+      : "After " + made.san + ", their " + word + " no longer works.",
+    follow: "",
+    cue: { good, route: null, targets: [] },
+  };
 }

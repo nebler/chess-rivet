@@ -35,6 +35,14 @@
 .an-coord { font: 650 max(11px, 2cqw)/1 var(--font); color: var(--board-ink); pointer-events: none; }
 .an-coord.file { display: grid; place-items: end; padding: 0 .7cqw .6cqw 0; }
 .an-coord.rank { padding: .6cqw 0 0 .7cqw; }
+/* Keep edge labels readable beside a queen's crown and over square highlights. */
+:is(.an-film, .story) .an-coord {
+  paint-order: stroke fill;
+  -webkit-text-stroke: 2px var(--board-light);
+}
+:is(.an-film, .story) .an-coord.on-dark { -webkit-text-stroke-color: var(--board-dark); }
+:is(.an-film, .story) .an-coord.rank { padding: .2cqw 0 0 .32cqw; }
+:is(.an-film, .story) .an-coord.file { padding: 0 .32cqw .2cqw 0; }
 
 /* An arrow is revealed from tail to head with clip-path, so nothing is laid out or repainted. */
 .an-arrow {

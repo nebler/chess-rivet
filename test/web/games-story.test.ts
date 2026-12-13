@@ -1,7 +1,7 @@
 import { Chess } from "chess.js";
 import { describe as group, expect, it } from "vitest";
 import type { MomentRecord } from "../../src/domain/types.ts";
-import { describe, detail, gameMoves, headline, hypothetical, readStory, revealsReply } from "../../src/web/games/story.ts";
+import { describe, detail, gameMoves, headline, hypothetical, readStory, revealsReply, swingNote, threatNote } from "../../src/web/games/story.ts";
 
 const step = (fen: string, uci: string) => {
   const move = new Chess(fen).move(uci);
@@ -59,7 +59,11 @@ group("readStory", () => {
     const shown = { ...story, guarded: false };
     expect(hypothetical(shown)).toBe(true);
     expect(headline(shown)).toBe("That allowed Nf6+, a fork of your king and queen.");
-    expect(detail(shown)).toBe("Nf6+ from e4 would fork your king on e8 and queen on d7. In the game they played Nd6+ instead.");
+    // What was played is checked too: Nd6+ gave check but left the queen alone.
+    expect(detail(shown)).toBe("Nf6+ from e4 would fork your king on e8 and queen on d7. In the game they played Nd6+ instead, which checked your king but did not fork your queen.");
+    expect(story.record).toBe("differs");
+    expect(threatNote(shown)).toBe("not played in the game");
+    expect(swingNote(shown)).toBe("Estimate after your move, not proof the threat was played.");
     expect(describe(shown, "played")).toMatch(/Arrow: the threat Nf6\+ from e4 to f6\. Outlined: your king on e8 and queen on d7/);
     expect(describe(shown, "reply")).toBe("After the threat Nf6+, not played in the game, Black at the bottom. Outlined: your king on e8 and queen on d7.");
   });
@@ -74,7 +78,12 @@ group("readStory", () => {
     for (const text of ["Their knight could jump in.", "Nf6 forks king and queen.", "Watch the f6 square.", "The piece on e4 was loose."]) {
       expect(revealsReply(story, text)).toBe(true);
     }
-    expect(revealsReply(story, "Your king and queen stood on the same knight-fork pattern.")).toBe(false);
+    // The attacker's side by colour, its kind in any form, and coordinate notation all count.
+    for (const text of ["White’s knight was coming.", "Black's knight hops in.", "A knight-fork pattern.", "Knights love forks.", "e4f6 wins the queen."]) {
+      expect(revealsReply(story, text)).toBe(true);
+    }
+    expect(revealsReply(story, "Your king and queen stood a short jump apart.")).toBe(false);
+    expect(revealsReply(story, "Your knight on h1 was out of play.")).toBe(false);
     expect(revealsReply(story, "Promoting to a queen kept the extra material.")).toBe(false);
     expect(revealsReply({ ...story, guarded: false }, "Their knight could jump in.")).toBe(false);
   });
@@ -95,15 +104,50 @@ group("readStory", () => {
     expect(story.capturable).toBe(true);
     expect(story.consequence).toBe("check");
     expect(story.targets).toEqual([]);
-    expect(headline(story)).toBe("That let their knight check your king.");
-    expect(detail(story)).toBe("Nf6+ from e4 would check your king, though you could take that piece.");
+    expect(headline(story)).toBe("That allowed Nf6+, checking your king.");
+    expect(detail(story)).toBe("Nf6+ from e4 would check your king, though you could take that piece. Their actual reply couldn’t be checked against the game record.");
   });
 
-  it("shows the fork straight away when the moment isn't a practice position", () => {
+  it("shows the fork straight away when the moment isn't a practice position, as a threat without a record", () => {
     const story = readStory(moment(forkFen, "h2h1n", "e4f6"), "black")!;
     expect(story.guarded).toBe(false);
     expect(story.happened).toBeUndefined();
-    expect(headline(story)).toBe("That let their knight fork your king and queen.");
+    expect(story.record).toBe("unknown");
+    expect(hypothetical(story)).toBe(true);
+    // Nothing says it happened: no game record matched the moment.
+    expect(headline(story)).toBe("That allowed Nf6+, a fork of your king and queen.");
+    expect(detail(story)).toBe("Nf6+ from e4 would fork your king on e8 and queen on d7. Their actual reply couldn’t be checked against the game record.");
+    expect(describe(story, "played")).toMatch(/Arrow: the threat Nf6\+/);
+    expect(describe(story, "reply")).toMatch(/^After the threat Nf6\+, not checked against the game record,/);
+    for (const text of [headline(story), detail(story), describe(story, "reply")]) expect(text).not.toMatch(/\b(?:forked|let their|played Nf6)/);
+    // An unreadable PGN reads the same way.
+    expect(readStory(moment(forkFen, "h2h1n", "e4f6"), "black", "garbage ((")!.record).toBe("unknown");
+  });
+
+  it("says when the game ended before any reply, apart from an unchecked record", () => {
+    const ended = new Chess(forkFen);
+    ended.move("h2h1n");
+    const story = readStory(moment(forkFen, "h2h1n", "e4f6"), "black", ended.pgn())!;
+    expect(story.record).toBe("ended");
+    expect(story.actual).toBeUndefined();
+    expect(headline(story)).toBe("That allowed Nf6+, a fork of your king and queen.");
+    expect(detail(story)).toBe("Nf6+ from e4 would fork your king on e8 and queen on d7. The game ended before they replied.");
+    expect(threatNote(story)).toBe("the game ended before any reply");
+    expect(describe(story, "reply")).toMatch(/the game ended before any reply/);
+  });
+
+  it("doesn't call it a fork when the attacker is pinned to its own king", () => {
+    // Re8+ forces Be4, which lines up with the queen on b7 and rook on h7 but is pinned on the e-file.
+    const fen = "r5k1/1q5r/8/8/8/5P2/2B5/4K3 b - - 0 1";
+    const story = readStory(moment(fen, "a8e8", "c2e4", { motif: ["fork"] }), "black")!;
+    expect(story.reply?.san).toBe("Be4");
+    expect(story.capturable).toBe(false);
+    expect(story.consequence).toBe("quiet");
+    expect(story.targets).toEqual([]);
+    expect(headline(story)).not.toMatch(/fork|attack/);
+    // Unpinned (no rook on the file), the same bishop does fork them.
+    const free = readStory(moment("4r1k1/1q5r/8/8/8/5P2/2B5/K7 b - - 0 1", "g8f8", "c2e4"), "black")!;
+    expect(free.consequence).toBe("fork");
   });
 
   it("describes a capture for White and says when the game followed it", () => {
@@ -115,8 +159,10 @@ group("readStory", () => {
     expect(story.consequence).toBe("capture");
     expect(story.targets).toEqual([{ square: "e5", piece: "n" }]);
     expect(story.happened).toBe(true);
+    expect(story.record).toBe("followed");
     expect(headline(story)).toBe("That let their pawn take your knight.");
     expect(detail(story)).toBe("dxe5 took your knight on e5.");
+    expect(swingNote(story)).toBeUndefined();
   });
 
   it("calls a mating reply checkmate", () => {
@@ -124,7 +170,7 @@ group("readStory", () => {
     const story = readStory(moment(fen, "g8f6", "h5f7"), "black")!;
     expect(story.consequence).toBe("mate");
     expect(headline(story)).toBe("That allowed checkmate: Qxf7#.");
-    expect(detail(story)).toBe("Qxf7# from h5 would be checkmate.");
+    expect(detail(story)).toBe("Qxf7# from h5 would be checkmate. Their actual reply couldn’t be checked against the game record.");
     // A guarded mate keeps its notation back.
     expect(headline({ ...story, guarded: true })).toBe("That allowed checkmate in one.");
   });
@@ -134,7 +180,7 @@ group("readStory", () => {
     expect(story.consequence).toBe("quiet");
     expect(story.targets).toEqual([]);
     expect(headline(story)).toBe("Your pawn moves to e4.");
-    expect(detail(story)).toBe("The engine’s reply would be a6.");
+    expect(detail(story)).toBe("The engine’s reply would be a6. Their actual reply couldn’t be checked against the game record.");
   });
 
   it("degrades on missing or invalid evidence", () => {

@@ -1,7 +1,7 @@
 import type { Color } from "../../domain/types.ts";
 import { Stage, wait } from "../analysis/shared/stage.ts";
 import { el } from "./dom.ts";
-import { describe, detail, hypothetical, type Step, type Story } from "./story.ts";
+import { describe, detail, hypothetical, threatNote, type Step, type Story } from "./story.ts";
 
 const isKnightJump = (move: { readonly from: string; readonly to: string }) => {
   const dx = Math.abs(move.from.charCodeAt(0) - move.to.charCodeAt(0));
@@ -51,7 +51,7 @@ export function storyBoard(read: Story | null, color: Color, options: { onReveal
   const ifOnly = hypothetical(story);
   const replayLabel = () => `Replay ${story.played.san}${reply && revealed ? ifOnly ? " and the threat" : " and their reply" : ""}`;
   const replyText = (san: string) => ifOnly ? `Threat ${san}` : san;
-  const replyLabel = (san: string) => ifOnly ? `The threat ${san}, not played in the game` : `Their reply ${san}`;
+  const replyLabel = (san: string) => ifOnly ? `The threat ${san}, ${threatNote(story)}` : `Their reply ${san}`;
   const replay = stepButton("Replay", replayLabel());
   replay.classList.add("story-replay");
   const before = stepButton("Before", `Position before ${story.played.san}`);

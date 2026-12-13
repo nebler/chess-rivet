@@ -2,7 +2,7 @@ import { moveSound } from "../../boardTools.ts";
 import { Chess, type Move, type Square } from "chess.js";
 import type { MomentReplay } from "../../../server/analysis/moment.ts";
 import { PIECE, plainMove } from "../../moveCaption.ts";
-import { explainReply, judgeAttempt, lesson, type AttemptVerdict, type Frame } from "./lesson.ts";
+import { defenseStory, explainReply, judgeAttempt, lesson, type AttemptVerdict, type DefenseStory, type Frame } from "./lesson.ts";
 import { Stage, pieceImage, type MoveRef } from "./stage.ts";
 import "./lesson.css";
 
@@ -20,6 +20,8 @@ export interface AttemptOutcome {
   readonly hinted: boolean;
   /** The same verdict the board caption shows. "matched" means the engine's choice, not a proven defense. */
   readonly verdict: AttemptVerdict;
+  /** True when this position is a trainable moment, threat or not; supplied by the page. */
+  readonly protectedPosition: boolean;
 }
 
 export interface FilmOptions {
@@ -34,8 +36,13 @@ export interface FilmOptions {
   readonly drillThreat?: string | undefined;
   /** Called once the engine has checked a move tried from the position before the player's move. */
   readonly onAttempt?: (outcome: AttemptOutcome) => void;
-  /** Called once when a hidden drill threat becomes visible, so the page heading can name it. */
-  readonly onReveal?: () => void;
+  /** True when the page found a trainable moment at this position. Passed through on each attempt. */
+  readonly protectedPosition?: boolean;
+  /**
+   * Called whenever `heading()` changes: a hidden drill threat becomes visible, a defense is explained,
+   * or the position is reset and the original heading returns.
+   */
+  readonly onHeading?: () => void;
 }
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") {
@@ -72,8 +79,17 @@ export function film(d: MomentReplay, options: FilmOptions) {
   function unhide() {
     if (!hidden) return;
     hidden = false;
-    options.onReveal?.();
+    options.onHeading?.();
   }
+  // Set while the board shows why a practice defense worked; the page heading follows it.
+  let solved: DefenseStory | null = null;
+  function solve(story: DefenseStory | null) {
+    if (story === solved) return;
+    solved = story;
+    options.onHeading?.();
+  }
+  // The square of the last practice move, so the keyboard returns to that piece after a reset.
+  let lastFrom: Square | null = null;
   let helped = false;
   let index = 0;
   let mode: "game" | "engine" | "compare" | "try" | "predict" = "game";
@@ -226,6 +242,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
     const mine = ++token;
     mode = view;
     index = step;
+    solve(null);
     const trying = view === "try", comparing = view === "compare", predicting = view === "predict";
     const reviewing = view === "game" || view === "engine";
     const focusPair = comparing && pair.hidden && el.contains(document.activeElement) && document.activeElement?.matches(":focus-visible");
@@ -285,7 +302,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
     }
     if (trying) {
       stage.set(d.fenBefore);
-      source.textContent = label + "Practice · not your game";
+      source.textContent = label + "Practice from your game";
       const side = owner === "w" ? "White" : "Black";
       if (danger) {
         // Same board as the first frame, so the same threat still applies.
@@ -294,7 +311,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
         say(hidden ? first.title : "Stop " + danger.san, "Play a move for " + side + ". Your score won’t change.");
       } else say(side + " to move", "Try a move here. Your score won’t change.");
       stage.playable({ color: owner, onMove: move => void attempt(move) });
-      focusBoard();
+      focusBoard(lastFrom ?? d.played.from);
       return;
     }
     source.textContent = comparing ? label + "Same starting position"
@@ -325,7 +342,9 @@ export function film(d: MomentReplay, options: FilmOptions) {
     }
   }
 
-  function focusBoard() {
+  /** Focus the board's tab stop, moved first to a square that means something here when one is given. */
+  function focusBoard(square?: string) {
+    if (square) stage.rove(square);
     stage.el.querySelector<HTMLButtonElement>('.an-key[tabindex="0"]')?.focus({ preventScroll: true });
   }
 
@@ -418,8 +437,10 @@ export function film(d: MomentReplay, options: FilmOptions) {
     try { made = new Chess(fen).move({ from: move.from, to: move.to, promotion: move.promotion ?? "q" }); }
     catch { return; }
     const mine = ++token;
-    const restoreFocus = stage.el.contains(document.activeElement);
+    // Only a keyboard player gets focus back on the board; a pointer player keeps where they are.
+    const keyboard = Boolean(stage.el.querySelector(":focus-visible"));
     const first = fen === d.fenBefore;
+    if (first) lastFrom = made.from;
     const assisted = helped || (drill && !hidden);
     hint.hidden = true;
     unveil.hidden = true;
@@ -460,18 +481,30 @@ export function film(d: MomentReplay, options: FilmOptions) {
     const heading = verdict === "won" ? "You win by checkmate" : verdict === "lost" ? "Checkmate" : verdict === "draw" ? "The position is drawn"
       : !first ? plainMove(made, owner)
       : verdict === "matched" ? "Matches the engine"
-      : verdict === "failed" ? (gameMove ? "Your game move fails" : threatPlayed ? "That doesn’t stop " + stops : "Try another defense")
+      : verdict === "failed" ? (gameMove ? "Your game move " + made.san + " fails" : threatPlayed ? "That doesn’t stop " + stops : "Try another defense")
       : verdict === "unclear" ? "Still in trouble"
       : gameMove ? "That’s the move you played" : "That holds";
     // Name the game move even when the heading is about something else.
     const yours = gameMove && (verdict === "matched" || verdict === "unclear" || ended) ? "You played this in the game. " : "";
-    const text = yours + (!response ? "" : verdict === "failed" || verdict === "lost" ? why!.text : "Engine reply: " + why!.text);
+    // A defense that held: say why on the real positions, and show only pieces that are on the board now.
+    const story = first && danger && (verdict === "matched" || verdict === "held") && !threatPlayed
+      ? defenseStory(danger, made, response, owner, !hidden) : null;
+    if (story) {
+      if (story.cue.good) stage.ring(story.cue.good, "good");
+      if (story.cue.route) trace(story.cue.route.from, story.cue.route.to, "threat");
+      for (const target of story.cue.targets) stage.ring(target, "threat");
+    }
+    const reply = !response ? "" : verdict === "failed" || verdict === "lost" ? why!.text : "Engine reply: " + why!.text;
+    const text = story ? [yours + story.lead, reply, story.follow].filter(Boolean).join(" ") : yours + reply;
     say(heading, text, made.san + (response ? " " + response.san : ""));
+    solve(story);
     if (response) source.textContent = "Move " + d.moveNumber + " · Practice · Engine reply";
     stage.cue(response?.to ?? move.to);
     if (!ended) stage.playable({ color: owner, onMove: m => void attempt(m) });
-    if (first) options.onAttempt?.({ uci: made.lan, hinted: assisted, verdict });
-    if (restoreFocus && document.activeElement === document.body) {
+    // The tab stop follows the piece just moved, or the square it was taken on.
+    if (!ended) stage.rove(made.to);
+    if (first) options.onAttempt?.({ uci: made.lan, hinted: assisted, verdict, protectedPosition: options.protectedPosition === true });
+    if (keyboard && document.activeElement === document.body) {
       (ended ? next : stage.el.querySelector<HTMLButtonElement>('.an-key[tabindex="0"]'))?.focus({ preventScroll: true });
     }
   }
@@ -491,9 +524,11 @@ export function film(d: MomentReplay, options: FilmOptions) {
   return {
     el, danger,
     /** The page heading for this replay's threat: only its targets while a drill keeps it hidden. */
-    heading: () => danger && (hidden ? danger.concealed : danger.headline),
+    heading: () => solved?.heading ?? (danger && (hidden ? danger.concealed : danger.headline)),
     /** True while a drill keeps the threat's attacker and move hidden. */
     concealed: () => hidden,
+    /** The heading for a practice defense the board is explaining, until the position changes. */
+    solved: () => solved?.heading ?? null,
     stop: () => { token++; },
   };
 }

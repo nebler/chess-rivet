@@ -243,6 +243,14 @@ export class Stage {
     this.#over.replaceChildren();
   }
 
+  /** Move the board's single tab stop to a square, so keyboard focus lands on a piece rather than a corner. */
+  rove(square: string) {
+    const key = this.el.querySelector<HTMLButtonElement>(`.an-key[data-square="${square}"]`);
+    if (!key || key.tabIndex === 0) return;
+    this.el.querySelector('.an-key[tabindex="0"]')?.setAttribute("tabindex", "-1");
+    key.tabIndex = 0;
+  }
+
   /** Square questions use the same keyboard grid, with no piece movement. */
   pickSquare(prompt: string, pick: (square: Square) => void) {
     this.playable(null);

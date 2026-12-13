@@ -47,7 +47,6 @@
 /* === Games: lower half, two ledgers side by side === */
 .games-lower { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 72px; align-items: start; }
 .games-lower .ledger { margin-top: 120px; }
-.recent-word { color: var(--mistake); font-weight: 650; }
 .pattern-ranks { list-style: none; margin: 18px 0 8px; padding: 0; }
 .pattern-ranks > li {
   display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 8px 16px; align-items: center;
@@ -56,13 +55,10 @@
 .pattern-ranks > li:first-child { border-top: 0; }
 .pattern-ranks .sym { grid-column: 1; grid-row: 1 / span 3; align-self: start; margin-top: 2px; }
 .pattern-ranks .name { grid-column: 2; grid-row: 1; font-size: 18px; font-weight: 600; letter-spacing: -.01em; }
-.pattern-ranks .count { grid-column: 3; grid-row: 1 / span 3; align-self: start; font-size: 34px; font-weight: 300; letter-spacing: -.04em; line-height: .9; }
+.pattern-ranks .count { grid-column: 3; grid-row: 1 / span 2; align-self: start; font-size: 34px; font-weight: 300; letter-spacing: -.04em; line-height: .9; }
 .pattern-ranks .lead .count { font-size: 52px; font-weight: 600; }
-.pattern-ranks .cells { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px; }
-.pattern-ranks .cells i { width: 13px; height: 13px; background: var(--ink); border-radius: 1px; animation: cell-in 500ms var(--ease-out) both; animation-delay: calc(300ms + var(--i) * 18ms); }
-.pattern-ranks .cells i.recent { background: var(--mistake); }
-@keyframes cell-in { from { opacity: 0; scale: .6; } }
-.pattern-ranks .recent-line { grid-column: 2 / -1; font-size: 14px; color: var(--ink-3); }
+.pattern-ranks .count small { display: block; margin-top: 5px; font-size: 13px; font-weight: 500; letter-spacing: 0; color: var(--ink-3); text-align: right; }
+.pattern-ranks .recent-line { grid-column: 2; font-size: 14px; color: var(--ink-3); }
 .pattern-ranks .recent-line b { color: var(--mistake); font-weight: 650; }
 .pattern-example {
   grid-column: 2 / -1; justify-self: start; max-width: 100%; padding-block: 8px; margin-block: -6px;
@@ -174,6 +170,8 @@
 .swing-figures strong:first-child { font-weight: 300; }
 .swing[data-direction="drop"] .swing-figures strong:last-child { color: var(--mistake); font-weight: 650; }
 .swing[data-direction="gain"] .swing-figures strong:last-child { color: var(--good); font-weight: 650; }
+.takeaway-wait { font-size: 13px; color: var(--ink-3); }
+.swing-note { grid-column: 1 / -1; font-size: 12px; line-height: 1.35; color: var(--ink-3); }
 .swing-bar { grid-column: 1 / -1; position: relative; height: 6px; background: var(--hair); }
 .swing-bar::before, .swing-bar::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; }
 .swing-bar::before { width: var(--low); background: var(--ink); }
@@ -241,6 +239,5 @@
   .moment-heading h3 { font-size: 26px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .pattern-ranks .cells i { animation: none; }
   @keyframes fade-only { from { opacity: 0; } }
 }

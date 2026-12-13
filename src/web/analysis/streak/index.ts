@@ -85,7 +85,7 @@ type Group = StoryKind | "slip" | "tactic";
 const storyGroup: Record<Group, string> = {
   "moved-into": "Moved into danger",
   "removed-guard": "Moved a defender away",
-  "ignored-threat": "Missed an existing attack",
+  "ignored-threat": "Missed threat",
   material: "Risked material",
   tactic: "Missed a tactic",
   mate: "Missed a mate threat",

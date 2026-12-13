@@ -1,6 +1,22 @@
-import { Chess, type PieceSymbol, type Square } from "chess.js";
+import { Chess, type Move, type PieceSymbol, type Square } from "chess.js";
 
 const value: Record<PieceSymbol, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
+
+/** Targets the moved piece actually threatens. A pin can prevent a capture even
+ * when the piece attacks the square geometrically. Check still counts. */
+export function threatenedSquares(board: Chess, move: Move): Set<Square> {
+  const targets = new Set<Square>();
+  const king = board.findPiece({ type: "k", color: board.turn() })[0];
+  if (king && board.attackers(king, move.color).includes(move.to)) targets.add(king);
+  const fields = board.fen().split(" ");
+  fields[1] = move.color;
+  fields[3] = "-";
+  const sameSide = new Chess(fields.join(" "));
+  for (const capture of sameSide.moves({ square: move.to, verbose: true })) {
+    if (capture.captured && capture.captured !== "k") targets.add(capture.to);
+  }
+  return targets;
+}
 
 /** A one-reply material check for tactical captions. A pinned defender may attack a square
  * geometrically even when it cannot legally take back on it. */

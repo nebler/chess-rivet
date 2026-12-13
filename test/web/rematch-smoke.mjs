@@ -783,7 +783,9 @@ try {
       await page.keyboard.press("ArrowUp");
       await page.keyboard.press("Enter");
       const request = page.waitForRequest(req => req.url().endsWith("/moment/try"));
-      await page.click(".an-promote button:nth-child(4)");
+      // Finish the promotion by keyboard. Focus should stay on a meaningful square.
+      await page.focus(".an-promote button:nth-child(4)");
+      await page.keyboard.press("Enter");
       assert.equal(JSON.parse((await request).postData()).uci, "h2h1n");
       await page.waitForSelector(".an-knight-arrow.t-threat");
       assert.equal((await page.$$(".an-knight-arrow.t-threat")).length, 2);
@@ -793,6 +795,7 @@ try {
       assert.match(feedback, /played|game move|in your game/i);
       await screenshot("analysis-failed-defense");
       assert(await page.evaluate(() => document.activeElement.matches(".an-key")));
+      assert.equal(await page.evaluate(() => document.activeElement.dataset.square), "h1");
       const reset = ".an-beats button:last-child";
       assert.equal(await page.$eval(reset, n => n.textContent), "Reset position");
       assert.equal(await page.$(reset + ".button-primary"), null);
@@ -877,7 +880,9 @@ try {
       assert.deepEqual(Object.fromEntries(new URL(recent.href).searchParams), {
         view: "moment", game: "demo", ply: "0", hash: "fork-revision",
       });
-      assert.match(await page.$eval(".recent-analysis span", n => n.textContent), /h1=N didn.t hold.*Hint used.*Unscored analysis/);
+      const lastTry = await page.$eval(".recent-analysis", n => n.outerHTML);
+      assert.match(lastTry, /didn.t hold.*Hint used.*Unscored analysis/i);
+      assert.doesNotMatch(lastTry, /h1=[NQ]|Nf6/);
     }
     await screenshot("progress");
     if (mock) {
@@ -894,7 +899,8 @@ try {
       if (width === 390) await screenshot("comparison");
       await page.select(".practice-effect select", "pin");
       assert.match(await comparison(), /same number of games before and after practice/);
-      assert.doesNotMatch(await comparison(), /percentage points/);
+      assert.doesNotMatch(await page.$eval(".practice-effect .practice-verdict", n => n.textContent), /percentage points/);
+      assert.match(await page.$eval(".practice-effect .practice-caveat", n => n.textContent), /one game moves the share/);
       await page.select(".practice-effect select", "promotion");
       assert.match(await comparison(), /Flagged in more games after practice\..*rose by 20 percentage points.*Small sample/);
       await page.select(".practice-effect select", "skewer");
@@ -946,12 +952,19 @@ try {
       await page.click(".an-promote button:first-child");
       assert.equal(JSON.parse((await request).postData()).uci, "h2h1q");
       await page.waitForFunction(() => document.querySelector(".an-meter:not([hidden]) .an-meter-score")?.textContent.includes("90%"));
+      assert.match(await page.$eval(".an-film-cap", n => n.innerText), /check/i);
+      assert.doesNotMatch(await page.$eval(".an-head", n => n.innerText), /had a fork ready/i);
+      assert.doesNotMatch(await page.$eval(".an-moment", n => n.innerText), /Nf6/);
+      // The check buys a tempo. The fork is still possible after Ke2.
+      assert.equal((await page.$$(".an-ring.t-threat")).length, 2);
+      assert.equal((await page.$$(".an-knight-arrow.t-threat")).length, 0);
       await screenshot("analysis-held-defense");
       await page.goto(origin + "/progress");
       await page.waitForSelector(".progress-hero");
       const attempt = await page.$eval(".recent-analysis", n => n.innerText);
-      assert.match(attempt, /h1=Q\+ matched the engine/);
-      assert.doesNotMatch(attempt, /h1=N|Hint used/);
+      assert.match(attempt, /matched the engine/i);
+      assert.doesNotMatch(attempt, /Hint used/);
+      assert.doesNotMatch(await page.$eval(".recent-analysis", n => n.outerHTML), /h1=[NQ]|Nf6/);
       assert.match(await page.$eval(".progress-hero", n => n.textContent), /8 of 20.*3 of 20/);
       await screenshot("progress-second-try");
     }

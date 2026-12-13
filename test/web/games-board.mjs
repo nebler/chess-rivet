@@ -50,7 +50,12 @@ const brokenMoment = { ...forkMoment, momentId: "broken", ply: 9, moveNumber: 19
 
 const reviews = {
   capture: { game: captureGame, review: { phase: "completed" }, moments: [captureMoment], timeline: [] },
-  fork: { game: forkGame, review: { phase: "completed" }, moments: [forkMoment, brokenMoment], timeline: [] },
+  // Takeaways that would give the practice answer away: one tied to the position, one with no ply naming the attacker by side.
+  fork: { game: forkGame, review: { phase: "completed" }, moments: [forkMoment, brokenMoment], timeline: [], insights: [
+    { kind: "moment", ply: 0, explanation: "The underpromotion left your king and queen exposed." },
+    { kind: "game-summary", explanation: "White’s knight decided the game." },
+    { kind: "time-pressure", explanation: "You spent most of your clock early." },
+  ] },
 };
 const counts = { gamesReviewed: 2, moments: 2, byKind: {}, byMotif: { fork: 1 } };
 const api = `/api/players/${player}`;
@@ -148,10 +153,21 @@ try {
       assert.doesNotMatch(said, /Nf6|f6|e4|h1=Q|knight lands|their knight/i, `nothing names the attacker (${label}): ${said}`);
       assert.equal(await page.$eval(`${card} [data-step="reply"]`, n => n.hidden), true, `reply step waits for the reveal (${label})`);
       assert.equal(await page.$eval("#moment-1 [data-after-reveal]", n => n.hidden), true, `the naming sentence waits (${label})`);
+      // Takeaways about this position, or naming its attacker anywhere, wait too; the unrelated one stays.
+      assert.equal((await page.$$(".review-insights .takeaway-wait:not([hidden])")).length, 2, `withheld takeaways say why (${label})`);
+      const takeaways = await page.$$eval(".review-insights li p", ns => ns.map(n => [n.textContent, n.hidden]));
+      assert.deepEqual(takeaways, [["The underpromotion left your king and queen exposed.", true], ["White’s knight decided the game.", true],
+        ["You spent most of your clock early.", false]], `takeaways wait (${label})`);
+      const page_ = await page.$eval("main", n => n.innerText);
+      assert.doesNotMatch(page_, /White’s knight|knight lands/, `nothing on the page names the attacker (${label})`);
     };
     await guardedState("on load");
     assert.match(await page.$eval("#moment-1 .tag", n => n.textContent), /Missed threat · Move 14 · fork/);
-    assert.match(await page.$eval("#moment-1 .moment-copy", n => n.textContent), /knight's jump apart/, "a sentence that names nothing stays");
+    // All engine free text on a practice position waits for the reveal, even a sentence that seems harmless.
+    assert.deepEqual(await page.$$eval("#moment-1 .moment-copy > p", ns => ns.map(n => n.hidden)), [true, true]);
+    // The win-chance drop is the estimate after your move, not proof the threat happened.
+    assert.equal(await page.$eval("#moment-1 .swing-note", n => n.textContent), "Estimate after your move, not proof the threat was played.");
+    assert.equal(await page.$(".latest-review .swing-note"), null);
     // Practice and the analysis replay sit directly under the board controls.
     assert.equal(await page.$eval("#moment-1 .story + .moment-copy > :first-child", n => n.className), "moment-actions");
     // Replaying before the reveal stops on your move and keeps everything hidden.
@@ -170,16 +186,16 @@ try {
     assert(await page.$('#moment-1 a[href^="/games"]'), "history link stays");
     assert.equal(await page.$eval("#moment-2 .story-unavailable", n => n.textContent), "Position unavailable.");
     if (width === 390) {
-      // Reason and win-chance drop sit above the board, on the first screen.
+      // Reason and win-chance drop sit above the board, on the screen a "Move 14" link lands on.
       await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
-      await page.evaluate(() => scrollTo(0, 0));
+      await page.$eval("#ply-0", n => n.scrollIntoView({ block: "start" }));
       const box = await page.$eval("#moment-1", card => {
         const r = (sel) => card.querySelector(sel).getBoundingClientRect();
         return { reason: r(".moment-headline").bottom, swing: r(".swing").bottom, board: r(".an-stage").top };
       });
+      await page.screenshot({ path: join(output, "review-top-390.png") });
       assert(box.reason < box.board && box.swing < box.board, `reason and swing before the board: ${JSON.stringify(box)}`);
       assert(box.swing <= 844, `win chance visible without scrolling: ${JSON.stringify(box)}`);
-      await page.screenshot({ path: join(output, "review-top-390.png") });
     }
     await page.$eval(card, n => n.scrollIntoView({ block: "center" }));
     await page.screenshot({ path: join(output, `review-guarded-${width}.png`) });
@@ -192,11 +208,13 @@ try {
     // Nf6+ was the threat; Nd6+ is what was played. Headline, detail and controls agree.
     assert.equal(await page.$eval("#moment-1 .moment-headline", n => n.textContent), "That allowed Nf6+, a fork of your king and queen.");
     assert.equal(await page.$eval(`${card} .story-detail`, n => n.textContent),
-      "Nf6+ from e4 would fork your king on e8 and queen on d7. In the game they played Nd6+ instead.");
+      "Nf6+ from e4 would fork your king on e8 and queen on d7. In the game they played Nd6+ instead, which checked your king but did not fork your queen.");
     assert.equal(await page.$eval(`${card} [data-step="reply"]`, n => n.textContent), "Threat Nf6+");
     assert.equal(await page.$eval(`${card} [data-step="reply"]`, n => n.getAttribute("aria-label")), "The threat Nf6+, not played in the game");
     assert.equal(await page.$eval(`${card} .story-replay`, n => n.getAttribute("aria-label")), "Replay h1=N and the threat");
     assert.equal(await page.$eval("#moment-1 [data-after-reveal]", n => n.hidden), false, "the naming sentence shows after the reveal");
+    assert.deepEqual(await page.$$eval(".review-insights li p", ns => ns.map(n => n.hidden)), [false, false, false], "takeaways show after the reveal");
+    assert.equal(await page.$(".review-insights .takeaway-wait:not([hidden])"), null);
     assert.equal((await page.$$(`${card} .an-knight-arrow.t-threat`)).length, 1, "the threat arrow after your move");
     assert.equal((await page.$$(`${card} .an-ring.t-threat`)).length, 2);
     assert.equal(await page.evaluate(() => document.activeElement?.dataset.step), "reply", "focus moves to the reply step");

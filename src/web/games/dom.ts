@@ -42,8 +42,11 @@ export function resultMark(result: GameRecord["result"]) {
   return mark;
 }
 
-/** Win chance before and after the move, drawn as one bar with the lost part in the signal colour. */
-export function swing(before: number, after: number, trace?: SVGSVGElement) {
+/**
+ * Win chance before and after the move, drawn as one bar with the lost part in the signal colour.
+ * `note` adds a small line under the bar, e.g. that the figure is an estimate, not a record.
+ */
+export function swing(before: number, after: number, trace?: SVGSVGElement, note?: string) {
   const from = Math.round(before);
   const to = Math.round(after);
   const bar = el("span");
@@ -57,6 +60,11 @@ export function swing(before: number, after: number, trace?: SVGSVGElement) {
   const block = el("p", el("span", "Win chance"), figures, trace ?? bar);
   block.className = "swing";
   block.dataset.direction = to < from ? "drop" : "gain";
+  if (note) {
+    const small = el("small", note);
+    small.className = "swing-note";
+    block.append(small);
+  }
   return block;
 }
 
