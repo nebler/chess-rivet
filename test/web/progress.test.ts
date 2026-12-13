@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compare, recentTrend, topTheme } from "../../src/web/progress/summary.ts";
+import { comparableWindow, compare, groupGames, recentTrend, topTheme } from "../../src/web/progress/summary.ts";
 
 const counts = (gamesReviewed: number, moments: number, byMotif: Record<string, number> = {}) =>
   ({ gamesReviewed, moments, byKind: {}, byMotif });
@@ -48,5 +48,25 @@ describe("recentTrend", () => {
   it("says nothing without reviews or when the server sends no prior window", () => {
     expect(recentTrend(data(0), 30)).toEqual({ kind: "none" });
     expect(recentTrend(data(30, undefined, 90), 30)).toEqual({ kind: "none" });
+  });
+});
+
+describe("comparableWindow", () => {
+  it("suggests the largest smaller window with two full windows of reviews", () => {
+    expect(comparableWindow(40, 500)).toBe(10);
+    expect(comparableWindow(120, 500)).toBe(50);
+    expect(comparableWindow(999, 500)).toBe(100);
+  });
+  it("suggests nothing when no smaller window fits", () => {
+    expect(comparableWindow(12, 100)).toBeUndefined();
+    expect(comparableWindow(19, 30)).toBeUndefined();
+    expect(comparableWindow(1000, 10)).toBeUndefined();
+  });
+});
+
+describe("groupGames", () => {
+  it("never calls Nemesis practice games rated", () => {
+    expect(groupGames("rematch")).toBe("Nemesis practice games");
+    expect(groupGames("blitz")).toBe("rated blitz games");
   });
 });

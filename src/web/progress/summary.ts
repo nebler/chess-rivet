@@ -64,3 +64,19 @@ export function recentTrend(data: Pick<PlayerProgress, "lastGames" | "previous" 
   const needed = games * 2 - data.totals.gamesReviewed;
   return needed > 0 ? { kind: "needs-more", needed, games } : { kind: "none" };
 }
+
+/** Window sizes offered by the "Latest games" select. */
+export const WINDOW_SIZES = [10, 30, 50, 100, 500] as const;
+
+/**
+ * The largest smaller window that can be compared with the one before it, given how many games are reviewed.
+ * Undefined when none fits, so the page can say how far away a comparison is instead of suggesting one.
+ */
+export function comparableWindow(reviewed: number, games: number, sizes: readonly number[] = WINDOW_SIZES): number | undefined {
+  return sizes.filter(size => size < games && size * 2 <= reviewed).at(-1);
+}
+
+/** What the games in a group are called. Only Chess.com groups are rated; Nemesis practice never is. */
+export function groupGames(selection: string): string {
+  return selection === "rematch" ? "Nemesis practice games" : `rated ${selection} games`;
+}

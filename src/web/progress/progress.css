@@ -3,27 +3,50 @@
 .progress-selection select, .progress-filter select { max-width: 100%; min-width: 0; cursor: pointer; }
 .progress-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; color: var(--ink-3); font-size: 14px; font-weight: 500; }
 
-/* The answer panel: theme on the left, real-game effect on the right, one action. */
-.progress-hero {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); grid-template-rows: auto 1fr; gap: 28px 56px; align-items: start;
+/* Session-only pointer back to a recent Analysis defense. Sits above the filters, apart from the stats. */
+.recent-analysis {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: -4px 0 18px; padding: 10px 14px;
+  border-left: 3px solid var(--action-text); background: var(--surface, transparent); color: var(--ink-2); font-size: 15px; line-height: 1.4;
 }
-.progress-hero > .progress-effect { grid-column: 2; grid-row: 1 / span 2; }
+.recent-analysis span { min-width: 0; color: var(--ink-3); font-size: 14px; }
+#app .recent-analysis a { color: var(--action-text); font-weight: 600; text-underline-offset: 3px; white-space: nowrap; }
+
+/* The answer panel: a compact theme block with its action, then the real-game counts beside it. */
+.progress-hero.hero { padding: 32px 40px; }
+.progress-hero {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 24px 48px; align-items: start;
+}
 .progress-hero > h2 { font-size: 28px; font-weight: 600; letter-spacing: -.03em; line-height: 1.15; }
 .progress-hero:not(:has(.progress-focus)) > * { grid-column: 1 / -1; }
-.progress-focus { display: grid; justify-items: start; gap: 6px; }
-.progress-focus > p:first-child, .progress-effect > h3 { color: var(--ink-2); font-size: 14px; font-weight: 500; letter-spacing: .01em; }
-.progress-focus > h2 {
-  display: flex; align-items: center; gap: 12px; color: var(--ink);
-  font-size: clamp(32px, 4vw, 48px); font-weight: 600; line-height: 1.1; letter-spacing: -.04em;
+.progress-hero:not(:has(.progress-effect)) { grid-template-columns: minmax(0, 1fr); }
+.progress-focus { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 16px; align-items: center; justify-items: start; }
+.progress-focus > * { grid-column: -2 / -1; }
+.progress-mark {
+  grid-column: 1; grid-row: 1 / span 3; align-self: start; display: grid; place-items: center; width: 68px; aspect-ratio: 1;
+  border-radius: var(--r); background: color-mix(in srgb, var(--ink) 10%, transparent); box-shadow: inset 0 0 0 1px var(--rule);
 }
-.progress-focus > h2 .sym { width: 1.05em; height: 1.05em; flex: none; }
-.progress-focus > h2 > span::first-letter { text-transform: uppercase; }
-.progress-intro { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.progress-mark .sym { width: 42px; height: 42px; }
+.progress-kicker, .progress-effect > h3 { color: var(--ink-2); font-size: 14px; font-weight: 500; letter-spacing: .01em; }
+.progress-focus > h2 { color: var(--ink); font-size: clamp(32px, 3.4vw, 42px); font-weight: 650; line-height: 1.05; letter-spacing: -.04em; }
+.progress-intro { color: var(--ink-2); font-size: 15px; font-variant-numeric: tabular-nums; }
+.progress-focus > .progress-action { grid-column: 1 / -1; margin-top: 16px; }
 .progress-effect { display: grid; gap: 10px; font-variant-numeric: tabular-nums; }
-.progress-effect > p, .progress-effect small { font-size: 15px; }
-.progress-effect small { color: var(--ink-2); font-size: 13px; line-height: 1.45; }
-.progress-action { grid-column: 1; justify-self: start; }
+.progress-hero > .progress-effect { padding-left: 32px; border-left: 1px solid var(--rule); }
+.progress-effect > p { font-size: 15px; }
+.progress-effect-note { align-self: center; color: var(--ink-2); max-width: 46ch; }
+.progress-hero > .progress-action { justify-self: start; }
 #app .progress-hero .progress-action { color: var(--action-ink); }
+
+/* "What counts": the method behind a before/after comparison, closed by default. */
+#app .progress-method > summary { min-height: 36px; font-size: 14px; color: var(--ink-2); }
+#app .progress-method > summary > span { flex: 1; }
+#app .progress-method > summary > small { color: var(--ink-2); font-size: 13px; font-weight: 400; }
+.progress-method ul { display: grid; gap: 6px; margin: 2px 0 4px; padding-left: 18px; list-style: disc; color: var(--ink-2); font-size: 13px; line-height: 1.45; }
+.progress-method { border-top: 1px solid var(--hair); }
+.progress-window-switch {
+  padding: 0; border: 0; background: none; color: var(--action-text); font: inherit; font-weight: 600;
+  text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+}
 
 /* Before/after bars, shared by the panel and the all-themes view. */
 .practice-bars { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 8px 14px; }
@@ -94,13 +117,11 @@ td.meter-win::before { background: var(--good); }
 /* === Before and after, all themes === */
 .practice-effect { display: grid; gap: 12px; }
 .practice-effect > div { display: grid; gap: 10px; font-variant-numeric: tabular-nums; }
-.practice-effect small { color: var(--ink-2); font-size: 13px; line-height: 1.45; }
 .practice-effect a, .trend-current-summary a { justify-self: start; color: var(--action-text); }
 
 @media (max-width: 1000px) {
-  .progress-hero { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: 18px; }
-  .progress-hero > .progress-effect { grid-column: 1; grid-row: auto; }
-  .progress-effect { padding-top: 16px; border-top: 1px solid var(--rule); }
+  .progress-hero { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .progress-hero > .progress-effect { padding: 18px 0 0; border-left: 0; border-top: 1px solid var(--rule); }
   .progress-focus > h2 { font-size: 34px; }
   .trend-plot { grid-template-rows: 150px auto auto; column-gap: 8px; }
   .trend-bars, .trend-dates, .trend-samples { gap: 4px; }
@@ -118,6 +139,9 @@ td.meter-win::before { background: var(--good); }
   .progress-page thead th { white-space: normal; text-wrap: balance; overflow-wrap: normal; }
   .progress-page td.meter { width: 27%; }
   .progress-page tbody th { width: 34%; }
+  .progress-hero.hero { padding: 22px 16px 24px; }
   .progress-hero .progress-action { width: 100%; }
+  .progress-mark { width: 56px; }
+  .progress-mark .sym { width: 34px; height: 34px; }
   .progress-recent { margin-top: 28px; }
 }

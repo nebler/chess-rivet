@@ -1,3 +1,4 @@
+import { forgetAnalysisPractice } from "./analysisPractice.ts";
 import { boardTools } from "./boardTools.ts";
 import { moveSeconds } from "../puzzles/blitz-clock.ts";
 import { openGames } from "./games/Overview.ts";
@@ -50,6 +51,7 @@ const switchAccount = document.querySelector<HTMLButtonElement>("#switch-account
 /** Set by "Change account" so the local machine's automatic sign-in doesn't log straight back in. */
 const signedOutKey = "chess-rivet:signed-out";
 switchAccount.addEventListener("click", () => {
+  forgetAnalysisPractice();
   try {
     sessionStorage.removeItem(sessionKey);
     sessionStorage.removeItem(reviewKey);

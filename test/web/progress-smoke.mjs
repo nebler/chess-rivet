@@ -54,10 +54,11 @@ const fixtures = {
     totals: counts(8, 5, { skewer: 4 }), lastGames: { limit: games, ...counts(8, 5, { skewer: 4 }) },
     recurrence: [{ theme: "skewer", startedAt: started, gamesPerSide: 2, availableBefore: 6, availableAfter: 2, beforeAffected: 2, afterAffected: 0 }],
   }),
-  // Nemesis practice has no rated before/after rows.
+  // Nemesis practice has no rated before/after rows, and only 40 reviews: a large window cannot be compared.
   rematch: games => ({
     ...base, practiceTargets: { fork: "m-fork" },
     totals: counts(40, 20, { fork: 9 }), lastGames: { limit: games, ...counts(Math.min(40, games), 10, { fork: 5 }) },
+    previous: counts(Math.max(0, Math.min(games, 40 - games)), 3),
     weekly: weekly(2),
   }),
 };
@@ -103,12 +104,25 @@ try {
     const hero = await text(".progress-hero");
     assert.match(hero, /Most frequent theme/);
     assert.match(hero, /Fork/);
-    assert.match(hero, /375 of 750 flagged moments in 1,000 reviewed games/);
+    assert.match(hero, /375 of 750 flagged moments in 1,000 reviewed rated rapid games/);
     assert.match(hero, /In real games after practice/);
-    assert.match(hero, /8 of 20.*3 of 20.*Flagged in fewer games after practice\..*fell by 25 percentage points.*Opponents/);
-    assert.doesNotMatch(hero, /small sample/);
+    assert.match(hero, /8 of 20.*3 of 20.*Flagged in fewer games after practice\..*fell by 25 percentage points.*What counts 20 games each side/);
+    assert.doesNotMatch(hero, /small sample/i);
     assert.deepEqual(await page.$$eval(".progress-hero a", links => links.map(a => [a.textContent, a.getAttribute("href")])),
-      [["Practice fork", "/drills?moment=m-fork"]]);
+      [["Practice Fork", "/drills?moment=m-fork"]]);
+    // The action sits with the theme, before the counts, in reading and keyboard order.
+    assert(await page.$eval(".progress-focus", n => n.contains(document.querySelector(".progress-action"))));
+
+    // What counts: closed by default, opens from the keyboard, names the rule, the sample and no cause.
+    assert.equal(await page.$eval('[data-section="method-top"]', d => d.open), false);
+    await page.focus('[data-section="method-top"] > summary');
+    await page.keyboard.press("Enter");
+    const method = await text('[data-section="method-top"]');
+    assert.match(method, /Rated rapid games Chess Rivet reviewed, split at your first graded Fork puzzle on/);
+    assert.match(method, /counts once if it has any flagged Fork moment/);
+    assert.match(method, /20 games nearest that date on each side, at most 30/);
+    assert.match(method, /not its cause/);
+    await page.click('[data-section="method-top"] > summary');
     assert.equal(await page.$eval(".progress-hero h2", h => h.id), "progress-hero-title");
 
     // Am I improving: the recent window against the one before it, without causal words.
@@ -139,7 +153,7 @@ try {
     await page.click('[data-section="practice"] > summary');
     await page.select(".practice-effect select", "pin");
     const pin = await text('.practice-effect [aria-live="polite"]');
-    assert.match(pin, /Before 1 of 3 · After 0 of 3.*Too few games/);
+    assert.match(pin, /Before 1 of 3 · After 0 of 3.*Too few games to compare: 3 reviewed games on each side so far/);
     assert.doesNotMatch(pin, /percentage|fewer games|more games/);
 
     // Changing the window keeps the open sections, the filters and focus on the window select.
@@ -163,25 +177,39 @@ try {
     // Unpracticed top theme without a target; uncategorized moments never lead.
     await group("bullet");
     const bullet = await text(".progress-hero");
-    assert.match(bullet, /Pin.*3 of 13 flagged moments in 12 reviewed games/);
-    assert.match(bullet, /No pin puzzles yet/);
+    assert.match(bullet, /Pin.*3 of 13 flagged moments in 12 reviewed rated bullet games/);
+    assert.match(bullet, /No graded Pin puzzles yet/);
     assert.doesNotMatch(bullet, /Before|After \d|fewer|more games/);
     assert.deepEqual(await page.$$eval(".progress-hero a", links => links.map(a => a.textContent)), ["Open puzzles"]);
-    assert.match(await text(".progress-verdict"), /188 more reviews needed to compare with the previous 100 games\./);
+    // Too few reviews for any window: say where comparisons start instead of "188 more reviews".
+    assert.equal(await text(".progress-verdict"),
+      "Comparisons start at 20 reviewed games: the latest 10 against the 10 before them. 12 so far.");
     assert.equal(await page.$('[data-section="practice"]'), null);
 
     // Too few later games: counts only, no direction.
     await group("daily");
     const daily = await text(".progress-hero");
     assert.match(daily, /Skewer.*Before 2 of 2 · After 0 of 2.*Too few games to compare/);
+    assert.match(daily, /reviewed rated daily games/);
     assert.doesNotMatch(daily, /percentage|fewer games|more games/);
     assert.equal(await page.$(".progress-hero meter"), null);
 
     // Nemesis practice: no rated before/after section at all.
     await group("rematch");
-    assert.doesNotMatch(await text(".progress-hero"), /after practice/i);
-    assert.deepEqual(await page.$$eval(".progress-hero a", links => links.map(a => a.textContent)), ["Practice fork"]);
+    const rematch = await text(".progress-hero");
+    assert.doesNotMatch(rematch, /after practice|reviewed rated|rated (rapid|blitz|bullet|daily)/i);
+    assert.match(rematch, /9 of 20 flagged moments in 40 reviewed Nemesis practice games/);
+    assert.match(rematch, /compared with rated games only/);
+    assert.deepEqual(await page.$$eval(".progress-hero a", links => links.map(a => a.textContent)), ["Practice Fork"]);
     await shot("progress-rematch");
+
+    // A window too large to compare offers the largest one that fits, and keeps focus on the window select.
+    assert.match(await text(".progress-verdict"), /^40 reviewed games: not enough for two windows of 100\. Compare the latest 10$/);
+    await page.click(".progress-window-switch");
+    await page.waitForFunction(() => document.querySelector(".progress-summary")?.textContent.startsWith("10 reviewed"));
+    assert.equal(await page.$eval(".progress-recent select", n => n.value), "10");
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Recent games to count");
+    assert.match(await text(".progress-verdict"), /^More flagged moments per game than the previous 10 games/);
 
     assert.deepEqual(errors, []);
     await page.close();
