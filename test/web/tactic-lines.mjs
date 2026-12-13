@@ -75,12 +75,12 @@ try {
       const top = () => page.$eval(".board", n => n.getBoundingClientRect().top);
       const initial = await top();
       if (width === 390 && name === "double") {
-        await click(".puzzle-menu-toggle");
-        await page.waitForSelector("#puzzle-menu:popover-open #switch-account", {visible: true});
-        assert.equal((await page.$$("#puzzle-menu .app-nav a")).length, 5);
+        await click(".site-menu-toggle");
+        await page.waitForSelector("#site-menu:popover-open #switch-account", {visible: true});
+        assert.equal((await page.$$("#site-menu .app-nav a")).length, 5);
         await page.screenshot({path:join(output,"menu-390.png"),fullPage:true});
         await page.keyboard.press("Escape");
-        await page.waitForSelector("#puzzle-menu", {hidden:true});
+        await page.waitForSelector("#site-menu", {hidden:true});
         const draw = ".board-tools button:first-child";
         const clear = ".board-tools button:nth-child(2)";
         const drawLeft = () => page.$eval(draw, el => el.getBoundingClientRect().left);

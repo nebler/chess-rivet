@@ -55,7 +55,7 @@ describe("owner launch views", () => {
     const html = await renderNemesis(client as unknown as Client<ChessRegistry>, "player");
     expect(html).toContain("Open Game");
     expect(html).toContain("From 2 imported games");
-    expect(html).not.toContain("Practise this position");
+    expect(html).not.toContain("Practice this position");
   });
 
   it.each([
@@ -113,7 +113,7 @@ describe("owner launch views", () => {
     expect(html.match(/class="nem-board"/g)).toHaveLength(2);
     expect(html.match(/class="nem-counter"/g)).toHaveLength(3);
     expect(html).toContain('href="/rematch" target="_top"');
-    expect(html.match(/Practise this position/g) ?? []).toHaveLength(trainable ? 1 : 0);
+    expect(html.match(/Practice this position/g) ?? []).toHaveLength(trainable ? 1 : 0);
     if (trainable) expect(html).toContain('href="/drills?moment=capture%2F34" target="_top"');
     expect(html.slice(html.indexOf("</header>"))).not.toContain("/drills?moment=");
     expect(getReview).toHaveBeenCalledTimes(1);

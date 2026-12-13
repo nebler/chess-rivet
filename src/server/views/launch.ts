@@ -204,7 +204,7 @@ const playLink = '<a class="nem-play" href="/rematch" target="_top">Play Nemesis
 
 function practiceLink(moment: MomentRecord) {
   return moment.momentId && isTrainableMoment(moment)
-    ? `<a href="/drills?moment=${encodeURIComponent(moment.momentId)}" target="_top">Practise this position</a>` : "";
+    ? `<a href="/drills?moment=${encodeURIComponent(moment.momentId)}" target="_top">Practice this position</a>` : "";
 }
 
 function parseFile<T>(content: string | null): T | null {

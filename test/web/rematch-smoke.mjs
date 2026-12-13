@@ -321,6 +321,12 @@ try {
       await page.$eval("[name=token]", (node, value) => { node.value = value; }, asToken);
       await page.click("#login button");
     };
+    const openMenu = async () => {
+      if (width !== 390) return;
+      await page.click(".site-menu-toggle");
+      await page.waitForSelector("#site-menu:popover-open .app-nav", { visible: true });
+      assert.equal((await page.$$("#site-menu .app-nav a")).length, 5);
+    };
     const screenshot = async (name) => {
       const currentWidth = page.viewport().width;
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} overflow at ${currentWidth}px`);
@@ -340,10 +346,12 @@ try {
       await page.waitForSelector(".progress-intro");
       assert.match(await page.$eval(".progress-intro", (node) => node.textContent), /Once Chess Rivet reviews a finished game/);
       await screenshot("progress-empty");
+      await openMenu();
       await Promise.all([page.waitForNavigation(), page.click("#switch-account")]);
       await page.waitForSelector("#login", { visible: true });
     }
     await page.goto(origin + "/drills");
+    await openMenu();
     await page.click('.app-nav a[href="/rematch"]');
     await page.waitForFunction(() => location.pathname === "/rematch");
     await page.waitForSelector('.app-nav [aria-current="page"]');
@@ -550,6 +558,7 @@ try {
     await page.goto(origin + "/nemesis");
     await page.waitForSelector('.owner-frame[srcdoc]');
     assert(await page.$eval("#login", (node) => node.hidden));
+    await openMenu();
     await assertRestored(() => Promise.all([page.waitForNavigation(), page.click('.app-nav a[href="/rematch"]')]));
     await assertRestored(() => page.reload());
     await screenshot("rematch-restored");
@@ -793,6 +802,24 @@ try {
     }
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await screenshot("timeline");
+    if (mock && width === 390) {
+      // The report and Games share a destination. Keep it accessible across rotation.
+      await openMenu();
+      const current = '.app-nav a[aria-current="page"]';
+      assert.equal(await page.$eval(current, a => a.getAttribute("href")), "/games");
+      await page.focus(current);
+      const phone = page.viewport();
+      await page.setViewport({ ...phone, width: 844, height: 390 });
+      await page.waitForSelector(".site-menu-toggle", { hidden: true });
+      assert(await page.$(current + ":focus"));
+      await page.setViewport(phone);
+      await page.waitForSelector(".site-menu-toggle:focus");
+      await page.keyboard.press("Enter");
+      await page.waitForSelector("#site-menu:popover-open");
+      await page.keyboard.press("Escape");
+      await page.waitForSelector("#site-menu", { hidden: true });
+      assert(await page.$(".site-menu-toggle:focus"));
+    }
 
     await page.goto(origin + "/progress");
     if (mock) {
@@ -1003,7 +1030,7 @@ try {
       await page.waitForSelector(".blitz:not([data-state])");
       assert.match(await page.$eval(".blitz-panel .drill-meta", n => n.textContent), /Best 8\/10/);
     }
-    if (await page.$(".puzzle-menu-toggle")) await page.click(".puzzle-menu-toggle");
+    await openMenu();
     await Promise.all([page.waitForNavigation(), page.click("#switch-account")]);
     await page.waitForSelector("#login", { visible: true });
     await page.goto(origin + "/rematch");
