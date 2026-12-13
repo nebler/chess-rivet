@@ -202,3 +202,18 @@ group("readStory", () => {
     expect(readStory(moment(start, "e2e4", "a7a6"), "white", "garbage ((")!.happened).toBeUndefined();
   });
 });
+
+group("defended pieces", () => {
+  it("explains the check when the queen would lose material by taking the rook", () => {
+    const fen = "r4r1k/6pp/8/8/8/8/6PP/3Q2K1 b - - 0 1";
+    const story = readStory(moment(fen, "h8g8", "d1d5"), "black")!;
+    expect(story.consequence).toBe("check");
+    expect(headline(story)).not.toMatch(/fork/);
+  });
+  it("shows a legal recapture for an even bishop and knight trade", () => {
+    const fen = "r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 0 3";
+    const story = readStory(moment(fen, "g8f6", "b5c6"), "black")!;
+    expect(headline(story)).toMatch(/trade/);
+    expect(detail(story)).toMatch(/could take back with [bd]xc6/);
+  });
+});

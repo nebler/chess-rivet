@@ -202,6 +202,13 @@ describe("the verdict for a first practice move", () => {
 });
 
 describe("a practice defense that worked", () => {
+  it("rechecks the exact underpromotion when only a knight can fork", () => {
+    const fen = "k7/8/8/8/8/3K1R2/4p2P/8 w - - 0 1";
+    const { danger } = lesson(replay(fen, "h2h3", ["e2e1n"]));
+    expect(danger?.headline).toContain("promote to a knight");
+    expect(threatStands(fen, danger!, "w")).toEqual(["d3", "f3"]);
+  });
+
   const danger = () => lesson(replay(forkFen, "h2h1n", ["e4f6"], "h2h1q")).danger!;
   const play = (...moves: string[]) => {
     const board = new Chess(forkFen);
@@ -211,11 +218,11 @@ describe("a practice defense that worked", () => {
   it("says the check forced an answer before the fork, checked against their legal moves", () => {
     const [made, response] = play("h2h1q", "Ke2");
     const story = defenseStory(danger(), made!, response, "b", true)!;
-    expect(story.heading).toBe("Your check came before their fork.");
+    expect(story.heading).toBe("Your check bought time. Stop the fork.");
     expect(story.heading).not.toMatch(/danger|ready/);
     expect(story.lead).toBe("h1=Q+ gave check, so they had to answer it instead of playing Nf6+.");
     // After Ke2 the knight still forks from f6, so the board says so instead of calling the position safe.
-    expect(story.follow).toBe("Nf6+ is still there. Deal with it on this move.");
+    expect(story.follow).toBe("Nf6+ is still possible. Play your defense on the board.");
     expect(story.cue).toEqual({ good: "h1", route: { from: "e4", to: "f6" }, targets: ["e8", "d7"] });
     expect(new Chess(response!.after).get("e4")).toMatchObject({ type: "n", color: "w" });
   });
@@ -258,4 +265,17 @@ describe("a practice defense that worked", () => {
     const [made, response] = play("Qd8", "Nf6+");
     expect(defenseStory(danger(), made!, response, "b", true)).toBeNull();
   });
+});
+
+it("does not present a losing queen capture as the payoff of a fork", () => {
+  for (const [fen, move] of [
+    ["r4rk1/6pp/8/8/8/8/6PP/3Q2K1 w - - 0 1", "Qd5+"],
+    ["k7/8/1r3r2/8/8/8/5PPP/3Q2K1 w - - 0 1", "Qd4"],
+  ] as const) {
+    const board = new Chess(fen);
+    const queen = board.move(move);
+    const result = explainReply(board, queen, "b");
+    expect(result.text).not.toMatch(/fork|whatever you play/i);
+    expect(result.cue.targets).toEqual(board.isCheck() ? ["g8"] : []);
+  }
 });

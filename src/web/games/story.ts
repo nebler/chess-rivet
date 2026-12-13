@@ -141,6 +141,12 @@ const plainSan = (san: string) => san.replace(/[+#]$/, "");
  */
 export const hypothetical = (story: Story) => story.record !== "followed";
 
+function canTradeBack(story: Story) {
+  const move = story.reply;
+  return story.consequence === "capture" && story.capturable && move?.captured &&
+    VALUE[move.promotion ?? move.piece]! >= VALUE[move.captured]!;
+}
+
 /** Under the win-chance bar when the threat isn't the recorded reply: the drop doesn't prove it happened. */
 export function swingNote(story: Story | null): string | undefined {
   if (!story?.reply || story.consequence === "quiet" || !hypothetical(story)) return undefined;
@@ -165,6 +171,10 @@ export function headline(story: Story): string {
   const { reply, consequence, targets } = story;
   if (!reply) return moveCaption(story.played, story.owner[0] as "w" | "b");
   const yours = (target: Target) => `your ${pieceWord(target.piece)}`;
+  if (canTradeBack(story)) {
+    if (story.guarded) return `You could trade ${yours(targets[0]!)}.`;
+    return `${reply.san} ${hypothetical(story) ? "would allow" : "allowed"} a trade. You could take back.`;
+  }
   if (story.guarded) {
     switch (consequence) {
       case "mate": return "That allowed checkmate in one.";
@@ -219,6 +229,11 @@ export function detail(story: Story): string {
     case "attack": sentence = `${reply.san} from ${reply.from} ${would("attacked", "attack")} your ${named(targets[0]!)}${check}.`; break;
     case "check": sentence = `${reply.san} from ${reply.from} ${would("checked", "check")} your king${story.capturable ? ", though you could take that piece" : ""}.`; break;
     default: sentence = `The engine’s reply ${done ? "was" : "would be"} ${reply.san}.`;
+  }
+  if (canTradeBack(story)) {
+    const recapture = new Chess(reply.after).moves({ verbose: true })
+      .find(move => move.captured && move.to === reply.to);
+    if (recapture) sentence += ` Your ${pieceWord(recapture.piece)} on ${recapture.from} could take back with ${recapture.san}.`;
   }
   if (story.record === "differs" && story.actual) sentence += ` ${actualSentence(story, story.actual)}`;
   else if (story.record === "ended") sentence += " The game ended before they replied.";

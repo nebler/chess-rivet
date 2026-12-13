@@ -22,6 +22,8 @@ export interface AttemptOutcome {
   readonly verdict: AttemptVerdict;
   /** True when this position is a trainable moment, threat or not; supplied by the page. */
   readonly protectedPosition: boolean;
+  readonly theme?: "fork" | "mate";
+  readonly pending?: boolean;
 }
 
 export interface FilmOptions {
@@ -172,6 +174,9 @@ export function film(d: MomentReplay, options: FilmOptions) {
     tail.append(...options.tail);
     side.append(tail);
   }
+  const more = node("details", "an-more");
+  more.append(node("summary", "", "More ways to practice"));
+  side.append(more);
   el.append(board, side);
 
   function setMeter(win: number, after: boolean) {
@@ -277,6 +282,15 @@ export function film(d: MomentReplay, options: FilmOptions) {
     replay.hidden = !reviewing || !predict.hidden;
     back.disabled = reviewing && step === 0;
     const defend = Boolean(danger) && reviewing && step === 0;
+    // On the opening frame, group the other ways to work on this position.
+    more.hidden = !defend;
+    if (defend) {
+      more.append(tools);
+      if (options.tail?.length) more.append(tail);
+    } else if (more.contains(tools)) {
+      side.insertBefore(tools, meter);
+      if (options.tail?.length) side.insertBefore(tail, more);
+    }
     watch.hidden = !defend;
     tryIt.hidden ||= defend;
     back.textContent = reviewing ? "Back" : "Review";
@@ -475,7 +489,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
     const why = response && explainReply(new Chess(stage.fen), response, owner);
     if (why?.cue.targets.length) point({ fen: stage.fen, title: "", cue: why.cue });
     // Only the threat itself, played on the board, gives the drill away.
-    const threatPlayed = Boolean(response && danger && response.from === danger.from && response.to === danger.to);
+    const threatPlayed = Boolean(response && danger && response.lan === danger.uci);
     if (threatPlayed) unhide();
     const stops = danger?.kind === "mate" ? "the checkmate" : "the fork";
     const heading = verdict === "won" ? "You win by checkmate" : verdict === "lost" ? "Checkmate" : verdict === "draw" ? "The position is drawn"
@@ -496,14 +510,18 @@ export function film(d: MomentReplay, options: FilmOptions) {
     }
     const reply = !response ? "" : verdict === "failed" || verdict === "lost" ? why!.text : "Engine reply: " + why!.text;
     const text = story ? [yours + story.lead, reply, story.follow].filter(Boolean).join(" ") : yours + reply;
-    say(heading, text, made.san + (response ? " " + response.san : ""));
+    const pending = Boolean(story?.cue.targets.length);
+    say(pending ? "Your move" : heading, text, made.san + (response ? " " + response.san : ""));
     solve(story);
     if (response) source.textContent = "Move " + d.moveNumber + " · Practice · Engine reply";
     stage.cue(response?.to ?? move.to);
     if (!ended) stage.playable({ color: owner, onMove: m => void attempt(m) });
     // The tab stop follows the piece just moved, or the square it was taken on.
     if (!ended) stage.rove(made.to);
-    if (first) options.onAttempt?.({ uci: made.lan, hinted: assisted, verdict, protectedPosition: options.protectedPosition === true });
+    if (first) options.onAttempt?.({
+      uci: made.lan, hinted: assisted, verdict, protectedPosition: options.protectedPosition === true,
+      ...(danger ? { theme: danger.kind, pending } : {}),
+    });
     if (keyboard && document.activeElement === document.body) {
       (ended ? next : stage.el.querySelector<HTMLButtonElement>('.an-key[tabindex="0"]'))?.focus({ preventScroll: true });
     }

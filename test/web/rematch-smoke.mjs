@@ -193,6 +193,7 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
   if (path === "/analysis/moment/try") {
     const position = new Chess(input.fen);
     position.move(input.uci);
+    if (input.uci === "d7d8") return send(res, 200, { reply: step(position.move("e1f2")), win: 87 });
     const queen = input.uci === "h2h1q";
     const reply = position.move(queen ? "e1e2" : "e4f6");
     return send(res, 200, { reply: step(reply), win: queen ? 90 : 37 });
@@ -694,6 +695,7 @@ try {
       const labels = await page.$$eval(".an-chrome .board-tools button", nodes =>
         nodes.filter(n => parseFloat(getComputedStyle(n).fontSize) >= 12).map(n => n.innerText.trim()));
       assert.deepEqual(labels, ["Draw", "Clear", "Sound"]);
+      assert.equal(await page.$eval(".an-more", el => el.open), false);
       await screenshot("analysis-before");
       await page.click(".an-beats .button-primary");
       await page.waitForSelector('.an-key[data-square="h2"][aria-pressed=false]');
@@ -709,6 +711,7 @@ try {
       await page.click(".an-beats button:first-child");
       await page.waitForSelector(".an-watch", { visible: true });
       const predict = async () => {
+        if (await page.$(".an-more:not([open]):not([hidden])")) await page.click(".an-more summary");
         await page.click(".an-lesson-tools .an-predict");
         assert.match(await page.$eval(".an-film-cap", n => n.textContent), /Play as White/);
         assert.equal(await page.$(".an-arrow, .an-knight-arrow, .an-ring"), null);
@@ -812,6 +815,7 @@ try {
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await screenshot("analysis");
       await page.click(".an-beats button:first-child");
+      if (await page.$(".an-more:not([open]):not([hidden])")) await page.click(".an-more summary");
       await page.waitForSelector('.an-actions a[href="/drills?moment=smoke"]', { visible: true });
       await page.focus('[role="tab"][aria-selected="true"]');
       await page.keyboard.press("ArrowLeft");
@@ -881,7 +885,7 @@ try {
         view: "moment", game: "demo", ply: "0", hash: "fork-revision",
       });
       const lastTry = await page.$eval(".recent-analysis", n => n.outerHTML);
-      assert.match(lastTry, /didn.t hold.*Hint used.*Unscored analysis/i);
+      assert.match(lastTry, /didn.t hold.*Hint used.*Excluded from stats/i);
       assert.doesNotMatch(lastTry, /h1=[NQ]|Nf6/);
     }
     await screenshot("progress");
@@ -944,6 +948,24 @@ try {
       await page.waitForSelector(".an-beats .button-primary");
       await page.click(".an-beats .button-primary");
       await page.waitForSelector(".an-unveil", { visible: true });
+      // Moving the queen out of the fork resolves it. Reset must restore the
+      // original question without revealing the opponent's move.
+      const boardTop = () => page.$eval(".an-moment .an-stage", board => Math.round(board.getBoundingClientRect().top + scrollY));
+      const beforeDefense = await boardTop();
+      for (const square of ["d7", "d8"]) {
+        await page.focus('.an-key[data-square="' + square + '"]');
+        await page.keyboard.press("Enter");
+      }
+      await page.waitForFunction(() => document.querySelector(".an-meter:not([hidden]) .an-meter-score")?.textContent.includes("87%"));
+      assert.match(await page.$eval(".an-head", n => n.innerText), /stopped their fork/);
+      if (width === 390) assert.equal(await boardTop(), beforeDefense);
+      assert.equal(await page.$(".an-ring.t-threat, .an-knight-arrow.t-threat"), null);
+      await screenshot("analysis-quiet-defense");
+      await page.click(".an-beats button:last-child");
+      await page.waitForSelector(".an-unveil", { visible: true });
+      assert.match(await page.$eval(".an-head", n => n.innerText), /had a fork ready/);
+      if (width === 390) assert.equal(await boardTop(), beforeDefense);
+      assert.doesNotMatch(await page.$eval(".an-moment", n => n.innerText), /Nf6|f6/);
       for (const square of ["h2", "h1"]) {
         await page.focus('.an-key[data-square="' + square + '"]');
         await page.keyboard.press("Enter");
@@ -952,7 +974,7 @@ try {
       await page.click(".an-promote button:first-child");
       assert.equal(JSON.parse((await request).postData()).uci, "h2h1q");
       await page.waitForFunction(() => document.querySelector(".an-meter:not([hidden]) .an-meter-score")?.textContent.includes("90%"));
-      assert.match(await page.$eval(".an-film-cap", n => n.innerText), /check/i);
+      assert.match(await page.$eval(".an-film-cap", n => n.innerText), /Your move[\s\S]*check[\s\S]*Play your defense/i);
       assert.doesNotMatch(await page.$eval(".an-head", n => n.innerText), /had a fork ready/i);
       assert.doesNotMatch(await page.$eval(".an-moment", n => n.innerText), /Nf6/);
       // The check buys a tempo. The fork is still possible after Ke2.
@@ -962,7 +984,9 @@ try {
       await page.goto(origin + "/progress");
       await page.waitForSelector(".progress-hero");
       const attempt = await page.$eval(".recent-analysis", n => n.innerText);
-      assert.match(attempt, /matched the engine/i);
+      assert.match(attempt, /Fork .*check bought time.*threat remained.*Excluded from stats/i);
+      assert.doesNotMatch(attempt, /matched the engine/i);
+      assert(await page.$(".recent-analysis .an-stage[inert] .an-piece"));
       assert.doesNotMatch(attempt, /Hint used/);
       assert.doesNotMatch(await page.$eval(".recent-analysis", n => n.outerHTML), /h1=[NQ]|Nf6/);
       assert.match(await page.$eval(".progress-hero", n => n.textContent), /8 of 20.*3 of 20/);

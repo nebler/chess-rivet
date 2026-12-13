@@ -19,6 +19,8 @@ export type PracticeAttempt = {
    * false lets the move be kept and shown; a missing flag is treated as protected.
    */
   protectedPosition?: boolean;
+  theme?: "fork" | "mate";
+  pending?: boolean;
 };
 
 /**
@@ -68,6 +70,7 @@ export function rememberAnalysisPractice(
     for (const old of legacyKeys) sessionStorage.removeItem(old);
     sessionStorage.setItem(key, JSON.stringify({
       player, game: game.gameId, hash: game.pgnHash, opponent: game.opponent,
+      fen: moment.fenBefore, theme: attempt.theme, pending: attempt.pending === true,
       // The move is kept only when the board says the position is not a practice answer.
       ply: moment.ply, number: moment.moveNumber, san: attempt.protectedPosition === false ? move.san : null,
       hinted: attempt.hinted === true, verdict,
@@ -82,7 +85,11 @@ export function forgetAnalysisPractice() {
   } catch { /* Storage is optional. */ }
 }
 
-type Stored = { player: string; game: string; hash: string; opponent: string; ply: number; number: number; san: string | null; hinted: boolean; verdict: PracticeVerdict };
+type Stored = {
+  player: string; game: string; hash: string; opponent: string; ply: number; number: number;
+  san: string | null; hinted: boolean; verdict: PracticeVerdict;
+  fen?: string; theme?: "fork" | "mate"; pending?: boolean;
+};
 
 /** Reads the breadcrumb back, or null for another player or anything stale, edited or malformed. */
 function read(player: string): Stored | null {
@@ -99,11 +106,14 @@ function read(player: string): Stored | null {
       !text(s.opponent, 200) || !text(s.game, 200) || !s.game || !text(s.hash, 200) || !s.hash ||
       // Null for a protected position; otherwise SAN only: a short move like "h1=N+" or "O-O-O", never free text.
       !(s.san === null || typeof s.san === "string" && /^[KQRBNa-hx1-8O=+#-]{2,8}$/.test(s.san)) ||
+      (s.fen !== undefined && !text(s.fen, 120)) ||
+      (s.theme !== undefined && s.theme !== "fork" && s.theme !== "mate") ||
+      (s.pending !== undefined && typeof s.pending !== "boolean") ||
       typeof s.hinted !== "boolean" || !isVerdict(s.verdict)) return null;
   return s as Stored;
 }
 
-export function recentAnalysisPractice(player: string): HTMLElement | null {
+export function recentAnalysisPractice(player: string, preview?: (fen: string) => HTMLElement): HTMLElement | null {
   try {
     const last = read(player);
     if (!last) return null;
@@ -118,7 +128,11 @@ export function recentAnalysisPractice(player: string): HTMLElement | null {
     if (name !== last.opponent) link.title = last.opponent;
     const info = document.createElement("span");
     info.className = "recent-analysis-result";
-    info.textContent = (last.san === null ? "" : "Last try: ") + verdictText(last.san, last.verdict) + (last.hinted ? " · Hint used" : "") + " · Unscored analysis";
+    const theme = last.theme === "mate" ? "Checkmate" : last.theme === "fork" ? "Fork" : "";
+    const outcome = last.pending && theme ? "Your check bought time. The threat remained."
+      : (last.san === null ? "" : "Last try: ") + verdictText(last.san, last.verdict);
+    info.textContent = [theme, outcome, last.hinted && "Hint used", "Excluded from stats"].filter(Boolean).join(" · ");
+    if (preview && last.fen) note.append(preview(last.fen));
     note.append(link, info);
     return note;
   } catch { return null; }

@@ -1,4 +1,4 @@
-import { canTradeAttacker, threatenedSquares } from "../../recapture.ts";
+import { canTradeAttacker, profitableCapture, threatenedSquares } from "../../recapture.ts";
 import type { PracticeVerdict } from "../../analysisPractice.ts";
 import { Chess, type Color, type Move, type PieceSymbol, type Square } from "chess.js";
 import type { MomentReplay } from "../../../server/analysis/moment.ts";
@@ -106,6 +106,7 @@ function compare(d: MomentReplay, board: Chess, move: Move): Cue {
 /** The opponent's punishing reply, named before the owner moved. */
 export interface Danger {
   readonly kind: "fork" | "mate";
+  readonly uci: string;
   readonly piece: PieceSymbol;
   readonly from: Square;
   readonly to: Square;
@@ -145,15 +146,18 @@ export function threatBefore(fenBefore: string, reply: Move, owner: Color): Dang
   const pieces = cue.targets.map(square => start.get(square));
   if (pieces.some(p => p?.color !== owner)) return null;
   const targets = cue.targets.map((square, i) => ({ square, type: pieces[i]!.type }));
-  const piece = PIECE[move.promotion ?? move.piece];
+  const piece = PIECE[move.piece];
   const title = "Their " + piece + " threatens " + move.san;
-  if (mate) return { kind: "mate", piece: move.piece, from: move.from, to: move.to, san: move.san, targets,
+  const route = { piece: move.piece, from: move.from, to: move.to, san: move.san, uci: move.lan, targets };
+  if (mate) return { kind: "mate", ...route,
     headline: "Their " + piece + " threatened checkmate.", concealed: "They had checkmate ready against your king.", title, text: "That would be checkmate. Find a move that stops it." };
   const [a, b] = targets as [typeof targets[0], typeof targets[0]];
   const pair = a.type === b.type ? "both your " + PIECE[a.type] + "s" : "your " + PIECE[a.type] + " and " + PIECE[b.type];
-  return { kind: "fork", piece: move.piece, from: move.from, to: move.to, san: move.san, targets,
-    headline: "Their " + piece + " threatened to fork " + pair + ".", concealed: "They had a fork ready against " + pair + ".", title,
-    text: "From " + move.to + " it would attack your " + PIECE[a.type] + " on " + a.square + " and your " + PIECE[b.type] + " on " + b.square
+  const action = move.promotion ? "promote to a " + PIECE[move.promotion] + " and fork " : "fork ";
+  const attacker = move.promotion ? "the " + PIECE[move.promotion] : "it";
+  return { kind: "fork", ...route,
+    headline: "Their " + piece + " threatened to " + action + pair + ".", concealed: "They had a fork ready against " + pair + ".", title,
+    text: "From " + move.to + " " + attacker + " would attack your " + PIECE[a.type] + " on " + a.square + " and your " + PIECE[b.type] + " on " + b.square
       + ". Find a move that stops it." };
 }
 
@@ -262,7 +266,7 @@ export function explainReply(board: Chess, reply: Move, owner: Color): { text: s
   const canAlwaysTake = a === "k" && board.moves({ verbose: true }).every(move => {
     const next = new Chess(move.after);
     return !next.isGameOver() && next.moves({ verbose: true, square: reply.to })
-      .some(capture => capture.to === second && capture.captured === b);
+      .some(capture => capture.to === second && capture.captured === b && profitableCapture(capture));
   });
   const attacker = PIECE[reply.promotion ?? reply.piece];
   const after = canAlwaysTake ? " Whatever you play, the " + attacker + " can still take your " + PIECE[b] + "." : "";
@@ -283,8 +287,7 @@ export function threatStands(fen: string, danger: Danger, owner: Color): Square[
     fields[1] = piece.color;
     fields[3] = "-";
     const flipped = new Chess(fields.join(" "));
-    const promotion = danger.piece === "p" && /[18]$/.test(danger.to) ? { promotion: "q" } : {};
-    const move = flipped.move({ from: danger.from, to: danger.to, ...promotion });
+    const move = flipped.move(danger.uci);
     if (danger.kind === "mate") return flipped.isCheckmate() ? [board.findPiece({ type: "k", color: owner })[0]!] : null;
     const cue = immediate(flipped, move, owner);
     return cue.from === danger.to && cue.targets.length > 1 ? cue.targets : null;
@@ -308,7 +311,7 @@ export function defenseStory(danger: Danger, made: Move, response: Move | undefi
   const name = named ? danger.san : "their " + word;
   const after = new Chess(made.after);
   // Forced only when the check really took the threat away: the danger move must be illegal now.
-  const forced = after.isCheck() && !after.moves({ verbose: true }).some(m => m.from === danger.from && m.to === danger.to);
+  const forced = after.isCheck() && !after.moves({ verbose: true }).some(m => m.lan === danger.uci);
   const stands = response ? threatStands(response.after, danger, owner) : null;
   // In check, or with the game over, nothing can be said about the threat yet.
   const known = Boolean(response) && !new Chess(response!.after).isCheck() && !new Chess(response!.after).isGameOver();
@@ -316,9 +319,9 @@ export function defenseStory(danger: Danger, made: Move, response: Move | undefi
   const survived = response?.to !== made.to;
   const good = survived ? made.to : null;
   if (forced) {
-    const verb = stands ? "is still there. Deal with it on this move." : "no longer works.";
+    const verb = stands ? "is still possible. Play your defense on the board." : "no longer works.";
     return {
-      heading: "Your check came before their " + word + ".",
+      heading: stands ? "Your check bought time. Stop the " + word + "." : "Your check came before their " + word + ".",
       lead: made.san + " gave check, so they had to answer it instead of playing " + name + ".",
       follow: known ? (named ? danger.san : "Their " + word) + " " + verb : "",
       cue: { good, route: stands && named ? { from: danger.from, to: danger.to } : null, targets: stands ?? [] },

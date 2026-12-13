@@ -67,6 +67,7 @@
 .an-film-tail .an-rule { margin: 8px 0 0; }
 .an-film-tail .an-actions { margin-top: 0; gap: 8px 12px; }
 .an-film-tail .an-actions > * { flex: 1 1 auto; }
+.an-more summary { width: fit-content; padding-block: 12px; color: var(--ink-2); cursor: pointer; font-size: 15px; }
 @media (max-width: 860px) {
   .an-film-tail { margin-top: 8px; }
 }

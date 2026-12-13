@@ -53,18 +53,18 @@ it("states the board's verdict, not an engine match, as the last try", () => {
   const shown = note();
   expect(shown?.className).toBe("recent-analysis");
   expect(shown?.attrs["aria-label"]).toBe("Last analysis try this session");
-  expect(text(shown)).toEqual(["Review move 14 vs Marin", "Last try: h1=N didn’t hold · Hint used · Unscored analysis"]);
+  expect(text(shown)).toEqual(["Review move 14 vs Marin", "Last try: h1=N didn’t hold · Hint used · Excluded from stats"]);
   expect(shown?.children[0]?.href).toBe("/analysis?view=moment&game=game+1&ply=0&hash=revision");
 
   rememberAnalysisPractice("alex", game, moment, { uci: "h2h1q", hinted: false, verdict: "lost", ...open });
-  expect(text(note())?.[1]).toBe("Last try: h1=Q+ led to a loss · Unscored analysis");
+  expect(text(note())?.[1]).toBe("Last try: h1=Q+ led to a loss · Excluded from stats");
 });
 
 it("never upgrades a try without a verdict beyond an exact engine match", () => {
   rememberAnalysisPractice("alex", game, moment, { uci: "h2h1q", hinted: false, ...open });
-  expect(text(note())?.[1]).toBe("Last try: h1=Q+ matched the engine · Unscored analysis");
+  expect(text(note())?.[1]).toBe("Last try: h1=Q+ matched the engine · Excluded from stats");
   rememberAnalysisPractice("alex", game, moment, { uci: "h2h1n", hinted: false, ...open });
-  expect(text(note())?.[1]).toBe("Last try: h1=N · result unclear · Unscored analysis");
+  expect(text(note())?.[1]).toBe("Last try: h1=N · result unclear · Excluded from stats");
   expect(verdictText("Qd2", "held")).toBe("Qd2 held");
   expect(verdictText("Qd2", "draw")).toBe("Qd2 led to a draw");
   expect(verdictText("Qd2", "won")).toBe("Qd2 led to a win");
@@ -112,12 +112,12 @@ it("keeps the board usable when session storage is disabled", () => {
 
 it("never keeps or shows the move for a protected or unlabelled position", () => {
   const cases = [
-    [{ protectedPosition: true }, "failed", "Last defense didn’t hold · Hint used · Unscored analysis"],
+    [{ protectedPosition: true }, "failed", "Last defense didn’t hold · Hint used · Excluded from stats"],
     // A missing flag fails closed.
-    [{}, "matched", "Last try matched the engine · Hint used · Unscored analysis"],
-    [{ protectedPosition: true }, "held", "Last defense held · Hint used · Unscored analysis"],
-    [{ protectedPosition: true }, "lost", "Last try led to a loss · Hint used · Unscored analysis"],
-    [{ protectedPosition: "no" as unknown as boolean }, "unclear", "Last try · result unclear · Hint used · Unscored analysis"],
+    [{}, "matched", "Last try matched the engine · Hint used · Excluded from stats"],
+    [{ protectedPosition: true }, "held", "Last defense held · Hint used · Excluded from stats"],
+    [{ protectedPosition: true }, "lost", "Last try led to a loss · Hint used · Excluded from stats"],
+    [{ protectedPosition: "no" as unknown as boolean }, "unclear", "Last try · result unclear · Hint used · Excluded from stats"],
   ] as const;
   for (const [flag, verdict, expected] of cases) {
     rememberAnalysisPractice("alex", game, moment, { uci: "h2h1q", hinted: true, verdict, ...flag });
@@ -130,7 +130,7 @@ it("never keeps or shows the move for a protected or unlabelled position", () =>
   }
   // Without a board verdict, an exact match is still reported without the move.
   rememberAnalysisPractice("alex", game, moment, { uci: "h2h1q", hinted: false });
-  expect(text(note())?.[1]).toBe("Last try matched the engine · Unscored analysis");
+  expect(text(note())?.[1]).toBe("Last try matched the engine · Excluded from stats");
   expect(verdictText(null, "draw")).toBe("Last try led to a draw");
   expect(verdictText(null, "won")).toBe("Last try led to a win");
 });

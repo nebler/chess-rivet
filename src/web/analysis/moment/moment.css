@@ -31,5 +31,6 @@
   .an-moment-placeholder .an-loading { order: -1; min-height: 98px; align-content: start; }
   .an-moment-timeline { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .an-moment-timeline .an-moment-dot { width: 24px; height: 24px; margin: -12px 0 0 -12px; }
-  .an-moment > .an-head { margin-bottom: 12px; }
+  /* A short verdict replaces the initial two-line question without moving the board. */
+  .an-moment > .an-head { min-height: 2lh; margin-bottom: 12px; }
 }

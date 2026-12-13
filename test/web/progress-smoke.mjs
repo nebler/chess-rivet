@@ -112,7 +112,7 @@ try {
 
     // The breadcrumb names the real verdict, says it is the last try and unscored, and links back to that moment,
     // without the move that would answer the practice position anywhere in the page.
-    assert.equal(await text(".recent-analysis .recent-analysis-result"), "Last defense didn’t hold · Hint used · Unscored analysis");
+    assert.equal(await text(".recent-analysis .recent-analysis-result"), "Last defense didn’t hold · Hint used · Excluded from stats");
     assert.doesNotMatch(await page.$eval(".recent-analysis", n => n.outerHTML), /h1=|Last try:/);
     assert.deepEqual(await page.$eval(".recent-analysis a", a => [a.textContent, a.getAttribute("href"), a.title]),
       ["Review move 14 vs AnExtremelyLongOppone…", "/analysis?view=moment&game=g1&ply=27&hash=rev", "AnExtremelyLongOpponentHandle42"]);
@@ -253,7 +253,7 @@ try {
     })));
     await page.reload();
     await page.waitForSelector(".progress-hero");
-    assert.equal(await text(".recent-analysis .recent-analysis-result"), "Last try: h1=N didn’t hold · Unscored analysis");
+    assert.equal(await text(".recent-analysis .recent-analysis-result"), "Last try: h1=N didn’t hold · Excluded from stats");
 
     assert.deepEqual(errors, []);
     await page.close();

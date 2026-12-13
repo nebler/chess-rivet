@@ -2,8 +2,16 @@ import { Chess, type Move, type PieceSymbol, type Square } from "chess.js";
 
 const value: Record<PieceSymbol, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
 
-/** Targets the moved piece actually threatens. A pin can prevent a capture even
- * when the piece attacks the square geometrically. Check still counts. */
+/** Check the immediate trade before calling a defended piece a fork target. */
+export function profitableCapture(capture: Move): boolean {
+  if (!capture.captured || capture.captured === "k") return false;
+  if (value[capture.captured] > value[capture.piece] || capture.promotion) return true;
+  const after = new Chess(capture.after);
+  return !after.moves({ verbose: true }).some(reply => reply.captured && reply.to === capture.to);
+}
+
+/** Targets worth highlighting. A pin can prevent a capture even when the
+ * piece attacks the square geometrically. Check still counts. */
 export function threatenedSquares(board: Chess, move: Move): Set<Square> {
   const targets = new Set<Square>();
   const king = board.findPiece({ type: "k", color: board.turn() })[0];
@@ -13,7 +21,7 @@ export function threatenedSquares(board: Chess, move: Move): Set<Square> {
   fields[3] = "-";
   const sameSide = new Chess(fields.join(" "));
   for (const capture of sameSide.moves({ square: move.to, verbose: true })) {
-    if (capture.captured && capture.captured !== "k") targets.add(capture.to);
+    if (profitableCapture(capture)) targets.add(capture.to);
   }
   return targets;
 }

@@ -1,6 +1,7 @@
 import { motifLabel } from "../../domain/motifs.ts";
 import type { PlayerProgress, ThemeRecurrence } from "../../progress/query.ts";
 import { recentAnalysisPractice } from "../analysisPractice.ts";
+import { Stage } from "../analysis/shared/stage.ts";
 import { symbolFor, symbolNode } from "../symbols.ts";
 import { comparableWindow, compare, defaultPracticeTheme, groupGames, heroComparisonTheme, recentTrend, topTheme, WINDOW_SIZES } from "./summary.ts";
 import "./progress.css";
@@ -355,7 +356,13 @@ function puzzleResults(data: PlayerProgress) {
 export async function openProgress(mount: HTMLElement, credentials: Credentials) {
   let games = 30;
   // Session-only pointer to a recent Analysis defense; it does not depend on the filters below.
-  const analysis = recentAnalysisPractice(credentials.player);
+  const analysis = recentAnalysisPractice(credentials.player, fen => {
+    const board = new Stage(fen.split(" ")[1] === "b" ? "black" : "white");
+    board.set(fen);
+    board.el.setAttribute("aria-hidden", "true");
+    board.el.inert = true;
+    return board.el;
+  });
   const selection = el("select");
   for (const type of ["rapid", "blitz", "bullet", "daily", "rematch"]) {
     selection.add(new Option(type === "rematch" ? "Nemesis practice" : `Rated ${type}`, type));
