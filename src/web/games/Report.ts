@@ -7,6 +7,8 @@ import { ownerJson, type Credentials, type GameReview } from "./api.ts";
 import { formatCount, gameDate, historyOffset, historyUrl, insightLabel, momentLabel, reportUrl, resultLabel, reviewReady } from "./copy.ts";
 import { symbolFor, symbolNode } from "../symbols.ts";
 import { annotation, button, el, errorText, link, message, resultMark, swing } from "./dom.ts";
+import { storyBoard } from "./replay.ts";
+import { headline, readStory } from "./story.ts";
 import "./games.css";
 
 export function playedCaption(moment: MomentRecord) {
@@ -17,42 +19,6 @@ export function playedCaption(moment: MomentRecord) {
     // Older reviews may only have usable notation.
     return undefined;
   }
-}
-
-export function position(moment: MomentRecord, color: GameRecord["color"]) {
-  let ranks: ReturnType<Chess["board"]>;
-  try { ranks = new Chess(moment.fen).board(); }
-  catch {
-    const unavailable = el("p", "Position unavailable.");
-    unavailable.className = "report-position";
-    return unavailable;
-  }
-  if (color === "black") ranks.reverse().forEach((rank) => rank.reverse());
-  const board = el("figure");
-  board.className = "report-position report-board";
-  board.setAttribute("role", "img");
-  board.setAttribute("aria-label", `Position before ${moment.playedSan}, ${color} at the bottom`);
-  ranks.forEach((rank, row) => rank.forEach((piece, column) => {
-    const file = color === "black" ? 7 - column : column;
-    const square = `${"abcdefgh"[file]}${color === "black" ? row + 1 : 8 - row}`;
-    const cell = el("span");
-    cell.className = (row + column) % 2 ? "dark-square" : "light-square";
-    if (square === moment.playedUci.slice(0, 2) || square === moment.playedUci.slice(2, 4)) cell.classList.add("played-square");
-    if (piece) {
-      const image = el("img");
-      image.alt = "";
-      image.src = `/drills/pieces/${piece.color}${piece.type.toUpperCase()}.svg`;
-      cell.append(image);
-    }
-    if (row === 7) cell.append(el("small", square[0]!));
-    if (column === 0) {
-      const rankLabel = el("small", square[1]!);
-      rankLabel.className = "report-rank";
-      cell.append(rankLabel);
-    }
-    board.append(cell);
-  }));
-  return board;
 }
 
 function momentCard(moment: MomentRecord, game: GameRecord, index: number, takeaways: ReadonlySet<string>) {
@@ -70,8 +36,13 @@ function momentCard(moment: MomentRecord, game: GameRecord, index: number, takea
   header.className = "moment-heading";
   header.id = `ply-${moment.ply}`;
   header.tabIndex = -1;
-  const caption = playedCaption(moment);
-  if (caption) header.append(el("p", caption));
+  const story = readStory(moment, game.color, game.pgn);
+  const caption = story ? headline(story) : playedCaption(moment);
+  if (caption) {
+    const line = el("p", caption);
+    line.className = "moment-headline";
+    header.append(line);
+  }
   const details = el("div");
   details.className = "moment-copy";
   if (moment.motif?.length) details.append(motifs);
@@ -86,7 +57,7 @@ function momentCard(moment: MomentRecord, game: GameRecord, index: number, takea
     const query = new URLSearchParams({ view: "moment", game: game.gameId, ply: String(moment.ply), hash: game.pgnHash });
     details.append(link(`Replay move ${moment.moveNumber}`, `/analysis?${query}`, "review-link"));
   }
-  const card = el("article", header, position(moment, game.color), details);
+  const card = el("article", header, storyBoard(moment, game.color, game.pgn), details);
   card.id = `moment-${index + 1}`;
   card.tabIndex = -1;
   card.className = "report-moment";

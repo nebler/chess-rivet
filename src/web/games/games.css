@@ -155,18 +155,17 @@
 .moment-themes .sym { width: 24px; height: 24px; }
 .report-position { grid-area: board; }
 
-/* The static board: the theme's squares on the frame edge. */
-.report-board {
-  display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); margin: 0;
-  border-radius: var(--r); overflow: hidden; box-shadow: 0 4px 0 var(--board-frame);
-}
-.report-board > span { display: grid; position: relative; aspect-ratio: 1; place-items: center; }
-.report-board img { width: 90%; height: 90%; }
-.report-board .light-square { background: var(--board-light); color: color-mix(in srgb, var(--board-dark) 80%, var(--board-frame)); }
-.report-board .dark-square { background: var(--board-dark); color: var(--board-light); }
-.report-board .played-square { box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--board-last) 62%, transparent); }
-.report-board small { position: absolute; right: 3px; bottom: 2px; font: 650 10px/1 var(--font); }
-.report-board .report-rank { inset: 3px auto auto 3px; }
+/* The turning point board: their reply drawn on the position, with a three-step replay. */
+.story { margin: 0; display: grid; gap: 12px; min-width: 0; }
+.story .an-stage { box-shadow: 0 4px 0 var(--board-frame); }
+.story figcaption { display: grid; gap: 10px; min-width: 0; }
+.story-detail { max-width: 52ch; font-size: 15px; line-height: 1.45; color: var(--ink-2); text-wrap: pretty; }
+.story-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.story-steps .control { min-height: 40px; padding: 0 12px; font-size: 14px; box-shadow: inset 0 0 0 1px var(--hair); color: var(--ink-2); }
+.story-steps .control[aria-pressed="true"] { background: none; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink); }
+.story-steps .story-replay { margin-right: 6px; color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.story-steps .story-replay::before { content: ""; width: 0; height: 0; border-block: 5px solid transparent; border-left: 8px solid currentColor; }
+.story[data-guarded="true"] .story-step[data-step="reply"] { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--ink-3); }
 
 /* Win chance before → after, as one bar. */
 .swing { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 6px 12px; width: 100%; max-width: 360px; font-size: 14px; color: var(--ink-3); }
@@ -211,7 +210,8 @@
   .game-row-result { grid-area: result; text-align: right; font-size: 14px; }
   .report-header { margin-bottom: 32px; }
   .report-moment { grid-template: "heading" "board" "copy" / minmax(0, 1fr); gap: 18px; }
-  .report-board { width: min(100%, 23rem); }
+  .report-moment .story { width: min(100%, 26rem); }
+  .story-steps .control { min-height: 44px; }
   .moment-heading h3 { font-size: 26px; }
 }
 @media (prefers-reduced-motion: reduce) {

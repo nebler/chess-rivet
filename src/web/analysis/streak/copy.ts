@@ -40,9 +40,9 @@ export function headline(cause: StreakCause, count: number, total: number, done:
     case "hung": return `${of} turned on a piece you left hanging.`;
     case "mate": return `${of} ended in a checkmate you didn’t see coming.`;
     case "slip": return done ? `In ${count} of your last ${total} losses you were winning, then let it slip.` : `So far, in ${count} of ${total} analysed losses you were winning, then let it slip.`;
-    case "opening": return `${of} were decided before move 12.`;
-    case "time": return `${of} were lost on the clock, not on the board.`;
-    case "other": return `${of} have no single clear cause.`;
+    case "opening": return `${of} ${count === 1 ? "was" : "were"} decided before move 12.`;
+    case "time": return `${of} ended when your clock ran out.`;
+    case "other": return `${of} ${count === 1 ? "has" : "have"} no single clear cause.`;
   }
 }
 

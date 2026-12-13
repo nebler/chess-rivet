@@ -1,35 +1,64 @@
-/* === Progress: one number on the hero panel, then ledgers === */
-.progress-hero { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 56px; align-items: center; }
-.progress-figure { display: grid; gap: 4px; }
-.progress-figure > p:first-child { color: var(--ink-2); font-size: 15px; }
-.progress-number { font-size: clamp(80px, 10vw, 136px); font-weight: 300; line-height: 1; letter-spacing: -.06em; font-variant-numeric: tabular-nums; margin-left: -.04em; }
-.progress-intro { color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.progress-figure > p:last-child:not(:only-child) { font-size: 15px; color: var(--ink-2); }
-.progress-hero > .progress-figure:only-child { grid-column: 1 / -1; }
-.progress-focus { display: grid; justify-items: start; gap: 10px; }
-.progress-focus > span:first-child { color: var(--ink-2); font-size: 15px; }
-.progress-focus > span:nth-child(2) { display: flex; align-items: center; gap: 12px; color: var(--ink); font-size: clamp(28px, 3.5vw, 44px); font-weight: 600; line-height: 1.1; letter-spacing: -.04em; }
-.progress-focus .sym { width: 1.1em; height: 1.1em; flex: none; }
-.progress-focus > span:nth-child(2) > :last-child::first-letter { text-transform: uppercase; }
-#app .progress-focus a { text-decoration: none; }
-#app .progress-focus a::after {
-  content: "Practice"; display: inline-flex; align-items: center; vertical-align: middle; margin-left: 12px; min-height: 44px; padding: 0 18px;
-  border-radius: var(--r); background: var(--action); color: var(--action-ink);
-  font-size: 15px; font-weight: 600; letter-spacing: 0; transition: background-color var(--dur-ui) ease;
-}
-@media (hover: hover) and (pointer: fine) { #app .progress-focus a:hover::after { background: var(--action-hover); } }
-.progress-focus > span:last-child { color: var(--ink-2); font-size: 15px; font-variant-numeric: tabular-nums; }
-
-/* === Mistakes over time === */
-.trend-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 24px; margin-top: 64px; border-top: 1px solid var(--rule); padding-top: 18px; }
-.trend-card > h2, .table-card > h2 { font-size: 26px; font-weight: 550; letter-spacing: -.02em; line-height: 1.2; }
-.trend-card > h2 { grid-column: 1; }
-.trend-card > .drill-meta { grid-column: 1; grid-row: 2; margin-top: 6px; max-width: 70ch; }
-.trend-card > .progress-filter { grid-column: 2; grid-row: 1 / span 2; align-self: start; }
-.trend-card > div { grid-column: 1 / -1; margin-top: 32px; }
+/* === Progress: one answer panel, one recent-games line, then collapsed detail === */
+.progress-selection { margin-bottom: 16px; display: flex; align-items: center; gap: 12px; color: var(--ink-2); }
+.progress-selection select, .progress-filter select { max-width: 100%; min-width: 0; cursor: pointer; }
 .progress-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; color: var(--ink-3); font-size: 14px; font-weight: 500; }
+
+/* The answer panel: theme on the left, real-game effect on the right, one action. */
+.progress-hero {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); grid-template-rows: auto 1fr; gap: 28px 56px; align-items: start;
+}
+.progress-hero > .progress-effect { grid-column: 2; grid-row: 1 / span 2; }
+.progress-hero > h2 { font-size: 28px; font-weight: 600; letter-spacing: -.03em; line-height: 1.15; }
+.progress-hero:not(:has(.progress-focus)) > * { grid-column: 1 / -1; }
+.progress-focus { display: grid; justify-items: start; gap: 6px; }
+.progress-focus > p:first-child, .progress-effect > h3 { color: var(--ink-2); font-size: 14px; font-weight: 500; letter-spacing: .01em; }
+.progress-focus > h2 {
+  display: flex; align-items: center; gap: 12px; color: var(--ink);
+  font-size: clamp(32px, 4vw, 48px); font-weight: 600; line-height: 1.1; letter-spacing: -.04em;
+}
+.progress-focus > h2 .sym { width: 1.05em; height: 1.05em; flex: none; }
+.progress-focus > h2 > span::first-letter { text-transform: uppercase; }
+.progress-intro { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.progress-effect { display: grid; gap: 10px; font-variant-numeric: tabular-nums; }
+.progress-effect > p, .progress-effect small { font-size: 15px; }
+.progress-effect small { color: var(--ink-2); font-size: 13px; line-height: 1.45; }
+.progress-action { grid-column: 1; justify-self: start; }
+#app .progress-hero .progress-action { color: var(--action-ink); }
+
+/* Before/after bars, shared by the panel and the all-themes view. */
+.practice-bars { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 8px 14px; }
+.practice-bars > div { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; }
+.practice-bars strong { text-align: right; }
+:is(.progress-effect, .practice-effect) meter { min-width: 0; width: 100%; height: 16px; background: none; border: 0; }
+:is(.progress-effect, .practice-effect) meter::-webkit-meter-bar { background: var(--hair); border: none; border-radius: 0; }
+:is(.progress-effect, .practice-effect) meter::-webkit-meter-optimum-value { background: var(--ink); border-radius: 0; }
+:is(.progress-effect, .practice-effect) meter::-moz-meter-bar { background: var(--ink); }
+
+/* Recent games: one sentence answers "is it going down?" */
+.progress-recent { display: grid; gap: 8px; margin-top: 40px; padding-top: 18px; border-top: 1px solid var(--rule); }
+.progress-recent[hidden] { display: none; }
+.progress-recent-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.progress-recent h2, .progress-more > h2 { font-size: 24px; font-weight: 550; letter-spacing: -.02em; line-height: 1.2; }
+.progress-summary { color: var(--ink); font-size: 17px; font-variant-numeric: tabular-nums; }
+.progress-verdict { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.progress-verdict:empty, .progress-recent > div:empty { display: none; }
+.progress-verdict strong { color: var(--ink); font-weight: 600; }
+
+/* Collapsed detail. Each summary names the section and how much is inside. */
+.progress-more { margin-top: 24px; border-top: 1px solid var(--rule); }
+.progress-more:empty { display: none; }
+.progress-recent .progress-disclosure { margin-top: 4px; border-top: 1px solid var(--hair); }
+.progress-more > .progress-disclosure { border-bottom: 1px solid var(--hair); }
+#app .progress-disclosure > summary { padding-block: 8px; color: var(--ink); }
+#app .progress-disclosure > summary > span { flex: 1; }
+#app .progress-disclosure > summary > small { color: var(--ink-3); font-size: 14px; font-weight: 400; font-variant-numeric: tabular-nums; text-align: right; }
+.progress-disclosure > :not(summary) { padding: 8px 0 24px; }
+
+/* === Flagged moments by week === */
+.trend-card { display: grid; gap: 14px; }
+.trend-card > .drill-meta { max-width: 70ch; }
 .trend-plot {
-  display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 200px auto auto; gap: 10px 12px;
+  display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 180px auto auto; gap: 10px 12px; margin-top: 8px;
   font-size: 13px; line-height: 1.2; color: var(--ink-2); text-align: right; margin-bottom: 18px;
 }
 .trend-axis { display: flex; flex-direction: column; justify-content: space-between; line-height: 1; margin-block: -.45em; }
@@ -47,77 +76,48 @@
 .trend-current-summary strong { font-weight: 650; color: var(--action-text); }
 
 /* === Tables === */
-.progress-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 48px; margin-top: 64px; align-items: start; }
-.trend-card[hidden], .table-card[hidden] { display: none; }
-.trend-card > p:last-child { grid-column: 1 / -1; color: var(--ink-2); margin-top: 6px; }
-.table-card { border-top: 1px solid var(--rule); padding-top: 18px; display: grid; gap: 14px; }
-.table-card > .progress-filter { margin-top: -4px; }
-.progress-summary { color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.table-card table + .drill-meta { margin-top: 12px; }
-.progress-grid table, .trend-plot ~ details table { width: 100%; font-variant-numeric: tabular-nums; border-collapse: collapse; }
-.progress-grid th, .progress-grid td, .trend-plot ~ details :is(th, td) { padding: .7rem .4rem; text-align: right; border-bottom: 1px solid var(--hair); }
-.progress-grid tbody tr:last-child > *, .trend-plot ~ details tbody tr:last-child > * { border-bottom: 0; }
-.progress-grid th:first-child, .trend-plot ~ details th:first-child { text-align: left; padding-left: 0; }
-.progress-grid tbody th { font-weight: 600; }
-.progress-grid thead th, .trend-plot ~ details thead th { font-weight: 500; color: var(--ink-3); font-size: 13px; white-space: nowrap; }
-.progress-grid tbody th::first-letter { text-transform: uppercase; }
-.progress-grid td, .trend-card td { white-space: nowrap; }
+.table-card { display: grid; gap: 12px; }
+.progress-page table { width: 100%; font-variant-numeric: tabular-nums; border-collapse: collapse; }
+.progress-page :is(th, td) { padding: .7rem .4rem; text-align: right; border-bottom: 1px solid var(--hair); }
+.progress-page tbody tr:last-child > * { border-bottom: 0; }
+.progress-page th:first-child { text-align: left; padding-left: 0; }
+.progress-page tbody th { font-weight: 600; }
+.progress-page tbody th::first-letter { text-transform: uppercase; }
+.progress-page thead th { font-weight: 500; color: var(--ink-3); font-size: 13px; white-space: nowrap; }
+.progress-page td { white-space: nowrap; }
 /* A bar under a figure: the figure stays readable, the bar shows its share. */
 td.meter { position: relative; width: 38%; padding-bottom: 1.25rem; isolation: isolate; }
 td.meter::before { content: ""; position: absolute; left: .75rem; bottom: .55rem; height: 5px; width: calc(var(--share) * (100% - 1.15rem)); background: var(--mistake); }
 td.meter::after { content: ""; position: absolute; left: .75rem; right: .4rem; bottom: .55rem; height: 5px; background: var(--hair); z-index: -1; }
 td.meter-win::before { background: var(--good); }
-@media (max-width: 460px) {
-  .progress-grid table, .trend-card table { font-size: 15px; line-height: 1.4; }
-  .progress-grid :is(th, td), .trend-plot ~ details :is(th, td) { padding-inline: 4px; }
-  .progress-grid thead th, .trend-plot ~ details thead th { white-space: normal; text-wrap: balance; overflow-wrap: normal; }
-  .progress-grid td.meter { width: 27%; }
-  .progress-grid tbody th { width: 34%; }
-}
+
+/* === Before and after, all themes === */
+.practice-effect { display: grid; gap: 12px; }
+.practice-effect > div { display: grid; gap: 10px; font-variant-numeric: tabular-nums; }
+.practice-effect small { color: var(--ink-2); font-size: 13px; line-height: 1.45; }
+.practice-effect a, .trend-current-summary a { justify-self: start; color: var(--action-text); }
 
 @media (max-width: 1000px) {
-  .progress-hero, .progress-grid { grid-template-columns: minmax(0, 1fr); }
-  .progress-number { font-size: min(27vw, 108px); }
-  .progress-focus { padding-top: 20px; border-top: 1px solid var(--rule); gap: 6px; }
-  .progress-focus > span:nth-child(2) { font-size: 32px; }
-  .trend-card { grid-template-columns: minmax(0, 1fr); margin-top: 40px; }
-  .trend-card > .progress-filter { grid-column: 1; grid-row: auto; margin-top: 14px; }
-  .trend-card > div { margin-top: 20px; }
-  .trend-plot { grid-template-rows: 160px auto auto; column-gap: 8px; }
+  .progress-hero { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: 18px; }
+  .progress-hero > .progress-effect { grid-column: 1; grid-row: auto; }
+  .progress-effect { padding-top: 16px; border-top: 1px solid var(--rule); }
+  .progress-focus > h2 { font-size: 34px; }
+  .trend-plot { grid-template-rows: 150px auto auto; column-gap: 8px; }
   .trend-bars, .trend-dates, .trend-samples { gap: 4px; }
-  .progress-grid { margin-top: 40px; gap: 48px; }
 }
 @media (max-width: 900px) {
   .trend-dates span:not(:first-child, :nth-child(5), :nth-child(9), :last-child) { visibility: hidden; }
   .trend-dates span:first-child { justify-self: start; }
   .trend-dates span:last-child { justify-self: end; }
   .trend-large-samples .trend-samples, .trend-large-samples > span { display: none; }
-  .trend-large-samples { grid-template-rows: 160px auto; }
+  .trend-large-samples { grid-template-rows: 150px auto; }
 }
-
-.table-card > div:empty { display: none; }
-.progress-selection { margin-bottom: 16px; display: flex; align-items: center; gap: 12px; color: var(--ink-2); }
-.progress-selection select, .progress-filter select, .practice-effect select { max-width: 100%; cursor: pointer; }
-
-.practice-effect {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
-  gap: 12px; margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--rule);
-}
-.practice-effect h2 { font-size: 26px; font-weight: 550; letter-spacing: -.02em; }
-.practice-effect label, .practice-effect small { color: var(--ink-2); font-size: 14px; }
-.practice-effect label { display: flex; align-items: center; gap: 10px; }
-.practice-effect > div, .practice-effect > p { grid-column: 1 / -1; }
-.practice-effect > div { display: grid; gap: 10px; font-variant-numeric: tabular-nums; }
-.practice-bars { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 8px 14px; }
-.practice-bars > div { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; }
-.practice-bars strong { text-align: right; }
-.practice-effect a, .trend-current-summary a, .table-card > a { justify-self: start; color: var(--action-text); }
-.practice-effect small + small { margin-top: -6px; }
-.practice-effect meter { min-width: 0; width: 100%; height: 20px; background: none; border: 0; }
-.practice-effect meter::-webkit-meter-bar { background: var(--hair); border: none; }
-.practice-effect meter::-webkit-meter-optimum-value { background: var(--ink); }
-.practice-effect meter::-moz-meter-bar { background: var(--ink); }
-@media (max-width: 580px) {
-  .practice-effect { grid-template-columns: minmax(0, 1fr); }
-  .practice-effect select { min-width: 0; }
+@media (max-width: 460px) {
+  .progress-page table { font-size: 15px; line-height: 1.4; }
+  .progress-page :is(th, td) { padding-inline: 4px; }
+  .progress-page thead th { white-space: normal; text-wrap: balance; overflow-wrap: normal; }
+  .progress-page td.meter { width: 27%; }
+  .progress-page tbody th { width: 34%; }
+  .progress-hero .progress-action { width: 100%; }
+  .progress-recent { margin-top: 28px; }
 }

@@ -1,0 +1,193 @@
+// After pnpm build:web, run node --import tsx test/web/progress-smoke.mjs.
+// Set PROGRESS_OUTPUT to a directory to keep full-page screenshots at 390px and 1280px.
+import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import puppeteer from "puppeteer-core";
+import { serveDrillWeb } from "../../src/web/serve.ts";
+
+const output = process.env.PROGRESS_OUTPUT;
+if (output) await mkdir(output, { recursive: true });
+const chrome = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+
+const counts = (gamesReviewed, moments, byMotif = {}, legacy = 0) => ({
+  gamesReviewed, moments, byMotif,
+  byKind: { "missed-threat": moments - legacy, "thrown-win": 0, blunder: 0, ...(legacy ? { mistake: legacy } : {}) },
+});
+function weekly(perWeek) {
+  const monday = new Date();
+  monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7 - 77);
+  return Array.from({ length: 12 }, (_, i) => {
+    const weekStart = monday.toISOString().slice(0, 10);
+    monday.setUTCDate(monday.getUTCDate() + 7);
+    return { weekStart, ...counts(perWeek, i % 3, { fork: i % 2 }) };
+  });
+}
+const started = Date.UTC(2026, 11, 1, 12);
+const base = { playerId: "fixture", profileId: "fixture", practiceByTheme: [], weekly: [] };
+/** One fixture per game group, so the group select switches between cases. */
+const fixtures = {
+  // Full data: a practiced top theme with a clear comparison, legacy kinds, every disclosure.
+  rapid: games => ({
+    ...base, practiceTargets: { fork: "m-fork", pin: "m-pin" },
+    totals: counts(1000, 750, { fork: 375, untagged: 200, pin: 100 }, 1),
+    lastGames: { limit: games, ...counts(games, games / 2, { fork: games / 4 }, 1) },
+    previous: counts(games, games, { fork: games / 2 }),
+    weekly: weekly(6),
+    recurrence: [
+      { theme: "fork", startedAt: started, gamesPerSide: 20, availableBefore: 40, availableAfter: 20, beforeAffected: 8, afterAffected: 3 },
+      { theme: "pin", startedAt: started, gamesPerSide: 3, availableBefore: 10, availableAfter: 3, beforeAffected: 1, afterAffected: 0 },
+    ],
+    practiceByTheme: [{ theme: "fork", attempts: 80, clean: 60 }, { theme: "pin", attempts: 3, clean: 1 }],
+  }),
+  // Nothing reviewed and no puzzles yet.
+  blitz: games => ({ ...base, totals: counts(0, 0), lastGames: { limit: games, ...counts(0, 0) }, previous: counts(0, 0), recurrence: [], practiceTargets: {} }),
+  // Top theme never practiced and no puzzle target for it: generic action, no comparison claim.
+  bullet: games => ({
+    ...base, practiceTargets: {}, recurrence: [],
+    totals: counts(12, 13, { untagged: 10, pin: 3 }), lastGames: { limit: games, ...counts(12, 13, { pin: 3 }) },
+  }),
+  // Practiced, but too few later games to compare; not enough reviews for a prior window.
+  daily: games => ({
+    ...base, practiceTargets: { skewer: "m-skewer" },
+    totals: counts(8, 5, { skewer: 4 }), lastGames: { limit: games, ...counts(8, 5, { skewer: 4 }) },
+    recurrence: [{ theme: "skewer", startedAt: started, gamesPerSide: 2, availableBefore: 6, availableAfter: 2, beforeAffected: 2, afterAffected: 0 }],
+  }),
+  // Nemesis practice has no rated before/after rows.
+  rematch: games => ({
+    ...base, practiceTargets: { fork: "m-fork" },
+    totals: counts(40, 20, { fork: 9 }), lastGames: { limit: games, ...counts(Math.min(40, games), 10, { fork: 5 }) },
+    weekly: weekly(2),
+  }),
+};
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url, "http://localhost");
+  const json = body => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+  if (url.pathname === "/api/local-session") return json({ player: "fixture", token: "fixture" });
+  if (url.pathname === "/api/players/fixture/games") return json({ games: [] });
+  if (url.pathname === "/api/players/fixture/progress") {
+    const fixture = fixtures[url.searchParams.get("selection")];
+    return json(fixture(Number(url.searchParams.get("games"))));
+  }
+  if (!await serveDrillWeb(url.pathname, res)) res.writeHead(404).end();
+});
+await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+
+const browser = await puppeteer.launch({ executablePath: chrome, headless: true });
+try {
+  for (const width of [390, 1280]) {
+    const phone = width === 390;
+    const page = await browser.newPage();
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.setViewport({ width, height: phone ? 844 : 900, isMobile: phone, hasTouch: phone });
+    // innerText follows CSS capitalization and skips collapsed sections.
+    const text = selector => page.$eval(selector, node => node.innerText.replace(/\s+/g, " ").trim());
+    const height = () => page.evaluate(() => document.documentElement.scrollHeight);
+    const shot = async name => {
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} overflows at ${width}px`);
+      if (output) await page.screenshot({ path: join(output, `${name}-${width}.png`), fullPage: true });
+    };
+    const group = async value => {
+      await page.select(".progress-selection select", value);
+      await page.waitForFunction(() => !document.querySelector(".progress-page > [role=status]") && document.querySelector(".progress-hero"));
+    };
+
+    await page.goto(origin + "/progress");
+    await page.waitForSelector(".progress-hero");
+
+    // The answer panel: top theme, real-game counts, one action that practices that theme.
+    const hero = await text(".progress-hero");
+    assert.match(hero, /Most frequent theme/);
+    assert.match(hero, /Fork/);
+    assert.match(hero, /375 of 750 flagged moments in 1,000 reviewed games/);
+    assert.match(hero, /In real games after practice/);
+    assert.match(hero, /8 of 20.*3 of 20.*Flagged in fewer games after practice\..*fell by 25 percentage points.*Opponents/);
+    assert.doesNotMatch(hero, /small sample/);
+    assert.deepEqual(await page.$$eval(".progress-hero a", links => links.map(a => [a.textContent, a.getAttribute("href")])),
+      [["Practice fork", "/drills?moment=m-fork"]]);
+    assert.equal(await page.$eval(".progress-hero h2", h => h.id), "progress-hero-title");
+
+    // Am I improving: the recent window against the one before it, without causal words.
+    assert.equal(await text(".progress-summary"), "30 reviewed · 15 flagged · 0.5 per game");
+    assert.match(await text(".progress-verdict"), /^Fewer flagged moments per game than the previous 30 games · 1 per game then\.$/);
+
+    // Every chart and table starts collapsed; the legacy kind never shows its internal name.
+    const sections = await page.$$eval(".progress-disclosure", all => all.map(d => [d.dataset.section, d.open]));
+    assert.deepEqual(sections, [["types", false], ["weekly", false], ["practice", false], ["puzzles", false]]);
+    assert.doesNotMatch(await page.$eval("#app", n => n.textContent), /legacy/i);
+    assert.match(await page.$eval('[data-section="types"] tbody', n => n.textContent), /Other \(older reviews\)1/);
+    if (phone) {
+      const tall = await height();
+      assert(tall < 1700, `phone page is ${tall}px tall with detail collapsed`);
+      console.log(`progress at 390px: ${tall}px`);
+    }
+    await shot("progress");
+
+    // Keyboard: a disclosure opens from the keyboard and keeps focus on its summary.
+    await page.focus('[data-section="weekly"] > summary');
+    await page.keyboard.press("Enter");
+    assert(await page.$eval('[data-section="weekly"]', d => d.open));
+    assert.equal(await page.evaluate(() => document.activeElement?.closest("details")?.dataset.section), "weekly");
+    assert.equal(await page.$eval(".trend-bars", n => n.children.length), 12);
+    await page.select(".trend-card select", "fork");
+
+    // All practiced themes, including one too small to compare.
+    await page.click('[data-section="practice"] > summary');
+    await page.select(".practice-effect select", "pin");
+    const pin = await text('.practice-effect [aria-live="polite"]');
+    assert.match(pin, /Before 1 of 3 · After 0 of 3.*Too few games/);
+    assert.doesNotMatch(pin, /percentage|fewer games|more games/);
+
+    // Changing the window keeps the open sections, the filters and focus on the window select.
+    await page.focus(".progress-recent select");
+    await page.select(".progress-recent select", "100");
+    await page.waitForFunction(() => document.querySelector(".progress-summary")?.textContent.startsWith("100 reviewed"));
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Recent games to count");
+    assert.deepEqual(await page.$$eval(".progress-disclosure[open]", all => all.map(d => d.dataset.section)), ["weekly", "practice"]);
+    assert.equal(await page.$eval(".trend-card select", n => n.value), "fork");
+    assert.equal(await page.$eval(".practice-effect select", n => n.value), "pin");
+    if (phone) await shot("progress-open");
+
+    // Zero state: no comparison claims, no empty tables, one way forward.
+    await group("blitz");
+    assert.match(await text(".progress-hero"), /No reviewed games yet.*Once Chess Rivet reviews a finished game/);
+    assert.deepEqual(await page.$$eval(".progress-hero a", links => links.map(a => a.textContent)), ["Open puzzles"]);
+    assert(await page.$eval(".progress-recent", n => n.hidden));
+    assert.equal(await page.$(".progress-more .progress-disclosure"), null);
+    await shot("progress-empty");
+
+    // Unpracticed top theme without a target; uncategorized moments never lead.
+    await group("bullet");
+    const bullet = await text(".progress-hero");
+    assert.match(bullet, /Pin.*3 of 13 flagged moments in 12 reviewed games/);
+    assert.match(bullet, /No pin puzzles yet/);
+    assert.doesNotMatch(bullet, /Before|After \d|fewer|more games/);
+    assert.deepEqual(await page.$$eval(".progress-hero a", links => links.map(a => a.textContent)), ["Open puzzles"]);
+    assert.match(await text(".progress-verdict"), /188 more reviews needed to compare with the previous 100 games\./);
+    assert.equal(await page.$('[data-section="practice"]'), null);
+
+    // Too few later games: counts only, no direction.
+    await group("daily");
+    const daily = await text(".progress-hero");
+    assert.match(daily, /Skewer.*Before 2 of 2 · After 0 of 2.*Too few games to compare/);
+    assert.doesNotMatch(daily, /percentage|fewer games|more games/);
+    assert.equal(await page.$(".progress-hero meter"), null);
+
+    // Nemesis practice: no rated before/after section at all.
+    await group("rematch");
+    assert.doesNotMatch(await text(".progress-hero"), /after practice/i);
+    assert.deepEqual(await page.$$eval(".progress-hero a", links => links.map(a => a.textContent)), ["Practice fork"]);
+    await shot("progress-rematch");
+
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+  console.log("progress smoke passed");
+} finally {
+  await browser.close();
+  server.close();
+}

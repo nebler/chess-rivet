@@ -1,0 +1,154 @@
+import { Chess, type Move, type Square } from "chess.js";
+import type { Color, MomentRecord } from "../../domain/types.ts";
+import { isTrainableMoment } from "../../puzzles/eligibility.ts";
+import { PIECE, moveCaption } from "../moveCaption.ts";
+
+/**
+ * Why a turning point mattered, read only from the saved review: the played move and the
+ * engine's first reply, each replayed with chess.js before anything is drawn or said.
+ */
+
+export type Consequence = "mate" | "fork" | "capture" | "attack" | "check" | "quiet";
+
+export interface Target { readonly square: string; readonly piece: string }
+
+export interface Story {
+  readonly owner: Color;
+  readonly fen: string;
+  readonly played: Move;
+  /** The engine's best reply after the played move, if the evidence holds up. */
+  readonly reply?: Move;
+  readonly consequence?: Consequence;
+  /** The player's pieces the reply hits (fork, capture or single attack). */
+  readonly targets: readonly Target[];
+  /** Whether the reply was also the move played in the game; undefined when the game can't be matched. */
+  readonly happened?: boolean;
+  /** The move actually played in the game, when it differs from the engine reply. */
+  readonly actual?: Move;
+  /** The reply would give away a practice answer: keep it behind a click. */
+  readonly guarded: boolean;
+}
+
+const VALUE: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
+const sameSpot = (a: string, b: string) => a.split(" ").slice(0, 4).join(" ") === b.split(" ").slice(0, 4).join(" ");
+
+/** The move after the played one in the game record, when the PGN lines up with the moment. */
+function gameReply(pgn: string | undefined, moment: MomentRecord): Move | null | undefined {
+  if (!pgn) return undefined;
+  try {
+    const chess = new Chess();
+    chess.loadPgn(pgn);
+    const moves = chess.history({ verbose: true });
+    const candidates = moves.flatMap((move, index) =>
+      move.lan === moment.playedUci && sameSpot(move.before, moment.fen) ? [index] : []);
+    if (!candidates.length) return undefined;
+    const index = candidates.reduce((a, b) => Math.abs(b - moment.ply) < Math.abs(a - moment.ply) ? b : a);
+    return moves[index + 1] ?? null;
+  } catch { return undefined; }
+}
+
+function hits(after: Chess, reply: Move): Target[] {
+  const victims = after.board().flat().flatMap(piece =>
+    piece && piece.color !== reply.color && after.attackers(piece.square, reply.color).includes(reply.to as Square) ? [piece] : []);
+  return victims.sort((a, b) => VALUE[b.type]! - VALUE[a.type]!).map(piece => ({ square: piece.square, piece: piece.type }));
+}
+
+export function readStory(moment: MomentRecord, owner: Color, pgn?: string): Story | null {
+  let played: Move;
+  try {
+    played = new Chess(moment.fen).move(moment.playedUci);
+  } catch { return null; }
+  if (played.color !== owner[0]) return null;
+  const trainable = isTrainableMoment(moment);
+  const base = { owner, fen: moment.fen, played, targets: [] as Target[] };
+  const step = moment.evidence?.punishLine?.[0];
+  let reply: Move | undefined;
+  try {
+    if (step?.uci) reply = new Chess(played.after).move(step.uci);
+  } catch { reply = undefined; }
+  const actualMove = gameReply(pgn, moment);
+  if (!reply) return { ...base, guarded: false, ...(actualMove ? { actual: actualMove } : {}) };
+
+  const after = new Chess(reply.after);
+  const attacked = hits(after, reply);
+  // A fork names at least two pieces worth defending; pawns don't count.
+  const pieces = attacked.filter(target => target.piece !== "p");
+  const forkTargets = pieces.length >= 2 &&
+    (after.inCheck() || moment.motif?.includes("fork") || VALUE[pieces[1]!.piece]! > VALUE[reply.piece]!)
+    && (!reply.captured || VALUE[pieces[0]!.piece]! >= VALUE[reply.captured]!) ? pieces.slice(0, 2) : null;
+  let consequence: Consequence;
+  let targets: Target[] = [];
+  if (after.isCheckmate()) consequence = "mate";
+  else if (forkTargets) { consequence = "fork"; targets = forkTargets; }
+  else if (reply.captured) {
+    consequence = "capture";
+    targets = [{ square: reply.isEnPassant() ? reply.to[0]! + reply.from[1] : reply.to, piece: reply.captured }];
+  } else if (pieces[0] && VALUE[pieces[0].piece]! > VALUE[reply.piece]! && pieces[0].piece !== "k") {
+    consequence = "attack"; targets = [pieces[0]];
+  } else if (after.inCheck()) consequence = "check";
+  else consequence = "quiet";
+
+  const threat = moment.evidence?.threat?.uci;
+  // Missed-threat drills ask for the threatened square, so their reply stays hidden until asked.
+  const guarded = trainable && (moment.kind === "missed-threat" || threat === reply.lan);
+  const happened = actualMove === undefined ? undefined : actualMove?.lan === reply.lan;
+  return {
+    ...base, reply, consequence, targets, guarded,
+    ...(happened === undefined ? {} : { happened }),
+    ...(actualMove && !happened ? { actual: actualMove } : {}),
+  };
+}
+
+const named = (target: Target) => `${PIECE[target.piece as keyof typeof PIECE]} on ${target.square}`;
+const pieceName = (move: Move) => PIECE[move.piece];
+
+/** One short line for a headline: what the move allowed, naming both sides. */
+export function headline(story: Story): string {
+  const { reply, consequence, targets } = story;
+  if (!reply || story.guarded) return moveCaption(story.played, story.owner[0] as "w" | "b");
+  const their = `their ${pieceName(reply)}`;
+  switch (consequence) {
+    case "mate": return `That allowed checkmate: ${reply.san}.`;
+    case "fork": return `That let ${their} fork your ${PIECE[targets[0]!.piece as keyof typeof PIECE]} and ${PIECE[targets[1]!.piece as keyof typeof PIECE]}.`;
+    case "capture": return `That let ${their} take your ${PIECE[targets[0]!.piece as keyof typeof PIECE]}.`;
+    case "attack": return `That let ${their} attack your ${PIECE[targets[0]!.piece as keyof typeof PIECE]}.`;
+    case "check": return `That let ${their} check your king.`;
+    default: return moveCaption(story.played, story.owner[0] as "w" | "b");
+  }
+}
+
+/** The full sentence beside the board: who moves what, where, and what it hits. */
+export function detail(story: Story): string {
+  const { reply, consequence, targets } = story;
+  if (!reply) return "";
+  if (story.guarded) return "Their reply stays hidden until you ask, so practice stays fresh.";
+  const done = story.happened === true;
+  const taken = reply.isEnPassant() ? reply.to[0]! + reply.from[1] : reply.to;
+  const motion = reply.captured
+    ? `${done ? "took" : "could take"} your ${PIECE[reply.captured]} on ${taken}`
+    : `${done ? "moved" : "could move"} from ${reply.from} to ${reply.to}`;
+  const their = `Their ${pieceName(reply)} ${motion}`;
+  const check = /\+$/.test(reply.san) ? " with check" : "";
+  let sentence: string;
+  switch (consequence) {
+    case "mate": sentence = `${their}: checkmate (${reply.san}).`; break;
+    case "fork": sentence = `${their}${check}, attacking your ${named(targets[0]!)} and your ${named(targets[1]!)} at once (${reply.san}).`; break;
+    case "capture": sentence = `${their}${check} (${reply.san}).`; break;
+    case "attack": sentence = `${their}${check}, attacking your ${named(targets[0]!)} (${reply.san}).`; break;
+    case "check": sentence = `${their} with check (${reply.san}).`; break;
+    default: sentence = `The engine’s reply ${done ? "was" : "would be"} ${reply.san}.`;
+  }
+  if (story.actual) sentence += ` In the game they played ${story.actual.san}.`;
+  return sentence;
+}
+
+/** Board text for screen readers, one state at a time. */
+export function describe(story: Story, step: Step): string {
+  const side = story.owner === "black" ? "Black" : "White";
+  const reply = story.reply && !story.guarded ? story.reply : undefined;
+  if (step === "before") return `Position before ${story.played.san}, ${side} at the bottom.`;
+  if (step === "played") return `After your ${story.played.san}, ${side} at the bottom${reply && story.consequence !== "quiet" ? `. Arrow: their ${reply.san} from ${reply.from} to ${reply.to}` : ""}${story.targets.length && reply ? `, outlining your ${story.targets.map(named).join(" and ")}` : ""}.`;
+  return `After their ${story.reply?.san ?? ""}, ${side} at the bottom${story.targets.length ? `. Outlined: your ${story.targets.map(named).join(" and ")}` : ""}.`;
+}
+
+export type Step = "before" | "played" | "reply";

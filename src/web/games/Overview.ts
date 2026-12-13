@@ -6,7 +6,9 @@ import { formatCount, gameDate, historyOffset, historyUrl, insightLabel, momentL
 import { isTrainableMoment } from "../../puzzles/eligibility.ts";
 import { symbolFor, symbolLabel, symbolNode } from "../symbols.ts";
 import { annotatedMove, annotation, button, el, errorText, link, message, moveNumberText, swing, winTrace } from "./dom.ts";
-import { playedCaption, position } from "./Report.ts";
+import { playedCaption } from "./Report.ts";
+import { storyBoard } from "./replay.ts";
+import { headline, readStory } from "./story.ts";
 import "./games.css";
 
 const reviewsPending = (progress: ImportProgress) =>
@@ -161,9 +163,8 @@ function takeaway(review: GameReview) {
   copy.append(context);
   if (example) {
     copy.append(annotatedMove(example.moveNumber, game.color, example.playedSan, annotation(example.kind)));
-    const reply = isTrainableMoment(example) ? undefined : example.evidence.punishLine?.[0]?.san;
-    const statement = el("h2", playedCaption(example) ?? `You played ${example.playedSan}.`,
-      reply && reply !== example.playedSan ? ` They could reply with ${reply}.` : "");
+    const story = readStory(example, game.color, game.pgn);
+    const statement = el("h2", story ? headline(story) : playedCaption(example) ?? `You played ${example.playedSan}.`);
     statement.className = "statement";
     copy.append(statement);
     const key = symbolFor(example.motif?.[0] ?? example.kind);
@@ -194,7 +195,7 @@ function takeaway(review: GameReview) {
   }
   copy.append(actions);
   if (example) {
-    const board = position(example, game.color);
+    const board = storyBoard(example, game.color, game.pgn);
     board.classList.add("latest-board");
     section.append(board);
   } else {

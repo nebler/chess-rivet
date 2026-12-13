@@ -1,0 +1,52 @@
+import { describe, expect, it } from "vitest";
+import { compare, recentTrend, topTheme } from "../../src/web/progress/summary.ts";
+
+const counts = (gamesReviewed: number, moments: number, byMotif: Record<string, number> = {}) =>
+  ({ gamesReviewed, moments, byKind: {}, byMotif });
+const row = (gamesPerSide: number, beforeAffected: number, afterAffected: number) =>
+  ({ theme: "fork", startedAt: 0, gamesPerSide, beforeAffected, afterAffected, availableBefore: 40, availableAfter: gamesPerSide });
+
+describe("topTheme", () => {
+  it("leads with the most frequent named theme and never with uncategorized moments", () => {
+    expect(topTheme(counts(1000, 750, { untagged: 400, fork: 300, pin: 50 }))).toEqual(
+      { theme: "fork", count: 300, moments: 750, gamesReviewed: 1000, tied: false });
+  });
+  it("marks ties and breaks them alphabetically", () => {
+    expect(topTheme(counts(10, 4, { pin: 2, fork: 2 }))).toMatchObject({ theme: "fork", tied: true });
+  });
+  it("is empty without named themes", () => {
+    expect(topTheme(counts(0, 0))).toBeUndefined();
+    expect(topTheme(counts(5, 3, { untagged: 3, fork: 0 }))).toBeUndefined();
+  });
+});
+
+describe("compare", () => {
+  it("waits when no games follow practice", () => {
+    expect(compare(row(0, 0, 0))).toMatchObject({ kind: "waiting", availableBefore: 40 });
+  });
+  it("refuses a direction below five games per side", () => {
+    expect(compare(row(4, 3, 0))).toEqual({ kind: "few", n: 4, before: 3, after: 0 });
+  });
+  it("reports fewer, same and more with percentage points and a small-sample flag", () => {
+    expect(compare(row(20, 8, 3))).toEqual({ kind: "compare", n: 20, before: 8, after: 3, direction: "fewer", points: 25, small: false });
+    expect(compare(row(10, 3, 3))).toMatchObject({ direction: "same", points: 0, small: false });
+    expect(compare(row(5, 0, 1))).toMatchObject({ direction: "more", points: 20, small: true });
+  });
+});
+
+describe("recentTrend", () => {
+  const data = (latest: number, previous?: [number, number], total = 60) => ({
+    lastGames: { ...counts(latest, latest / 2), limit: 30 },
+    ...(previous && { previous: counts(...previous) }),
+    totals: counts(total, 0),
+  });
+  it("compares equal windows only", () => {
+    expect(recentTrend(data(30, [30, 30]), 30)).toEqual({ kind: "compare", games: 30, latest: 0.5, previous: 1, direction: "fewer" });
+    expect(recentTrend(data(30, [30, 15]), 30)).toMatchObject({ direction: "same" });
+    expect(recentTrend(data(30, [20, 5], 50), 30)).toEqual({ kind: "needs-more", needed: 10, games: 30 });
+  });
+  it("says nothing without reviews or when the server sends no prior window", () => {
+    expect(recentTrend(data(0), 30)).toEqual({ kind: "none" });
+    expect(recentTrend(data(30, undefined, 90), 30)).toEqual({ kind: "none" });
+  });
+});
