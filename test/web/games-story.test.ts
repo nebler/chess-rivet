@@ -1,7 +1,7 @@
 import { Chess } from "chess.js";
 import { describe as group, expect, it } from "vitest";
 import type { MomentRecord } from "../../src/domain/types.ts";
-import { describe, detail, headline, readStory } from "../../src/web/games/story.ts";
+import { describe, detail, gameMoves, headline, readStory } from "../../src/web/games/story.ts";
 
 const step = (fen: string, uci: string) => {
   const move = new Chess(fen).move(uci);
@@ -41,13 +41,36 @@ group("readStory", () => {
     expect(story.guarded).toBe(true);
     expect(story.happened).toBe(false);
     expect(story.actual?.san).toBe("Nd6+");
-    // Guarded: no reply named before the owner asks.
-    expect(headline(story)).toBe("Your pawn moves to h1 and becomes a knight.");
-    expect(detail(story)).not.toMatch(/Nf6|f6/);
-    expect(describe(story, "played")).not.toMatch(/f6/);
+    // Guarded: the targets are named and outlined at once; the route and notation wait.
+    expect(headline(story)).toBe("That let their knight fork your king and queen.");
+    expect(detail(story)).toBe("Outlined: your king on e8 and queen on d7. Find where their knight goes, then show the threat.");
+    for (const text of [headline(story), detail(story), describe(story, "played")]) {
+      expect(text).not.toMatch(/Nf6|f6|e4|h1=Q/);
+    }
+    expect(describe(story, "played")).toBe("After your h1=N, Black at the bottom. Outlined: your king on e8 and queen on d7.");
     const shown = { ...story, guarded: false };
-    expect(detail(shown)).toBe("Their knight could move from e4 to f6 with check, attacking your king on e8 and your queen on d7 at once (Nf6+). In the game they played Nd6+.");
-    expect(describe(shown, "played")).toMatch(/Arrow: their Nf6\+ from e4 to f6, outlining your king on e8 and queen on d7/);
+    expect(detail(shown)).toBe("Nf6+ from e4 would hit your king on e8 and queen on d7. In the game they played Nd6+ instead.");
+    expect(describe(shown, "played")).toMatch(/Arrow: their Nf6\+ from e4 to f6\. Outlined: your king on e8 and queen on d7/);
+  });
+
+  it("reads a parsed game once and shares it across moments", () => {
+    const moves = gameMoves(gamePgn)!;
+    expect(moves.map(move => move.san)).toEqual(["h1=N", "Nd6+"]);
+    const story = readStory(moment(forkFen, "h2h1n", "e4f6"), "black", moves)!;
+    expect(story.actual?.san).toBe("Nd6+");
+    expect(gameMoves("garbage ((")).toBeUndefined();
+    expect(gameMoves(undefined)).toBeUndefined();
+  });
+
+  it("doesn't call it a fork when the forking piece can simply be taken", () => {
+    // Same fork, but the g7 pawn can take the knight on f6.
+    const fen = "4k3/3q2p1/8/8/4N3/8/7p/4K3 b - - 0 14";
+    const story = readStory(moment(fen, "h2h1n", "e4f6", { motif: ["fork"] }), "black")!;
+    expect(story.capturable).toBe(true);
+    expect(story.consequence).toBe("check");
+    expect(story.targets).toEqual([]);
+    expect(headline(story)).toBe("That let their knight check your king.");
+    expect(detail(story)).toBe("Nf6+ from e4 would check your king, though you could take that piece.");
   });
 
   it("shows the fork straight away when the moment isn't a practice position", () => {
@@ -67,7 +90,7 @@ group("readStory", () => {
     expect(story.targets).toEqual([{ square: "e5", piece: "n" }]);
     expect(story.happened).toBe(true);
     expect(headline(story)).toBe("That let their pawn take your knight.");
-    expect(detail(story)).toBe("Their pawn took your knight on e5 (dxe5).");
+    expect(detail(story)).toBe("dxe5 took your knight on e5.");
   });
 
   it("calls a mating reply checkmate", () => {
@@ -75,7 +98,9 @@ group("readStory", () => {
     const story = readStory(moment(fen, "g8f6", "h5f7"), "black")!;
     expect(story.consequence).toBe("mate");
     expect(headline(story)).toBe("That allowed checkmate: Qxf7#.");
-    expect(detail(story)).toBe("Their queen could take your pawn on f7: checkmate (Qxf7#).");
+    expect(detail(story)).toBe("Qxf7# from h5 would be checkmate.");
+    // A guarded mate keeps its notation back.
+    expect(headline({ ...story, guarded: true })).toBe("That allowed checkmate in one.");
   });
 
   it("falls back to the played move when the reply threatens nothing", () => {

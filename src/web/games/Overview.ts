@@ -33,7 +33,9 @@ function summary(data: ImportProgress) {
     empty: "No games found",
     complete: reviewing ? "Reviewing games" : "Chess.com history",
   } satisfies Record<ImportProgress["discoveryStatus"], string>;
-  const stats = [
+  // A finished import with every game reviewed needs one number, not two equal ones.
+  const done = data.discoveryStatus === "complete" && !reviewing && !data.gamesFailed && data.gamesReviewed === data.gamesFound;
+  const stats = done ? [[data.gamesReviewed === 1 ? "game reviewed" : "games reviewed", formatCount(data.gamesReviewed)]] : [
     ["Games found", formatCount(data.gamesFound)],
     ["Reviewed", formatCount(data.gamesReviewed)],
     ...(data.gamesFailed ? [["Review failures", formatCount(data.gamesFailed)]] : []),
@@ -42,6 +44,7 @@ function summary(data: ImportProgress) {
   counts.className = "import-counts";
   const section = el("section", el("div", el("h2", titles[data.discoveryStatus]), el("p", `@${data.playerId}`)));
   section.className = "import-summary";
+  if (done) section.dataset.status = "done";
   if (data.gamesFound || data.discoveryStatus === "empty") section.append(counts);
   if (data.discoveryStatus === "discovering" || reviewing) {
     const bar = el("progress");
@@ -152,6 +155,7 @@ function takeaway(review: GameReview) {
   const detail = insight?.explanation ?? example?.evidence.explanation?.[0];
   const section = el("article");
   section.className = "latest-review hero";
+  let board: HTMLElement | undefined;
   const copy = el("div");
   copy.className = "latest-copy";
   const opponent = `${game.opponent || "unknown opponent"}${game.opponentRating > 0 ? ` ${game.opponentRating}` : ""}`;
@@ -164,6 +168,7 @@ function takeaway(review: GameReview) {
   if (example) {
     copy.append(annotatedMove(example.moveNumber, game.color, example.playedSan, annotation(example.kind)));
     const story = readStory(example, game.color, game.pgn);
+    board = storyBoard(story, game.color);
     const statement = el("h2", story ? headline(story) : playedCaption(example) ?? `You played ${example.playedSan}.`);
     statement.className = "statement";
     copy.append(statement);
@@ -194,8 +199,7 @@ function takeaway(review: GameReview) {
     actions.append(link("Read the game review", reportUrl(game.gameId), "button-primary review-link"));
   }
   copy.append(actions);
-  if (example) {
-    const board = storyBoard(example, game.color, game.pgn);
+  if (board) {
     board.classList.add("latest-board");
     section.append(board);
   } else {

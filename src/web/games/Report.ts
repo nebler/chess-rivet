@@ -8,7 +8,7 @@ import { formatCount, gameDate, historyOffset, historyUrl, insightLabel, momentL
 import { symbolFor, symbolNode } from "../symbols.ts";
 import { annotation, button, el, errorText, link, message, resultMark, swing } from "./dom.ts";
 import { storyBoard } from "./replay.ts";
-import { headline, readStory } from "./story.ts";
+import { gameMoves, headline, readStory, type GameMoves } from "./story.ts";
 import "./games.css";
 
 export function playedCaption(moment: MomentRecord) {
@@ -21,7 +21,7 @@ export function playedCaption(moment: MomentRecord) {
   }
 }
 
-function momentCard(moment: MomentRecord, game: GameRecord, index: number, takeaways: ReadonlySet<string>) {
+function momentCard(moment: MomentRecord, game: GameRecord, moves: GameMoves | undefined, index: number, takeaways: ReadonlySet<string>) {
   const category = el("p", symbolNode(symbolFor(moment.kind)), el("b", momentLabel(moment.kind)), ` · Move ${moment.moveNumber}`);
   category.className = "tag";
   const mark = el("span", annotation(moment.kind));
@@ -36,17 +36,19 @@ function momentCard(moment: MomentRecord, game: GameRecord, index: number, takea
   header.className = "moment-heading";
   header.id = `ply-${moment.ply}`;
   header.tabIndex = -1;
-  const story = readStory(moment, game.color, game.pgn);
+  const story = readStory(moment, game.color, moves);
   const caption = story ? headline(story) : playedCaption(moment);
   if (caption) {
     const line = el("p", caption);
     line.className = "moment-headline";
     header.append(line);
   }
+  // The reason and the win-chance drop come before the board, so a phone shows both at once.
+  header.append(scores);
   const details = el("div");
   details.className = "moment-copy";
   if (moment.motif?.length) details.append(motifs);
-  details.append(...explanation, scores);
+  details.append(...explanation);
   if (isTrainableMoment(moment)) {
     const query = new URLSearchParams({ moment: moment.momentId });
     details.append(link("Practice this position", `/drills?${query}`, "button-primary review-link"));
@@ -57,7 +59,7 @@ function momentCard(moment: MomentRecord, game: GameRecord, index: number, takea
     const query = new URLSearchParams({ view: "moment", game: game.gameId, ply: String(moment.ply), hash: game.pgnHash });
     details.append(link(`Replay move ${moment.moveNumber}`, `/analysis?${query}`, "review-link"));
   }
-  const card = el("article", header, storyBoard(moment, game.color, game.pgn), details);
+  const card = el("article", header, storyBoard(story, game.color), details);
   card.id = `moment-${index + 1}`;
   card.tabIndex = -1;
   card.className = "report-moment";
@@ -119,11 +121,12 @@ function showReview(data: GameReview) {
   }
 
   const takeaways = new Set((insights ?? []).map(({ explanation }) => explanation));
+  const moves = moments.length ? gameMoves(game.pgn) : undefined;
   const pointsHead = el("div", el("h2", "Turning points"));
   pointsHead.className = "ledger-head";
   const turningPoints = el("section", pointsHead);
   moments.forEach((moment, index) => {
-    const card = momentCard(moment, game, index, takeaways);
+    const card = momentCard(moment, game, moves, index, takeaways);
     const previous = moments[index - 1];
     const next = moments[index + 1];
     const nav = el("nav");

@@ -1,10 +1,9 @@
-import type { Move } from "chess.js";
-import type { Color, MomentRecord } from "../../domain/types.ts";
+import type { Color } from "../../domain/types.ts";
 import { Stage, wait } from "../analysis/shared/stage.ts";
 import { el } from "./dom.ts";
-import { describe, detail, readStory, type Step, type Story } from "./story.ts";
+import { describe, detail, type Step, type Story } from "./story.ts";
 
-const isKnightJump = (move: Move) => {
+const isKnightJump = (move: { readonly from: string; readonly to: string }) => {
   const dx = Math.abs(move.from.charCodeAt(0) - move.to.charCodeAt(0));
   const dy = Math.abs(Number(move.from[1]) - Number(move.to[1]));
   return dx * dy === 2;
@@ -21,16 +20,18 @@ function stepButton(text: string, label: string) {
 
 /**
  * The turning point on a board that explains itself: the position after your move with their
- * reply drawn as an arrow and the pieces it hits outlined, plus a three-step replay.
+ * reply drawn as an arrow and the pieces it hits outlined, plus a three-step replay. On a
+ * practice position the outlined pieces show at once, but the reply's route and notation
+ * wait for "Show threat".
  */
-export function storyBoard(moment: MomentRecord, color: Color, pgn?: string) {
-  const read = readStory(moment, color, pgn);
+export function storyBoard(read: Story | null, color: Color) {
   if (!read) {
     const unavailable = el("p", "Position unavailable.");
     unavailable.className = "report-position story-unavailable";
     return unavailable;
   }
   const story: Story = read;
+  const reply = story.reply;
   let revealed = !story.guarded;
   const shown = (): Story => ({ ...story, guarded: !revealed });
   const stage = new Stage(color, { coords: true });
@@ -40,41 +41,49 @@ export function storyBoard(moment: MomentRecord, color: Color, pgn?: string) {
   if (story.guarded) figure.dataset.guarded = "true";
   const text = el("p");
   text.className = "story-detail";
+  text.setAttribute("aria-live", "polite");
   const caption = el("figcaption", text);
   const steps = el("div");
   steps.className = "story-steps";
   steps.setAttribute("role", "group");
   steps.setAttribute("aria-label", "Replay this turning point");
-  const replay = stepButton("Replay", `Replay ${story.played.san}${story.reply ? " and their reply" : ""}`);
+  const replayLabel = () => `Replay ${story.played.san}${reply && revealed ? " and their reply" : ""}`;
+  const replay = stepButton("Replay", replayLabel());
   replay.classList.add("story-replay");
   const before = stepButton("Before", `Position before ${story.played.san}`);
   before.dataset.step = "before";
   const yours = stepButton(story.played.san, `After your ${story.played.san}`);
   yours.dataset.step = "played";
-  const theirs = story.reply ? stepButton(revealed ? story.reply.san : "Their reply", "Their reply") : undefined;
-  if (theirs) theirs.dataset.step = "reply";
+  // On a practice position the reply's notation isn't in the page until it is asked for.
+  const theirs = reply ? stepButton(revealed ? reply.san : "", revealed ? `Their reply ${reply.san}` : "") : undefined;
+  if (theirs) {
+    theirs.dataset.step = "reply";
+    theirs.hidden = !revealed;
+  }
   const stepButtons = [before, yours, ...(theirs ? [theirs] : [])];
-  steps.append(replay, ...stepButtons);
+  const reveal = reply && !revealed ? stepButton("Show threat", "Show their threat on the board") : undefined;
+  reveal?.classList.add("story-reveal");
+  steps.append(replay, ...stepButtons, ...(reveal ? [reveal] : []));
   caption.append(steps);
   figure.append(caption);
 
   let run = 0;
-  const threatening = () => revealed && story.reply && story.consequence !== "quiet";
+  const threatening = () => revealed && reply && story.consequence !== "quiet";
+  const ringTargets = () => { for (const target of story.targets) stage.ring(target.square, "threat"); };
 
   function marks(step: Step) {
-    const reply = story.reply;
     if (step === "played") {
       stage.wash(story.played.from, story.played.to);
+      if (reply) ringTargets();
       if (!threatening() || !reply) return;
       if (isKnightJump(reply)) stage.knightArrow(reply.from, reply.to, "threat");
       else stage.arrow(reply.from, reply.to, "threat");
-      for (const target of story.targets) stage.ring(target.square, "threat");
     } else if (step === "reply" && reply) {
       stage.wash(reply.from, reply.to);
+      ringTargets();
       for (const target of story.targets) {
-        stage.ring(target.square, "threat");
         if (target.square === reply.to || story.consequence === "capture") continue;
-        if (isKnightJump({ ...reply, from: reply.to, to: target.square } as Move)) stage.knightArrow(reply.to, target.square, "threat");
+        if (isKnightJump({ from: reply.to, to: target.square })) stage.knightArrow(reply.to, target.square, "threat");
         else stage.arrow(reply.to, target.square, "threat", { thin: true, stopShort: true });
       }
     }
@@ -83,7 +92,6 @@ export function storyBoard(moment: MomentRecord, color: Color, pgn?: string) {
   function paint(step: Step) {
     figure.dataset.step = step;
     for (const button of stepButtons) button.setAttribute("aria-pressed", String(button.dataset.step === step));
-    if (theirs && story.reply) theirs.textContent = revealed ? story.reply.san : "Their reply";
     text.textContent = step === "before" ? `Before ${story.played.san}. ${story.owner === "black" ? "Black" : "White"} to move.`
       : detail(shown()) || "";
     text.hidden = !text.textContent;
@@ -93,7 +101,7 @@ export function storyBoard(moment: MomentRecord, color: Color, pgn?: string) {
   /** Jump straight to a step. */
   function show(step: Step) {
     run++;
-    stage.set(step === "before" ? story.fen : step === "played" ? story.played.after : story.reply!.after);
+    stage.set(step === "before" ? story.fen : step === "played" ? story.played.after : reply!.after);
     marks(step);
     paint(step);
   }
@@ -110,12 +118,12 @@ export function storyBoard(moment: MomentRecord, color: Color, pgn?: string) {
     if (mine !== run) return;
     marks("played");
     paint("played");
-    if (!story.reply || !revealed) return;
+    if (!reply || !revealed) return;
     await wait(pause + 250);
     if (mine !== run) return;
     stage.clear();
     stage.wash(story.played.from, story.played.to);
-    await stage.play(story.reply);
+    await stage.play(reply);
     if (mine !== run) return;
     stage.clear();
     marks("reply");
@@ -125,13 +133,18 @@ export function storyBoard(moment: MomentRecord, color: Color, pgn?: string) {
   replay.addEventListener("click", () => { void play(); });
   before.addEventListener("click", () => show("before"));
   yours.addEventListener("click", () => show("played"));
-  theirs?.addEventListener("click", () => {
-    if (!revealed) {
-      revealed = true;
-      replay.setAttribute("aria-label", `Replay ${story.played.san} and their reply`);
-      figure.dataset.guarded = "revealed";
-    }
-    show("reply");
+  theirs?.addEventListener("click", () => show("reply"));
+  reveal?.addEventListener("click", () => {
+    revealed = true;
+    figure.dataset.guarded = "revealed";
+    replay.setAttribute("aria-label", replayLabel());
+    theirs!.textContent = reply!.san;
+    theirs!.setAttribute("aria-label", `Their reply ${reply!.san}`);
+    theirs!.hidden = false;
+    // The arrow appears on the position after your move; the reply is one more step.
+    show("played");
+    theirs!.focus();
+    reveal.remove();
   });
   show("played");
   return figure;

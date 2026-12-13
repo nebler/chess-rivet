@@ -139,6 +139,8 @@
 .moment-heading .tag { color: var(--ink-2); }
 .moment-heading h3 { font-size: 32px; font-weight: 550; letter-spacing: -.025em; line-height: 1.1; }
 .moment-heading h3 .ann { color: var(--mistake); }
+.moment-headline { font-size: 18px; font-weight: 550; line-height: 1.35; max-width: 56ch; }
+.moment-heading .swing { margin-top: 8px; }
 .moment-nav {
   grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
   gap: 0 12px; padding-block: 4px; border-top: 1px solid var(--hair); font-size: 15px; color: var(--ink-2);
@@ -165,7 +167,7 @@
 .story-steps .control[aria-pressed="true"] { background: none; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink); }
 .story-steps .story-replay { margin-right: 6px; color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 .story-steps .story-replay::before { content: ""; width: 0; height: 0; border-block: 5px solid transparent; border-left: 8px solid currentColor; }
-.story[data-guarded="true"] .story-step[data-step="reply"] { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--ink-3); }
+.story-steps .story-reveal { color: var(--ink); font-weight: 650; box-shadow: inset 0 0 0 1.5px var(--mistake); }
 
 /* Win chance before → after, as one bar. */
 .swing { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 6px 12px; width: 100%; max-width: 360px; font-size: 14px; color: var(--ink-3); }
@@ -188,14 +190,18 @@
   .latest-review { display: flex; flex-direction: column; gap: 0; container-type: inline-size; }
   .latest-copy { display: contents; }
   .latest-review .latest-context { order: 1; }
-  .latest-review .annot { order: 2; margin-top: 8px; }
-  .latest-review .statement { order: 3; margin: 10px 0 24px; }
-  .latest-review .latest-board { order: 4; width: 100%; max-width: 560px; }
-  .latest-review .tag { order: 5; margin-top: 28px; }
-  .latest-review .swing { order: 6; }
+  .latest-review .annot { order: 2; margin-top: 4px; font-size: min(64px, 100cqi / (2 + .65 * var(--move-length))); line-height: 1; }
+  .latest-review .statement { order: 3; margin: 8px 0 12px; font-size: 22px; line-height: 1.2; }
+  .latest-context { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .latest-context span { display: inline; }
+  /* Reason and win-chance drop first, then the board: all of it on one phone screen. */
+  .latest-review .swing { order: 4; margin: 0 0 14px; max-width: none; }
+  .latest-review .latest-board { order: 5; width: 100%; max-width: 560px; }
+  .latest-review .tag { order: 6; margin-top: 24px; }
   .latest-review .why { order: 7; }
-  .latest-review .actions { order: 8; }
-  .latest-review .swing + .actions { margin-top: 8px; }
+  .latest-review .actions { order: 8; margin-top: 24px; }
+  .latest-review .swing-figures { font-size: 22px; }
+  .latest-review .trace-svg { height: 36px; }
   .import-counts { margin-left: 0; }
   .games-lower { display: block; }
   .games-lower .ledger { margin-top: 72px; }
@@ -208,8 +214,24 @@
   .game-row-date { grid-area: meta; font-size: 14px; }
   .game-row-opening { grid-area: opening; font-size: 14px; }
   .game-row-result { grid-area: result; text-align: right; font-size: 14px; }
-  .report-header { margin-bottom: 32px; }
-  .report-moment { grid-template: "heading" "board" "copy" / minmax(0, 1fr); gap: 18px; }
+  .report-header { margin-bottom: 20px; }
+  .report-header.hero { padding-block: 16px; gap: 2px; }
+  .report-header h2 { font-size: 26px; }
+  .review-insights + .game-turning-points { margin-top: 28px; }
+  .game-turning-points { gap: 16px; }
+  .game-turning-points > .ledger-head { margin-bottom: 0; padding-top: 12px; }
+  .report-moment { grid-template: "heading" "board" "copy" / minmax(0, 1fr); gap: 14px; }
+  .moment-heading .swing { margin-top: 6px; }
+  /* Games and review headings: one compact line above the hero panel. */
+  main:has(.games-banner, .report-content) > .page-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 16px; padding: 14px 0 10px; }
+  main:has(.games-banner, .report-content) > .page-heading h1 { font-size: 26px; }
+  main:has(.games-banner) > .page-heading .page-lede { margin-top: 0; }
+  main:has(.report-content) .report-back { margin-top: -6px; min-height: 36px; }
+  .import-summary { gap: 4px 16px; padding: 8px 0; margin-bottom: 14px; font-size: 14px; }
+  .import-summary[data-status="done"] { flex-wrap: nowrap; justify-content: space-between; }
+  .import-summary[data-status="done"] h2 {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
   .report-moment .story { width: min(100%, 26rem); }
   .story-steps .control { min-height: 44px; }
   .moment-heading h3 { font-size: 26px; }
