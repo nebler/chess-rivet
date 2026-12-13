@@ -80,3 +80,14 @@ export function comparableWindow(reviewed: number, games: number, sizes: readonl
 export function groupGames(selection: string): string {
   return selection === "rematch" ? "Nemesis practice games" : `rated ${selection} games`;
 }
+
+/** The theme whose before/after comparison the hero already shows, if any. */
+export function heroComparisonTheme(data: Pick<PlayerProgress, "totals" | "recurrence">): string | undefined {
+  const top = topTheme(data.totals);
+  return top && data.recurrence?.some(row => row.theme === top.theme) ? top.theme : undefined;
+}
+
+/** The before/after details open on a theme the hero is not already showing, when there is one. */
+export function defaultPracticeTheme(rows: Pick<ThemeRecurrence, "theme">[], shown?: string): string | undefined {
+  return (rows.find(row => row.theme !== shown) ?? rows[0])?.theme;
+}

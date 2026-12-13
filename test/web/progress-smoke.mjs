@@ -97,8 +97,18 @@ try {
       await page.waitForFunction(() => !document.querySelector(".progress-page > [role=status]") && document.querySelector(".progress-hero"));
     };
 
+    // The last Analysis try of this session, as the board stores it.
+    await page.evaluateOnNewDocument(() => sessionStorage.setItem("chess-rivet:last-analysis:v2", JSON.stringify({
+      player: "fixture", game: "g1", hash: "rev", opponent: "AnExtremelyLongOpponentHandle42", ply: 27, number: 14,
+      san: "h1=N", hinted: true, verdict: "failed",
+    })));
     await page.goto(origin + "/progress");
     await page.waitForSelector(".progress-hero");
+
+    // The breadcrumb names the real verdict, says it is the last try and unscored, and links back to that moment.
+    assert.equal(await text(".recent-analysis .recent-analysis-result"), "Last try: h1=N didn’t hold · Hint used · Unscored analysis");
+    assert.deepEqual(await page.$eval(".recent-analysis a", a => [a.textContent, a.getAttribute("href"), a.title]),
+      ["Review move 14 vs AnExtremelyLongOppone…", "/analysis?view=moment&game=g1&ply=27&hash=rev", "AnExtremelyLongOpponentHandle42"]);
 
     // The answer panel: top theme, real-game counts, one action that practices that theme.
     const hero = await text(".progress-hero");
@@ -149,8 +159,13 @@ try {
     assert.equal(await page.$eval(".trend-bars", n => n.children.length), 12);
     await page.select(".trend-card select", "fork");
 
-    // All practiced themes, including one too small to compare.
+    // All practiced themes, opening on one the hero does not already show; the hero's theme stays selectable.
+    assert.match(await text('[data-section="practice"] > summary'), /Before and after practice 1 more theme/);
     await page.click('[data-section="practice"] > summary');
+    assert.equal(await page.$eval(".practice-effect select", n => n.value), "pin");
+    assert.deepEqual(await page.$$eval(".practice-effect option", all => all.map(o => o.textContent)), ["Fork (shown above)", "Pin"]);
+    await page.select(".practice-effect select", "fork");
+    assert.match(await text('.practice-effect [aria-live="polite"]'), /8 of 20.*3 of 20/);
     await page.select(".practice-effect select", "pin");
     const pin = await text('.practice-effect [aria-live="polite"]');
     assert.match(pin, /Before 1 of 3 · After 0 of 3.*Too few games to compare: 3 reviewed games on each side so far/);
@@ -193,6 +208,8 @@ try {
     assert.match(daily, /reviewed rated daily games/);
     assert.doesNotMatch(daily, /percentage|fewer games|more games/);
     assert.equal(await page.$(".progress-hero meter"), null);
+    // Its only practiced theme is the one the hero shows: no second copy below.
+    assert.equal(await page.$('[data-section="practice"]'), null);
 
     // Nemesis practice: no rated before/after section at all.
     await group("rematch");
@@ -210,6 +227,14 @@ try {
     assert.equal(await page.$eval(".progress-recent select", n => n.value), "10");
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Recent games to count");
     assert.match(await text(".progress-verdict"), /^More flagged moments per game than the previous 10 games/);
+
+    if (phone) {
+      // The smallest phones: the breadcrumb and filters wrap instead of overflowing.
+      await page.setViewport({ width: 320, height: 700, isMobile: true, hasTouch: true });
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "progress overflows at 320px");
+      const note = await page.$eval(".recent-analysis", n => n.getBoundingClientRect().right);
+      assert(note <= 320, `breadcrumb ends at ${note}px`);
+    }
 
     assert.deepEqual(errors, []);
     await page.close();

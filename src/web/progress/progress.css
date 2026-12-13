@@ -8,8 +8,8 @@
   display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: -4px 0 18px; padding: 10px 14px;
   border-left: 3px solid var(--action-text); background: var(--surface, transparent); color: var(--ink-2); font-size: 15px; line-height: 1.4;
 }
-.recent-analysis span { min-width: 0; color: var(--ink-3); font-size: 14px; }
-#app .recent-analysis a { color: var(--action-text); font-weight: 600; text-underline-offset: 3px; white-space: nowrap; }
+.recent-analysis span { min-width: 0; overflow-wrap: anywhere; color: var(--ink-3); font-size: 14px; }
+#app .recent-analysis a { color: var(--action-text); font-weight: 600; text-underline-offset: 3px; overflow-wrap: anywhere; }
 
 /* The answer panel: a compact theme block with its action, then the real-game counts beside it. */
 .progress-hero.hero { padding: 32px 40px; }

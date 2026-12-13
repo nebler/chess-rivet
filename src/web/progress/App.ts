@@ -2,7 +2,7 @@ import { motifLabel } from "../../domain/motifs.ts";
 import type { PlayerProgress, ThemeRecurrence } from "../../progress/query.ts";
 import { recentAnalysisPractice } from "../analysisPractice.ts";
 import { symbolFor, symbolNode } from "../symbols.ts";
-import { comparableWindow, compare, groupGames, recentTrend, topTheme, WINDOW_SIZES } from "./summary.ts";
+import { comparableWindow, compare, defaultPracticeTheme, groupGames, heroComparisonTheme, recentTrend, topTheme, WINDOW_SIZES } from "./summary.ts";
 import "./progress.css";
 
 type Credentials = { player: string; token: string };
@@ -303,13 +303,16 @@ function trend(data: PlayerProgress, previous?: HTMLElement) {
   return section;
 }
 
-/** Every practiced theme, one at a time. The summary already shows the leading theme. */
-function afterPractice(rows: ThemeRecurrence[], limit: number, data: PlayerProgress, group: string, open: OpenState, previous?: string) {
+/**
+ * Every practiced theme, one at a time. The summary already shows the leading theme, so this opens on
+ * another one; the leading theme stays in the list, marked as shown above.
+ */
+function afterPractice(rows: ThemeRecurrence[], limit: number, data: PlayerProgress, group: string, open: OpenState, shown?: string, previous?: string) {
   const section = el("div");
   section.className = "practice-effect";
-  const themes = el("select", ...rows.map(row => new Option(label(row.theme), row.theme)));
+  const themes = el("select", ...rows.map(row => new Option(row.theme === shown ? `${label(row.theme)} (shown above)` : label(row.theme), row.theme)));
   themes.setAttribute("aria-label", "Theme for before and after practice");
-  if (previous && rows.some(r => r.theme === previous)) themes.value = previous;
+  themes.value = previous && rows.some(r => r.theme === previous) ? previous : defaultPracticeTheme(rows, shown)!;
   const body = el("div");
   body.setAttribute("aria-live", "polite");
   body.setAttribute("aria-atomic", "true");
@@ -449,10 +452,14 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
       const chart = trend(data, previous?.querySelector<HTMLElement>(".trend-card") ?? undefined);
       more.append(disclosure("weekly", open, "Flagged moments by week", weeks.length ? "Last 12 weeks" : "No reviews in 12 weeks", chart));
       const rows = data.recurrence ?? [];
-      if (rows.length) {
+      // The hero shows the leading theme's comparison; a list holding only that theme would repeat it.
+      const shown = heroComparisonTheme(data);
+      if (rows.some(row => row.theme !== shown)) {
         const prior = previous?.querySelector<HTMLSelectElement>(".practice-effect select")?.value;
-        more.append(disclosure("practice", open, "Before and after practice", plural(rows.length, "practiced theme"),
-          afterPractice(rows, data.lastGames.limit, data, group, open, prior)));
+        const others = rows.filter(row => row.theme !== shown).length;
+        more.append(disclosure("practice", open, "Before and after practice",
+          shown ? `${plural(others, "more theme")}` : plural(rows.length, "practiced theme"),
+          afterPractice(rows, data.lastGames.limit, data, group, open, shown, prior)));
       }
     }
     if (data.practiceByTheme.length) {

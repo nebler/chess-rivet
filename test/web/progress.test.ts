@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { comparableWindow, compare, groupGames, recentTrend, topTheme } from "../../src/web/progress/summary.ts";
+import { comparableWindow, compare, defaultPracticeTheme, groupGames, heroComparisonTheme, recentTrend, topTheme } from "../../src/web/progress/summary.ts";
 
 const counts = (gamesReviewed: number, moments: number, byMotif: Record<string, number> = {}) =>
   ({ gamesReviewed, moments, byKind: {}, byMotif });
@@ -68,5 +68,22 @@ describe("groupGames", () => {
   it("never calls Nemesis practice games rated", () => {
     expect(groupGames("rematch")).toBe("Nemesis practice games");
     expect(groupGames("blitz")).toBe("rated blitz games");
+  });
+});
+
+describe("before and after details", () => {
+  const themed = (theme: string) => ({ ...row(20, 8, 3), theme });
+  it("knows which theme the hero already compares", () => {
+    const totals = counts(100, 50, { fork: 20, pin: 5 });
+    expect(heroComparisonTheme({ totals, recurrence: [themed("pin"), themed("fork")] })).toBe("fork");
+    expect(heroComparisonTheme({ totals, recurrence: [themed("pin")] })).toBeUndefined();
+    expect(heroComparisonTheme({ totals })).toBeUndefined();
+  });
+  it("opens on a theme the hero is not showing, falling back to the only one", () => {
+    expect(defaultPracticeTheme([themed("fork"), themed("pin")], "fork")).toBe("pin");
+    expect(defaultPracticeTheme([themed("fork"), themed("pin")], "pin")).toBe("fork");
+    expect(defaultPracticeTheme([themed("fork")], "fork")).toBe("fork");
+    expect(defaultPracticeTheme([themed("fork")])).toBe("fork");
+    expect(defaultPracticeTheme([])).toBeUndefined();
   });
 });
