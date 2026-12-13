@@ -8,7 +8,7 @@ import { formatCount, gameDate, historyOffset, historyUrl, insightLabel, momentL
 import { symbolFor, symbolNode } from "../symbols.ts";
 import { annotation, button, el, errorText, link, message, resultMark, swing } from "./dom.ts";
 import { storyBoard } from "./replay.ts";
-import { gameMoves, headline, readStory, type GameMoves } from "./story.ts";
+import { gameMoves, headline, readStory, revealsReply, type GameMoves, type Story } from "./story.ts";
 import "./games.css";
 
 export function playedCaption(moment: MomentRecord) {
@@ -22,44 +22,60 @@ export function playedCaption(moment: MomentRecord) {
 }
 
 function momentCard(moment: MomentRecord, game: GameRecord, moves: GameMoves | undefined, index: number, takeaways: ReadonlySet<string>) {
-  const category = el("p", symbolNode(symbolFor(moment.kind)), el("b", momentLabel(moment.kind)), ` · Move ${moment.moveNumber}`);
+  // The threat type rides on the category line, so the board's actions follow the board directly.
+  const themes = (moment.motif ?? []).map((motif) => motifLabel(motif).toLowerCase());
+  const category = el("p", symbolNode(symbolFor(moment.kind)), el("b", momentLabel(moment.kind)),
+    ` · Move ${moment.moveNumber}`, ...themes.map((theme) => ` · ${theme}`));
   category.className = "tag";
   const mark = el("span", annotation(moment.kind));
   mark.className = "ann";
   const heading = el("h3", `You played ${moment.playedSan}`, mark);
-  const motifs = el("p", ...(moment.motif ?? []).map((motif) => el("span", symbolNode(symbolFor(motif)), motifLabel(motif))));
-  motifs.className = "moment-themes";
+  const story = readStory(moment, game.color, moves);
+  // On a practice position, sentences that name the reply wait for "Show threat".
   const explanation = (moment.evidence.explanation ?? [])
-    .filter((sentence) => !takeaways.has(sentence)).map((sentence) => el("p", sentence));
+    .filter((sentence) => !takeaways.has(sentence)).map((sentence) => {
+      const node = el("p", sentence);
+      if (story && revealsReply(story, sentence)) {
+        node.hidden = true;
+        node.dataset.afterReveal = "";
+      }
+      return node;
+    });
   const scores = swing(moment.beforeWin, moment.afterWin);
   const header = el("header", category, heading);
   header.className = "moment-heading";
   header.id = `ply-${moment.ply}`;
   header.tabIndex = -1;
-  const story = readStory(moment, game.color, moves);
   const caption = story ? headline(story) : playedCaption(moment);
-  if (caption) {
-    const line = el("p", caption);
-    line.className = "moment-headline";
-    header.append(line);
-  }
+  const line = el("p", caption ?? "");
+  line.className = "moment-headline";
+  line.setAttribute("aria-live", "polite");
+  if (caption) header.append(line);
   // The reason and the win-chance drop come before the board, so a phone shows both at once.
   header.append(scores);
   const details = el("div");
   details.className = "moment-copy";
-  if (moment.motif?.length) details.append(motifs);
-  details.append(...explanation);
+  // Practice and the analysis replay come straight after the board's own controls.
+  const actions = el("div");
+  actions.className = "moment-actions";
   if (isTrainableMoment(moment)) {
     const query = new URLSearchParams({ moment: moment.momentId });
-    details.append(link("Practice this position", `/drills?${query}`, "button-primary review-link"));
-  } else if (moment.bestSan && moment.bestSan !== moment.playedSan) {
-    details.append(el("p", `Engine’s choice: ${moment.bestSan}`));
+    actions.append(link("Practice this position", `/drills?${query}`, "button-primary review-link"));
   }
   if (game.result === "loss") {
     const query = new URLSearchParams({ view: "moment", game: game.gameId, ply: String(moment.ply), hash: game.pgnHash });
-    details.append(link(`Replay move ${moment.moveNumber}`, `/analysis?${query}`, "review-link"));
+    actions.append(link(`Replay move ${moment.moveNumber}`, `/analysis?${query}`, "review-link"));
   }
-  const card = el("article", header, storyBoard(story, game.color), details);
+  if (actions.childElementCount) details.append(actions);
+  if (!isTrainableMoment(moment) && moment.bestSan && moment.bestSan !== moment.playedSan) {
+    details.append(el("p", `Engine’s choice: ${moment.bestSan}`));
+  }
+  details.append(...explanation);
+  const onReveal = (shown: Story) => {
+    line.textContent = headline(shown);
+    for (const node of details.querySelectorAll<HTMLElement>("[data-after-reveal]")) node.hidden = false;
+  };
+  const card = el("article", header, storyBoard(story, game.color, { onReveal }), details);
   card.id = `moment-${index + 1}`;
   card.tabIndex = -1;
   card.className = "report-moment";
@@ -106,12 +122,19 @@ function showReview(data: GameReview) {
   takeawaysHead.className = "ledger-head";
   const summary = el("section", takeawaysHead);
   summary.className = "review-insights";
+  const moves = moments.length ? gameMoves(game.pgn) : undefined;
+  const takeaways = new Set<string>();
   if (insights?.length) {
     const items = el("ul", ...insights.map((insight) => {
       const index = insight.ply === undefined ? -1 : moments.findIndex((moment) => moment.ply === insight.ply);
       const label = insightLabel[insight.kind] ?? "Takeaway";
+      // A takeaway that names a practice position's reply would give the answer away: the card says it after the reveal.
+      const story = index >= 0 ? readStory(moments[index]!, game.color, moves) : null;
+      const withheld = story !== null && revealsReply(story, insight.explanation);
+      if (!withheld) takeaways.add(insight.explanation);
+      const text = withheld ? [] : [el("p", insight.explanation)];
       return el("li", index >= 0 ? link(`${label} · Move ${moments[index]!.moveNumber}`, `#moment-${index + 1}`, "review-link") : el("strong", label),
-        el("p", insight.explanation));
+        ...text);
     }));
     summary.append(items);
   } else if (!reviewReady(review?.phase)) {
@@ -120,8 +143,6 @@ function showReview(data: GameReview) {
     summary.append(el("p", "No practice moments were recorded in this review."));
   }
 
-  const takeaways = new Set((insights ?? []).map(({ explanation }) => explanation));
-  const moves = moments.length ? gameMoves(game.pgn) : undefined;
   const pointsHead = el("div", el("h2", "Turning points"));
   pointsHead.className = "ledger-head";
   const turningPoints = el("section", pointsHead);

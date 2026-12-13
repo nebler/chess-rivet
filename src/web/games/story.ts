@@ -1,3 +1,4 @@
+import { canTradeAttacker } from "../recapture.ts";
 import { Chess, type Move, type Square } from "chess.js";
 import type { Color, MomentRecord } from "../../domain/types.ts";
 import { isTrainableMoment } from "../../puzzles/eligibility.ts";
@@ -21,7 +22,7 @@ export interface Story {
   readonly consequence?: Consequence;
   /** The player's pieces the reply hits (fork, capture or single attack). */
   readonly targets: readonly Target[];
-  /** The player could take the replying piece straight away. */
+  /** The player can take the attacker without losing material to an immediate recapture. */
   readonly capturable?: boolean;
   /** Whether the reply was also the move played in the game; undefined when the game can't be matched. */
   readonly happened?: boolean;
@@ -86,7 +87,7 @@ export function readStory(moment: MomentRecord, owner: Color, game?: GameMoves |
   const after = new Chess(reply.after);
   const attacked = hits(after, reply);
   // A piece that can simply be taken threatens nothing decisive: no fork, no attack.
-  const capturable = !after.isGameOver() && after.moves({ verbose: true }).some(move => move.to === reply.to && move.captured);
+  const capturable = canTradeAttacker(after, reply.to);
   // A fork names at least two pieces worth defending; pawns don't count.
   const pieces = attacked.filter(target => target.piece !== "p");
   const forkTargets = !capturable && pieces.length >= 2 &&
@@ -118,20 +119,46 @@ export function readStory(moment: MomentRecord, owner: Color, game?: GameMoves |
 const pieceWord = (piece: string) => PIECE[piece as keyof typeof PIECE];
 const named = (target: Target) => `${pieceWord(target.piece)} on ${target.square}`;
 const both = (targets: readonly Target[], name: (target: Target) => string) => targets.map(name).join(" and ");
+const plainSan = (san: string) => san.replace(/[+#]$/, "");
+
+/** The reply wasn't played in the game: everything about it is "would", never "did". */
+export const hypothetical = (story: Story) => story.actual !== undefined && story.happened !== true;
 
 /**
- * One short line for a headline: what the move allowed, naming both sides. It never names
- * the reply's squares or notation, so it is safe on guarded practice positions too.
+ * One short line for a headline: what the move allowed, naming both sides. On a guarded practice
+ * position it names only what is at stake (your outlined pieces and the kind of threat), never
+ * the attacking piece, its squares or notation.
  */
 export function headline(story: Story): string {
   const { reply, consequence, targets } = story;
   if (!reply) return moveCaption(story.played, story.owner[0] as "w" | "b");
+  const yours = (target: Target) => `your ${pieceWord(target.piece)}`;
+  if (story.guarded) {
+    switch (consequence) {
+      case "mate": return "That allowed checkmate in one.";
+      case "fork": return `That allowed a fork of ${yours(targets[0]!)} and ${pieceWord(targets[1]!.piece)}.`;
+      case "capture": return `That left ${yours(targets[0]!)} open to capture.`;
+      case "attack": return `That left ${yours(targets[0]!)} open to attack.`;
+      case "check": return "That allowed a check on your king.";
+      default: return moveCaption(story.played, story.owner[0] as "w" | "b");
+    }
+  }
+  if (consequence === "mate") return `That allowed checkmate: ${reply.san}.`;
+  if (hypothetical(story)) {
+    // Said as the threat it was: the game went another way.
+    switch (consequence) {
+      case "fork": return `That allowed ${reply.san}, a fork of ${yours(targets[0]!)} and ${pieceWord(targets[1]!.piece)}.`;
+      case "capture": return `That allowed ${reply.san}, taking ${yours(targets[0]!)}.`;
+      case "attack": return `That allowed ${reply.san}, attacking ${yours(targets[0]!)}.`;
+      case "check": return `That allowed ${reply.san}, checking your king.`;
+      default: return moveCaption(story.played, story.owner[0] as "w" | "b");
+    }
+  }
   const their = `their ${pieceWord(reply.piece)}`;
   switch (consequence) {
-    case "mate": return story.guarded ? "That allowed checkmate in one." : `That allowed checkmate: ${reply.san}.`;
-    case "fork": return `That let ${their} fork your ${pieceWord(targets[0]!.piece)} and ${pieceWord(targets[1]!.piece)}.`;
-    case "capture": return `That let ${their} take your ${pieceWord(targets[0]!.piece)}.`;
-    case "attack": return `That let ${their} attack your ${pieceWord(targets[0]!.piece)}.`;
+    case "fork": return `That let ${their} fork ${yours(targets[0]!)} and ${pieceWord(targets[1]!.piece)}.`;
+    case "capture": return `That let ${their} take ${yours(targets[0]!)}.`;
+    case "attack": return `That let ${their} attack ${yours(targets[0]!)}.`;
     case "check": return `That let ${their} check your king.`;
     default: return moveCaption(story.played, story.owner[0] as "w" | "b");
   }
@@ -142,10 +169,12 @@ export function detail(story: Story): string {
   const { reply, consequence, targets } = story;
   if (!reply) return "";
   if (story.guarded) {
-    const piece = pieceWord(reply.piece);
-    if (!targets.length) return consequence === "quiet" ? "Their reply stays hidden until you show the threat."
-      : `Find their ${piece} move, then show the threat.`;
-    return `Outlined: your ${both(targets, named)}. Find where their ${piece} goes, then show the threat.`;
+    if (!targets.length) {
+      if (consequence === "mate") return "Find the mating move, then show the threat.";
+      if (consequence === "check") return "Find the checking move, then show the threat.";
+      return "Their reply stays hidden until you show the threat.";
+    }
+    return `Outlined: your ${both(targets, named)}. Find the move that hits ${targets.length > 1 ? "both" : "it"}, then show the threat.`;
   }
   const done = story.happened === true;
   const would = (past: string, verb: string) => done ? past : `would ${verb}`;
@@ -154,7 +183,7 @@ export function detail(story: Story): string {
   let sentence: string;
   switch (consequence) {
     case "mate": sentence = `${reply.san} from ${reply.from} ${done ? "was" : "would be"} checkmate.`; break;
-    case "fork": sentence = `${reply.san} from ${reply.from} ${would("hit", "hit")} your ${both(targets, named)}.`; break;
+    case "fork": sentence = `${reply.san} from ${reply.from} ${would("forked", "fork")} your ${both(targets, named)}.`; break;
     case "capture": sentence = `${reply.san} ${would("took", "take")} your ${pieceWord(reply.captured!)} on ${taken}${check}.`; break;
     case "attack": sentence = `${reply.san} from ${reply.from} ${would("attacked", "attack")} your ${named(targets[0]!)}${check}.`; break;
     case "check": sentence = `${reply.san} from ${reply.from} ${would("checked", "check")} your king${story.capturable ? ", though you could take that piece" : ""}.`; break;
@@ -162,6 +191,18 @@ export function detail(story: Story): string {
   }
   if (story.actual) sentence += ` In the game they played ${story.actual.san} instead.`;
   return sentence;
+}
+
+/**
+ * Whether a sentence (an engine explanation, say) gives away a guarded reply: its notation,
+ * either of its squares, or the attacking piece by name. Such sentences wait for the reveal.
+ */
+export function revealsReply(story: Story, text: string): boolean {
+  const reply = story.reply;
+  if (!story.guarded || !reply) return false;
+  const squares = new RegExp(`\\b(?:${reply.from}|${reply.to})\\b`);
+  const piece = new RegExp(`\\b(?:their|opponent[’']s|enemy|a|the) ${pieceWord(reply.piece)}\\b`, "i");
+  return text.includes(plainSan(reply.san)) || squares.test(text) || piece.test(text);
 }
 
 /** Board text for screen readers, one state at a time. */
@@ -172,11 +213,13 @@ export function describe(story: Story, step: Step): string {
   if (step === "played") {
     const reply = story.reply && !story.guarded && story.consequence !== "quiet" ? story.reply : undefined;
     const parts = [`After your ${story.played.san}, ${side} at the bottom`,
-      ...(reply ? [`Arrow: their ${reply.san} from ${reply.from} to ${reply.to}`] : []),
+      ...(reply ? [`Arrow: ${hypothetical(story) ? "the threat" : "their"} ${reply.san} from ${reply.from} to ${reply.to}`] : []),
       ...(story.reply ? [outlined].filter(Boolean) : [])];
     return `${parts.join(". ")}.`;
   }
-  return `After their ${story.reply?.san ?? ""}, ${side} at the bottom${outlined ? `. ${outlined}` : ""}.`;
+  const after = hypothetical(story) ? `After the threat ${story.reply?.san ?? ""}, not played in the game`
+    : `After their ${story.reply?.san ?? ""}`;
+  return `${after}, ${side} at the bottom${outlined ? `. ${outlined}` : ""}.`;
 }
 
 export type Step = "before" | "played" | "reply";

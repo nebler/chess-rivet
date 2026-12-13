@@ -28,7 +28,8 @@
 .latest-review.no-board { grid-template-columns: minmax(0, 1fr); }
 .latest-copy { min-width: 0; max-width: 600px; container-type: inline-size; }
 .latest-context { max-width: 100%; }
-.latest-context span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.latest-context .latest-rival { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.latest-context .latest-sep { display: none; }
 .latest-review .swing { margin-block: 20px; max-width: 100%; }
 .latest-review .swing-figures { font-size: 26px; }
 .latest-review .annot { margin-top: 18px; font-size: min(120px, 100cqi / (2 + .65 * var(--move-length))); }
@@ -152,9 +153,7 @@
 .report-moment:focus, .moment-heading:focus { outline: none; }
 .moment-copy { grid-area: copy; display: grid; gap: 14px; justify-items: start; }
 .moment-copy > p:not(.swing) { max-width: 60ch; }
-.moment-themes { display: flex; flex-wrap: wrap; gap: 8px 18px; color: var(--ink-2); font-size: 15px; }
-.moment-themes span { display: inline-flex; align-items: center; gap: 8px; }
-.moment-themes .sym { width: 24px; height: 24px; }
+.moment-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
 .report-position { grid-area: board; }
 
 /* The turning point board: their reply drawn on the position, with a three-step replay. */
@@ -193,7 +192,7 @@
   .latest-review .annot { order: 2; margin-top: 4px; font-size: min(64px, 100cqi / (2 + .65 * var(--move-length))); line-height: 1; }
   .latest-review .statement { order: 3; margin: 8px 0 12px; font-size: 22px; line-height: 1.2; }
   .latest-context { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .latest-context span { display: inline; }
+  .latest-context .latest-rival, .latest-context .latest-sep { display: inline; }
   /* Reason and win-chance drop first, then the board: all of it on one phone screen. */
   .latest-review .swing { order: 4; margin: 0 0 14px; max-width: none; }
   .latest-review .latest-board { order: 5; width: 100%; max-width: 560px; }
@@ -220,8 +219,13 @@
   .review-insights + .game-turning-points { margin-top: 28px; }
   .game-turning-points { gap: 16px; }
   .game-turning-points > .ledger-head { margin-bottom: 0; padding-top: 12px; }
-  .report-moment { grid-template: "heading" "board" "copy" / minmax(0, 1fr); gap: 14px; }
-  .moment-heading .swing { margin-top: 6px; }
+  .report-moment { grid-template: "heading" "board" "copy" / minmax(0, 1fr); gap: 12px; }
+  .moment-heading .swing { margin-top: 4px; }
+  /* Less chrome between the game header and the first board on a phone. */
+  main:has(.report-content) .report-header { margin-bottom: 12px; }
+  main:has(.report-content) .game-turning-points > .ledger-head { padding-top: 10px; }
+  main:has(.report-content) .ledger-head h2 { font-size: 20px; }
+  .moment-headline { font-size: 17px; line-height: 1.3; }
   /* Games and review headings: one compact line above the hero panel. */
   main:has(.games-banner, .report-content) > .page-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 16px; padding: 14px 0 10px; }
   main:has(.games-banner, .report-content) > .page-heading h1 { font-size: 26px; }

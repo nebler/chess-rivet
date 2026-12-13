@@ -1,7 +1,7 @@
 import { Chess } from "chess.js";
 import { describe as group, expect, it } from "vitest";
 import type { MomentRecord } from "../../src/domain/types.ts";
-import { describe, detail, gameMoves, headline, readStory } from "../../src/web/games/story.ts";
+import { describe, detail, gameMoves, headline, hypothetical, readStory, revealsReply } from "../../src/web/games/story.ts";
 
 const step = (fen: string, uci: string) => {
   const move = new Chess(fen).move(uci);
@@ -30,6 +30,12 @@ const gamePgn = (() => {
 })();
 
 group("readStory", () => {
+  it("counts a protected fork unless the pawn defending the knight is pinned", () => {
+    const story = (fen: string) => readStory(moment(fen, "h8h7", "e4f6"), "black");
+    expect(story("4kq1r/8/8/4P3/4N3/8/8/4K3 b - - 0 1")?.consequence).toBe("fork");
+    expect(story("4kq1r/4r3/8/4P3/4N3/8/8/4K3 b - - 0 1")?.consequence).toBe("check");
+  });
+
   it("names a fork for Black and keeps a missed-threat practice answer hidden", () => {
     const practice = moment(forkFen, "h2h1n", "e4f6", {
       kind: "missed-threat", motif: ["fork"], bestUci: "h2h1q", bestSan: "h1=Q+",
@@ -41,16 +47,36 @@ group("readStory", () => {
     expect(story.guarded).toBe(true);
     expect(story.happened).toBe(false);
     expect(story.actual?.san).toBe("Nd6+");
-    // Guarded: the targets are named and outlined at once; the route and notation wait.
-    expect(headline(story)).toBe("That let their knight fork your king and queen.");
-    expect(detail(story)).toBe("Outlined: your king on e8 and queen on d7. Find where their knight goes, then show the threat.");
-    for (const text of [headline(story), detail(story), describe(story, "played")]) {
-      expect(text).not.toMatch(/Nf6|f6|e4|h1=Q/);
+    // Guarded: what's at stake (the targets, and that it's a fork) shows at once; the attacker,
+    // its route and its notation wait.
+    expect(headline(story)).toBe("That allowed a fork of your king and queen.");
+    expect(detail(story)).toBe("Outlined: your king on e8 and queen on d7. Find the move that hits both, then show the threat.");
+    for (const text of [headline(story), detail(story), describe(story, "played"), describe(story, "before")]) {
+      expect(text).not.toMatch(/Nf6|f6|e4|h1=Q|knight/i);
     }
     expect(describe(story, "played")).toBe("After your h1=N, Black at the bottom. Outlined: your king on e8 and queen on d7.");
+    // Revealed: Nf6+ was the threat, Nd6+ what was played, and every line says so the same way.
     const shown = { ...story, guarded: false };
-    expect(detail(shown)).toBe("Nf6+ from e4 would hit your king on e8 and queen on d7. In the game they played Nd6+ instead.");
-    expect(describe(shown, "played")).toMatch(/Arrow: their Nf6\+ from e4 to f6\. Outlined: your king on e8 and queen on d7/);
+    expect(hypothetical(shown)).toBe(true);
+    expect(headline(shown)).toBe("That allowed Nf6+, a fork of your king and queen.");
+    expect(detail(shown)).toBe("Nf6+ from e4 would fork your king on e8 and queen on d7. In the game they played Nd6+ instead.");
+    expect(describe(shown, "played")).toMatch(/Arrow: the threat Nf6\+ from e4 to f6\. Outlined: your king on e8 and queen on d7/);
+    expect(describe(shown, "reply")).toBe("After the threat Nf6+, not played in the game, Black at the bottom. Outlined: your king on e8 and queen on d7.");
+  });
+
+  it("holds back explanations that would name a guarded reply", () => {
+    const practice = moment(forkFen, "h2h1n", "e4f6", {
+      kind: "missed-threat", motif: ["fork"], bestUci: "h2h1q", bestSan: "h1=Q+",
+      evidence: { ...moment(forkFen, "h2h1n", "e4f6").evidence, bestLine: [step(forkFen, "h2h1q")], threat: { square: "f6", uci: "e4f6" } },
+    });
+    const story = readStory(practice, "black", gamePgn)!;
+    expect(story.guarded).toBe(true);
+    for (const text of ["Their knight could jump in.", "Nf6 forks king and queen.", "Watch the f6 square.", "The piece on e4 was loose."]) {
+      expect(revealsReply(story, text)).toBe(true);
+    }
+    expect(revealsReply(story, "Your king and queen stood on the same knight-fork pattern.")).toBe(false);
+    expect(revealsReply(story, "Promoting to a queen kept the extra material.")).toBe(false);
+    expect(revealsReply({ ...story, guarded: false }, "Their knight could jump in.")).toBe(false);
   });
 
   it("reads a parsed game once and shares it across moments", () => {

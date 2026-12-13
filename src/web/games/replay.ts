@@ -1,7 +1,7 @@
 import type { Color } from "../../domain/types.ts";
 import { Stage, wait } from "../analysis/shared/stage.ts";
 import { el } from "./dom.ts";
-import { describe, detail, type Step, type Story } from "./story.ts";
+import { describe, detail, hypothetical, type Step, type Story } from "./story.ts";
 
 const isKnightJump = (move: { readonly from: string; readonly to: string }) => {
   const dx = Math.abs(move.from.charCodeAt(0) - move.to.charCodeAt(0));
@@ -24,7 +24,7 @@ function stepButton(text: string, label: string) {
  * practice position the outlined pieces show at once, but the reply's route and notation
  * wait for "Show threat".
  */
-export function storyBoard(read: Story | null, color: Color) {
+export function storyBoard(read: Story | null, color: Color, options: { onReveal?: (story: Story) => void } = {}) {
   if (!read) {
     const unavailable = el("p", "Position unavailable.");
     unavailable.className = "report-position story-unavailable";
@@ -47,7 +47,11 @@ export function storyBoard(read: Story | null, color: Color) {
   steps.className = "story-steps";
   steps.setAttribute("role", "group");
   steps.setAttribute("aria-label", "Replay this turning point");
-  const replayLabel = () => `Replay ${story.played.san}${reply && revealed ? " and their reply" : ""}`;
+  // A reply the game didn't follow is labelled as the threat it was, everywhere it shows.
+  const ifOnly = hypothetical(story);
+  const replayLabel = () => `Replay ${story.played.san}${reply && revealed ? ifOnly ? " and the threat" : " and their reply" : ""}`;
+  const replyText = (san: string) => ifOnly ? `Threat ${san}` : san;
+  const replyLabel = (san: string) => ifOnly ? `The threat ${san}, not played in the game` : `Their reply ${san}`;
   const replay = stepButton("Replay", replayLabel());
   replay.classList.add("story-replay");
   const before = stepButton("Before", `Position before ${story.played.san}`);
@@ -55,7 +59,7 @@ export function storyBoard(read: Story | null, color: Color) {
   const yours = stepButton(story.played.san, `After your ${story.played.san}`);
   yours.dataset.step = "played";
   // On a practice position the reply's notation isn't in the page until it is asked for.
-  const theirs = reply ? stepButton(revealed ? reply.san : "", revealed ? `Their reply ${reply.san}` : "") : undefined;
+  const theirs = reply ? stepButton(revealed ? replyText(reply.san) : "", revealed ? replyLabel(reply.san) : "") : undefined;
   if (theirs) {
     theirs.dataset.step = "reply";
     theirs.hidden = !revealed;
@@ -138,13 +142,14 @@ export function storyBoard(read: Story | null, color: Color) {
     revealed = true;
     figure.dataset.guarded = "revealed";
     replay.setAttribute("aria-label", replayLabel());
-    theirs!.textContent = reply!.san;
-    theirs!.setAttribute("aria-label", `Their reply ${reply!.san}`);
+    theirs!.textContent = replyText(reply!.san);
+    theirs!.setAttribute("aria-label", replyLabel(reply!.san));
     theirs!.hidden = false;
     // The arrow appears on the position after your move; the reply is one more step.
     show("played");
     theirs!.focus();
     reveal.remove();
+    options.onReveal?.(shown());
   });
   show("played");
   return figure;

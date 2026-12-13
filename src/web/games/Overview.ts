@@ -8,7 +8,7 @@ import { symbolFor, symbolLabel, symbolNode } from "../symbols.ts";
 import { annotatedMove, annotation, button, el, errorText, link, message, moveNumberText, swing, winTrace } from "./dom.ts";
 import { playedCaption } from "./Report.ts";
 import { storyBoard } from "./replay.ts";
-import { headline, readStory } from "./story.ts";
+import { headline, readStory, revealsReply } from "./story.ts";
 import "./games.css";
 
 const reviewsPending = (progress: ImportProgress) =>
@@ -153,6 +153,9 @@ function takeaway(review: GameReview) {
   const example = (insight?.ply !== undefined ? review.moments.find((moment) => moment.ply === insight.ply) : undefined)
     ?? [...review.moments].sort((a, b) => b.drop - a.drop)[0];
   const detail = insight?.explanation ?? example?.evidence.explanation?.[0];
+  let lead: HTMLElement | undefined;
+  // A practice position's explanation that names the reply waits for "Show threat".
+  let withheld = false;
   const section = el("article");
   section.className = "latest-review hero";
   let board: HTMLElement | undefined;
@@ -160,17 +163,26 @@ function takeaway(review: GameReview) {
   copy.className = "latest-copy";
   const opponent = `${game.opponent || "unknown opponent"}${game.opponentRating > 0 ? ` ${game.opponentRating}` : ""}`;
   const rival = el("span", `vs ${opponent}`);
+  rival.className = "latest-rival";
   rival.title = opponent;
+  // On a phone the opponent stays on the same line, so it needs its own separator.
+  const separator = el("span", " · ");
+  separator.className = "latest-sep";
   const context = el("p", ["Latest review", gameDate(game),
-    game.color === "black" ? "Black" : "White", resultLabel[game.result].toLowerCase()].join(" · "), rival);
+    game.color === "black" ? "Black" : "White", resultLabel[game.result].toLowerCase()].join(" · "), separator, rival);
   context.className = "context latest-context";
   copy.append(context);
   if (example) {
     copy.append(annotatedMove(example.moveNumber, game.color, example.playedSan, annotation(example.kind)));
     const story = readStory(example, game.color, game.pgn);
-    board = storyBoard(story, game.color);
     const statement = el("h2", story ? headline(story) : playedCaption(example) ?? `You played ${example.playedSan}.`);
     statement.className = "statement";
+    statement.setAttribute("aria-live", "polite");
+    board = storyBoard(story, game.color, { onReveal: (shown) => {
+      statement.textContent = headline(shown);
+      if (lead) lead.hidden = false;
+    } });
+    if (story && detail && revealsReply(story, detail)) withheld = true;
     copy.append(statement);
     const key = symbolFor(example.motif?.[0] ?? example.kind);
     const kindKey = symbolFor(example.kind);
@@ -186,8 +198,9 @@ function takeaway(review: GameReview) {
     copy.append(statement);
   }
   if (detail) {
-    const lead = el("p", detail);
+    lead = el("p", detail);
     lead.className = "why latest-lead";
+    lead.hidden = withheld;
     copy.append(lead);
   }
   const actions = el("div");
