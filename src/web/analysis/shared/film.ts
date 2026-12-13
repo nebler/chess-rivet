@@ -15,6 +15,8 @@ export interface TryResult {
 export interface FilmOptions {
   readonly tryMove: (fen: string, uci: string) => Promise<TryResult>;
   readonly lead?: HTMLElement;
+  /** Placed after the replay controls: the side column on wide screens, below the meter on phones. */
+  readonly tail?: readonly HTMLElement[];
 }
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") {
@@ -44,7 +46,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
     lead.append(options.lead);
     side.append(lead);
   }
-  const { game, engine, separate, better } = lesson(d);
+  const { game, engine, separate, better, danger } = lesson(d);
   let index = 0;
   let mode: "game" | "engine" | "compare" | "try" | "predict" = "game";
   let fork: "game" | "engine" | null = null;
@@ -83,6 +85,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
   });
   const next = action("", () => {
     if (fork) { show(fork, 2, "instant"); return; }
+    if (danger && (mode === "game" || mode === "engine") && index === 0) { show("try", 0); return; }
     if (mode === "predict") { show(separate ? "engine" : "game", 2); return; }
     if (mode === "compare" || mode === "try") { show("try", 0); return; }
     const line = mode === "game" ? game : engine;
@@ -98,7 +101,9 @@ export function film(d: MomentReplay, options: FilmOptions) {
     say("Look at the " + PIECE[reply.piece] + " on " + reply.from, "Where could it move?");
     focusBoard();
   }, "control an-nudge");
-  nav.append(back, nudge, next);
+  // With a threat on the first board, defending is the primary step and the replay is second.
+  const watch = action("See your move", () => show(mode === "engine" ? "engine" : "game", 1), "control an-watch");
+  nav.append(back, nudge, watch, next);
   const tools = node("div", "an-lesson-tools");
   const compare = action("Compare moves", () => show("compare", 0), "quiet control");
   const tryIt = action("Try it yourself", () => show("try", 0), "quiet control");
@@ -111,6 +116,11 @@ export function film(d: MomentReplay, options: FilmOptions) {
   tools.append(tryIt, compare, predict, replay);
   let hinted = false;
   side.append(meta, caption, nav, tracks, hint, tools, meter);
+  if (options.tail?.length) {
+    const tail = node("div", "an-film-tail");
+    tail.append(...options.tail);
+    side.append(tail);
+  }
   el.append(board, side);
 
   function setMeter(win: number, after: boolean) {
@@ -131,9 +141,10 @@ export function film(d: MomentReplay, options: FilmOptions) {
   }
 
   function point(frame: Frame) {
-    const { from, targets, tone } = frame.cue;
+    const { from, via, targets, tone } = frame.cue;
+    if (from && via) trace(from, via, tone);
     for (const to of targets) {
-      if (from && from !== to) trace(from, to, tone);
+      if (from && !via && from !== to) trace(from, to, tone);
       stage.ring(to, tone);
     }
     stage.el.setAttribute("aria-label", [frame.title, frame.cue.text].filter(Boolean).join(". "));
@@ -193,10 +204,13 @@ export function film(d: MomentReplay, options: FilmOptions) {
     predict.hidden = !reviewing || step !== 0 || !engine[2] || playing;
     replay.hidden = !reviewing || !predict.hidden;
     back.disabled = reviewing && step === 0;
+    const defend = Boolean(danger) && reviewing && step === 0;
+    watch.hidden = !defend;
+    tryIt.hidden ||= defend;
     back.textContent = reviewing ? "Back" : "Review";
     const last = step === line.length - 1;
     next.textContent = predicting ? "Show reply" : trying ? "Reset position" : comparing ? "Try it yourself"
-      : step === 0 ? "See your move" : !last ? (step === 1 ? "See their reply" : "Next move")
+      : defend ? "Find a better move" : step === 0 ? "See your move" : !last ? (step === 1 ? "See their reply" : "Next move")
       : view === "game" && separate ? "See engine reply" : better ? "Compare moves" : "Try it yourself";
     if (last && !comparing) {
       compare.hidden ||= next.textContent === "Compare moves";
@@ -217,7 +231,11 @@ export function film(d: MomentReplay, options: FilmOptions) {
     if (trying) {
       stage.set(d.fenBefore);
       source.textContent = label + "Practice";
-      say((owner === "w" ? "White" : "Black") + " to move", "Try a move here without changing your score.");
+      if (danger) {
+        // Same board as the first frame, so the same threat still applies.
+        point(game[0]!);
+        say("Stop " + danger.san, "Play a move for " + (owner === "w" ? "White" : "Black") + ". Your score won’t change.");
+      } else say((owner === "w" ? "White" : "Black") + " to move", "Try a move here without changing your score.");
       stage.playable({ color: owner, onMove: move => void attempt(move) });
       focusBoard();
       return;
@@ -390,5 +408,5 @@ export function film(d: MomentReplay, options: FilmOptions) {
   }
 
   show("game", 0, "instant");
-  return { el, stop: () => { token++; } };
+  return { el, danger, stop: () => { token++; } };
 }

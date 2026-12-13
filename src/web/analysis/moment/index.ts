@@ -44,9 +44,9 @@ export function loading(text: string, done = 0, total = 0) {
 }
 
 /** Both review views compare the same estimates shown by the replay meter. */
-export function reviewFilm(ctx: AnalysisContext, detail: MomentReplay, lead?: HTMLElement) {
+export function reviewFilm(ctx: AnalysisContext, detail: MomentReplay, place: { lead?: HTMLElement; tail?: HTMLElement[] } = {}) {
   return film(detail, {
-    ...(lead ? { lead } : {}),
+    ...place,
     tryMove: (fen, uci) => ctx.api<TryResult>("moment/try", { method: "POST", body: { fen, uci, owner: detail.owner } }),
   });
 }
@@ -102,7 +102,7 @@ function gameLine(moves: readonly ScanMove[], selected: number | null, choose: (
 
 export const view: AnalysisView = {
   id: "moment",
-  label: "The moment",
+  label: "Replay the move",
   open(mount, ctx) {
     let alive = true;
     let timer: number | undefined;
@@ -123,7 +123,7 @@ export const view: AnalysisView = {
 
     function showLoading(label: string, done = 0, total = 0) {
       status.replaceChildren(loading(label, done, total));
-      if (!placeholder.isConnected) root.replaceChildren(node("h2", "an-head", "The moment"), placeholder);
+      if (!placeholder.isConnected) root.replaceChildren(node("h2", "an-head", "Key move"), placeholder);
     }
 
     const fail = (text: string, retry: () => void) => {
@@ -148,10 +148,30 @@ export const view: AnalysisView = {
       try { detail = await loadDetail(ctx, ply); }
       catch { if (alive && mine === request) fail("The engine couldn't look at this move.", () => void show(ply)); return; }
       if (!alive || mine !== request) return;
+      const rule = node("p", "an-rule");
+      rule.append(node("small", "", "Over the board"), detail.finding.rule);
+      const index = ctx.losses.findIndex((g) => g.gameId === ctx.game.gameId);
+      const next = ctx.losses[index + 1];
+      // The replay owns this page's one primary button; these follow it as plain controls.
+      const actions = node("div", "an-actions");
+      const lesson = ctx.review.moments.find(m => m.ply === ply && m.fen === detail.fenBefore && isTrainableMoment(m));
+      if (lesson) {
+        const practice = node("a", "control", "Practice this position");
+        practice.href = `/drills?moment=${encodeURIComponent(lesson.momentId)}`;
+        actions.append(practice);
+      }
+      actions.append(takeTurn(ctx.credentials, { gameId: ctx.game.gameId, pgnHash: ctx.game.pgnHash, ply }));
+      if (next) {
+        const button = node("button", "control", `Next loss: ${next.opponent}`);
+        button.type = "button";
+        button.addEventListener("click", () => ctx.select(next.gameId));
+        actions.append(button);
+      }
       playing?.stop();
-      playing = reviewFilm(ctx, detail);
+      playing = reviewFilm(ctx, detail, { tail: [rule, actions] });
 
-      const head = node("h2", "an-head", detail.finding.headline);
+      // Name the threat itself when the board can show it before the move; otherwise the review's finding.
+      const head = node("h2", "an-head", playing.danger?.headline ?? detail.finding.headline);
       const lineWrap = node("div", "an-moment-game");
       lineWrap.append(node("p", "an-note", "Estimated win chance after each of your moves"), gameLine(scan.moves, ply, (p) => {
         if (p === ply && !root.classList.contains("is-swapping")) return;
@@ -161,29 +181,11 @@ export const view: AnalysisView = {
         history.pushState(null, "", url);
         void show(p);
       }));
-      const rule = node("p", "an-rule");
-      rule.append(node("small", "", "Over the board"), detail.finding.rule);
-      const index = ctx.losses.findIndex((g) => g.gameId === ctx.game.gameId);
-      const next = ctx.losses[index + 1];
-      const actions = node("div", "an-actions");
-      actions.append(takeTurn(ctx.credentials, { gameId: ctx.game.gameId, pgnHash: ctx.game.pgnHash, ply }));
-      const lesson = ctx.review.moments.find(m => m.ply === ply && m.fen === detail.fenBefore && isTrainableMoment(m));
-      if (lesson) {
-        const practice = node("a", "button-primary", "Practise this position");
-        practice.href = `/drills?moment=${encodeURIComponent(lesson.momentId)}`;
-        actions.append(practice);
-      }
-      if (next) {
-        const button = node("button", lesson ? "control" : "button-primary", `Next loss: ${next.opponent}`);
-        button.type = "button";
-        button.addEventListener("click", () => ctx.select(next.gameId));
-        actions.append(button);
-      }
       const returnToBoard = root.querySelector(".an-moment-game")?.contains(document.activeElement);
       root.classList.remove("is-swapping");
       root.replaceChildren(head, ...(detail.source === "preview" ? [node("p", "an-note", "Preview · this move is unconfirmed")] : []),
         ...(detail.recovery ? [recoveryNote(ctx, detail.recovery)] : []),
-        playing.el, ...(scan.moves.length > 1 ? [lineWrap] : []), rule, actions);
+        playing.el, ...(scan.moves.length > 1 ? [lineWrap] : []));
       if (returnToBoard) {
         head.tabIndex = -1;
         head.focus({ preventScroll: true });

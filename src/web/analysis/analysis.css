@@ -59,3 +59,14 @@
   .an-chrome .board-tools { gap: 0; margin-left: auto; }
   .an-chrome .board-tools button { width: 42px; font-size: 0; padding: 0; gap: 0; }
 }
+
+/* A threat on the first board: "See your move" beside the primary "Find a better move". */
+.an-view .an-beats:has(.an-watch:not([hidden])) { grid-template-columns: 1fr 1.5fr; }
+/* The rule and the next steps sit beside the board on wide screens instead of under it. */
+.an-film-tail { display: grid; gap: 16px; min-width: 0; }
+.an-film-tail .an-rule { margin: 8px 0 0; }
+.an-film-tail .an-actions { margin-top: 0; gap: 8px 12px; }
+.an-film-tail .an-actions > * { flex: 1 1 auto; }
+@media (max-width: 860px) {
+  .an-film-tail { margin-top: 8px; }
+}

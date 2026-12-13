@@ -45,7 +45,7 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", tex
 
 export const view: AnalysisView = {
   id: "decided",
-  label: "Your guess",
+  label: "Guess the cause",
   open(mount, ctx) {
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -192,23 +192,25 @@ export const view: AnalysisView = {
       const ruleLine = node("p", "an-rule");
       if (story?.recovery) lead.append(recoveryNote(ctx, story.recovery));
       ruleLine.append(node("small", "", "Over the board"), story?.rule ?? rule(r));
+      const ply = story?.ply ?? (m ? m.ply - 1 : null);
+      // With a replay, its button is the primary step; without one, moving on is.
+      const primary = ply === null ? "button-primary" : "control";
       const actions = node("div", "an-actions");
       const index = ctx.losses.findIndex((g) => g.gameId === ctx.game.gameId);
       const next = ctx.losses[index + 1];
       if (story?.practiceId) {
-        const practice = node("a", "button-primary", "Practise this position");
+        const practice = node("a", primary, "Practice this position");
         practice.href = `/drills?moment=${encodeURIComponent(story.practiceId)}`;
         actions.append(practice);
       }
       if (next) {
-        const button = node("button", story?.practiceId ? "control" : "button-primary", `Next loss: ${next.opponent}`);
+        const button = node("button", story?.practiceId ? "control" : primary, `Next loss: ${next.opponent}`);
         button.type = "button";
         button.addEventListener("click", () => ctx.select(next.gameId));
         actions.append(button);
       }
 
       const slot = node("div", "an-decided-film");
-      const ply = story?.ply ?? (m ? m.ply - 1 : null);
       slot.append(lead);
       root.replaceChildren(slot, ...(ply === null ? [] : [ruleLine]), actions);
       if (ply === null) return;
@@ -218,7 +220,7 @@ export const view: AnalysisView = {
         const detail = await loadDetail(ctx, ply);
         if (!alive || !slot.isConnected) return;
         playing?.stop();
-        playing = reviewFilm(ctx, detail, lead);
+        playing = reviewFilm(ctx, detail, { lead });
         slot.replaceChildren(playing.el);
         // One rule per moment: the film's own, so the page never gives two different rules.
         if (!story) ruleLine.lastChild!.textContent = detail.finding.rule;

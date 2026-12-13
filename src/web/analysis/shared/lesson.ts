@@ -1,4 +1,4 @@
-import { Chess, type Color, type Move, type Square } from "chess.js";
+import { Chess, type Color, type Move, type PieceSymbol, type Square } from "chess.js";
 import type { MomentReplay } from "../../../server/analysis/moment.ts";
 import { PIECE, plainMove } from "../../moveCaption.ts";
 
@@ -7,6 +7,8 @@ export interface Cue {
   text: string;
   tone: "threat" | "good" | "played";
   from?: Square | undefined;
+  /** A threatened move: draw only from → via on this frame's board and ring the targets where they stand. */
+  via?: Square | undefined;
   targets: Square[];
 }
 export interface Frame {
@@ -98,6 +100,58 @@ function compare(d: MomentReplay, board: Chess, move: Move): Cue {
   return cue;
 }
 
+/** The opponent's punishing reply, named before the owner moved. */
+export interface Danger {
+  readonly kind: "fork" | "mate";
+  readonly piece: PieceSymbol;
+  readonly from: Square;
+  readonly to: Square;
+  readonly san: string;
+  readonly targets: readonly { readonly square: Square; readonly type: PieceSymbol }[];
+  /** Past tense, for the page heading: "Their knight threatened to fork your king and queen." */
+  readonly headline: string;
+  /** Present tense, for the board before the move. */
+  readonly title: string;
+  readonly text: string;
+}
+
+/**
+ * Show the reply that punished the move on the board before it only when the same move was
+ * already there: legal from the same square, and forking the same pieces or giving mate.
+ * Anything the owner's move created is left to the frame after the move.
+ */
+export function threatBefore(fenBefore: string, reply: Move, owner: Color): Danger | null {
+  const mate = reply.san.endsWith("#");
+  const real = immediate(new Chess(reply.after), reply, owner);
+  if (!mate && real.targets.length < 2) return null;
+  let board: Chess, move: Move;
+  try {
+    if (new Chess(fenBefore).isCheck()) return null;
+    const fields = fenBefore.split(" ");
+    fields[1] = reply.color;
+    fields[3] = "-";
+    board = new Chess(fields.join(" "));
+    move = board.move({ from: reply.from, to: reply.to, ...(reply.promotion ? { promotion: reply.promotion } : {}) });
+  } catch { return null; }
+  if (move.piece !== reply.piece || Boolean(move.captured) !== Boolean(reply.captured) || board.isCheckmate() !== mate) return null;
+  const cue = immediate(board, move, owner);
+  if (cue.targets.join() !== real.targets.join()) return null;
+  const start = new Chess(fenBefore);
+  const pieces = cue.targets.map(square => start.get(square));
+  if (pieces.some(p => p?.color !== owner)) return null;
+  const targets = cue.targets.map((square, i) => ({ square, type: pieces[i]!.type }));
+  const piece = PIECE[move.promotion ?? move.piece];
+  const title = "Their " + piece + " threatens " + move.san;
+  if (mate) return { kind: "mate", piece: move.piece, from: move.from, to: move.to, san: move.san, targets,
+    headline: "Their " + piece + " threatened checkmate.", title, text: "That would be checkmate. Find a move that stops it." };
+  const [a, b] = targets as [typeof targets[0], typeof targets[0]];
+  const pair = a.type === b.type ? "both your " + PIECE[a.type] + "s" : "your " + PIECE[a.type] + " and " + PIECE[b.type];
+  return { kind: "fork", piece: move.piece, from: move.from, to: move.to, san: move.san, targets,
+    headline: "Their " + piece + " threatened to fork " + pair + ".", title,
+    text: "From " + move.to + " it would attack your " + PIECE[a.type] + " on " + a.square + " and your " + PIECE[b.type] + " on " + b.square
+      + ". Find a move that stops it." };
+}
+
 export function lesson(d: MomentReplay) {
   const start = new Chess(d.fenBefore);
   const owner = start.turn();
@@ -110,6 +164,7 @@ export function lesson(d: MomentReplay) {
     text: "Follow your " + PIECE[played.piece] + " from " + played.from + " to " + played.to + ".",
     tone: "played", from: played.from, targets: [played.to],
   } };
+  let danger: Danger | null = null;
   const choice: Frame = { fen: played.after, title: plainMove(played, owner), move: played, cue: immediate(after, played, owner) };
   if (reply?.captured && !reply.isEnPassant()) {
     const target = reply.to;
@@ -124,10 +179,15 @@ export function lesson(d: MomentReplay) {
     choice.cue = { text: (gaveUpGuard ? "That guard moved away. " : "") + "Their " + attacker + " can take your " + piece + " on " + target + ".",
       tone: "threat", from: reply.from, targets: [target] };
   } else if (reply) {
-    const danger = immediate(new Chess(reply.after), reply, owner);
-    if (reply.san.endsWith("#") || danger.targets.length > 1) {
+    const after = immediate(new Chess(reply.after), reply, owner);
+    if (reply.san.endsWith("#") || after.targets.length > 1) {
       choice.cue = { text: "Their " + PIECE[reply.piece] + " can " + (reply.san.endsWith("#") ? "give checkmate" : "attack two pieces") + " from " + reply.to + ".",
         tone: "threat", from: reply.from, targets: [reply.to] };
+    }
+    danger = threatBefore(d.fenBefore, reply, owner);
+    if (danger) {
+      opening.title = danger.title;
+      opening.cue = { text: danger.text, tone: "threat", from: danger.from, via: danger.to, targets: danger.targets.map(t => t.square) };
     }
   }
   const lastCapture = !cost || cost.kind === "piece" ? d.punish.line.slice(0, 4).findLastIndex(m => m.san.includes("x")) : -1;
@@ -147,5 +207,5 @@ export function lesson(d: MomentReplay) {
   const better: Frame | null = alternative && {
     fen: alternative.after, title: plainMove(alternative, owner), move: alternative, cue: compare(d, new Chess(alternative.after), alternative),
   };
-  return { game, engine, separate, better };
+  return { game, engine, separate, better, danger };
 }

@@ -105,7 +105,7 @@ function groupOf(story: Story): Group {
 
 export const view: AnalysisView<Pick<AnalysisContext, "open" | "api">> = {
   id: "streak",
-  label: "Your streak",
+  label: "Compare losses",
   open(mount, ctx) {
     let alive = true;
     let data: SetResponse | null = null;
@@ -194,7 +194,7 @@ export const view: AnalysisView<Pick<AnalysisContext, "open" | "api">> = {
       const earlyNote = early ? ` · ${early} key ${early === 1 ? "move" : "moves"} before move 15` : "";
       const coverage = finished && analysed < all.length ? ` · ${analysed} analysed` : "";
       summary.append(head, node("p", "an-note", sample + coverage + earlyNote));
-      const practice = node("a", "review-link an-streak-practice", "Practise against your Nemesis");
+      const practice = node("a", "review-link an-streak-practice", "Practice against your Nemesis");
       practice.href = "/rematch";
       const groupsEl = node("div", "an-streak-groups");
       groupsEl.append(...sections);
@@ -202,7 +202,7 @@ export const view: AnalysisView<Pick<AnalysisContext, "open" | "api">> = {
       const actions = node("div", "an-actions");
       const opponent = (name: string) => name.length > 24 ? name.slice(0, 23) + "…" : name;
       if (lesson) {
-        const train = node("a", "button-primary", `Practise move ${lesson.story!.moveNumber} vs ${opponent(lesson.loss.opponent)}`);
+        const train = node("a", "button-primary", `Practice move ${lesson.story!.moveNumber} vs ${opponent(lesson.loss.opponent)}`);
         train.href = `/drills?moment=${encodeURIComponent(lesson.story!.practiceId!)}`;
         actions.append(train);
       } else if (top && found.length > 1) {
