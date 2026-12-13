@@ -1,5 +1,6 @@
 import { Chess } from "chess.js";
 import type { Cause, DecidedResult, Guess } from "../../../server/analysis/decided-analyse.ts";
+import { isTrainableMoment } from "../../../puzzles/eligibility.ts";
 import { loadDetail, loading, recoveryNote, reviewFilm } from "../moment/index.ts";
 import { scanDelay } from "../shared/scan.ts";
 import { Stage } from "../shared/stage.ts";
@@ -166,7 +167,10 @@ export const view: AnalysisView = {
         root.querySelectorAll<HTMLButtonElement>(".an-decided-chips button")[index]?.focus();
       });
       kicker.append(change);
-      const head = node("h2", "an-head", bold);
+      // A practice drill asks for this threat elsewhere: until the replay shows it, name no attacker or move.
+      const drill = story?.practiceId ? ctx.review.moments.find(m => m.momentId === story.practiceId) : undefined;
+      const drillThreat = drill?.kind === "missed-threat" && isTrainableMoment(drill) ? drill.evidence.threat?.uci : undefined;
+      const head = node("h2", "an-head", drillThreat ? "They had a threat ready on this move." : bold);
       const sub = node("p", "an-sub", grey);
 
       const facts = node("p", "an-decided-facts");
@@ -220,7 +224,9 @@ export const view: AnalysisView = {
         const detail = await loadDetail(ctx, ply);
         if (!alive || !slot.isConnected) return;
         playing?.stop();
-        playing = reviewFilm(ctx, detail, { lead });
+        const film = reviewFilm(ctx, detail, { lead, drillThreat, onReveal: () => { head.textContent = bold; } });
+        playing = film;
+        if (drillThreat) head.textContent = film.concealed() ? film.heading()! : bold;
         slot.replaceChildren(playing.el);
         // One rule per moment: the film's own, so the page never gives two different rules.
         if (!story) ruleLine.lastChild!.textContent = detail.finding.rule;

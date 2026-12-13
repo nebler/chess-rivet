@@ -167,7 +167,6 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
     played: step(played), actual: [step(actual)], before: 90, after: 37, threat: {}, punish: { line: [step(bestReply)] },
     finding: { headline: "A knight fork was possible.", rule: "Check for forks." }, best: step(new Chess(forkFen).move("h2h1q")),
   });
-  if (path === "/analysis/moment/try") return send(res, 200, { reply: step(bestReply), win: 37 });
   if (path === "/progress") return send(res, 200, progressFixture(Number(url.searchParams.get("games"))));
   if (path === "/drills/blitz") return send(res, 200, Array.from({ length: 10 }, (_, i) => i % 2
     ? { fen: "2r3k1/8/8/8/8/8/5PPP/6K1 b - - 0 1", solution: "c8c1", source: "lichess", rating: 1020,
@@ -191,6 +190,13 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   const input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null;
+  if (path === "/analysis/moment/try") {
+    const position = new Chess(input.fen);
+    position.move(input.uci);
+    const queen = input.uci === "h2h1q";
+    const reply = position.move(queen ? "e1e2" : "e4f6");
+    return send(res, 200, { reply: step(reply), win: queen ? 90 : 37 });
+  }
   if (path === "/matches" && req.method === "POST") {
     const matchId = String(matches.size + 1);
     const chess = new Chess(input.initialFen);
@@ -678,12 +684,16 @@ try {
       assert.equal(page.url(), url);
       const hiddenReply = async () => {
         assert.doesNotMatch(await page.$eval(".an-moment", n => n.innerText), /Nf6|f6/);
+        assert.doesNotMatch(await page.$eval(".an-moment .an-head", n => n.textContent), /knight/i);
         assert.equal(await page.$(".an-knight-arrow, .an-arrow"), null);
       };
       await hiddenReply();
       assert.deepEqual(await page.$$eval(".an-moment .button-primary", nodes =>
         nodes.filter(n => n.getClientRects().length).map(n => n.textContent)), ["Find a better move"]);
       assert.equal(await page.$$eval(".an-chrome .board-tools button", nodes => nodes.filter(n => n.getBoundingClientRect().width > 30).length), 3);
+      const labels = await page.$$eval(".an-chrome .board-tools button", nodes =>
+        nodes.filter(n => parseFloat(getComputedStyle(n).fontSize) >= 12).map(n => n.innerText.trim()));
+      assert.deepEqual(labels, ["Draw", "Clear", "Sound"]);
       await screenshot("analysis-before");
       await page.click(".an-beats .button-primary");
       await page.waitForSelector('.an-key[data-square="h2"][aria-pressed=false]');
@@ -775,7 +785,13 @@ try {
       const request = page.waitForRequest(req => req.url().endsWith("/moment/try"));
       await page.click(".an-promote button:nth-child(4)");
       assert.equal(JSON.parse((await request).postData()).uci, "h2h1n");
-      await page.waitForFunction(() => document.querySelector(".an-film-cap")?.textContent.includes("Try another defense"));
+      await page.waitForSelector(".an-knight-arrow.t-threat");
+      assert.equal((await page.$$(".an-knight-arrow.t-threat")).length, 2);
+      assert.equal((await page.$$(".an-ring.t-threat")).length, 2);
+      const feedback = await page.$eval(".an-film-cap", n => n.innerText);
+      assert.match(feedback, /fork/i);
+      assert.match(feedback, /played|game move|in your game/i);
+      await screenshot("analysis-failed-defense");
       assert(await page.evaluate(() => document.activeElement.matches(".an-key")));
       const reset = ".an-beats button:last-child";
       assert.equal(await page.$eval(reset, n => n.textContent), "Reset position");
@@ -861,7 +877,7 @@ try {
       assert.deepEqual(Object.fromEntries(new URL(recent.href).searchParams), {
         view: "moment", game: "demo", ply: "0", hash: "fork-revision",
       });
-      assert.match(await page.$eval(".recent-analysis span", n => n.textContent), /h1=N.*Unscored analysis/);
+      assert.match(await page.$eval(".recent-analysis span", n => n.textContent), /h1=N didn.t hold.*Hint used.*Unscored analysis/);
     }
     await screenshot("progress");
     if (mock) {
@@ -870,6 +886,8 @@ try {
       assert.equal(await page.$(".progress-disclosure[open]"), null);
       assert.match(await page.$eval(".progress-hero", n => n.textContent), /8 of 20.*3 of 20/);
       await page.click('[data-section="practice"] > summary');
+      assert.notEqual(await page.$eval(".practice-effect select", n => n.value), "fork");
+      await page.select(".practice-effect select", "fork");
       const comparison = () => page.$eval('.practice-effect [aria-live="polite"]', n => n.textContent);
       assert.match(await comparison(), /8 of 20.*3 of 20.*Flagged in fewer games after practice\..*fell by 25 percentage points.*Opponents/);
       assert.deepEqual(await page.$$eval(".practice-effect meter", meters => meters.map(m => m.ariaLabel)), ["Before", "After"]);
@@ -914,6 +932,29 @@ try {
       assert.match(await page.$eval(".progress-summary", (node) => node.textContent), /500 reviewed · 250 flagged · 0\.5 per game/);
     }
     await screenshot("progress-expanded");
+    if (mock) {
+      // The unscored link reopens this exact loss, with hints hidden. Try a different promotion.
+      await Promise.all([page.waitForNavigation(), page.click(".recent-analysis a")]);
+      await page.waitForSelector(".an-beats .button-primary");
+      await page.click(".an-beats .button-primary");
+      await page.waitForSelector(".an-unveil", { visible: true });
+      for (const square of ["h2", "h1"]) {
+        await page.focus('.an-key[data-square="' + square + '"]');
+        await page.keyboard.press("Enter");
+      }
+      const request = page.waitForRequest(req => req.url().endsWith("/moment/try"));
+      await page.click(".an-promote button:first-child");
+      assert.equal(JSON.parse((await request).postData()).uci, "h2h1q");
+      await page.waitForFunction(() => document.querySelector(".an-meter:not([hidden]) .an-meter-score")?.textContent.includes("90%"));
+      await screenshot("analysis-held-defense");
+      await page.goto(origin + "/progress");
+      await page.waitForSelector(".progress-hero");
+      const attempt = await page.$eval(".recent-analysis", n => n.innerText);
+      assert.match(attempt, /h1=Q\+ matched the engine/);
+      assert.doesNotMatch(attempt, /h1=N|Hint used/);
+      assert.match(await page.$eval(".progress-hero", n => n.textContent), /8 of 20.*3 of 20/);
+      await screenshot("progress-second-try");
+    }
 
     if (mock) {
       assert.equal(await page.$eval(".progress-action", (node) => node.textContent), "Practice Fork");
@@ -1075,7 +1116,7 @@ try {
     await openMenu();
     await Promise.all([page.waitForNavigation(), page.click("#switch-account")]);
     await page.waitForSelector("#login", { visible: true });
-    assert.equal(await page.evaluate(() => sessionStorage.getItem("chess-rivet:last-analysis:v1")), null);
+    assert.equal(await page.evaluate(() => Object.keys(sessionStorage).some(k => k.startsWith("chess-rivet:last-analysis:"))), false);
     await page.goto(origin + "/rematch");
     await page.waitForSelector("#login", { visible: true });
     if (mock) {

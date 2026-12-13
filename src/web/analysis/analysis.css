@@ -56,8 +56,8 @@
   .an-chrome { gap: 8px; }
   .an-chrome .an-tabs { width: 100%; }
   .an-chrome .an-losses { width: auto; flex: 1; }
-  .an-chrome .board-tools { gap: 0; margin-left: auto; }
-  .an-chrome .board-tools button { width: 42px; font-size: 0; padding: 0; gap: 0; }
+  .an-chrome .board-tools { gap: 2px; margin-left: auto; }
+  .an-chrome .board-tools button { flex-direction: column; width: 46px; font-size: 12px; padding: 0; gap: 3px; }
 }
 
 /* A threat on the first board: "See your move" beside the primary "Find a better move". */

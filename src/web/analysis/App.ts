@@ -64,11 +64,29 @@ export async function openAnalysis(mount: HTMLElement, credentials: Credentials)
 
   const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
   const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+  const narrow = matchMedia("(max-width: 600px)");
   function addLoss(g: GameRecord) {
     const when = g.playedAt * 1000;
-    picker.add(new Option(`${day.format(when)} · ${g.opponent} · ${g.timeClass ?? "Practice"} · ${time.format(when)}`, g.gameId));
+    const short = `${day.format(when)} · ${g.opponent}`;
+    const detail = `${short} · ${g.timeClass ?? "Practice"} · ${time.format(when)}`;
+    const option = new Option(detail, g.gameId);
+    option.title = detail;
+    option.dataset.short = short;
+    picker.add(option);
   }
   losses.forEach(addLoss);
+  function labelLosses() {
+    // When the same opponent appears twice on one day, keep the time to tell the games apart.
+    const options = Array.from(picker.options);
+    const count = new Map<string, number>();
+    for (const { dataset: { short } } of options) if (short) count.set(short, (count.get(short) ?? 0) + 1);
+    for (const option of options) {
+      const short = option.dataset.short;
+      option.text = narrow.matches && short && count.get(short) === 1 ? short : option.title;
+    }
+  }
+  labelLosses();
+  narrow.addEventListener("change", labelLosses);
   body.id = "analysis-panel";
   body.setAttribute("role", "tabpanel");
   tabs.setAttribute("aria-label", "Loss analysis");
@@ -137,6 +155,7 @@ export async function openAnalysis(mount: HTMLElement, credentials: Credentials)
       if (!losses.some(g => g.gameId === gameId)) {
         losses.push(game);
         addLoss(game);
+        labelLosses();
         picker.value = gameId;
       }
       const view = views.find((v) => v.id === viewId)!;

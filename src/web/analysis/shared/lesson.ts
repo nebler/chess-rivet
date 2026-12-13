@@ -1,3 +1,5 @@
+import { canTradeAttacker } from "../../recapture.ts";
+import type { PracticeVerdict } from "../../analysisPractice.ts";
 import { Chess, type Color, type Move, type PieceSymbol, type Square } from "chess.js";
 import type { MomentReplay } from "../../../server/analysis/moment.ts";
 import { PIECE, plainMove } from "../../moveCaption.ts";
@@ -18,19 +20,6 @@ export interface Frame {
   cue: Cue;
 }
 
-const VALUE: Record<PieceSymbol, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
-
-/**
- * A double attack is not a fork when the side to move can simply take the attacker: with the
- * king, with a piece worth no more, or where nothing can take back.
- */
-function takenSafely(board: Chess, square: Square) {
-  const attacker = board.get(square);
-  if (!attacker) return false;
-  return board.moves({ verbose: true }).some(m => m.to === square && (m.piece === "k"
-    || VALUE[m.piece] <= VALUE[attacker.type] || !new Chess(m.after).attackers(square, attacker.color).length));
-}
-
 export function immediate(board: Chess, move: Move, owner: Color): Cue {
   const tone = move.color === owner ? "good" : "threat";
   const side = move.color === owner ? "their" : "your";
@@ -42,7 +31,7 @@ export function immediate(board: Chess, move: Move, owner: Color): Cue {
   const major = pieces.filter(p => "kqr".includes(p.type) && board.attackers(p.square, move.color).includes(move.to))
     .sort((a, b) => "kqr".indexOf(a.type) - "kqr".indexOf(b.type));
   const [a, b] = major;
-  if (a && b && !takenSafely(board, move.to)) {
+  if (a && b && !canTradeAttacker(board, move.to)) {
     const pair = a.type === b.type ? "both " + side + " " + PIECE[a.type] + "s" : side + " " + PIECE[a.type] + " and " + PIECE[b.type];
     return { text: "A fork. The " + PIECE[move.promotion ?? move.piece] + " attacks " + pair + " at once.",
       tone, from: move.to, targets: [a.square, b.square] };
@@ -123,6 +112,8 @@ export interface Danger {
   readonly targets: readonly { readonly square: Square; readonly type: PieceSymbol }[];
   /** Past tense, for the page heading: "Their knight threatened to fork your king and queen." */
   readonly headline: string;
+  /** The heading while a practice drill keeps the threat hidden: the targets, never the attacker or its move. */
+  readonly concealed: string;
   /** Present tense, for the board before the move. */
   readonly title: string;
   readonly text: string;
@@ -156,11 +147,11 @@ export function threatBefore(fenBefore: string, reply: Move, owner: Color): Dang
   const piece = PIECE[move.promotion ?? move.piece];
   const title = "Their " + piece + " threatens " + move.san;
   if (mate) return { kind: "mate", piece: move.piece, from: move.from, to: move.to, san: move.san, targets,
-    headline: "Their " + piece + " threatened checkmate.", title, text: "That would be checkmate. Find a move that stops it." };
+    headline: "Their " + piece + " threatened checkmate.", concealed: "They had checkmate ready against your king.", title, text: "That would be checkmate. Find a move that stops it." };
   const [a, b] = targets as [typeof targets[0], typeof targets[0]];
   const pair = a.type === b.type ? "both your " + PIECE[a.type] + "s" : "your " + PIECE[a.type] + " and " + PIECE[b.type];
   return { kind: "fork", piece: move.piece, from: move.from, to: move.to, san: move.san, targets,
-    headline: "Their " + piece + " threatened to fork " + pair + ".", title,
+    headline: "Their " + piece + " threatened to fork " + pair + ".", concealed: "They had a fork ready against " + pair + ".", title,
     text: "From " + move.to + " it would attack your " + PIECE[a.type] + " on " + a.square + " and your " + PIECE[b.type] + " on " + b.square
       + ". Find a move that stops it." };
 }
@@ -225,4 +216,54 @@ export function lesson(d: MomentReplay) {
     fen: alternative.after, title: plainMove(alternative, owner), move: alternative, cue: compare(d, new Chess(alternative.after), alternative),
   };
   return { game, engine, separate, better, danger };
+}
+
+/** How a first practice move turned out, judged once; the caption and the practice record both use it. */
+export type AttemptVerdict = PracticeVerdict;
+
+/**
+ * The game's end decides first. An engine match is reported as a match, never as proof the move is
+ * safe. Otherwise the estimate after the engine's reply decides, against the estimate before the move.
+ */
+export function judgeAttempt(
+  d: { before: number; best: { uci: string } | null },
+  fen: string,
+  uci: string,
+  result: { readonly reply: { readonly san: string } | null; readonly win: number; readonly ended?: boolean | undefined },
+): AttemptVerdict {
+  const board = new Chess(fen);
+  const owner = board.turn();
+  const made = board.move(uci);
+  if (result.reply) board.move(result.reply.san);
+  if (!result.reply || result.ended) {
+    if (board.isCheckmate()) return board.turn() === owner ? "lost" : "won";
+    return board.isGameOver() || result.ended ? "draw" : "unclear";
+  }
+  if (made.lan === d.best?.uci) return "matched";
+  if (result.win < d.before - 7) return "failed";
+  if (result.win < 10) return "unclear";
+  return "held";
+}
+
+/**
+ * Why the engine's reply hurts, drawn on the board after it: a verified fork names both targets, and
+ * checks every legal king escape before claiming the other target can still be taken.
+ */
+export function explainReply(board: Chess, reply: Move, owner: Color): { text: string; cue: Cue } {
+  const cue = immediate(board, reply, owner);
+  const plain = plainMove(reply, owner) + ".";
+  const [first, second] = cue.targets;
+  if (!first || !second || cue.from !== reply.to) return { text: plain, cue };
+  const a = board.get(first)!.type;
+  const b = board.get(second)!.type;
+  const pair = a === b ? "both your " + PIECE[a] + "s" : "your " + PIECE[a] + " and " + PIECE[b];
+  // Even a king move can uncover a countercheck. Verify a legal capture, not just an attack ray.
+  const canAlwaysTake = a === "k" && board.moves({ verbose: true }).every(move => {
+    const next = new Chess(move.after);
+    return !next.isGameOver() && next.moves({ verbose: true, square: reply.to })
+      .some(capture => capture.to === second && capture.captured === b);
+  });
+  const attacker = PIECE[reply.promotion ?? reply.piece];
+  const after = canAlwaysTake ? " Whatever you play, the " + attacker + " can still take your " + PIECE[b] + "." : "";
+  return { text: reply.san + " forks " + pair + "." + after, cue };
 }

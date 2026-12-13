@@ -37,7 +37,7 @@
 .an-lesson .an-stage .t-played.an-ring { opacity: .75; }
 @media (max-width: 860px) {
   .an-lesson .an-film-side { display: contents; }
-  .an-lesson .an-step-meta { order: -1; min-height: 22px; font-size: 14px; }
+  .an-lesson .an-step-meta { order: -1; min-height: 26px; font-size: 14px; }
   .an-film-cap { padding: 4px 0 0; border-top: 0; min-height: 98px; }
   .an-film-cap h3 { font-size: 21px; }
   .an-film-cap p { font-size: 16px; margin-top: 4px; }
@@ -46,4 +46,6 @@
 }
 /* Trying a defense: the board leads, with a short prompt and the help buttons right under it. */
 .an-beats.is-trying { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
-.an-film.is-trying .an-film-cap { min-height: 0; }
+/* Room for a heading and two lines, so the verdict after a try doesn't push the controls down. */
+.an-film.is-trying .an-film-cap { min-height: 128px; }
+@media (max-width: 860px) { .an-film.is-trying .an-film-cap { min-height: 78px; } }

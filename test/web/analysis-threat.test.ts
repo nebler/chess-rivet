@@ -2,7 +2,7 @@ import { Chess } from "chess.js";
 import { describe, expect, it } from "vitest";
 import type { MomentReplay } from "../../src/server/analysis/moment.ts";
 import { playLine, threatOf } from "../../src/server/analysis/moment-story.ts";
-import { immediate, lesson, threatBefore } from "../../src/web/analysis/shared/lesson.ts";
+import { explainReply, immediate, judgeAttempt, lesson, threatBefore } from "../../src/web/analysis/shared/lesson.ts";
 
 function replay(fenBefore: string, playedUci: string, replies: string[], alternative?: string): MomentReplay {
   const played = playLine(fenBefore, [playedUci])[0]!;
@@ -111,5 +111,85 @@ describe("a double attack the defender can simply take", () => {
     const loose = new Chess("4kq2/7r/8/8/4N3/8/8/4K3 w - - 0 1");
     const check = loose.move("Nf6+");
     expect(immediate(loose, check, "w").targets).toEqual(["e8"]);
+  });
+});
+
+describe("a drill that keeps the threat hidden", () => {
+  it("has a heading that names the targets but not the attacker, its route or its square", () => {
+    const { danger } = lesson(replay(forkFen, "h2h1n", ["e4f6"], "h2h1q"));
+    expect(danger!.concealed).toBe("They had a fork ready against your king and queen.");
+    expect(danger!.concealed).not.toMatch(/knight|Nf6|f6|e4/);
+    const mate = lesson(replay("4r1k1/8/8/8/8/8/P4PPP/6K1 w - - 0 1", "a2a3", ["e8e1"], "h2h3")).danger!;
+    expect(mate.concealed).toBe("They had checkmate ready against your king.");
+    expect(mate.concealed).not.toMatch(/rook|Re1|e1|e8/);
+  });
+});
+
+describe("a failed defense", () => {
+  it("draws the verified fork after h1=N Nf6+ and says why the queen still falls", () => {
+    const board = new Chess(forkFen);
+    board.move("h2h1n");
+    const reply = board.move("Nf6+");
+    const why = explainReply(board, reply, "b");
+    expect(why.cue).toMatchObject({ tone: "threat", from: "f6", targets: ["e8", "d7"] });
+    expect(why.text).toBe("Nf6+ forks your king and queen. Whatever you play, the knight can still take your queen.");
+  });
+
+  it("names only the fork when one answer saves the other target", () => {
+    // Rxf6 gives up the rook but saves the queen, so the board must not claim the queen falls.
+    const board = new Chess("4kr2/3q4/8/4P3/4N3/8/8/4K3 w - - 0 1");
+    const reply = board.move("Nf6+");
+    const why = explainReply(board, reply, "b");
+    expect(why.cue.targets).toEqual(["e8", "d7"]);
+    expect(why.text).toBe("Nf6+ forks your king and queen.");
+  });
+
+  it("allows for a king escape that uncovers a countercheck", () => {
+    const board = new Chess("8/3q4/8/K2k3r/4N3/8/8/8 w - - 0 1");
+    const reply = board.move("Nf6+");
+    expect(explainReply(board, reply, "b").text).toBe("Nf6+ forks your king and queen.");
+    board.move("Kc6+");
+    expect(board.moves({ square: "f6" })).not.toContain("Nxd7");
+  });
+
+  it("describes an ordinary reply in plain words", () => {
+    const board = new Chess(forkFen);
+    board.move("h2h1q");
+    const reply = board.move("Ke2");
+    expect(explainReply(board, reply, "b").text).toBe("Their king moves to e2.");
+  });
+});
+
+describe("the verdict for a first practice move", () => {
+  const d = { before: 90, best: { uci: "h2h1q" } } as const;
+  const judge = (uci: string, reply: string | null, win: number, ended?: boolean, fen = forkFen) =>
+    judgeAttempt(d, fen, uci, { reply: reply ? { san: reply } : null, win, ...(ended ? { ended } : {}) });
+
+  it("fails the game move when the fork follows, matching what the board says", () => {
+    expect(judge("h2h1n", "Nf6+", 37)).toBe("failed");
+  });
+
+  it("keeps an engine match apart from an alternative that holds, whatever the estimate", () => {
+    // h1=Q gives check, so White's king answers; an engine match still is not proof the position is safe.
+    expect(judge("h2h1q", "Ke2", 30)).toBe("matched");
+    expect(judge("d7d8", "Kf2", 88)).toBe("held");
+  });
+
+  it("is unclear when the estimate stays low without a clear drop", () => {
+    expect(judgeAttempt({ before: 12, best: { uci: "h2h1q" } }, forkFen, "d7d8", { reply: { san: "Kf2" }, win: 8 })).toBe("unclear");
+  });
+
+  it("decides on the game's end first, even for the engine's move", () => {
+    expect(judgeAttempt({ before: 50, best: { uci: "h4f5" } }, "r5k1/8/8/8/7N/8/5PPP/6K1 w - - 0 1", "h4f5",
+      { reply: { san: "Ra1#" }, win: 0, ended: true })).toBe("lost");
+    // No reply and no finished game means the engine didn't answer, not a draw.
+    expect(judgeAttempt({ before: 50, best: null }, "6k1/8/8/8/8/8/1r3PPP/6K1 b - - 0 1", "b2b3",
+      { reply: null, win: 50 })).toBe("unclear");
+    // Black mates with the engine's move: a win, not a match.
+    expect(judgeAttempt({ before: 50, best: { uci: "a2a1" } }, "6k1/8/8/8/8/8/r4PPP/6K1 b - - 0 1", "a2a1",
+      { reply: null, win: 100, ended: true })).toBe("won");
+    // Stalemate: White has no legal move after Qg3.
+    expect(judgeAttempt({ before: 50, best: null }, "7K/8/5q2/8/8/8/8/k7 b - - 0 1", "f6g6",
+      { reply: null, win: 50, ended: true })).toBe("draw");
   });
 });

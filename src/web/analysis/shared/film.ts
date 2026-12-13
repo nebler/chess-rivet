@@ -2,7 +2,7 @@ import { moveSound } from "../../boardTools.ts";
 import { Chess, type Move, type Square } from "chess.js";
 import type { MomentReplay } from "../../../server/analysis/moment.ts";
 import { PIECE, plainMove } from "../../moveCaption.ts";
-import { lesson, type Frame } from "./lesson.ts";
+import { explainReply, judgeAttempt, lesson, type AttemptVerdict, type Frame } from "./lesson.ts";
 import { Stage, pieceImage, type MoveRef } from "./stage.ts";
 import "./lesson.css";
 
@@ -10,6 +10,16 @@ export interface TryResult {
   readonly reply: { readonly san: string; readonly from: string; readonly to: string } | null;
   readonly win: number;
   readonly ended?: boolean;
+}
+
+export type { AttemptVerdict } from "./lesson.ts";
+
+/** The first move tried from the position before the player's move, once the engine has answered it. */
+export interface AttemptOutcome {
+  readonly uci: string;
+  readonly hinted: boolean;
+  /** The same verdict the board caption shows. "matched" means the engine's choice, not a proven defense. */
+  readonly verdict: AttemptVerdict;
 }
 
 export interface FilmOptions {
@@ -23,7 +33,9 @@ export interface FilmOptions {
    */
   readonly drillThreat?: string | undefined;
   /** Called once the engine has checked a move tried from the position before the player's move. */
-  readonly onAttempt?: (outcome: { uci: string; hinted: boolean }) => void;
+  readonly onAttempt?: (outcome: AttemptOutcome) => void;
+  /** Called once when a hidden drill threat becomes visible, so the page heading can name it. */
+  readonly onReveal?: () => void;
 }
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") {
@@ -57,6 +69,11 @@ export function film(d: MomentReplay, options: FilmOptions) {
   // A drill asks for this threat elsewhere, so the replay names only what is in danger until asked.
   let hidden = Boolean(danger && options.drillThreat?.slice(0, 4) === danger.from + danger.to);
   const drill = hidden;
+  function unhide() {
+    if (!hidden) return;
+    hidden = false;
+    options.onReveal?.();
+  }
   let helped = false;
   let index = 0;
   let mode: "game" | "engine" | "compare" | "try" | "predict" = "game";
@@ -117,8 +134,8 @@ export function film(d: MomentReplay, options: FilmOptions) {
   const watch = action("See your move", () => show(mode === "engine" ? "engine" : "game", 1), "control an-watch");
   const hint = action("Hint", reveal, "control an-defense-hint");
   const unveil = action("Show threat", () => {
-    hidden = false;
     helped = true;
+    unhide();
     show(mode, index, "instant");
     focusBoard();
   }, "control an-unveil");
@@ -213,7 +230,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
     const reviewing = view === "game" || view === "engine";
     const focusPair = comparing && pair.hidden && el.contains(document.activeElement) && document.activeElement?.matches(":focus-visible");
     const line = view === "engine" ? engine : game;
-    if (comparing || (reviewing && step > 1)) hidden = false;
+    if (comparing || (reviewing && step > 1)) unhide();
     const frame = veiled(comparing && !step ? better! : line[step]!, comparing ? 2 : step);
     const choice = comparing ? step === 1 : step > 0;
     stage.playable(null);
@@ -340,7 +357,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
   // Let the player reconstruct the fork one target at a time before drawing both arrows.
   function findTargets(track: "game" | "engine", made: Move, found: string) {
     fork = track;
-    hidden = false;
+    unhide();
     stage.playable(null);
     stage.clear();
     void stage.play(made);
@@ -430,14 +447,30 @@ export function film(d: MomentReplay, options: FilmOptions) {
     if (mine !== token) return;
     setMeter(result.win, true);
     meter.hidden = false;
-    const ended = !result.reply || result.ended;
-    const verdict = ended ? !new Chess(stage.fen).isCheckmate() ? "The position is drawn" : response ? "Checkmate" : "You win by checkmate"
-      : !first ? plainMove(made, owner) : result.win < d.before - 7 ? "Try another defense"
-      : result.win < 10 ? "Still in trouble" : made.lan === d.played.uci ? "That’s the move you played" : "That holds";
-    say(verdict, response ? plainMove(response, owner) + "." : "", made.san);
+    const verdict = judgeAttempt(d, fen, made.lan, result);
+    const ended = verdict === "won" || verdict === "lost" || verdict === "draw" || (!result.reply && verdict === "unclear");
+    const gameMove = first && made.lan === d.played.uci;
+    // The reply comes from the engine, not the game, and the board shows why it hurts.
+    const why = response && explainReply(new Chess(stage.fen), response, owner);
+    if (why?.cue.targets.length) point({ fen: stage.fen, title: "", cue: why.cue });
+    // Only the threat itself, played on the board, gives the drill away.
+    const threatPlayed = Boolean(response && danger && response.from === danger.from && response.to === danger.to);
+    if (threatPlayed) unhide();
+    const stops = danger?.kind === "mate" ? "the checkmate" : "the fork";
+    const heading = verdict === "won" ? "You win by checkmate" : verdict === "lost" ? "Checkmate" : verdict === "draw" ? "The position is drawn"
+      : !first ? plainMove(made, owner)
+      : verdict === "matched" ? "Matches the engine"
+      : verdict === "failed" ? (gameMove ? "Your game move fails" : threatPlayed ? "That doesn’t stop " + stops : "Try another defense")
+      : verdict === "unclear" ? "Still in trouble"
+      : gameMove ? "That’s the move you played" : "That holds";
+    // Name the game move even when the heading is about something else.
+    const yours = gameMove && (verdict === "matched" || verdict === "unclear" || ended) ? "You played this in the game. " : "";
+    const text = yours + (!response ? "" : verdict === "failed" || verdict === "lost" ? why!.text : "Engine reply: " + why!.text);
+    say(heading, text, made.san + (response ? " " + response.san : ""));
+    if (response) source.textContent = "Move " + d.moveNumber + " · Practice · Engine reply";
     stage.cue(response?.to ?? move.to);
     if (!ended) stage.playable({ color: owner, onMove: m => void attempt(m) });
-    if (first) options.onAttempt?.({ uci: made.lan, hinted: assisted });
+    if (first) options.onAttempt?.({ uci: made.lan, hinted: assisted, verdict });
     if (restoreFocus && document.activeElement === document.body) {
       (ended ? next : stage.el.querySelector<HTMLButtonElement>('.an-key[tabindex="0"]'))?.focus({ preventScroll: true });
     }
@@ -455,5 +488,12 @@ export function film(d: MomentReplay, options: FilmOptions) {
   }
 
   show("game", 0, "instant");
-  return { el, danger, stop: () => { token++; } };
+  return {
+    el, danger,
+    /** The page heading for this replay's threat: only its targets while a drill keeps it hidden. */
+    heading: () => danger && (hidden ? danger.concealed : danger.headline),
+    /** True while a drill keeps the threat's attacker and move hidden. */
+    concealed: () => hidden,
+    stop: () => { token++; },
+  };
 }

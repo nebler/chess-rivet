@@ -45,7 +45,7 @@ export function loading(text: string, done = 0, total = 0) {
 }
 
 /** Both review views compare the same estimates shown by the replay meter. */
-export function reviewFilm(ctx: AnalysisContext, detail: MomentReplay, place: Pick<FilmOptions, "lead" | "tail" | "drillThreat"> = {}) {
+export function reviewFilm(ctx: AnalysisContext, detail: MomentReplay, place: Pick<FilmOptions, "lead" | "tail" | "drillThreat" | "onReveal"> = {}) {
   return film(detail, {
     ...place,
     onAttempt: attempt => rememberAnalysisPractice(ctx.credentials.player, ctx.game, detail, attempt),
@@ -170,13 +170,16 @@ export const view: AnalysisView = {
         actions.append(button);
       }
       playing?.stop();
-      playing = reviewFilm(ctx, detail, {
+      // Name the threat itself when the board can show it before the move; otherwise the review's finding.
+      // While a drill keeps the threat hidden, the heading names only what is in danger.
+      const head = node("h2", "an-head");
+      const film = reviewFilm(ctx, detail, {
         tail: [rule, actions],
         drillThreat: lesson?.kind === "missed-threat" ? lesson.evidence.threat?.uci : undefined,
+        onReveal: () => { head.textContent = film.heading() ?? detail.finding.headline; },
       });
-
-      // Name the threat itself when the board can show it before the move; otherwise the review's finding.
-      const head = node("h2", "an-head", playing.danger?.headline ?? detail.finding.headline);
+      playing = film;
+      head.textContent = film.heading() ?? detail.finding.headline;
       const lineWrap = node("div", "an-moment-game");
       lineWrap.append(node("p", "an-note", "Estimated win chance after each of your moves"), gameLine(scan.moves, ply, (p) => {
         if (p === ply && !root.classList.contains("is-swapping")) return;
