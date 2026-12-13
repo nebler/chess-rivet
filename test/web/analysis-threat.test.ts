@@ -2,7 +2,7 @@ import { Chess } from "chess.js";
 import { describe, expect, it } from "vitest";
 import type { MomentReplay } from "../../src/server/analysis/moment.ts";
 import { playLine, threatOf } from "../../src/server/analysis/moment-story.ts";
-import { lesson, threatBefore } from "../../src/web/analysis/shared/lesson.ts";
+import { immediate, lesson, threatBefore } from "../../src/web/analysis/shared/lesson.ts";
 
 function replay(fenBefore: string, playedUci: string, replies: string[], alternative?: string): MomentReplay {
   const played = playLine(fenBefore, [playedUci])[0]!;
@@ -70,5 +70,46 @@ describe("the threat on the first board", () => {
     const { game, danger } = lesson(replay(fen, "e3e4", ["d5f4"], "a1c1"));
     expect(danger).toBeNull();
     expect(game[0]!.cue.via).toBeUndefined();
+  });
+
+  it("leaves out a fork the queen guarded before the move, and says the guard moved away", () => {
+    // Before Qg4, Nc2+ just loses the knight to Qxc2. After it, the knight forks the king and rook.
+    const fen = "4k3/8/8/8/1n6/8/8/R2QK3 w Q - 0 1";
+    const before = new Chess(fen);
+    before.move("d1g4");
+    const reply = before.move("b4c2");
+    expect(threatBefore(fen, reply, "w")).toBeNull();
+    const { game, danger } = lesson(replay(fen, "d1g4", ["b4c2"]));
+    expect(danger).toBeNull();
+    expect(game[0]!.cue).toMatchObject({ text: "Your queen on d1 guards c2.", tone: "good", from: "d1", targets: ["c2"] });
+    expect(game[0]!.cue.via).toBeUndefined();
+    expect(game[1]!.cue).toMatchObject({ text: "That guard moved away. Now their knight can attack two pieces from c2.", from: "b4", targets: ["c2"] });
+    expect(game[2]!.cue).toMatchObject({ text: "A fork. The knight attacks your king and rook at once.", targets: ["e1", "a1"] });
+  });
+});
+
+describe("a double attack the defender can simply take", () => {
+  it("is a check, not a fork, when the rook takes the queen", () => {
+    const board = new Chess("4k3/8/8/8/8/2q5/3P4/R3K3 b Q - 0 1");
+    const move = board.move("Qc1+");
+    const cue = immediate(board, move, "w");
+    expect(cue.text).toBe("You must get out of check.");
+    expect(cue.targets).toEqual(["e1"]);
+    // In a replay, the reply frame then has one target, so the find-the-targets quiz does not start.
+    const fen = "4k3/8/8/8/8/2q5/3P3P/R3K3 w Q - 0 1";
+    const { game, danger } = lesson(replay(fen, "h2h3", ["c3c1", "a1c1"]));
+    expect(danger).toBeNull();
+    expect(game[1]!.cue.text).not.toMatch(/two pieces/);
+    expect(game[2]!.cue.targets).toHaveLength(1);
+    expect(game[2]!.cue.text).not.toMatch(/fork/i);
+  });
+
+  it("keeps a fork when taking the knight would lose the queen to a pawn", () => {
+    const defended = new Chess("4kq2/7r/8/4P3/4N3/8/8/4K3 w - - 0 1");
+    const fork = defended.move("Nf6+");
+    expect(immediate(defended, fork, "w")).toMatchObject({ text: "A fork. The knight attacks their king and rook at once.", targets: ["e8", "h7"] });
+    const loose = new Chess("4kq2/7r/8/8/4N3/8/8/4K3 w - - 0 1");
+    const check = loose.move("Nf6+");
+    expect(immediate(loose, check, "w").targets).toEqual(["e8"]);
   });
 });

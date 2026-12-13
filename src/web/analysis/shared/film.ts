@@ -17,6 +17,13 @@ export interface FilmOptions {
   readonly lead?: HTMLElement;
   /** Placed after the replay controls: the side column on wide screens, below the meter on phones. */
   readonly tail?: readonly HTMLElement[];
+  /**
+   * The reply a saved practice drill asks for at this position. When it is the threat on the first
+   * board, the move, its route and the hints stay hidden until the player asks to see the threat.
+   */
+  readonly drillThreat?: string | undefined;
+  /** Called once the engine has checked a move tried from the position before the player's move. */
+  readonly onAttempt?: (outcome: { uci: string; hinted: boolean }) => void;
 }
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") {
@@ -47,6 +54,10 @@ export function film(d: MomentReplay, options: FilmOptions) {
     side.append(lead);
   }
   const { game, engine, separate, better, danger } = lesson(d);
+  // A drill asks for this threat elsewhere, so the replay names only what is in danger until asked.
+  let hidden = Boolean(danger && options.drillThreat?.slice(0, 4) === danger.from + danger.to);
+  const drill = hidden;
+  let helped = false;
   let index = 0;
   let mode: "game" | "engine" | "compare" | "try" | "predict" = "game";
   let fork: "game" | "engine" | null = null;
@@ -96,6 +107,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
   }, "button-primary");
   const nudge = action("Hint", () => {
     const reply = engine[2]!.move!;
+    helped = true;
     stage.clear();
     stage.ring(reply.from, "threat");
     say("Look at the " + PIECE[reply.piece] + " on " + reply.from, "Where could it move?");
@@ -103,11 +115,17 @@ export function film(d: MomentReplay, options: FilmOptions) {
   }, "control an-nudge");
   // With a threat on the first board, defending is the primary step and the replay is second.
   const watch = action("See your move", () => show(mode === "engine" ? "engine" : "game", 1), "control an-watch");
-  nav.append(back, nudge, watch, next);
+  const hint = action("Hint", reveal, "control an-defense-hint");
+  const unveil = action("Show threat", () => {
+    hidden = false;
+    helped = true;
+    show(mode, index, "instant");
+    focusBoard();
+  }, "control an-unveil");
+  nav.append(back, nudge, hint, unveil, watch, next);
   const tools = node("div", "an-lesson-tools");
   const compare = action("Compare moves", () => show("compare", 0), "quiet control");
   const tryIt = action("Try it yourself", () => show("try", 0), "quiet control");
-  const hint = action("Hint", reveal);
   const replay = action("Replay", () => {
     if (playing) { playing = false; replay.textContent = "Replay"; }
     else void run();
@@ -115,9 +133,9 @@ export function film(d: MomentReplay, options: FilmOptions) {
   const predict = action("Play their side", () => show("predict", 1), "quiet control an-predict");
   tools.append(tryIt, compare, predict, replay);
   let hinted = false;
-  side.append(meta, caption, nav, tracks, hint, tools, meter);
+  side.append(meta, caption, nav, tracks, tools, meter);
+  const tail = node("div", "an-film-tail");
   if (options.tail?.length) {
-    const tail = node("div", "an-film-tail");
     tail.append(...options.tail);
     side.append(tail);
   }
@@ -138,6 +156,19 @@ export function film(d: MomentReplay, options: FilmOptions) {
   function trace(from: Square, to: Square, tone: Frame["cue"]["tone"]) {
     if (new Chess(stage.fen).get(from)?.type === "n") stage.knightArrow(from, to, tone);
     else stage.arrow(from, to, tone);
+  }
+
+  /** While the drill's threat is hidden: ring what is in danger, with no route, square or move. */
+  function veiled(frame: Frame, step: number): Frame {
+    if (!hidden || !danger || step > 1) return frame;
+    const position = new Chess(frame.fen);
+    const targets = danger.targets.filter(t => position.get(t.square)?.type === t.type && position.get(t.square)?.color === owner);
+    const [a, b] = danger.targets;
+    const pieces = danger.kind === "mate" || !a || !b ? "king" : a.type === b.type ? "two " + PIECE[a.type] + "s" : PIECE[a.type] + " and " + PIECE[b.type];
+    const threat = danger.kind === "mate" ? "a checkmate" : "a fork";
+    const title = step === 0 ? "Your " + pieces + (pieces === "king" ? " is" : " are") + " in danger" : frame.title;
+    const text = step === 0 ? "They have " + threat + " ready. Find a move that stops it." : "They still have " + threat + " ready.";
+    return { ...frame, title, cue: { text, tone: "threat", targets: targets.map(t => t.square) } };
   }
 
   function point(frame: Frame) {
@@ -182,7 +213,8 @@ export function film(d: MomentReplay, options: FilmOptions) {
     const reviewing = view === "game" || view === "engine";
     const focusPair = comparing && pair.hidden && el.contains(document.activeElement) && document.activeElement?.matches(":focus-visible");
     const line = view === "engine" ? engine : game;
-    const frame = comparing && !step ? better! : line[step]!;
+    if (comparing || (reviewing && step > 1)) hidden = false;
+    const frame = veiled(comparing && !step ? better! : line[step]!, comparing ? 2 : step);
     const choice = comparing ? step === 1 : step > 0;
     stage.playable(null);
     stage.clear();
@@ -193,14 +225,20 @@ export function film(d: MomentReplay, options: FilmOptions) {
     recorded.setAttribute("aria-pressed", String(view === "game"));
     possible.setAttribute("aria-pressed", String(view === "engine"));
     if (focusPair) pair.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
-    meter.hidden = predicting;
-    nudge.hidden = !predicting;
-    next.className = predicting ? "control" : "button-primary";
-    hint.hidden = !trying || !d.best;
+    meter.hidden = predicting || trying;
+    nudge.hidden = !predicting || hidden;
+    next.className = predicting || trying ? "control" : "button-primary";
+    // While trying, the board is the primary control; Reset appears once there is something to reset.
+    next.hidden = trying;
+    nav.classList.toggle("is-trying", trying);
+    el.classList.toggle("is-trying", trying);
+    tail.hidden = trying;
+    unveil.hidden = !trying || !hidden;
+    hint.hidden = !trying || !d.best || hidden;
     hinted = false;
     hint.textContent = "Hint";
     tryIt.hidden = !reviewing;
-    compare.hidden = !better || comparing || predicting || (reviewing && step === 0);
+    compare.hidden = !better || comparing || predicting || trying || (reviewing && step === 0);
     predict.hidden = !reviewing || step !== 0 || !engine[2] || playing;
     replay.hidden = !reviewing || !predict.hidden;
     back.disabled = reviewing && step === 0;
@@ -230,12 +268,14 @@ export function film(d: MomentReplay, options: FilmOptions) {
     }
     if (trying) {
       stage.set(d.fenBefore);
-      source.textContent = label + "Practice";
+      source.textContent = label + "Practice · not your game";
+      const side = owner === "w" ? "White" : "Black";
       if (danger) {
         // Same board as the first frame, so the same threat still applies.
-        point(game[0]!);
-        say("Stop " + danger.san, "Play a move for " + (owner === "w" ? "White" : "Black") + ". Your score won’t change.");
-      } else say((owner === "w" ? "White" : "Black") + " to move", "Try a move here without changing your score.");
+        const first = veiled(game[0]!, 0);
+        point(first);
+        say(hidden ? first.title : "Stop " + danger.san, "Play a move for " + side + ". Your score won’t change.");
+      } else say(side + " to move", "Try a move here. Your score won’t change.");
       stage.playable({ color: owner, onMove: move => void attempt(move) });
       focusBoard();
       return;
@@ -300,6 +340,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
   // Let the player reconstruct the fork one target at a time before drawing both arrows.
   function findTargets(track: "game" | "engine", made: Move, found: string) {
     fork = track;
+    hidden = false;
     stage.playable(null);
     stage.clear();
     void stage.play(made);
@@ -339,6 +380,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
 
   function reveal() {
     if (!d.best) return;
+    helped = true;
     const move = new Chess(d.fenBefore).move(d.best.uci);
     if (!hinted) {
       hinted = true;
@@ -360,7 +402,11 @@ export function film(d: MomentReplay, options: FilmOptions) {
     catch { return; }
     const mine = ++token;
     const restoreFocus = stage.el.contains(document.activeElement);
+    const first = fen === d.fenBefore;
+    const assisted = helped || (drill && !hidden);
     hint.hidden = true;
+    unveil.hidden = true;
+    next.hidden = false;
     stage.playable(null);
     stage.clear();
     const playing = stage.play(move);
@@ -383,14 +429,15 @@ export function film(d: MomentReplay, options: FilmOptions) {
     }
     if (mine !== token) return;
     setMeter(result.win, true);
+    meter.hidden = false;
     const ended = !result.reply || result.ended;
-    const first = fen === d.fenBefore;
     const verdict = ended ? !new Chess(stage.fen).isCheckmate() ? "The position is drawn" : response ? "Checkmate" : "You win by checkmate"
       : !first ? plainMove(made, owner) : result.win < d.before - 7 ? "Try another defense"
       : result.win < 10 ? "Still in trouble" : made.lan === d.played.uci ? "That’s the move you played" : "That holds";
     say(verdict, response ? plainMove(response, owner) + "." : "", made.san);
     stage.cue(response?.to ?? move.to);
     if (!ended) stage.playable({ color: owner, onMove: m => void attempt(m) });
+    if (first) options.onAttempt?.({ uci: made.lan, hinted: assisted });
     if (restoreFocus && document.activeElement === document.body) {
       (ended ? next : stage.el.querySelector<HTMLButtonElement>('.an-key[tabindex="0"]'))?.focus({ preventScroll: true });
     }

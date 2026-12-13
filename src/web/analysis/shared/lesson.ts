@@ -18,6 +18,19 @@ export interface Frame {
   cue: Cue;
 }
 
+const VALUE: Record<PieceSymbol, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
+
+/**
+ * A double attack is not a fork when the side to move can simply take the attacker: with the
+ * king, with a piece worth no more, or where nothing can take back.
+ */
+function takenSafely(board: Chess, square: Square) {
+  const attacker = board.get(square);
+  if (!attacker) return false;
+  return board.moves({ verbose: true }).some(m => m.to === square && (m.piece === "k"
+    || VALUE[m.piece] <= VALUE[attacker.type] || !new Chess(m.after).attackers(square, attacker.color).length));
+}
+
 export function immediate(board: Chess, move: Move, owner: Color): Cue {
   const tone = move.color === owner ? "good" : "threat";
   const side = move.color === owner ? "their" : "your";
@@ -29,7 +42,7 @@ export function immediate(board: Chess, move: Move, owner: Color): Cue {
   const major = pieces.filter(p => "kqr".includes(p.type) && board.attackers(p.square, move.color).includes(move.to))
     .sort((a, b) => "kqr".indexOf(a.type) - "kqr".indexOf(b.type));
   const [a, b] = major;
-  if (a && b) {
+  if (a && b && !takenSafely(board, move.to)) {
     const pair = a.type === b.type ? "both " + side + " " + PIECE[a.type] + "s" : side + " " + PIECE[a.type] + " and " + PIECE[b.type];
     return { text: "A fork. The " + PIECE[move.promotion ?? move.piece] + " attacks " + pair + " at once.",
       tone, from: move.to, targets: [a.square, b.square] };
@@ -179,12 +192,16 @@ export function lesson(d: MomentReplay) {
     choice.cue = { text: (gaveUpGuard ? "That guard moved away. " : "") + "Their " + attacker + " can take your " + piece + " on " + target + ".",
       tone: "threat", from: reply.from, targets: [target] };
   } else if (reply) {
-    const after = immediate(new Chess(reply.after), reply, owner);
-    if (reply.san.endsWith("#") || after.targets.length > 1) {
-      choice.cue = { text: "Their " + PIECE[reply.piece] + " can " + (reply.san.endsWith("#") ? "give checkmate" : "attack two pieces") + " from " + reply.to + ".",
-        tone: "threat", from: reply.from, targets: [reply.to] };
+    const mate = reply.san.endsWith("#");
+    if (mate || immediate(new Chess(reply.after), reply, owner).targets.length > 1) {
+      danger = threatBefore(d.fenBefore, reply, owner);
+      // The same move was there before but failed, because the piece that just moved covered the square.
+      const gaveUpGuard = !danger && start.attackers(reply.to, owner).includes(played.from) && !after.attackers(reply.to, owner).includes(played.to);
+      if (gaveUpGuard) opening.cue = { text: "Your " + PIECE[played.piece] + " on " + played.from + " guards " + reply.to + ".",
+        tone: "good", from: played.from, targets: [reply.to] };
+      choice.cue = { text: (gaveUpGuard ? "That guard moved away. Now their " : "Their ") + PIECE[reply.piece] + " can "
+        + (mate ? "give checkmate" : "attack two pieces") + " from " + reply.to + ".", tone: "threat", from: reply.from, targets: [reply.to] };
     }
-    danger = threatBefore(d.fenBefore, reply, owner);
     if (danger) {
       opening.title = danger.title;
       opening.cue = { text: danger.text, tone: "threat", from: danger.from, via: danger.to, targets: danger.targets.map(t => t.square) };

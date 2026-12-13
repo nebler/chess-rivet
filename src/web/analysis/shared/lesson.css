@@ -44,3 +44,6 @@
   .an-lesson-tools .control { font-size: 14px; }
   .an-meter { padding-top: 4px; }
 }
+/* Trying a defense: the board leads, with a short prompt and the help buttons right under it. */
+.an-beats.is-trying { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.an-film.is-trying .an-film-cap { min-height: 0; }

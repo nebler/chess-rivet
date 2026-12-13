@@ -1,10 +1,11 @@
+import { rememberAnalysisPractice } from "../../analysisPractice.ts";
 import { takeTurn } from "../../rematch/studies.ts";
 import { isTrainableMoment } from "../../../puzzles/eligibility.ts";
 import { Chess } from "chess.js";
 import { scanDelay } from "../shared/scan.ts";
 import { Stage } from "../shared/stage.ts";
 import type { MomentReplay, ScanMove, ScanState } from "../../../server/analysis/moment.ts";
-import { film, type TryResult } from "../shared/film.ts";
+import { film, type FilmOptions, type TryResult } from "../shared/film.ts";
 import type { AnalysisContext, AnalysisView } from "../types.ts";
 import "./moment.css";
 
@@ -44,9 +45,10 @@ export function loading(text: string, done = 0, total = 0) {
 }
 
 /** Both review views compare the same estimates shown by the replay meter. */
-export function reviewFilm(ctx: AnalysisContext, detail: MomentReplay, place: { lead?: HTMLElement; tail?: HTMLElement[] } = {}) {
+export function reviewFilm(ctx: AnalysisContext, detail: MomentReplay, place: Pick<FilmOptions, "lead" | "tail" | "drillThreat"> = {}) {
   return film(detail, {
     ...place,
+    onAttempt: attempt => rememberAnalysisPractice(ctx.credentials.player, ctx.game, detail, attempt),
     tryMove: (fen, uci) => ctx.api<TryResult>("moment/try", { method: "POST", body: { fen, uci, owner: detail.owner } }),
   });
 }
@@ -168,7 +170,10 @@ export const view: AnalysisView = {
         actions.append(button);
       }
       playing?.stop();
-      playing = reviewFilm(ctx, detail, { tail: [rule, actions] });
+      playing = reviewFilm(ctx, detail, {
+        tail: [rule, actions],
+        drillThreat: lesson?.kind === "missed-threat" ? lesson.evidence.threat?.uci : undefined,
+      });
 
       // Name the threat itself when the board can show it before the move; otherwise the review's finding.
       const head = node("h2", "an-head", playing.danger?.headline ?? detail.finding.headline);
