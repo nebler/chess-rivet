@@ -77,7 +77,8 @@ try {
       if (width === 390 && name === "double") {
         await click(".site-menu-toggle");
         await page.waitForSelector("#site-menu:popover-open #switch-account", {visible: true});
-        assert.equal((await page.$$("#site-menu .app-nav a")).length, 5);
+        assert.deepEqual(await page.$$eval("#site-menu .app-nav a", links => links.map(a => a.textContent)),
+          ["Games", "Review", "Coach", "Practice", "Nemesis", "Lessons", "Progress"]);
         await page.screenshot({path:join(output,"menu-390.png"),fullPage:true});
         await page.keyboard.press("Escape");
         await page.waitForSelector("#site-menu", {hidden:true});

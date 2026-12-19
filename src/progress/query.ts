@@ -1,4 +1,5 @@
 import type { RawAccess } from "rivetkit/db";
+import { practiceIndex, practiceQueue, type PracticeCache } from "../actors/bank/practice.ts";
 import { eligible } from "../puzzles/eligible-sql.ts";
 import { MOMENT_MOTIFS, type MomentKind, type MomentMotif, type TimeClass } from "../domain/types.ts";
 
@@ -30,6 +31,8 @@ export interface PlayerProgress {
   recurrence?: ThemeRecurrence[];
   previous?: ProgressCounts;
   practiceTargets?: Record<string, string>;
+  practicePending?: boolean;
+  ownPractice?: Awaited<ReturnType<typeof practiceQueue>>;
   playerId: string;
   profileId: string;
   totals: ProgressCounts;
@@ -50,12 +53,15 @@ function emptyCounts(): ProgressCounts {
 export async function getPlayerProgress(
   sql: RawAccess,
   input: { playerId: string; profileId: string; games: number; weeks: number; now: number; selection?: ProgressSelection },
+  bank: object = sql,
+  practiceCache?: PracticeCache,
 ): Promise<PlayerProgress> {
   const { playerId, profileId, games, weeks, now } = input;
   const selection = input.selection ?? null;
   const filter = `(? IS NULL OR (? = 'rematch' AND g.provider = 'rematch')
     OR (g.provider = 'chesscom' AND g.rated = 1 AND g.time_class = ?))`;
   const nowSeconds = Math.floor(now / 1000);
+  const positions = await practiceIndex(sql, bank, playerId, profileId, practiceCache);
   return sql.transaction(async (tx) => {
     const rows = await tx.execute(
       `WITH reviewed AS (
@@ -100,6 +106,7 @@ export async function getPlayerProgress(
       profileId, selection, selection, selection, games, selection ? games : 0, games, nowSeconds, weeks, nowSeconds, profileId,
     );
 
+    const ownPractice = positions && await practiceQueue(tx, positions, now);
     const targets = selection ? await tx.execute(
       `WITH ranked AS (
         SELECT tag.value AS theme, m.moment_id,
@@ -193,6 +200,7 @@ export async function getPlayerProgress(
     }).sort((a, b) => b.gamesPerSide - a.gamesPerSide || b.startedAt - a.startedAt) : undefined;
 
     return {
+      ...(ownPractice ? { ownPractice } : { practicePending: true }),
       ...(recurrence && { recurrence }),
       ...(selection && { previous, practiceTargets: Object.fromEntries(targets.map(row => [String(row.theme), String(row.moment_id)])) }),
       playerId, profileId, totals, lastGames, weekly: [...byWeek.values()],

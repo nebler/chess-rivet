@@ -22,3 +22,13 @@ move grading. It needs no Chess.com access, Rivet engine or Stockfish.
 
 Set `THEME` to one theme id (`light`, `dark`) or a comma-separated list
 to capture only those. Screenshots land in `shots/<theme>/<player>/<width>/`.
+
+# One game, one story: the cross-route checker
+
+`node scripts/dev/check-story.mjs` (or `pnpm check:story`) calls every review and analysis route
+for every game on a running server (default `http://127.0.0.1:3001`) and fails when two routes
+disagree about a game: its plies, win chances, mistake counts, turning points, lead move, Review
+history row, version (PGN and bank revision) or the material a mistake costs. It also fails when
+a route errors, is still running at the time limit (`--timeout`, 90 seconds per route) or has no
+summary. It only reads. `--game ID` checks one game, `--limit N` the newest N, `--verbose` lists
+every game, `--json FILE` saves the result. Exit code 0 means every route tells the same story.

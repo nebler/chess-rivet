@@ -1,4 +1,5 @@
 import { Chess, type Color, type Move, type PieceSymbol, type Square } from "chess.js";
+import { LINE, materialWords, type MaterialFact } from "../../domain/material-fact.ts";
 
 /**
  * The chess reasoning behind "The moment": what the opponent's last move attacked, what a line of
@@ -180,6 +181,12 @@ export interface FindingInput {
   readonly threat: Threat;
   /** The best move here, when known. */
   readonly best?: { readonly uci: string; readonly san: string; readonly win: number } | null;
+  /**
+   * What the move costs in material (src/domain/material-fact.ts), or null when it costs none.
+   * Given, it decides whether the headline names material and which pieces it names, the same
+   * ones Review's note names. Left out (a caller without a game), the line is counted here.
+   */
+  readonly material?: MaterialFact | null;
 }
 
 const RULES = {
@@ -206,13 +213,18 @@ export function findingFor(input: FindingInput): Finding {
       rule: RULES.mate,
     };
   }
-  const line = [played.uci, ...punish.slice(0, 4)];
+  const fact = input.material;
+  const shared = fact !== undefined;
+  const line = [played.uci, ...punish.slice(0, shared ? LINE : 4)];
   const { captures, idAt } = capturesAlong(fenBefore, line);
   const lost = captures.filter((c) => c.by !== owner);
   const won = captures.filter((c) => c.by === owner);
   const net = lost.reduce((s, c) => s + VALUE[c.type], 0) - won.reduce((s, c) => s + VALUE[c.type], 0);
-  if (net >= 2 && drop >= 8 && lost.length) {
-    const biggest = [...lost].sort((a, b) => VALUE[b.type] - VALUE[a.type])[0]!;
+  const said = fact ? materialWords(fact) : null;
+  if ((shared ? Boolean(fact && said && fact.net >= 2) : net >= 2) && drop >= 8 && lost.length) {
+    // A queen traded for a queen is not the piece that was lost: blame one the fact names.
+    const named = fact ? lost.filter((c) => fact.lost.some((p) => p.type === c.type)) : [];
+    const biggest = [...(named.length ? named : lost)].sort((a, b) => VALUE[b.type] - VALUE[a.type])[0]!;
     const names = (list: readonly Capture[]) => {
       const counts = new Map<PieceSymbol, number>();
       for (const c of [...list].sort((x, y) => VALUE[y.type] - VALUE[x.type])) counts.set(c.type, (counts.get(c.type) ?? 0) + 1);
@@ -222,9 +234,8 @@ export function findingFor(input: FindingInput): Finding {
     const gave = won.length ? ` for ${names(won)}` : "";
     const lastCapture = Math.max(...captures.map(c => c.ply));
     const hypothetical = input.actual && punish.slice(0, lastCapture).some((uci, i) => input.actual![i] !== uci);
-    const head = hypothetical
-      ? `${played.san} risked ${names(lost)}${gave} ${on}`
-      : `You lost ${names(lost)}${gave} ${on}`;
+    const what = said ?? names(lost) + gave;
+    const head = hypothetical ? `${played.san} risked ${what} ${on}` : `You lost ${what} ${on}`;
     const from = played.uci.slice(0, 2) as Square;
     const to = played.uci.slice(2, 4) as Square;
     const movedId = idAt(from);

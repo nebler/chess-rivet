@@ -1,10 +1,13 @@
 import { Chess } from "chess.js";
 import type { Cause, DecidedResult, Guess } from "../../../server/analysis/decided-analyse.ts";
 import { isTrainableMoment } from "../../../puzzles/eligibility.ts";
+import { practiceHeadline, practiceLink, practiceNote } from "../../practice.ts";
 import { loadDetail, loading, recoveryNote, reviewFilm } from "../moment/index.ts";
 import { scanDelay } from "../shared/scan.ts";
 import { Stage } from "../shared/stage.ts";
+import { boardFrame } from "../../ui/board-frame.ts";
 import type { AnalysisView } from "../types.ts";
+import { costliestMove, noMistakesFound, noTurningPoint } from "../../vocab.ts";
 import { GUESSES, clockText, guessLabel, rule, tally, verdict } from "./copy.ts";
 import "./decided.css";
 
@@ -107,7 +110,7 @@ export const view: AnalysisView = {
     /** Step 1: the question, over the position the game ended in. */
     function ask() {
       playing?.stop();
-      const stage = new Stage(ctx.game.color);
+      const stage = new Stage(ctx.game.color, { coords: true });
       let plyCount: number | undefined;
       let lastClock: number | undefined;
       try {
@@ -143,7 +146,7 @@ export const view: AnalysisView = {
         chips.append(chip);
       }
       const side = node("div", "an-decided-ask");
-      side.append(node("h2", "an-head", "What did you miss?"), node("p", "an-note", "Choose what you think happened on the key move."), chips);
+      side.append(node("h2", "an-head", "What did you miss?"), node("p", "an-note", "Which mistake cost you the game?"), chips);
       const grid = node("div", "an-decided-grid");
       grid.append(board, side);
       root.replaceChildren(grid);
@@ -154,8 +157,8 @@ export const view: AnalysisView = {
       if (!result || !guess) return;
       const r = result;
       const story = r.story;
-      const [bold, grey] = !r.decisive && !story ? ["No turning point was confirmed.", "Ungraded."] : story
-        ? [story.headline, story.source === "preview" ? "Preview · saved review unavailable" : ""]
+      const [bold, grey] = !r.decisive && !story ? (r.openPly == null ? [noMistakesFound, ""] : [noTurningPoint, costliestMove]) : story
+        ? [story.headline, story.source === "preview" ? "Preview · saved game unavailable" : ""]
         : verdict(guess, r);
       const kicker = node("p", "an-kicker", `Your guess · ${guessLabel(guess)}`);
       const change = node("button", "", "Change");
@@ -168,9 +171,10 @@ export const view: AnalysisView = {
       });
       kicker.append(change);
       // A practice drill asks for this threat elsewhere: until the replay shows it, name no attacker or move.
-      const drill = story?.practiceId ? ctx.review.moments.find(m => m.momentId === story.practiceId) : undefined;
+      const drill = story && (ctx.review.practiceMoments ?? ctx.review.moments).find(m => m.ply === story.ply);
       const drillThreat = drill?.kind === "missed-threat" && isTrainableMoment(drill) ? drill.evidence.threat?.uci : undefined;
-      const head = node("h2", "an-head", drillThreat ? "They had a threat ready on this move." : bold);
+      const headline = drill ? practiceHeadline(bold, drill.bestSan, drill.playedSan) : bold;
+      const head = node("h2", "an-head", drillThreat ? "They had a threat ready on this move." : headline);
       const sub = node("p", "an-sub", grey);
 
       const facts = node("p", "an-decided-facts");
@@ -186,8 +190,8 @@ export const view: AnalysisView = {
       if (story && guess !== "unsure") {
         facts.prepend(node("span", "", !gradable(r, guess)
           ? guess === "clock" && m?.clockLeft == null ? "No clock data. Ungraded." : "Ungraded. No confirmed answer."
-          : guess === "clock" ? r.clock.lostOnTime && r.causes.includes("clock") ? "You ran out of time." : r.causes.includes("clock") ? "You had under 10% of your starting time left." : "No sign of time pressure on this move."
-          : r.causes.includes(guess) ? "Your guess matched." : `The review supports “${guessLabel(r.causes.find(c => c !== "move")!)}”.`));
+          : guess === "clock" ? r.clock.lostOnTime && r.causes.includes("clock") ? "You ran out of time." : r.causes.includes("clock") ? "You had under 10% of your starting time left." : "No sign of time trouble on this move."
+          : r.causes.includes(guess) ? "Your guess matched." : `The moves point to “${guessLabel(r.causes.find(c => c !== "move")!)}”.`));
       }
 
       const lead = node("div", "an-decided-lead");
@@ -196,49 +200,65 @@ export const view: AnalysisView = {
       const ruleLine = node("p", "an-rule");
       if (story?.recovery) lead.append(recoveryNote(ctx, story.recovery));
       ruleLine.append(node("small", "", "Over the board"), story?.rule ?? rule(r));
-      const ply = story?.ply ?? (m ? m.ply - 1 : null);
-      // With a replay, its button is the primary step; without one, moving on is.
+      // Nothing confirmed: still show the move that cost the most, ungraded and without a cause.
+      const ply = story?.ply ?? (m ? m.ply - 1 : null) ?? r.openPly ?? null;
       const primary = ply === null ? "button-primary" : "control";
       const actions = node("div", "an-actions");
       const index = ctx.losses.findIndex((g) => g.gameId === ctx.game.gameId);
       const next = ctx.losses[index + 1];
-      if (story?.practiceId) {
-        const practice = node("a", primary, "Practice this position");
-        practice.href = `/drills?moment=${encodeURIComponent(story.practiceId)}`;
-        actions.append(practice);
-      }
       if (next) {
-        const button = node("button", story?.practiceId ? "control" : primary, `Next loss: ${next.opponent}`);
+        const button = node("button", primary, `Next loss: ${next.opponent}`);
         button.type = "button";
         button.addEventListener("click", () => ctx.select(next.gameId));
         actions.append(button);
       }
 
       const slot = node("div", "an-decided-film");
-      slot.append(lead);
-      root.replaceChildren(slot, ...(ply === null ? [] : [ruleLine]), actions);
-      if (ply === null) return;
-      slot.append(loading("Setting up the board…"));
+      if (ply === null) {
+        slot.append(lead);
+        root.replaceChildren(slot, actions);
+        return;
+      }
+      // Hold the film's place while the position loads: an empty board where the board will be and
+      // Practice where it will stay. The rule and "Next loss" arrive with the film, below it, so no
+      // button ever takes the place of another.
+      const practice = drill && isTrainableMoment(drill) ? practiceLink(drill.momentId) : null;
+      const pending = node("div", "an-film an-lesson");
+      pending.setAttribute("aria-busy", "true");
+      const blank = node("div", "an-stage");
+      blank.setAttribute("aria-hidden", "true");
+      const frame = boardFrame(blank, { className: "an-film-board", evaluation: ctx.game.color });
+      frame.evaluate(null);
+      const side = node("div", "an-film-side");
+      const leadBox = node("div", "an-film-lead");
+      leadBox.append(lead);
+      side.append(leadBox, ...(practice ? [practice] : []), loading("Setting up the board…"));
+      pending.append(frame.el, side);
+      slot.append(pending);
+      root.replaceChildren(slot);
       try {
         // The decided route counts plies from 1; the moment route from 0.
         const detail = await loadDetail(ctx, ply);
         if (!alive || !slot.isConnected) return;
         playing?.stop();
         // The heading follows the board: concealed while the drill hides the threat, a defense once one is explained.
-        const refresh = () => { head.textContent = film.solved() ?? (drillThreat && film.concealed() ? film.heading()! : bold); };
+        const refresh = () => { head.textContent = film.solved() ?? (drillThreat && film.concealed() ? film.heading()! : headline); };
         const film = reviewFilm(ctx, detail, {
-          lead, drillThreat, onHeading: refresh, protectedPosition: Boolean(drill && isTrainableMoment(drill)),
+          lead, onHeading: refresh,
         });
         playing = film;
         refresh();
         slot.replaceChildren(playing.el);
         // One rule per moment: the film's own, so the page never gives two different rules.
         if (!story) ruleLine.lastChild!.textContent = detail.finding.rule;
+        root.append(ruleLine, actions);
       } catch {
         if (alive && slot.isConnected) {
           const retry = node("button", "control", "Retry position");
           retry.onclick = () => void reveal();
-          slot.replaceChildren(lead, node("p", "an-note", "The engine couldn’t set up this position."), retry);
+          slot.replaceChildren(lead, practice ?? practiceNote(drill),
+            node("p", "an-note", "The engine couldn’t set up this position."), retry);
+          root.append(ruleLine, actions);
         }
       }
     }

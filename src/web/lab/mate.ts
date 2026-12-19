@@ -112,7 +112,7 @@ export function open({ board, panel, meta }: Exercise) {
       set++;
       run(items, timed, preview);
     }
-    actions(button("Start 5-second drill", () => begin(true)), button("Learn untimed", () => begin(false)));
+    actions(button("Start 5-second practice", () => begin(true)), button("Learn untimed", () => begin(false)));
   }
 
   function run(items: Position[], timed: boolean, first?: Stage) {

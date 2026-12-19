@@ -3,6 +3,7 @@ import type { PracticeVerdict } from "../../analysisPractice.ts";
 import { Chess, type Color, type Move, type PieceSymbol, type Square } from "chess.js";
 import type { MomentReplay } from "../../../server/analysis/moment.ts";
 import { PIECE, plainMove } from "../../moveCaption.ts";
+import { forcedLine } from "./coaching.ts";
 
 /** Each cue describes pieces in this frame, never a later position from a variation. */
 export interface Cue {
@@ -37,8 +38,14 @@ export function immediate(board: Chess, move: Move, owner: Color): Cue {
     return { text: "A fork. The " + PIECE[move.promotion ?? move.piece] + " attacks " + pair + " at once.",
       tone, from: move.to, targets: [a.square, b.square] };
   }
-  if (board.isCheck()) return { text: move.color === owner ? "They must get out of check." : "You must get out of check.",
-    tone, from: board.attackers(king.square, move.color)[0], targets: [king.square] };
+  if (board.isCheck()) {
+    const replies = board.moves({ verbose: true });
+    const only = replies.length === 1 ? replies[0]!.san : null;
+    const text = move.color === owner
+      ? (only ? "Check. Their only legal reply is " + only + "." : "They must get out of check.")
+      : (only ? "Check. Your only legal reply is " + only + "." : "You must get out of check.");
+    return { text, tone, from: board.attackers(king.square, move.color)[0], targets: [king.square] };
+  }
   if (a) return { text: "The " + PIECE[move.promotion ?? move.piece] + " now attacks " + side + " " + PIECE[a.type] + ".",
     tone, from: move.to, targets: [a.square] };
   if (move.captured && move.color !== owner) {
@@ -57,6 +64,9 @@ export function immediate(board: Chess, move: Move, owner: Color): Cue {
 function compare(d: MomentReplay, board: Chess, move: Move): Cue {
   const cue = immediate(board, move, move.color);
   if (board.isGameOver()) return cue;
+  // A forced line through the only legal reply explains itself from the real positions.
+  const forced = forcedLine([d.fenPrev, d.fenBefore].filter((fen): fen is string => Boolean(fen)), board, move);
+  if (forced) return forced;
   const first = d.punish.line[0];
   if (!first) return cue;
   const after = new Chess(d.fenAfter);
@@ -170,7 +180,7 @@ export function lesson(d: MomentReplay) {
   const first = d.punish.line[0];
   const reply = first && new Chess(played.after).move(first.uci);
   const opening: Frame = { fen: d.fenBefore, title: "Before your move", cue: {
-    text: "Follow your " + PIECE[played.piece] + " from " + played.from + " to " + played.to + ".",
+    text: "What would you play here? Check what your opponent could do next.",
     tone: "played", from: played.from, targets: [played.to],
   } };
   let danger: Danger | null = null;
@@ -185,6 +195,12 @@ export function lesson(d: MomentReplay) {
       tone: "good", from: played.from, targets: [target] };
     else if (existed) opening.cue = { text: "Their " + attacker + " on " + reply.from + " attacks your " + piece + " on " + target + ".",
       tone: "threat", from: reply.from, targets: [target] };
+    else if (target === played.to && start.attackers(target, reply.color).includes(reply.from)) {
+      opening.cue = { tone: "threat", targets: [target],
+        text: d.bestLine?.[0]?.san.includes("+")
+          ? "Before moving to " + target + ", look for a check that forces a reply. Use “Try it yourself” to play it."
+          : "Tap " + target + " to compare attackers and defenders before you move." };
+    }
     choice.cue = { text: (gaveUpGuard ? "That guard moved away. " : "") + "Their " + attacker + " can take your " + piece + " on " + target + ".",
       tone: "threat", from: reply.from, targets: [target] };
   } else if (reply) {

@@ -1,11 +1,16 @@
 @import "tailwindcss";
 @import "./themes.css";
+@import "./ui/tokens.css";
+@import "./motion.css";
+@import "./ui/ui.css";
 
 /*
  * Chess Rivet: a calm ledger. Figtree, one position, one sentence and one action per screen.
  * Colour lives in large areas: the header band and one hero panel per screen. Every colour is a
  * theme token from themes.css; components never name a hex value.
  * Inside a .hero the text tokens are rebound to the panel's, so anything placed on it follows.
+ * Sizes (type, weight, radius, control height, page width) are tokens in ui/tokens.css;
+ * buttons, the segmented control, the board frame and loading / empty / error states are in ui/ui.css.
  */
 @font-face {
   font-family: "Figtree";
@@ -16,12 +21,10 @@
 }
 :root {
   --font: "Figtree", "Helvetica Neue", Arial, system-ui, sans-serif;
-  --r: 2px;                       /* the one radius: board, buttons, cells, panels */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --dur-press: 140ms;
   --dur-ui: 200ms;
-  --gutter: 40px;
 }
 /* Derived tokens: tints and states, mixed from the theme's own colours. */
 :root {
@@ -36,13 +39,14 @@ html { background: var(--page); color: var(--ink); -webkit-tap-highlight-color: 
 body {
   margin: 0; min-height: 100dvh;
   background: var(--page); color: var(--ink);
-  font: 400 17px/1.6 var(--font);
+  font: var(--w-regular) var(--t-body)/1.6 var(--font);
   font-variant-numeric: tabular-nums lining-nums;
   -webkit-font-smoothing: antialiased;
-  transition: background-color 400ms ease, color 400ms ease;
 }
 ::selection { background: var(--good-tint); }
-b, strong { font-weight: 650; }
+b, strong { font-weight: var(--w-bold); }
+small, .text-sm, .text-xs { font-size: var(--t-small); }
+h1, h2, h3, h4 { font-weight: var(--w-bold); }
 a { color: inherit; }
 h1, h2, h3 { text-wrap: balance; }
 .num, .tabular { font-variant-numeric: tabular-nums; }
@@ -54,27 +58,28 @@ button, [role="button"], summary { user-select: none; -webkit-user-select: none;
 /* === Header band === */
 .band { background: var(--band); color: var(--band-ink); border-bottom: 1px solid var(--band-rule); padding-top: env(safe-area-inset-top, 0px); }
 .band-inner {
-  max-width: 1200px; margin: 0 auto; padding: 0 var(--gutter);
+  max-width: calc(var(--page-wide) + 2 * var(--gutter)); margin: 0 auto; padding: 0 var(--gutter);
   display: flex; align-items: center; gap: 12px 48px; min-height: 72px;
 }
-.wordmark { display: inline-flex; align-items: center; gap: 9px; text-decoration: none; font-weight: 700; font-size: 19px; letter-spacing: -.035em; white-space: nowrap; min-height: 44px; }
+.wordmark { display: inline-flex; align-items: center; gap: 9px; text-decoration: none; font-weight: var(--w-bold); font-size: var(--t-head); letter-spacing: -.035em; white-space: nowrap; min-height: 44px; }
 .mark { width: 30px; height: 30px; flex: none; }
 .app-nav { display: flex; gap: 28px; align-self: stretch; }
 .app-nav a {
   position: relative; display: inline-flex; align-items: center;
-  color: var(--band-ink-2); text-decoration: none; font-size: 15px; font-weight: 500; white-space: nowrap;
-  transition: color var(--dur-ui) ease;
+  color: var(--band-ink-2); text-decoration: none; font-size: var(--t-ui); font-weight: var(--w-medium); white-space: nowrap;
 }
-.app-nav a[aria-current="page"] { color: var(--band-ink); font-weight: 600; }
+.app-nav a[aria-current="page"] { color: var(--band-ink); font-weight: var(--w-bold); }
 .app-nav a[aria-current="page"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: var(--band-accent); }
 @media (hover: hover) and (pointer: fine) { .app-nav a:hover { color: var(--band-ink); } }
 .band-end { margin-left: auto; display: flex; align-items: center; gap: 24px; }
 .band :focus-visible { outline-color: var(--band-ink); }
-#switch-account { color: var(--band-ink-2); font-size: 15px; font-weight: 500; min-height: 44px; }
+#switch-account { color: var(--band-ink-2); font-size: var(--t-ui); font-weight: var(--w-medium); min-height: 44px; }
+/* Hidden until signed in, but it keeps its place so the header does not move when it appears
+   (the rule is with the practice count's, below). */
 @media (hover: hover) and (pointer: fine) { #switch-account:hover { color: var(--band-ink); } }
 
 .site-menu-toggle {
-  margin-left: auto; min-height: 44px; padding: 0 0 0 12px; font: 550 15px var(--font);
+  margin-left: auto; min-height: 44px; padding: 0 0 0 12px; font: var(--w-medium) var(--t-ui) var(--font);
   cursor: pointer; color: var(--band-ink); background: transparent; border: 0;
 }
 .site-menu-toggle::after {
@@ -88,7 +93,7 @@ button, [role="button"], summary { user-select: none; -webkit-user-select: none;
   box-shadow: 0 12px 30px color-mix(in srgb, var(--shade) 20%, transparent);
 }
 #site-menu .app-nav { display: grid; width: auto; margin: 0; padding: 0; gap: 0; border-top: 0; justify-content: stretch; overflow: visible; }
-#site-menu .app-nav a { min-height: 44px; font-size: 16px; }
+#site-menu .app-nav a { min-height: 44px; font-size: var(--t-body); }
 #site-menu .app-nav a[aria-current]::after { left: auto; right: 4px; bottom: 18px; width: 8px; height: 8px; border-radius: 50%; }
 #site-menu .band-end { justify-content: space-between; border-top: 1px solid var(--band-rule); flex-wrap: wrap; }
 #site-menu .theme-swatch { width: 44px; }
@@ -110,26 +115,39 @@ button, [role="button"], summary { user-select: none; -webkit-user-select: none;
 @media (prefers-reduced-motion: no-preference) { .theme-swatch:active .swatch { transform: scale(.92); } }
 
 /* === Shell === */
-main { max-width: 1200px; margin: 0 auto; padding: 0 var(--gutter) 120px; }
-.page-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 24px; padding: 56px 0 40px; }
-.page-heading h1 { font-size: 17px; font-weight: 650; letter-spacing: -.01em; line-height: 1.3; }
-.page-lede { color: var(--ink-2); }
-main:has(#app > .owner-frame) > .page-heading { display: none; }
+/* One column for every route: the same left edge and the same first line of content. */
+main { max-width: calc(var(--page-wide) + 2 * var(--gutter)); margin: 0 auto; padding: 0 var(--gutter) 120px; }
+.page-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--space-4); min-height: var(--control-h); padding: var(--space-3) 0 0; }
+/* With no tools in it, the heading row takes no room. */
+.page-heading:not(:has(> :not(h1))) { min-height: 0; padding: 0; }
+#app { padding-top: var(--space-5); }
+/* The nav says where you are, so the page title is for screen readers; each screen leads with its own statement. */
+.page-heading h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.page-lede { color: var(--ink-2); font-size: var(--t-ui); }
+/* Two things keep their place while hidden, so nothing below or beside them jumps when they
+   appear: the practice count under the heading while it loads (practice.ts) and "Change account".
+   The reset hides [hidden] with display:none !important in the base layer; only an !important in
+   an earlier layer outranks that, which is why these two rules sit in the theme layer. */
+@layer theme {
+  .practice-queue[hidden][data-pending] { display: block !important; visibility: hidden; }
+  #switch-account[hidden] { display: inline-flex !important; visibility: hidden; }
+}
+.practice-queue[data-pending] { min-height: var(--control-h); }
 #app { overflow-wrap: anywhere; min-width: 0; }
 #app:focus { outline: none; }
 #app [role="alert"] { color: var(--mistake); }
 #app a { text-underline-offset: .22em; text-decoration-thickness: 1px; }
 
-.context, .drill-meta { color: var(--ink-3); font-size: 15px; }
-.why { font-size: 17px; line-height: 1.65; max-width: 48ch; }
+.context, .drill-meta { color: var(--ink-3); font-size: var(--t-ui); }
+.why { font-size: var(--t-body); line-height: 1.65; max-width: 48ch; }
 
 /* A ledger: a full rule, a heading on the left, a note on the right. */
 .ledger { margin-top: 120px; }
 .ledger-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 32px; border-top: 1px solid var(--rule); padding-top: 18px; }
-.ledger-head h2 { font-size: 26px; font-weight: 550; letter-spacing: -.02em; line-height: 1.2; }
-.ledger-head p { color: var(--ink-2); font-size: 15px; text-align: right; max-width: 64ch; }
+.ledger-head h2 { font-size: var(--t-title); font-weight: var(--w-medium); letter-spacing: -.02em; line-height: 1.2; }
+.ledger-head p { color: var(--ink-2); font-size: var(--t-ui); text-align: right; max-width: 64ch; }
 .ledger-head p b { color: var(--ink); }
-.lede { color: var(--ink-2); font-size: 15px; margin-top: 14px; max-width: 46ch; }
+.lede { color: var(--ink-2); font-size: var(--t-ui); margin-top: 14px; max-width: 46ch; }
 
 /* The hero panel: the one coloured area of a screen. Text tokens follow the panel. */
 .hero {
@@ -141,45 +159,15 @@ main:has(#app > .owner-frame) > .page-heading { display: none; }
   border-radius: var(--r); padding: 48px;
 }
 
-/* === Buttons === */
-.button-primary, .access-form button, .puzzle-primary {
-  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
-  min-height: 52px; padding: 0 28px; border: 0; border-radius: var(--r);
-  background: var(--action); color: var(--action-ink);
-  font: 600 16px/1.2 var(--font); letter-spacing: -.005em; text-decoration: none; cursor: pointer;
-  transition: transform var(--dur-press) var(--ease-out), background-color var(--dur-ui) ease;
-}
-#app a.button-primary { text-decoration: none; }
-.button-primary:active:not(:disabled), .access-form button:active:not(:disabled), .puzzle-primary:active:not(:disabled) { transform: scale(.97); }
-@media (hover: hover) and (pointer: fine) {
-  .button-primary:hover, .access-form button:hover:not(:disabled), .puzzle-primary:hover:not(:disabled) { background: var(--action-hover); }
-}
-.control, .drill-card button, .drill-controls button {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  min-height: 44px; padding: 0 18px; border: 0; border-radius: var(--r);
-  background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink);
-  font: 550 15px/1.2 var(--font); cursor: pointer;
-  transition: transform var(--dur-press) var(--ease-out), background-color var(--dur-ui) ease;
-}
-.control:active:not(:disabled), .drill-card button:active:not(:disabled), .drill-controls button:active:not(:disabled) { transform: scale(.97); }
-@media (hover: hover) and (pointer: fine) {
-  .control:hover:not(:disabled):not([aria-pressed="true"]), .drill-card button:hover:not(:disabled), .drill-controls button:hover:not(:disabled) { background: var(--surface); }
-}
-:is(.control, .drill-card button, .drill-controls button, .button-primary, .puzzle-primary):disabled { opacity: .45; cursor: default; }
-.control[aria-pressed="true"], .drill-card button[aria-pressed="true"] { background: var(--ink); color: var(--page); }
-.control.quiet, .quiet {
-  box-shadow: none; padding: 0 2px; background: none;
-  text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 6px; text-decoration-color: var(--ink-3);
-}
-.review-link { display: inline-flex; align-items: center; min-height: 44px; font-weight: 550; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 6px; text-decoration-color: var(--ink-3); }
-@media (hover: hover) and (pointer: fine) { .review-link:hover, .quiet:hover { text-decoration-color: var(--ink); } }
+/* === Buttons ===  The button itself (primary, secondary, quiet) is in ui/ui.css. */
+.review-link { display: inline-flex; align-items: center; min-height: 44px; font-weight: var(--w-medium); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 6px; text-decoration-color: var(--ink-3); }
 .drill-controls { display: flex; flex-wrap: wrap; gap: 8px; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 32px; margin-top: 36px; }
 select.control, .drill-card select, .progress-filter select {
-  min-height: 44px; padding: 0 36px 0 14px; border: 0; border-radius: var(--r); appearance: none; -webkit-appearance: none;
+  min-height: var(--control-h); padding: 0 36px 0 14px; border: 0; border-radius: var(--r); appearance: none; -webkit-appearance: none;
   background: linear-gradient(45deg, transparent 50%, var(--ink-2) 50%) no-repeat calc(100% - 18px) 52% / 5px 5px,
     linear-gradient(135deg, var(--ink-2) 50%, transparent 50%) no-repeat calc(100% - 13px) 52% / 5px 5px, transparent;
-  box-shadow: inset 0 0 0 1px var(--ink-3); color: var(--ink); font: 500 16px/1 var(--font);
+  box-shadow: inset 0 0 0 1px var(--ink-3); color: var(--ink); font: var(--w-medium) var(--t-body)/1 var(--font);
 }
 select option { background: var(--page); color: var(--ink); }
 
@@ -190,7 +178,7 @@ select option { background: var(--page); color: var(--ink); }
 .result-mark {
   display: inline-grid; place-items: center; flex: none;
   width: 22px; height: 22px; border-radius: var(--r);
-  font: 700 12px/1 var(--font); color: var(--ink-2); box-shadow: inset 0 0 0 1.3px var(--ink-3);
+  font: var(--w-bold) var(--t-small)/1 var(--font); color: var(--ink-2); box-shadow: inset 0 0 0 1.3px var(--ink-3);
 }
 .result-mark[data-result="win"] { background: var(--good); color: var(--page); box-shadow: none; }
 .result-mark[data-result="loss"] { background: var(--mistake); color: var(--page); box-shadow: none; }
@@ -198,49 +186,40 @@ select option { background: var(--page); color: var(--ink); }
 
 /* Pattern symbols (symbols.ts). */
 .sym { display: block; flex: none; width: 32px; height: 32px; overflow: visible; }
-.tag { display: flex; align-items: center; gap: 12px; font-size: 15px; color: var(--ink-2); }
+.tag { display: flex; align-items: center; gap: 12px; font-size: var(--t-ui); color: var(--ink-2); }
 .tag .sym { width: 32px; height: 32px; }
-.tag b { color: var(--ink); font-weight: 650; }
+.tag b { color: var(--ink); font-weight: var(--w-bold); }
 
 /* Annotation set large: the move with its ?? or !, from the chess book, in sans. */
-.annot { font-size: 132px; line-height: .9; font-weight: 550; letter-spacing: -.055em; white-space: nowrap; }
-.annot .no { font-size: .26em; font-weight: 400; letter-spacing: -.01em; color: var(--ink-3); margin-right: .16em; vertical-align: 1.55em; }
-.ann { font-weight: 300; letter-spacing: -.03em; margin-left: .03em; }
+.annot { font-size: var(--t-display); line-height: .9; font-weight: var(--w-medium); letter-spacing: -.055em; white-space: nowrap; }
+.annot .no { font-size: .26em; font-weight: var(--w-regular); letter-spacing: -.01em; color: var(--ink-3); margin-right: .16em; vertical-align: 1.55em; }
+.ann { font-weight: var(--w-regular); letter-spacing: -.03em; margin-left: .03em; }
 .ann.bad { color: var(--mistake); }
-.ann.good { color: var(--good); font-weight: 500; }
+.ann.good { color: var(--good); font-weight: var(--w-medium); }
 .hero .ann.good { color: var(--action); }
-.statement { font-size: 32px; line-height: 1.12; font-weight: 550; letter-spacing: -.025em; text-wrap: balance; }
+.statement { font-size: var(--t-title); line-height: 1.12; font-weight: var(--w-medium); letter-spacing: -.025em; text-wrap: balance; }
 
 /* === Sign in === */
 .access-form { max-width: 440px; display: grid; gap: 18px; padding: 0; }
-.access-form label { display: grid; gap: 6px; font-weight: 600; font-size: 15px; }
+.access-form label { display: grid; gap: 6px; font-weight: var(--w-bold); font-size: var(--t-ui); }
 .access-form input {
-  display: block; width: 100%; min-height: 52px; padding: 0 14px;
+  display: block; width: 100%; min-height: var(--control-h); padding: 0 14px;
   background: var(--page); color: var(--ink);
   border: 0; border-radius: var(--r); box-shadow: inset 0 0 0 1px var(--ink-3);
-  font: 450 16px var(--font); transition: box-shadow var(--dur-ui) ease;
+  font: var(--w-regular) var(--t-body) var(--font);
 }
 .access-form input:focus { outline: none; box-shadow: inset 0 0 0 2px var(--ink); }
 .access-form button { width: 100%; margin-top: 6px; }
 .access-form button:disabled { opacity: .6; cursor: wait; }
-#login-intro { color: var(--ink-2); font-size: 17px; }
+#login-intro { color: var(--ink-2); font-size: var(--t-body); }
 #login-error { color: var(--mistake); }
-main:has(#login:not([hidden])) { max-width: none; padding: 0; }
-main:has(#login:not([hidden])) > .page-heading {
-  display: block; margin: 0; padding: 72px var(--gutter) 56px;
-  background: var(--panel); color: var(--panel-ink);
-}
-main:has(#login:not([hidden])) > .page-heading h1 {
-  max-width: 1120px; margin: 0 auto; font-size: clamp(44px, 7vw, 88px); font-weight: 600; letter-spacing: -.045em; line-height: .98;
-}
-main:has(#login:not([hidden])) > .page-heading::before {
-  content: ""; display: block; max-width: 1120px; height: 14px; margin: 0 auto 28px;
-  background: repeating-linear-gradient(90deg, var(--action) 0 14px, transparent 14px 28px) 0 0 / 112px 14px no-repeat;
-}
-main:has(#login:not([hidden])) > #login { margin: 48px auto 0; padding: 0 var(--gutter); max-width: calc(440px + 2 * var(--gutter)); }
-
+main:has(#login:not([hidden])) { max-width: calc(var(--page-read) + 2 * var(--gutter)); padding-bottom: 56px; }
+main:has(#login:not([hidden])) > .page-heading { padding: clamp(40px,10svh,110px) 0 16px; }
+main:has(#login:not([hidden])) > .page-heading h1 { position: static; width: auto; height: auto; clip-path: none; white-space: normal; font-size: var(--t-display); letter-spacing: -.04em; line-height: 1.06; }
+#login { max-width: 440px; }
+#login-error { order: -1; }
 /* Disclosures: a chevron that turns. */
-#app details > summary { list-style: none; display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; font-weight: 550; color: var(--ink-2); }
+#app details > summary { list-style: none; display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; font-weight: var(--w-medium); color: var(--ink-2); }
 #app details > summary::-webkit-details-marker { display: none; }
 #app details > summary::before {
   content: ""; width: 7px; height: 7px; flex: none; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor;
@@ -249,7 +228,7 @@ main:has(#login:not([hidden])) > #login { margin: 48px auto 0; padding: 0 var(--
 #app details[open] > summary::before { transform: rotate(45deg); }
 
 /* Embedded server views. */
-#app > .owner-frame { width: 100%; margin-top: 40px; min-height: 0; }
+#app > .owner-frame { width: 100%; min-height: 0; }
 .nemesis-profile { margin-top: clamp(24px, 5vw, 64px); }
 .nemesis-profile > .owner-frame { min-height: 0; }
 .owner-frame { display: block; width: 100%; min-height: 70vh; border: 0; background: var(--page); }
@@ -260,8 +239,6 @@ main:has(#login:not([hidden])) > #login { margin: 48px auto 0; padding: 0 var(--
 #app > * { animation: enter 500ms var(--ease-out) both; }
 
 @media (max-width: 1000px) {
-  :root { --gutter: 16px; }
-  body { font-size: 16px; }
   .band-inner { flex-wrap: wrap; gap: 0 12px; min-height: 0; padding-top: 6px; }
   .app-nav {
     order: 1; width: calc(100% + 2 * var(--gutter)); margin: 0 calc(-1 * var(--gutter)); padding: 0 var(--gutter);
@@ -269,29 +246,28 @@ main:has(#login:not([hidden])) > #login { margin: 48px auto 0; padding: 0 var(--
     border-top: 1px solid var(--band-rule);
   }
   .app-nav::-webkit-scrollbar { display: none; }
-  .app-nav a { font-size: 14px; }
+  .app-nav a { font-size: var(--t-ui); }
   .band-end { gap: 12px; }
-  #switch-account { font-size: 14px; }
-  .page-heading { display: block; padding: 28px 0 20px; }
-  .page-heading h1 { font-size: 30px; letter-spacing: -.03em; font-weight: 600; }
-  .page-lede { margin-top: 6px; }
+  #switch-account { font-size: var(--t-ui); }
+  .page-heading { padding: var(--space-1) 0 0; }
+  #app { padding-top: var(--space-2); }
   .ledger { margin-top: 72px; }
   .ledger-head { display: block; }
-  .ledger-head h2 { font-size: 24px; }
+  .ledger-head h2 { font-size: var(--t-head); }
   .ledger-head p { text-align: left; margin-top: 6px; }
   .hero { padding: 24px 16px; margin-inline: -16px; border-radius: 0; }
-  .annot { font-size: 88px; }
-  .statement { font-size: 26px; }
-  main:has(#login:not([hidden])) > .page-heading { padding: 40px var(--gutter) 36px; }
+  .annot { font-size: var(--t-display); }
+  .statement { font-size: var(--t-title); }
+
 }
 @media (max-width: 480px) {
   .band-inner { column-gap: 8px; }
   .band-end { gap: 8px; }
   .theme-swatch { width: 30px; }
   .theme-swatch .swatch { width: 28px; height: 28px; }
-  .wordmark { gap: 6px; font-size: 17px; }
+  .wordmark { gap: 6px; font-size: var(--t-body); }
   .mark { width: 25px; height: 25px; }
-  #switch-account { font-size: 13px; }
+  #switch-account { font-size: var(--t-small); }
 }
 @media (prefers-reduced-motion: reduce) {
   #app > * { animation: none; }

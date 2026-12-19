@@ -59,7 +59,7 @@ it("accepts a single answer strictly before five seconds, even if a frame runs l
 it("draws four personal positions, four recurring themes and two general tactics near the target", () => {
   const starts = new Chess().moves({ verbose: true });
   const own = starts.slice(0, 7).map((move, i) => ({
-    gameId: "game" + i, pgnHash: "v", ply: 1, momentId: "moment" + i,
+    outcome: "loss" as const, gameId: "game" + i, pgnHash: "v", ply: 1, momentId: "moment" + i,
     fen: move.after, solution: "e7e5", pressure: i === 6, opponent: "rival", moveNumber: 1, played: "c5",
   }));
   const catalog = starts.slice(7).map((move, i) => ({
@@ -81,18 +81,18 @@ it("draws four personal positions, four recurring themes and two general tactics
   expect(newcomer.filter(p => p.source === "lichess" && !p.match)).toHaveLength(6);
 });
 
-it("uses the current profile, counts distinct games, and prioritizes pressure on the reviewed ply", async () => {
+it("uses reviewed Blitz wins, draws and losses and prioritizes pressure on the reviewed ply", async () => {
   const sql = open(":memory:");
   try {
     await migrateBankSchema(sql);
-    for (const [i, id] of ["loss", "win", "rapid1", "rapid2", "stale", "unrated", "pending", "other"].entries()) {
+    for (const [i, id] of ["loss", "win", "draw", "rapid1", "rapid2", "stale", "unrated", "pending", "other"].entries()) {
       const group = id.startsWith("rapid") ? "rapid" : "blitz";
       const profile = id === "other" ? "other" : "profile";
       await sql.execute(`INSERT INTO games
         (game_id, provider, external_id, pgn_hash, pgn, played_at, color, result, termination,
          rated, time_control, time_class, my_rating, opponent_rating, opponent, opening, url, imported_at)
         VALUES (?, 'chesscom', ?, ?, '*', ?, 'black', ?, 'checkmate', ?, '180', ?, 700, 700, 'Rival', '', '', 1)`,
-        id, id, id === "stale" ? "new" : "hash", i, id === "win" ? "win" : "loss", Number(id !== "unrated"), group);
+        id, id, id === "stale" ? "new" : "hash", i, id === "win" || id === "draw" ? id : "loss", Number(id !== "unrated"), group);
       await sql.execute(`INSERT INTO reviews (game_id, pgn_hash, profile_id, phase, review_committed_at, insights_json)
         VALUES (?, 'hash', ?, 'completed', ?, '[{"kind":"time-pressure","ply":3}]')`, id, profile, id === "pending" ? null : 1);
       for (const ply of [1, 3]) {
@@ -106,10 +106,16 @@ it("uses the current profile, counts distinct games, and prioritizes pressure on
       }
     }
     const profile = await blitzProfile(sql, "profile");
-    expect(profile.own).toHaveLength(2);
-    expect(profile.own.find(p => p.pressure)).toMatchObject({ opponent: "Rival", moveNumber: 2,
+    expect(profile.own).toHaveLength(6);
+    for (const outcome of ["win", "draw", "loss"]) {
+      const own = profile.own.filter(p => p.outcome === outcome);
+      expect(own).toHaveLength(2);
+      expect(blitzRound([], { own, recurring: [] }).filter(p => p.source === "own"))
+        .toEqual([expect.objectContaining({ gameId: outcome, outcome, pressure: true })]);
+    }
+    expect(profile.own.find(p => p.pressure && p.gameId === "loss")).toMatchObject({ opponent: "Rival", moveNumber: 2,
       gameId: "loss", pgnHash: "hash", ply: 3, momentId: "loss3" });
-    expect(profile.recurring).toEqual([{ theme: "fork", games: 2, group: "blitz" }, { theme: "pin", games: 2, group: "rapid" }]);
+    expect(profile.recurring).toEqual([{ theme: "fork", games: 3, group: "blitz" }, { theme: "pin", games: 2, group: "rapid" }]);
     expect(blitzRound([], profile).filter(p => p.source === "own")).toEqual([expect.objectContaining({ pressure: true })]);
     await sql.execute("UPDATE moments SET best_uci = played_uci");
     expect((await blitzProfile(sql, "profile")).own).toEqual([]);

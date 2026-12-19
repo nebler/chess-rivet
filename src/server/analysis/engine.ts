@@ -1,3 +1,4 @@
+import { winPercentOfCp } from "../../domain/threats.ts";
 import { createEngineService } from "../../engines/service.ts";
 
 /** One line of a multi-PV search, from the side to move. */
@@ -42,7 +43,5 @@ class AnalysisEngine {
 
 export const analysisEngine = new AnalysisEngine();
 
-/** Win chance (0-100) for the side whose cp this is; the Lichess logistic curve. */
-export function winChance(cp: number): number {
-  return Math.round(50 + 50 * (2 / (1 + Math.exp(-0.00368208 * Math.max(-1500, Math.min(1500, cp)))) - 1));
-}
+/** Win chance (0-100) for the side whose cp this is. The curve and rounding live in src/domain/threats.ts. */
+export const winChance = winPercentOfCp;

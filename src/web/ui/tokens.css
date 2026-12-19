@@ -1,0 +1,55 @@
+/*
+ * Chess Sense design tokens: the one place sizes are decided.
+ * Colours live in ../themes.css. Area stylesheets use these names and never a raw size for
+ * type, weight, radius, control height or page width.
+ *
+ * House style (the Games hero): one big move, one sentence, one arrow on the board.
+ */
+:root {
+  /* Type: five sizes. */
+  --t-small: 13px;   /* meta lines, table heads, captions */
+  --t-ui: 15px;      /* controls, labels, secondary text */
+  --t-body: 17px;    /* sentences */
+  --t-head: 22px;    /* section headings */
+  --t-title: 30px;   /* the one statement of a screen */
+  /* One larger size for big numerals (a clock, a count). The Games hero move is the single
+     exception above it: that move is fitted to its column where it is used. */
+  --t-display: 44px;
+  /* The Welcome promise: the one headline a signed-out visitor sees. It scales with the window
+     (92px at 1440) and is used nowhere inside the app. */
+  --t-hero: clamp(44px, 6.4vw, 92px);
+
+  /* Weight: three. */
+  --w-regular: 400;
+  --w-medium: 550;
+  --w-bold: 650;
+
+  /* Space: a 4px ladder. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 72px;
+
+  /* Shape: one radius, one control height. */
+  --r: 2px;
+  --control-h: 44px;
+
+  /* Page: one content width, one reading width, one gutter. */
+  --page-wide: 1120px;
+  --page-read: 720px;
+  --gutter: 40px;
+
+  /* The board frame: a solid edge under the board. */
+  --board-edge: 0 4px 0 var(--board-frame);
+}
+@media (max-width: 1000px) {
+  :root { --gutter: 16px; }
+}
+/* On a phone the screen statement steps down once; nothing else changes. */
+@media (max-width: 760px) {
+  :root { --t-title: 26px; --t-display: 40px; --t-hero: 40px; }
+}

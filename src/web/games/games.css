@@ -3,20 +3,20 @@
 .import-summary {
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px 32px;
   padding: 14px 0; margin-bottom: 32px; border-block: 1px solid var(--hair);
-  overflow-wrap: anywhere; font-size: 15px;
+  overflow-wrap: anywhere; font-size: var(--t-ui);
 }
 .import-summary > div:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
-.import-summary h2 { font-size: 15px; font-weight: 650; }
+.import-summary h2 { font-size: var(--t-ui); font-weight: var(--w-bold); }
 .import-summary > div > p { color: var(--ink-3); }
 .import-counts { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 0 0 0 auto; }
 .import-counts > div { display: flex; align-items: baseline; gap: 6px; }
 .import-counts dt { order: 2; color: var(--ink-3); }
-.import-counts dd { order: 1; margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.import-counts dd { order: 1; margin: 0; font-weight: var(--w-bold); font-variant-numeric: tabular-nums; }
 .import-summary > progress, .import-summary > p, .import-summary > [role] { flex: 1 0 100%; }
 .import-summary > p { color: var(--ink-2); }
 .import-summary progress { width: 100%; height: 4px; border: 0; border-radius: 0; overflow: hidden; accent-color: var(--action); background: var(--hair); appearance: none; }
 .import-summary progress::-webkit-progress-bar { background: var(--hair); }
-.import-summary progress::-webkit-progress-value { background: var(--action); transition: width 600ms var(--ease-out); }
+.import-summary progress::-webkit-progress-value { background: var(--action); }
 .import-summary progress::-moz-progress-bar { background: var(--action); }
 .import-summary progress:indeterminate::-webkit-progress-bar { background: repeating-linear-gradient(90deg, var(--action) 0 8px, var(--hair) 8px 16px); }
 
@@ -31,7 +31,7 @@
 .latest-context .latest-rival { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .latest-context .latest-sep { display: none; }
 .latest-review .swing { margin-block: 20px; max-width: 100%; }
-.latest-review .swing-figures { font-size: 26px; }
+.latest-review .swing-figures { font-size: var(--t-title); }
 .latest-review .annot { margin-top: 18px; font-size: min(120px, 100cqi / (2 + .65 * var(--move-length))); }
 .latest-review .statement { margin-top: 18px; }
 .latest-review .tag { margin-top: 20px; }
@@ -54,15 +54,15 @@
 }
 .pattern-ranks > li:first-child { border-top: 0; }
 .pattern-ranks .sym { grid-column: 1; grid-row: 1 / span 3; align-self: start; margin-top: 2px; }
-.pattern-ranks .name { grid-column: 2; grid-row: 1; font-size: 18px; font-weight: 600; letter-spacing: -.01em; }
-.pattern-ranks .count { grid-column: 3; grid-row: 1 / span 2; align-self: start; font-size: 34px; font-weight: 300; letter-spacing: -.04em; line-height: .9; }
-.pattern-ranks .lead .count { font-size: 52px; font-weight: 600; }
-.pattern-ranks .count small { display: block; margin-top: 5px; font-size: 13px; font-weight: 500; letter-spacing: 0; color: var(--ink-3); text-align: right; }
-.pattern-ranks .recent-line { grid-column: 2; font-size: 14px; color: var(--ink-3); }
-.pattern-ranks .recent-line b { color: var(--mistake); font-weight: 650; }
+.pattern-ranks .name { grid-column: 2; grid-row: 1; font-size: var(--t-body); font-weight: var(--w-bold); letter-spacing: -.01em; }
+.pattern-ranks .count { grid-column: 3; grid-row: 1 / span 2; align-self: start; font-size: var(--t-title); font-weight: var(--w-regular); letter-spacing: -.04em; line-height: .9; }
+.pattern-ranks .lead .count { font-size: var(--t-display); font-weight: var(--w-bold); }
+.pattern-ranks .count small { display: block; margin-top: 5px; font-size: var(--t-small); font-weight: var(--w-medium); letter-spacing: 0; color: var(--ink-3); text-align: right; }
+.pattern-ranks .recent-line { grid-column: 2; font-size: var(--t-ui); color: var(--ink-3); }
+.pattern-ranks .recent-line b { color: var(--mistake); font-weight: var(--w-bold); }
 .pattern-example {
-  grid-column: 2 / -1; justify-self: start; max-width: 100%; padding-block: 8px; margin-block: -6px;
-  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 15px; font-weight: 550;
+  grid-column: 2 / -1; justify-self: start; max-width: 100%; min-height: var(--control-h); align-content: center; margin-block: -6px;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--t-ui); font-weight: var(--w-medium);
   text-decoration-color: var(--ink-3);
 }
 .pattern-example:hover { text-decoration-color: currentColor; }
@@ -70,14 +70,14 @@
 /* === Games: recent games, a table built from links === */
 .game-history { scroll-margin-top: 16px; }
 .game-history:focus { outline: none; }
-.form-strip { color: var(--ink-2); font-size: 15px; }
+.form-strip { color: var(--ink-2); font-size: var(--t-ui); }
 .form-strip b { color: var(--ink); }
-.game-rows { list-style: none; margin: 22px 0 0; padding: 0; font-size: 15px; }
+.game-rows { list-style: none; margin: 22px 0 0; padding: 0; font-size: var(--t-ui); }
 .game-rows > li {
   display: grid; grid-template-columns: 54px minmax(0, 1.25fr) minmax(0, 1.2fr) 42px 112px;
   align-items: center; gap: 12px; padding-inline: 10px;
 }
-.game-rows-head { padding-bottom: 10px; font-size: 13px; font-weight: 500; color: var(--ink-3); }
+.game-rows-head { padding-bottom: 10px; font-size: var(--t-small); font-weight: var(--w-medium); color: var(--ink-3); }
 .game-rows-head span:last-child { text-align: right; }
 .game-rows > li + li { border-top: 1px solid var(--hair); }
 #app a.game-row { display: grid; grid-column: 1 / -2; grid-template-columns: subgrid; align-items: center; padding: 12px 0; text-decoration: none; }
@@ -85,17 +85,17 @@
 .game-row-opponent { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .game-row-opening, .game-row-opponent > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .game-row-opponent > span > span:first-child { display: none; }
-.game-row-opponent strong { font-weight: 600; }
+.game-row-opponent strong { font-weight: var(--w-bold); }
 .side { display: inline-block; width: 10px; height: 10px; flex: none; border-radius: 1px; }
 .side.w { background: light-dark(var(--page), var(--ink)); box-shadow: inset 0 0 0 1.4px var(--ink); }
 .side.b { background: light-dark(var(--ink), var(--page)); box-shadow: inset 0 0 0 1.4px var(--ink); }
-.game-row-result strong { font-weight: 400; color: var(--ink-2); }
-.game-row[data-result="loss"] .game-row-result strong { font-weight: 700; color: var(--ink); }
-.game-row-turn { text-align: right; font-weight: 600; font-size: 16px; white-space: nowrap; }
+.game-row-result strong { font-weight: var(--w-regular); color: var(--ink-2); }
+.game-row[data-result="loss"] .game-row-result strong { font-weight: var(--w-bold); color: var(--ink); }
+.game-row-turn { text-align: right; font-weight: var(--w-bold); font-size: var(--t-body); white-space: nowrap; }
 .game-row-turn a { justify-content: end; width: 100%; }
-.game-row-turn .no { color: var(--ink-3); font-weight: 400; margin-right: 1px; }
-.game-row-turn .ann { font-weight: 500; }
-.game-row-turn.clean { color: var(--ink-3); font-weight: 400; font-size: 15px; }
+.game-row-turn .no { color: var(--ink-3); font-weight: var(--w-regular); margin-right: 1px; }
+.game-row-turn .ann { font-weight: var(--w-medium); }
+.game-row-turn.clean { color: var(--ink-3); font-weight: var(--w-regular); font-size: var(--t-ui); }
 .game-rows > li.selected { background: var(--surface); box-shadow: inset 3px 0 0 var(--mistake); }
 @media (hover: hover) and (pointer: fine) {
   #app a.game-row:hover .game-row-opponent strong { text-decoration: underline; text-underline-offset: .2em; }
@@ -110,41 +110,41 @@
 
 /* === Game review (/timeline) === */
 .report-back { margin-top: -8px; color: var(--ink-2); }
-.report-content { display: grid; gap: 0; max-width: 1000px; overflow-wrap: anywhere; }
+.report-content { display: grid; gap: 0; overflow-wrap: anywhere; }
 .report-header { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 6px; margin-bottom: 40px; }
-.report-header h2 { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: clamp(30px, 4vw, 48px); font-weight: 600; line-height: 1.15; letter-spacing: -.035em; }
+.report-header h2 { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--t-title); font-weight: var(--w-bold); line-height: 1.15; letter-spacing: -.035em; }
 .report-header h2 + p { color: var(--ink-2); }
 .report-links { display: flex; flex-wrap: wrap; gap: 0 24px; }
-.game-outcome { display: grid; grid-template-columns: auto max-content minmax(0, 1fr); align-items: center; gap: 10px; margin-top: 6px; font-weight: 600; }
-.report-opening { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--ink-2); font-weight: 400; }
+.game-outcome { display: grid; grid-template-columns: auto max-content minmax(0, 1fr); align-items: center; gap: 10px; margin-top: 6px; font-weight: var(--w-bold); }
+.report-opening { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--ink-2); font-weight: var(--w-regular); }
 .review-insights { margin-top: 0; }
 .review-insights > ul { list-style: none; padding: 0; margin: 8px 0 0; }
 .review-insights li { padding: 18px 0; border-top: 1px solid var(--hair); }
 .review-insights li:first-child { border-top: 0; }
-.review-insights li > :first-child { font-weight: 650; }
-.review-insights > ul p { margin-top: 4px; font-size: 17px; max-width: 64ch; }
+.review-insights li > :first-child { font-weight: var(--w-bold); }
+.review-insights > ul p { margin-top: 4px; font-size: var(--t-body); max-width: 64ch; }
 .review-insights > p, .review-insights > [role] { margin-top: 14px; }
 .review-insights > button { margin-top: 14px; }
 .game-turning-points { display: grid; gap: 24px; }
 .review-insights + .game-turning-points { margin-top: 40px; }
 .game-turning-points > .ledger-head { margin-bottom: 8px; }
 .report-moment {
-  display: grid; grid-template: "heading heading" auto "board copy" 1fr / minmax(0, 340px) minmax(0, 1fr);
-  align-items: start; gap: 24px 48px; scroll-margin-top: 20px;
+  display: grid; grid-template: "board heading" auto "board copy" 1fr / minmax(0, 1.25fr) minmax(0, 1fr);
+  align-items: start; gap: 20px 36px; scroll-margin-top: 20px;
 }
 .moment-heading { grid-area: heading; display: grid; gap: 4px; scroll-margin-top: 20px; }
 .moment-heading .tag { color: var(--ink-2); }
-.moment-heading h3 { font-size: 32px; font-weight: 550; letter-spacing: -.025em; line-height: 1.1; }
+.moment-heading h3 { font-size: var(--t-title); font-weight: var(--w-medium); letter-spacing: -.025em; line-height: 1.1; }
 .moment-heading h3 .ann { color: var(--mistake); }
-.moment-headline { font-size: 18px; font-weight: 550; line-height: 1.35; max-width: 56ch; }
+.moment-headline { font-size: var(--t-body); font-weight: var(--w-medium); line-height: 1.35; max-width: 56ch; }
 .moment-heading .swing { margin-top: 8px; }
 .moment-nav {
   grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-  gap: 0 12px; padding-block: 4px; border-top: 1px solid var(--hair); font-size: 15px; color: var(--ink-2);
+  gap: 0 12px; padding-block: 4px; border-top: 1px solid var(--hair); font-size: var(--t-ui); color: var(--ink-2);
 }
 .moment-nav a[href^="#"] { color: var(--ink); }
 .report-moment:is(:target, :focus) .moment-heading, .moment-heading:is(:target, :focus) {
-  padding-left: 14px; border-left: 3px solid var(--mistake);
+  color: var(--ink);
 }
 .report-moment:focus, .moment-heading:focus { outline: none; }
 .moment-copy { grid-area: copy; display: grid; gap: 14px; justify-items: start; }
@@ -154,24 +154,23 @@
 
 /* The turning point board: their reply drawn on the position, with a three-step replay. */
 .story { margin: 0; display: grid; gap: 12px; min-width: 0; }
-.story .an-stage { box-shadow: 0 4px 0 var(--board-frame); }
 .story figcaption { display: grid; gap: 10px; min-width: 0; }
-.story-detail { max-width: 52ch; font-size: 15px; line-height: 1.45; color: var(--ink-2); text-wrap: pretty; }
+.story-detail { max-width: 52ch; font-size: var(--t-ui); line-height: 1.45; color: var(--ink-2); text-wrap: pretty; }
 .story-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.story-steps .control { min-height: 40px; padding: 0 12px; font-size: 14px; box-shadow: inset 0 0 0 1px var(--hair); color: var(--ink-2); }
+.story-steps .control { padding: 0 12px; box-shadow: inset 0 0 0 1px var(--hair); color: var(--ink); }
 .story-steps .control[aria-pressed="true"] { background: none; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink); }
 .story-steps .story-replay { margin-right: 6px; color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 .story-steps .story-replay::before { content: ""; width: 0; height: 0; border-block: 5px solid transparent; border-left: 8px solid currentColor; }
-.story-steps .story-reveal { color: var(--ink); font-weight: 650; box-shadow: inset 0 0 0 1.5px var(--mistake); }
+.story-steps .story-reveal { color: var(--ink); font-weight: var(--w-bold); box-shadow: inset 0 0 0 1.5px var(--mistake); }
 
 /* Win chance before → after, as one bar. */
-.swing { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 6px 12px; width: 100%; max-width: 360px; font-size: 14px; color: var(--ink-3); }
-.swing-figures { justify-self: end; color: var(--ink); font-variant-numeric: tabular-nums; font-size: 20px; letter-spacing: -.02em; }
-.swing-figures strong:first-child { font-weight: 300; }
-.swing[data-direction="drop"] .swing-figures strong:last-child { color: var(--mistake); font-weight: 650; }
-.swing[data-direction="gain"] .swing-figures strong:last-child { color: var(--good); font-weight: 650; }
-.takeaway-wait { font-size: 13px; color: var(--ink-3); }
-.swing-note { grid-column: 1 / -1; font-size: 12px; line-height: 1.35; color: var(--ink-3); }
+.swing { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 6px 12px; width: 100%; max-width: 360px; font-size: var(--t-ui); color: var(--ink-3); }
+.swing-figures { justify-self: end; color: var(--ink); font-variant-numeric: tabular-nums; font-size: var(--t-head); letter-spacing: -.02em; }
+.swing-figures strong:first-child { font-weight: var(--w-regular); }
+.swing[data-direction="drop"] .swing-figures strong:last-child { color: var(--mistake); font-weight: var(--w-bold); }
+.swing[data-direction="gain"] .swing-figures strong:last-child { color: var(--good); font-weight: var(--w-bold); }
+.takeaway-wait { font-size: var(--t-small); color: var(--ink-3); }
+.swing-note { grid-column: 1 / -1; font-size: var(--t-small); line-height: 1.35; color: var(--ink-3); }
 .swing-bar { grid-column: 1 / -1; position: relative; height: 6px; background: var(--hair); }
 .swing-bar::before, .swing-bar::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; }
 .swing-bar::before { width: var(--low); background: var(--ink); }
@@ -188,7 +187,7 @@
   .latest-copy { display: contents; }
   .latest-review .latest-context { order: 1; }
   .latest-review .annot { order: 2; margin-top: 4px; font-size: min(64px, 100cqi / (2 + .65 * var(--move-length))); line-height: 1; }
-  .latest-review .statement { order: 3; margin: 8px 0 12px; font-size: 22px; line-height: 1.2; }
+  .latest-review .statement { order: 3; margin: 8px 0 12px; font-size: var(--t-head); line-height: 1.2; }
   .latest-context { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .latest-context .latest-rival, .latest-context .latest-sep { display: inline; }
   /* Reason and win-chance drop first, then the board: all of it on one phone screen. */
@@ -197,47 +196,151 @@
   .latest-review .tag { order: 6; margin-top: 24px; }
   .latest-review .why { order: 7; }
   .latest-review .actions { order: 8; margin-top: 24px; }
-  .latest-review .swing-figures { font-size: 22px; }
+  .latest-review .swing-figures { font-size: var(--t-head); }
   .latest-review .trace-svg { height: 36px; }
   .import-counts { margin-left: 0; }
   .games-lower { display: block; }
   .games-lower .ledger { margin-top: 72px; }
-  .pattern-ranks .count { font-size: 26px; }
-  .pattern-ranks .lead .count { font-size: 36px; }
+  .pattern-ranks .count { font-size: var(--t-title); }
+  .pattern-ranks .lead .count { font-size: var(--t-display); }
   .game-rows > li.game-rows-head { display: none; }
   .game-rows > li { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
   #app a.game-row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "opp opp opp" "meta opening result"; gap: 2px 8px; }
   .game-row-opponent { grid-area: opp; }
-  .game-row-date { grid-area: meta; font-size: 14px; }
-  .game-row-opening { grid-area: opening; font-size: 14px; }
-  .game-row-result { grid-area: result; text-align: right; font-size: 14px; }
+  .game-row-date { grid-area: meta; font-size: var(--t-ui); }
+  .game-row-opening { grid-area: opening; font-size: var(--t-ui); }
+  .game-row-result { grid-area: result; text-align: right; font-size: var(--t-ui); }
   .report-header { margin-bottom: 20px; }
   .report-header.hero { padding-block: 16px; gap: 2px; }
-  .report-header h2 { font-size: 26px; }
+  .report-header h2 { font-size: var(--t-title); }
   .review-insights + .game-turning-points { margin-top: 28px; }
   .game-turning-points { gap: 16px; }
   .game-turning-points > .ledger-head { margin-bottom: 0; padding-top: 12px; }
-  .report-moment { grid-template: "heading" "board" "copy" / minmax(0, 1fr); gap: 12px; }
+  .report-moment { grid-template: "board" "heading" "copy" / minmax(0, 1fr); gap: 12px; }
+  .report-moment:has(.story) { grid-template-areas: "board" "heading" "replay" "copy"; }
+  .report-moment .story { display: contents; }
+  .report-moment .story > div:first-child {
+    grid-area: board;
+    /* Site header, the way back and the opponent sit above (about 160px); 44px + gaps follow. */
+    width: min(100%, 26rem, max(240px, 100svh - 244px));
+    justify-self: center;
+  }
+  .report-moment .story figcaption { grid-area: replay; }
+  .report-moment .moment-heading > a.button-primary { order: -1; margin: 0 0 8px; }
+  .report-moment:has(.story) .moment-heading { scroll-margin-top: min(100vw, 28rem, max(272px, 100svh - 212px)); }
   .moment-heading .swing { margin-top: 4px; }
   /* Less chrome between the game header and the first board on a phone. */
   main:has(.report-content) .report-header { margin-bottom: 12px; }
   main:has(.report-content) .game-turning-points > .ledger-head { padding-top: 10px; }
-  main:has(.report-content) .ledger-head h2 { font-size: 20px; }
-  .moment-headline { font-size: 17px; line-height: 1.3; }
+  main:has(.report-content) .ledger-head h2 { font-size: var(--t-head); }
+  .moment-headline { font-size: var(--t-body); line-height: 1.3; }
   /* Games and review headings: one compact line above the hero panel. */
-  main:has(.games-banner, .report-content) > .page-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 16px; padding: 14px 0 10px; }
-  main:has(.games-banner, .report-content) > .page-heading h1 { font-size: 26px; }
   main:has(.games-banner) > .page-heading .page-lede { margin-top: 0; }
-  main:has(.report-content) .report-back { margin-top: -6px; min-height: 36px; }
-  .import-summary { gap: 4px 16px; padding: 8px 0; margin-bottom: 14px; font-size: 14px; }
+  .import-summary { gap: 4px 16px; padding: 8px 0; margin-bottom: 14px; font-size: var(--t-ui); }
   .import-summary[data-status="done"] { flex-wrap: nowrap; justify-content: space-between; }
   .import-summary[data-status="done"] h2 {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
-  .report-moment .story { width: min(100%, 26rem); }
-  .story-steps .control { min-height: 44px; }
-  .moment-heading h3 { font-size: 26px; }
+  .moment-heading h3 { font-size: var(--t-title); }
 }
 @media (prefers-reduced-motion: reduce) {
   @keyframes fade-only { from { opacity: 0; } }
+}
+.report-content .report-header.hero { padding: 16px 0; margin-bottom: 16px; background: none; color: var(--ink); }
+.report-header.hero h2 { font-size: var(--t-title); }
+.report-content .report-header.hero :is(p, a) { color: var(--ink-2); }
+.report-content .story-steps { grid-row: 1; }
+.report-content .story figcaption { gap: 12px; }
+.report-content .story-steps button { flex: 1 1 auto; }
+.story-better { order: 2; justify-self: start; color: var(--action-text); text-decoration: underline; text-underline-offset: 4px; min-height: var(--control-h); }
+.report-content .moment-actions { gap: 8px 18px; }
+.report-content .review-insights { margin-top: 28px; }
+.report-content .ledger-head[hidden] { display: none; }
+.report-content .moment-nav { justify-content: space-between; }
+@media (min-width: 761px) {
+  .report-content .report-header.hero { grid-template-columns: minmax(0,1fr) auto; align-items: center; }
+  .report-header.hero .game-outcome { grid-area: 1 / 2; margin: 0; max-width: 440px; }
+  .report-header.hero .report-links { justify-self: end; }
+  .report-content .moment-heading { gap: 12px; padding-top: 8px; }
+  .report-content .moment-actions { flex-direction: column; align-items: stretch; text-align: center; }
+}
+.moment-heading .tag { align-items: center; flex-wrap: wrap; row-gap: 4px; }
+.moment-heading .turning-point { color: var(--action-text); font-weight: var(--w-bold); }
+.moment-heading .tag b { white-space: nowrap; }
+.report-content .moment-copy { justify-items: stretch; }
+.report-content .story-steps .story-reveal { background: none; color: var(--action-text); box-shadow: inset 0 0 0 1px var(--action-text); }
+
+/* Leave the threat and practice within reach until the player asks to replay. */
+.story-steps .story-options { display: none; }
+@media (max-width: 760px) {
+  .story[data-guarded=true] .story-options { display: inline-flex; gap: 8px; }
+  .story-options::before { content: "+"; }
+  .story-options[aria-expanded=true]::before { content: "−"; }
+  .story[data-guarded=true] .story-steps { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); }
+  .story[data-guarded=true] .story-steps .control { grid-column: span 2; padding-inline: 3px; margin: 0; touch-action: manipulation; }
+  .story[data-guarded=true] .story-steps :is(.story-reveal, .story-options) { grid-column: span 3; grid-row: 1; }
+  .story[data-guarded=true] .story-options[aria-expanded=false] ~ button:not(.story-reveal),
+  .story[data-guarded=true] figcaption:has(.story-options[aria-expanded=false]) .story-better { display: none; }
+  .report-content .moment-actions .button-primary { width: 100%; text-align: center; }
+  .report-content .moment-actions { justify-content: center; }
+  .story .story-better { min-height: 44px; }
+}
+
+.moment-heading .moment-analyze { display: inline-flex; justify-content: center; align-items: center; min-height: 44px; margin-top: 10px; }
+@media (max-width: 760px) {
+  .moment-heading .moment-analyze { width: 100%; }
+  .moment-nav a { display: inline-flex; align-items: center; min-height: 44px; }
+}
+
+/* Game review header: the page title is the opponent, so the generic heading is for screen readers only.
+   Back link, opponent and result share the page's gutter at every width (no bleed on phones). */
+#app .report-back { display: inline-flex; align-items: center; min-height: 44px; margin: 0; font-size: var(--t-ui); }
+.report-content .report-header.hero {
+  grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 16px;
+  margin: 0 0 16px; padding: 8px 0 14px; border-radius: 0; border-bottom: 1px solid var(--rule);
+}
+.report-content .report-header.hero > :not(h2, .game-outcome) { grid-column: 1 / -1; }
+.report-content .report-header.hero h2 { grid-column: 1; font-size: var(--t-title); }
+.report-content .report-header.hero .game-outcome {
+  grid-area: 1 / 2; display: inline-flex; gap: 8px; margin: 0; max-width: none; color: var(--ink); font-size: var(--t-ui);
+}
+.report-content .report-meta { font-size: var(--t-ui); }
+.report-content .report-opening { font-size: var(--t-ui); -webkit-line-clamp: 1; }
+.report-content .report-links { margin-top: 4px; }
+
+/* Phone (owner's decision, 17:25): the board comes first, "Practice this position" sits directly
+   under it, then the text. Only the way back and the opponent stay above the first board; the
+   date, opening and links come directly under the first mistake, before the second. The header's
+   children and the mistakes are placed straight into the report grid, so they can be ordered
+   around each other without repeating anything in the markup. */
+@media (max-width: 760px) {
+  #app .report-back { margin-top: -4px; }
+  .report-content { grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: center; }
+  .report-content > *, .report-content .report-moment { grid-column: 1 / -1; }
+  .report-content .report-header.hero, .report-content > .game-turning-points { display: contents; }
+  .report-content .report-header.hero > h2 { grid-area: 1 / 1; }
+  .report-content .report-header.hero > .game-outcome { grid-area: 1 / 2; }
+  .report-content .report-moment { order: 3; margin-top: 28px; }
+  .report-content .report-moment:first-of-type { order: 1; margin-top: 10px; }
+  .report-content .report-header.hero > :is(.report-meta, .report-opening, .report-links) { order: 2; }
+  .report-content .report-header.hero > .report-meta { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--rule); }
+  .report-content .report-header.hero > .report-links { padding-bottom: 8px; border-bottom: 1px solid var(--rule); }
+  .report-content > .review-insights { order: 4; }
+  .report-content > .report-proof { order: 5; }
+  /* The section name is still announced; on a phone the first board says it. */
+  .report-content .game-turning-points > .ledger-head {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+}
+/* Desktop: the game's facts take two rows beside the result, and the first board is capped by
+   the window so board, mistake and Practice are on the first screen at 1440x800. */
+@media (min-width: 761px) {
+  .report-content .report-header.hero { margin-bottom: 0; border-bottom: 0; padding-bottom: 12px; }
+  .report-content .report-header.hero > :is(.report-meta, .report-opening) { grid-column: 1; }
+  .report-content .report-header.hero > .game-outcome { justify-self: end; }
+  .report-content .report-header.hero > .report-links { grid-column: 2; grid-row: 2 / span 2; align-self: end; justify-self: end; margin: 0; }
+  .report-content .game-turning-points > .ledger-head { padding-top: 12px; margin-bottom: 0; }
+  .report-content .ledger-head h2 { font-size: var(--t-head); }
+  .report-content .game-turning-points { gap: 16px; }
+  .report-moment .story > div:first-child { width: min(100%, max(360px, 100svh - 330px)); }
 }

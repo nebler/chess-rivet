@@ -1,23 +1,23 @@
 .study-nav, .study-switch, .study-comparison label, .study-comparison figcaption {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
 }
-.study-nav, .study-recent { font-size: 15px; color: var(--ink-2); }
+.study-nav, .study-recent { font-size: var(--t-ui); color: var(--ink-2); }
 .study-nav a:first-child, .study-recent { overflow-wrap: anywhere; min-width: 0; }
 .study-nav a:last-child { flex: none; }
 .study-recent > div { display: grid; gap: 8px; padding: 8px 0; }
 .study-action [role=alert]:empty { display: none; }
-.study-action [role=alert] { font-size: 15px; color: var(--ink-2); }
+.study-action [role=alert] { font-size: var(--t-ui); color: var(--ink-2); }
 .study-switch { justify-content: start; gap: 10px; border-bottom: 1px solid var(--hair); margin-bottom: 20px; }
 .study-switch :is(a,button.control) {
   display: inline-grid; min-height: 44px; align-items: center; padding-inline: 14px; color: var(--ink-2);
-  font-size: 16px; font-weight: 550; text-decoration: none; box-shadow: none; border-bottom: 3px solid transparent;
+  font-size: var(--t-body); font-weight: var(--w-medium); text-decoration: none; box-shadow: none; border-bottom: 3px solid transparent;
 }
 .study-switch a[aria-current] { border-color: var(--action); color: var(--ink); }
 .study-tools { display: grid; grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr); gap: 56px;
   padding-top: 32px; border-top: 1px solid var(--hair); margin-top: 36px; }
-.study-tools h2 { font-size: 25px; letter-spacing: -.025em; font-weight: 600; }
+.study-tools h2 { font-size: var(--t-title); letter-spacing: -.025em; font-weight: var(--w-bold); }
 .study-comparison { scroll-margin-top: 20px; }
-.study-comparison label { margin: 10px 0; font-size: 15px; }
+.study-comparison label { margin: 10px 0; font-size: var(--t-ui); }
 .study-comparison strong { flex: 0 0 10em; }
 .study-comparison input { min-width: 0; flex: 1; accent-color: var(--action-text); min-height: 44px; cursor: pointer; }
 .study-boards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
@@ -25,10 +25,10 @@
 /* Always compare the line being played beside the original. */
 .study-boards figure:first-child { order: -2; }
 .study-boards figure[aria-current] { order: -1; }
-.study-boards figcaption, .study-boards p, .study-coach small { color: var(--ink-2); font-size: 14px; margin-block: 6px; }
+.study-boards figcaption, .study-boards p, .study-coach small { color: var(--ink-2); font-size: var(--t-ui); margin-block: 6px; }
 .study-boards figcaption b { color: var(--ink); }
 .study-boards [aria-current] b { color: var(--action-text); text-decoration: underline 2px; text-underline-offset: 4px; }
-.study-coach { display: grid; align-content: start; gap: 14px; font-size: 16px; }
+.study-coach { display: grid; align-content: start; gap: 14px; font-size: var(--t-body); }
 .study-coach textarea { width: 100%; color: var(--ink); background: var(--surface); font: inherit; border: 1px solid var(--hair); padding: 10px; resize: vertical; }
 .study-coach textarea::placeholder { color: var(--ink-3); }
 .study-coach textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
@@ -39,11 +39,11 @@
 .study-coach details p { margin-block: 6px 12px; }
 @media (max-width: 860px) {
   .study-tools { grid-template-columns: minmax(0,1fr); gap: 26px; }
-  .study-switch :is(a,button.control) { font-size: 15px; padding-inline: 10px; }
+  .study-switch :is(a,button.control) { font-size: var(--t-ui); padding-inline: 10px; }
   .study-boards { gap: 12px; }
-  .study-boards figcaption { gap: 4px; font-size: 13px; }
+  .study-boards figcaption { gap: 4px; font-size: var(--t-small); }
   .study-boards p { overflow-wrap: anywhere; }
-  .study-nav { font-size: 14px; }
+  .study-nav { font-size: var(--t-ui); }
 }
 @media (max-width: 520px) {
   .study-comparison label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin-bottom: 0; }

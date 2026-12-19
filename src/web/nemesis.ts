@@ -1,14 +1,20 @@
 import { themeFrame, withTheme } from "./theme.ts";
 import type { Credentials } from "./games/api.ts";
 import { watchEvents } from "./rematch/events.ts";
+import { errorState, loadingState } from "./ui/state.ts";
 
 export type ProfileExample = {
   fen: string; flipped: boolean; move: string; href: string; caption: string; arrow: string;
 };
-export type ProfilePreview = { weakness: string; symbol: string; counter?: string; example?: ProfileExample | null };
+/** `ready` is false until the profile has answered once (loaded or failed). */
+export type ProfilePreview = { weakness: string; symbol: string; counter?: string; example?: ProfileExample | null; ready?: boolean };
 
 /** The live profile is independent of the opponent pinned to the current match. */
-export function openNemesis(credentials: Credentials, mount: HTMLElement, onPreview?: (preview: ProfilePreview) => void) {
+/**
+ * `notice` is where a failed load is reported on a page that shows more than the profile (the
+ * Nemesis game): next to the plan it could not fill, not inside the closed profile below the board.
+ */
+export function openNemesis(credentials: Credentials, mount: HTMLElement, onPreview?: (preview: ProfilePreview) => void, notice?: HTMLElement) {
   const base = "/api/players/" + encodeURIComponent(credentials.player);
   const lifecycle = new AbortController();
   const { signal } = lifecycle;
@@ -26,9 +32,7 @@ export function openNemesis(credentials: Credentials, mount: HTMLElement, onPrev
     mount.replaceChildren(details);
     mount = content;
   }
-  const status = document.createElement("p");
-  status.setAttribute("role", "status");
-  status.textContent = "Loading view…";
+  let status: HTMLElement = loadingState();
   mount.replaceChildren(status);
   const frame = document.createElement("iframe");
   frame.title = "Nemesis profile";
@@ -88,7 +92,7 @@ export function openNemesis(credentials: Credentials, mount: HTMLElement, onPrev
           counter: doc.querySelector(".nem-head .nem-counter")?.textContent ?? "",
           example: data?.fen && data.move && href?.startsWith("/analysis?") ? {
             fen: data.fen, flipped: data.color === "black", move: data.move, href,
-            caption: board?.querySelector(".nem-caption")?.textContent ?? "", arrow: data.threat ?? "",
+            caption: board?.parentElement?.querySelector(".nem-caption")?.textContent ?? "", arrow: data.threat ?? "",
           } : null,
         });
         const play = doc.querySelector("a.nem-play");
@@ -114,15 +118,17 @@ export function openNemesis(credentials: Credentials, mount: HTMLElement, onPrev
       status.remove();
     } catch (error) {
       if (signal.aborted) return;
-      status.setAttribute("role", "alert");
-      status.textContent = frame.isConnected ? "Couldn’t refresh the profile. " :
-        error instanceof Error ? error.message : "Could not load the view.";
-      const retry = document.createElement("button");
-      retry.className = "control";
-      retry.textContent = "Try again";
-      retry.onclick = () => void refresh();
-      status.append(retry);
-      mount.append(status);
+      status.remove();
+      status = errorState(frame.isConnected ? "Couldn’t refresh the profile."
+        : notice ? "Couldn’t load the Nemesis plan. You can still play." : error, () => void refresh());
+      // No plan is coming: release the place the game page was holding for it.
+      if (!frame.isConnected) onPreview?.({ weakness: "", symbol: "mistake" });
+      if (notice && !frame.isConnected) notice.replaceChildren(status);
+      else {
+        mount.append(status);
+        // On the Nemesis page the profile sits in a closed disclosure; a failure must not hide there.
+        mount.closest("details")?.setAttribute("open", "");
+      }
     } finally {
       updating = false;
       if (queued) { queued = false; refreshSoon(); }

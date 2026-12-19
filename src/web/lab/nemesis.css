@@ -1,6 +1,6 @@
 .lab-nemesis-offer {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
-  gap: 8px 20px; margin-bottom: 12px; font-size: 16px;
+  gap: 8px 20px; margin-bottom: 12px; font-size: var(--t-body);
 }
 dialog.lab-nemesis[open] {
   margin: auto; padding: clamp(14px, 3vw, 32px); width: min(94vw, 920px); max-height: 94dvh;
@@ -10,7 +10,7 @@ dialog.lab-nemesis[open] {
 }
 dialog.lab-nemesis::backdrop { background: color-mix(in srgb, var(--board-frame) 72%, transparent); }
 dialog.lab-nemesis .lab-panel { display: grid; gap: 14px; }
-dialog.lab-nemesis h2 { font-size: 25px; font-weight: 600; line-height: 1.15; }
+dialog.lab-nemesis h2 { font-size: var(--t-title); font-weight: var(--w-bold); line-height: 1.15; }
 dialog.lab-nemesis .lab-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 @media (max-width: 700px) {
   dialog.lab-nemesis[open] { grid-template-columns: minmax(0, 1fr); width: min(96vw, 540px); }

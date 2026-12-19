@@ -30,6 +30,8 @@ export interface GameRecord extends ImportedGame {
   /** Unix epoch milliseconds when first imported. */
   readonly importedAt: number;
   readonly reviewPhase: ReviewPhase | null;
+  /** That review's profile, fingerprint and fence ("profile:fingerprint:fence"). Changes whenever the game is checked again. */
+  readonly reviewRevision?: string | null;
   readonly momentCount: number;
 }
 
@@ -110,6 +112,7 @@ export interface EngineEvalRequest {
 }
 
 export interface EngineService {
+  readonly defaultProfileFingerprint?: string;
   readonly backgroundConcurrency?: number;
   readonly evaluate: (request: EngineEvalRequest) => Promise<PositionEvaluation>;
 }

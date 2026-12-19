@@ -1,3 +1,5 @@
+import { resultLabel } from "../games/copy.ts";
+import { vocab } from "../vocab.ts";
 import { Chess } from "chess.js";
 import { Stage } from "../analysis/shared/stage.ts";
 import type { Credentials } from "../games/api.ts";
@@ -5,6 +7,7 @@ import { button, el, errorText, link, message } from "../games/dom.ts";
 import { focusName, focuses, type CoachingEntry, type StudyOrigin, type StudySummary, type StudyView } from "../../domain/study.ts";
 import type { MatchState } from "../../domain/types.ts";
 import { counters } from "./planCopy.ts";
+import { errorState, loadingState } from "../ui/state.ts";
 import "./studies.css";
 
 async function api<T>(owner: Credentials, path: string, body?: unknown): Promise<T> {
@@ -53,12 +56,12 @@ export function recentStudies(owner: Credentials) {
   details.className = "study-recent";
   details.ontoggle = async () => {
     if (!details.open) return;
-    list.replaceChildren(message("Loading…"));
+    list.replaceChildren(loadingState());
     try {
       const studies = await api<StudySummary[]>(owner, "");
       list.replaceChildren(...studies.map(s => link(`Move ${s.moveNumber} vs ${s.opponent} · ${s.original[0]}`, href(s.id, 0))));
-      if (!studies.length) list.append(el("p", "Open a loss in ", link("Analysis", "/analysis"), " and choose Take my turn."));
-    } catch (e) { list.replaceChildren(message(errorText(e), "alert")); }
+      if (!studies.length) list.append(el("p", "Open a loss in ", link(vocab.lessons, "/analysis"), " and choose Play from this position."));
+    } catch (e) { list.replaceChildren(errorState(e, () => { details.open = false; details.open = true; })); }
   };
   return details;
 }
@@ -87,7 +90,7 @@ function comparison(view: StudyView, active: number) {
     let shown = -1;
     const history = () => "moves" in line ? line.moves : line.original;
     const render = (step: number) => {
-      const outcome = "moves" in line ? line.result : { win: "Win", draw: "Draw", loss: "Loss" }[view.result];
+      const outcome = "moves" in line ? line.result : resultLabel[view.result];
       result.textContent = outcome === "1/2-1/2" ? "½–½" : outcome ?? "In play";
       const all = history();
       const end = Math.min(step, all.length);
@@ -129,7 +132,7 @@ function comparison(view: StudyView, active: number) {
 export async function openStudy(owner: Credentials, mount: HTMLElement, id: string, slot: number,
   play: (game: HTMLElement, matchId: string, update: (match: MatchState) => void) => void) {
   if (!/^[a-f0-9]{64}$/.test(id) || !focuses[slot]) throw Error("Invalid study link.");
-  mount.replaceChildren(message("Loading your lines…"));
+  mount.replaceChildren(loadingState({ board: true }));
   const path = "/" + id;
   const branch = path + "/" + slot;
   const view = await api<StudyView>(owner, path);
@@ -193,15 +196,15 @@ export async function openStudy(owner: Credentials, mount: HTMLElement, id: stri
       ...(entry.prompt ? [el("p", el("b", entry.prompt))] : []), el("p", entry.answer))));
   };
   let waitingForReply = false;
-  const analyse = action("Analyse this position", async () => {
+  const analyse = action("Check this position", async () => {
     const note = input.value;
-    analyseButton.textContent = "Analysing…";
+    analyseButton.textContent = "Checking…";
     try {
       const entries = await api<CoachingEntry[]>(owner, branch + "/coach", { note });
       show(entries);
       notes.scrollTop = 0;
       if (input.value === note) input.value = "";
-    } finally { analyseButton.textContent = "Analyse this position"; }
+    } finally { analyseButton.textContent = "Check this position"; }
   }, () => waitingForReply);
   const analyseButton = analyse.querySelector("button")!;
   const plan = el("div");
@@ -217,11 +220,11 @@ export async function openStudy(owner: Credentials, mount: HTMLElement, id: stri
   function displayChoice() {
     if (view.selected) {
       plan.replaceChildren(message(focusName[view.selected] + (view.active ? " · Active for new Nemesis games" : " · Saved choice")));
-      if (view.active && view.selected === focus) plan.append(action("Return to learned plans", () => applyChoice("clear")));
+      if (view.active && view.selected === focus) plan.append(action("Let Nemesis choose its plan", () => applyChoice("clear")));
       return;
     }
-    const choose = action("Use this training plan", () => applyChoice("choose"));
-    const details = el("details", el("summary", "Train Nemesis on this plan"),
+    const choose = action("Use this Nemesis plan", () => applyChoice("choose"));
+    const details = el("details", el("summary", "Choose a Nemesis plan"),
       el("p", "Choose one plan per study. It applies to future rematches. Your game history stays unchanged."), choose);
     plan.replaceChildren(line?.moves.length ? details : message("Play a move to unlock this plan."));
   }

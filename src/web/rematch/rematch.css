@@ -4,18 +4,17 @@
   grid-template-areas: "board score" "board plan" "board details"; grid-template-rows: auto auto 1fr;
   column-gap: clamp(32px, 5vw, 72px); align-items: start; padding-top: 8px;
 }
-.example-source { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 15px; font-weight: 600; }
+.example-source { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: var(--t-ui); font-weight: var(--w-bold); }
 .example-source a { margin-block: -10px; }
-.example-caption { color: var(--ink-2); font-size: 16px; text-wrap: pretty; }
+.example-caption { color: var(--ink-2); font-size: var(--t-body); text-wrap: pretty; }
 .nemesis-profile .owner-frame { min-height: 0; }
 #app .nemesis-profile { margin-top: 0; border-top: 1px solid var(--hair); }
 #app .nemesis-profile summary { padding-block: 10px; }
 .rematch { margin-bottom: 24px; }
-main:has(.rematch) > .page-heading { padding-block: 24px 16px; }
 .board-col { grid-area: board; display: grid; gap: 14px; min-width: 0; }
 .board-col .board { margin-bottom: 4px; }
-.seat { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 600; min-width: 0; }
-.seat-meta { color: var(--ink-3); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seat { display: flex; align-items: center; gap: 10px; font-size: var(--t-body); font-weight: var(--w-bold); min-width: 0; }
+.seat-meta { color: var(--ink-3); font-weight: var(--w-regular); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side { display: inline-block; width: 10px; height: 10px; flex: none; border-radius: 1px; }
 .side.w { background: light-dark(var(--page), var(--ink)); box-shadow: inset 0 0 0 1.4px var(--ink); }
 .side.b { background: light-dark(var(--ink), var(--page)); box-shadow: inset 0 0 0 1.4px var(--ink); }
@@ -24,24 +23,26 @@ main:has(.rematch) > .page-heading { padding-block: 24px 16px; }
 .match-status { display: grid; gap: 14px; }
 .match-status .status {
   display: flex; align-items: center; gap: 18px; min-height: 1.1em;
-  font-size: clamp(24px, 9.5cqi, 50px); line-height: 1.05; font-weight: 600; letter-spacing: -.04em;
+  font-size: var(--t-title); line-height: 1.05; font-weight: var(--w-bold); letter-spacing: -.04em;
 }
 .breath { width: 14px; height: 14px; flex: none; border-radius: 1px; background: var(--action); }
 .thinking .breath { background: var(--ink-3); animation: breath 4.8s ease-in-out infinite; }
 @keyframes breath { 0%, 100% { opacity: .25; scale: .8; } 50% { opacity: 1; scale: 1; } }
-.match-result { display: flex; gap: 14px; align-items: baseline; color: var(--ink-2); font-size: 19px; }
-.match-result strong { color: var(--ink); font-variant-numeric: tabular-nums; font-size: 28px; font-weight: 600; letter-spacing: -.03em; }
-.rematch-replay h3 { font-size: 15px; font-weight: 550; color: var(--ink-3); margin-bottom: 10px; }
+.match-result { display: flex; gap: 14px; align-items: baseline; color: var(--ink-2); font-size: var(--t-head); }
+.match-result strong { color: var(--ink); font-variant-numeric: tabular-nums; font-size: var(--t-title); font-weight: var(--w-bold); letter-spacing: -.03em; }
+.rematch-replay h3 { font-size: var(--t-ui); font-weight: var(--w-medium); color: var(--ink-3); margin-bottom: 10px; }
 
 /* Plan and evidence from the current position. */
 .plan { grid-area: plan; position: relative; display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 16px; align-items: start; margin-top: 24px; max-width: 480px; padding: 18px 0; border-block: 1px solid var(--hair); }
 .plan .sym { width: 40px; height: 40px; margin-top: 2px; }
-.plan-k { font-size: 14px; color: var(--ink-3); margin-top: 8px; }
-.plan-v { font-size: 19px; font-weight: 600; letter-spacing: -.01em; line-height: 1.3; margin-top: 2px; }
+/* The plan's place while the profile loads: two lines of plan and two of advice. */
+.plan-pending { min-height: 126px; }
+.plan-k { font-size: var(--t-ui); color: var(--ink-3); margin-top: 8px; }
+.plan-v { font-size: var(--t-head); font-weight: var(--w-bold); letter-spacing: -.01em; line-height: 1.3; margin-top: 2px; }
 
-.plan-counter, .profile-link { font-size: 15px; line-height: 1.4; color: var(--ink-2); }
+.plan-counter, .profile-link { font-size: var(--t-ui); line-height: 1.4; color: var(--ink-2); }
 .plan-counter { margin-top: 6px; }
-.plan-feedback { color: var(--mistake); font-size: 15px; }
+.plan-feedback { color: var(--mistake); font-size: var(--t-ui); }
 .plan-feedback:not(:empty) { margin-top: 6px; }
 .plan-hit { animation: rematch-plan-hit var(--dur-ui, 240ms) var(--ease-out) both; }
 @keyframes rematch-plan-hit { from { opacity: .35; } to { opacity: 1; } }
@@ -49,34 +50,33 @@ main:has(.rematch) > .page-heading { padding-block: 24px 16px; }
 
 /* Moves, in columns. */
 .rematch-moves { width: 100%; }
-.rematch-moves h3 { font-size: 14px; font-weight: 550; color: var(--ink-3); margin-bottom: 10px; }
-.rematch-moves ol { list-style: none; margin: 0; padding: 0; height: 10em; overflow: auto; font-size: 15px; line-height: 2; font-variant-numeric: tabular-nums; }
+.rematch-moves h3 { font-size: var(--t-ui); font-weight: var(--w-medium); color: var(--ink-3); margin-bottom: 10px; }
+.rematch-moves ol { list-style: none; margin: 0; padding: 0; height: 10em; overflow: auto; font-size: var(--t-ui); line-height: 2; font-variant-numeric: tabular-nums; }
 .rematch:has(.match-result) .rematch-moves ol { height: auto; max-height: 10em; }
 .rematch-moves li { display: grid; grid-template-columns: 2.6rem repeat(2, minmax(0, 1fr)); gap: 6px; }
-.rematch-moves [aria-current="step"] { font-weight: 700; box-shadow: inset 0 -2px 0 var(--action-text); justify-self: start; }
+.rematch-moves [aria-current="step"] { font-weight: var(--w-bold); box-shadow: inset 0 -2px 0 var(--action-text); justify-self: start; }
 .rematch-moves li.drill-meta { display: block; }
-.rematch-moves .drill-meta { font-size: 15px; }
+.rematch-moves .drill-meta { font-size: var(--t-ui); }
 .rematch-moves li span:not(:empty) { animation: m-fade-up 300ms var(--m-out) both; }
 .rematch-moves li span.drill-meta { animation: none; }
 .rematch-details a, .example-source a, .study-nav a, .study-recent a {
   display: inline-flex; align-items: center; min-height: 44px; color: var(--action-text);
-  font-weight: 550; text-decoration: underline; text-decoration-color: var(--rule);
+  font-weight: var(--w-medium); text-decoration: underline; text-decoration-color: var(--rule);
 }
-.rematch-details code { font-size: 13px; }
+.rematch-details code { font-size: var(--t-small); }
 
 /* Buttons: outlined squares, one quiet radius. */
 .rematch :is(.rematch-score, .rematch-details, .promotion-dialog, .rematch-document) button {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   min-height: 44px; padding: 0 18px; border: 0; border-radius: var(--r);
   background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink);
-  font: 550 15px/1.2 var(--font); cursor: pointer;
-  transition: scale var(--m-press) var(--m-out), background-color 150ms ease;
+  font: var(--w-medium) var(--t-ui)/1.2 var(--font); cursor: pointer;
+  transition: scale var(--m-press) var(--m-out);
   touch-action: manipulation; user-select: none; -webkit-user-select: none;
 }
 .rematch .side-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 400px; }
-.rematch .side-choices button { padding-inline: 4px; font-size: 16px; }
+.rematch .side-choices button { padding-inline: 4px; }
 .rematch .side-choices button:first-child { background: var(--action); color: var(--action-ink); box-shadow: none; }
-.rematch .drill-controls button { min-height: 52px; }
 .rematch .resign-controls button { min-height: 44px; padding-inline: 14px; }
 .rematch .resign-controls button:first-child { min-width: 84px; }
 @media (prefers-reduced-motion: no-preference) {
@@ -93,12 +93,12 @@ main:has(.rematch) > .page-heading { padding-block: 24px 16px; }
 }
 .promotion-dialog { width: min(420px, calc(100% - 32px)); gap: 16px; }
 .promotion-dialog[open] { display: grid; }
-.promotion-dialog h3 { font-size: 22px; font-weight: 600; letter-spacing: -.02em; }
+.promotion-dialog h3 { font-size: var(--t-head); font-weight: var(--w-bold); letter-spacing: -.02em; }
 .rematch-document { width: min(900px, calc(100% - 24px)); }
 .rematch-document .owner-frame { min-height: min(75dvh, 100dvh - 130px, 680px); margin-top: 12px; }
 .promotion-dialog::backdrop, .rematch-document::backdrop { background: color-mix(in srgb, var(--shade) 60%, transparent); }
 .promotion-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-.rematch .promotion-options button { display: grid; justify-items: center; gap: 6px; padding: 8px 3px; height: auto; font-size: 13px; }
+.rematch .promotion-options button { display: grid; justify-items: center; gap: 6px; padding: 8px 3px; height: auto; font-size: var(--t-small); }
 .promotion-options img { width: min(100%, 52px); aspect-ratio: 1; background: var(--board-light); border-radius: var(--r); transition: scale var(--m-press) var(--m-out); }
 @media (hover: hover) and (pointer: fine) { .promotion-options button:hover img { scale: 1.06; } }
 @media (prefers-reduced-motion: no-preference) {
@@ -121,15 +121,13 @@ main:has(.rematch) > .page-heading { padding-block: 24px 16px; }
   .rematch .match-status { gap: 6px; }
   .rematch .plan { margin-top: 14px; padding-block: 10px; max-width: none; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; }
   .rematch .plan .sym { width: 28px; height: 28px; }
-  .rematch .plan-v { font-size: 17px; }
+  .rematch .plan-pending { min-height: 116px; }
+  .rematch .plan-v { font-size: var(--t-body); }
   .board-col { margin-top: 16px; gap: 10px; }
   .rematch-details { margin-top: 12px; max-width: none; }
-  .match-status .status { font-size: clamp(24px, 8.5cqi, 38px); gap: 12px; }
+  .match-status .status { gap: 12px; }
   .rematch .side-choices { max-width: none; }
-  .rematch .side-choices button { min-height: 46px; }
   .rematch-moves ol { height: 6em; }
-  main:has(.rematch) > .page-heading { display: flex; align-items: center; gap: 8px; padding-block: 8px; }
-  main:has(.rematch) > .page-heading h1 { width: auto; font-size: 19px; }
 }
 @media (max-width: 400px) {
   main:has(.rematch) .board-tools button { width: 44px; padding: 0; gap: 0; font-size: 0; }

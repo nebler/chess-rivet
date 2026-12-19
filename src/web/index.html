@@ -6,23 +6,23 @@
   <meta name="theme-color" content="">
   <script>var t;try{t=localStorage.getItem("chess-rivet:theme")}catch(e){}if(t==="slate")t="dark";else if(t&&t!=="dark")t=t==="light"||/^(ice|harbour|pinstripe|dove)$/.test(t)?"light":null;if(!t)t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.setAttribute("data-theme",t)</script>
   <link rel="preload" href="/drills/fonts/figtree-var-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <title>About your games · Chess Rivet</title>
+  <title>Games · Chess Sense</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <header class="band">
     <div class="band-inner">
-      <a class="wordmark" href="/games">
+      <a class="wordmark" href="/">
         <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
           <path fill="currentColor" d="M12 2l6 4c6 1 10 8 10 19H8c0-4 3-7 8-10l-2-2-6 5-5-3 9-10zM6 27h23v3H6z"/>
           <path fill="var(--band-accent)" d="M18 6c7 3 10 9 10 19h-5c0-8-1-14-5-19"/>
           <path fill="var(--band)" d="M18 6c5 4 7 11 7 19h-2c0-8-1-14-5-19"/>
           <circle fill="var(--band)" cx="13.5" cy="9.5" r="1.55"/>
         </svg>
-        <span>Chess Rivet</span>
+        <span>Chess Sense</span>
       </a>
       <nav class="app-nav" aria-label="Main">
-        <a href="/games">Games</a><a href="/drills">Puzzles</a><a href="/rematch">Nemesis</a><a href="/analysis">Analysis</a><a href="/progress">Progress</a>
+        <a href="/games">Games</a><a href="/review">Review</a><a href="/drills?mode=coach">Coach</a><a href="/drills">Practice</a><a href="/rematch">Nemesis</a><a href="/analysis">Lessons</a><a href="/progress">Progress</a>
       </nav>
       <div class="band-end">
         <fieldset class="theme-switch" id="theme-switch">
@@ -33,12 +33,31 @@
     </div>
   </header>
   <main>
-    <div class="page-heading"><h1>About your games</h1></div>
-    <form id="login" class="access-form">
-      <p id="login-intro" hidden>Import your Chess.com games to find turning points and practice the positions you actually played.</p>
+    <div class="page-heading"><h1>Games</h1></div>
+    <section id="welcome" hidden aria-labelledby="welcome-title">
+      <div class="welcome-copy">
+        <p class="welcome-kicker">Chess Sense &nbsp; / &nbsp; Practice</p>
+        <h1 id="welcome-title">See the move <br>you <em>missed.</em></h1>
+        <p class="welcome-lede">See the mistakes from your games. Try a better move and practice it against a real reply.</p>
+        <a class="welcome-link" href="/games">Open my games <span aria-hidden="true">→</span></a>
+        <p class="welcome-help">Bring your Chess.com games or try the example here.</p>
+      </div>
+      <section class="welcome-demo" aria-label="Interactive example">
+        <div class="demo-meta"><span>Try a position &nbsp; / &nbsp; Move 20</span><button type="button" class="demo-reset" disabled>↺ Reset</button></div>
+        <div class="welcome-position"></div>
+        <div class="demo-copy" aria-live="polite"><h3 class="demo-title"></h3><p class="demo-note"></p></div>
+        <div class="demo-options"></div>
+      </section>
+    </section>
+    <form id="login" class="access-form" hidden>
+      <p id="login-intro" hidden>We’ll look through your Chess.com history and find a position to practice.</p>
       <label>Chess.com username <input name="player" required pattern="[a-zA-Z0-9._\-]{1,64}" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
       <label>Owner token <input name="token" type="password" required autocomplete="off"></label>
-      <button>Import games</button>
+      <details class="token-help"><summary>Where do I find my token?</summary>
+        <p>Use the token from your Rivet host. On a local installation it’s usually in <code>~/.local/share/chess-rivet/owner-token</code>. Keep it private. Never enter your Chess.com password here.</p>
+      </details>
+      <button type="submit">Import games</button>
+      <a href="/" class="demo-link">Try a sample position first →</a>
       <p id="login-error" role="alert" hidden></p>
     </form>
     <div id="app" tabindex="-1"></div>

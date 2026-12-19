@@ -55,7 +55,7 @@ function counts(history: KingHistory) {
   const note = el("p", "First mate chances converted in your rated Blitz games", el("br"),
     el("strong", "Before practice"), " · ", countText(history.before), el("br"),
     el("strong", "After practice"), " · ", countText(history.after), el("br"),
-    `${history.reviewed} rated Blitz ${history.reviewed === 1 ? "game" : "games"} reviewed per period.`);
+    `${history.reviewed} rated Blitz ${history.reviewed === 1 ? "game" : "games"} checked per period.`);
   note.className = "lab-note";
   return note;
 }
@@ -151,7 +151,7 @@ export async function open({ owner, board, panel, meta }: Exercise) {
     function compare(solution: Finish) {
       diagram(stage, solution);
       title.textContent = `${solution.made.san} Checkmate`;
-      cue.textContent = `Hold the king on ${solution.king} or hold Space to revisit the lesson. Release to see the game move.`;
+      cue.textContent = `Hold the king on ${solution.king} or hold Space to see the example. Release to see the game move.`;
       const original = finish(lesson.fen, lesson.mate);
       const prior = new Stage(lesson.color, { coords: true });
       diagram(prior, original);
@@ -160,14 +160,14 @@ export async function open({ owner, board, panel, meta }: Exercise) {
       target.type = "button";
       target.className = "king-hold";
       target.dataset.square = solution.king;
-      target.setAttribute("aria-label", `Hold king on ${solution.king} with Space or Enter for the original lesson. Release for the game move.`);
+      target.setAttribute("aria-label", `Hold king on ${solution.king} with Space or Enter for the example. Release for the game move.`);
       const { x, y } = pos(solution.king, game.color === "black");
       target.style.left = `${x * 12.5}%`;
       target.style.top = `${y * 12.5}%`;
       board.append(target);
 
       let showingLesson = false;
-      const toggle = button("Show lesson", () => show(!showingLesson));
+      const toggle = button("Show example", () => show(!showingLesson));
       const replay = button("Replay", () => start(index, true));
       const next = index + 1 < games.length ? button("Next game", () => start(index + 1, true)) : replay;
       next.classList.add("button-primary");
@@ -181,10 +181,10 @@ export async function open({ owner, board, panel, meta }: Exercise) {
 
       function show(held: boolean) {
         showingLesson = held;
-        toggle.textContent = held ? "Show game" : "Show lesson";
+        toggle.textContent = held ? "Show game" : "Show example";
         if (held) {
           stage.el.replaceWith(prior.el);
-          title.textContent = `Original lesson · ${original.made.san}`;
+          title.textContent = `Example · ${original.made.san}`;
           cue.textContent = "The king has no escape. Release the king or choose Show game to compare.";
           target.classList.add("is-held");
           return;

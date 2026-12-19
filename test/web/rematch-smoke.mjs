@@ -172,7 +172,7 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
     ? { fen: "2r3k1/8/8/8/8/8/5PPP/6K1 b - - 0 1", solution: "c8c1", source: "lichess", rating: 1020,
       ...(i === 9 ? {} : { match: { theme: "fork", games: 3, group: "rapid" } }) }
     : { fen: "6k1/5ppp/8/8/8/8/8/Rn4K1 w - - 0 1", solution: "a1a8",
-      ...(i === 8 ? { source: "lichess", rating: 990 } : { source: "own", played: "Ra3", moveNumber: 14, opponent: "Rival", pressure: true,
+      ...(i === 8 ? { source: "lichess", rating: 990 } : { source: "own", outcome: i === 0 ? "win" : i === 4 ? "draw" : "loss", played: "Ra3", moveNumber: 14, opponent: "Rival", pressure: true,
         gameId: "game/" + i, pgnHash: "pgn+" + i, ply: 26, momentId: "moment/" + i }) }));
   if (path === "/drills/next") return send(res, 200, {
     due: 1, catalog: "ready", total: 6, completed: 0, clean: 0, streak: 0,
@@ -332,7 +332,8 @@ try {
       if (width !== 390) return;
       await page.click(".site-menu-toggle");
       await page.waitForSelector("#site-menu:popover-open .app-nav", { visible: true });
-      assert.equal((await page.$$("#site-menu .app-nav a")).length, 5);
+      assert.deepEqual(await page.$$eval("#site-menu .app-nav a", links => links.map(a => a.textContent)),
+        ["Games", "Review", "Coach", "Practice", "Nemesis", "Lessons", "Progress"]);
     };
     const screenshot = async (name) => {
       const currentWidth = page.viewport().width;
@@ -347,11 +348,11 @@ try {
       await signIn(freshPlayer);
       const empty = await (await page.waitForSelector("iframe[srcdoc]")).contentFrame();
       await empty.waitForSelector("h1");
-      assert.match(await empty.$eval("main", (node) => node.textContent), /After your first game review/);
+      assert.match(await empty.$eval("main", (node) => node.textContent), /After we check your first game/);
       await screenshot("nemesis-empty");
       await page.goto(origin + "/progress");
       await page.waitForSelector(".progress-intro");
-      assert.match(await page.$eval(".progress-intro", (node) => node.textContent), /Once Chess Rivet reviews a finished game/);
+      assert.match(await page.$eval(".progress-intro", (node) => node.textContent), /Once Chess Sense checks a finished game/);
       await screenshot("progress-empty");
       await openMenu();
       await Promise.all([page.waitForNavigation(), page.click("#switch-account")]);
@@ -497,7 +498,7 @@ try {
       const embedded = await (await page.waitForSelector("#profile iframe[srcdoc]")).contentFrame();
       await embedded.waitForSelector("a.nem-play");
       assert.equal(await embedded.$eval("a.nem-play", n => n.getAttribute("href")), "/rematch#app");
-      assert.equal(await page.$eval(".plan-k", n => n.textContent), "This game · From 38 of your games");
+      assert.equal(await page.$eval(".plan-k", n => n.textContent), "Nemesis plan · From 38 of your games");
       assert.equal(await page.$eval(".plan-v", n => n.textContent), await embedded.$eval(".nem-head h1", n => n.textContent));
       assert.equal(await page.$eval(".plan-counter", n => n.textContent), await embedded.$eval(".nem-counter", n => n.textContent));
       assert.match(await page.$eval(".profile-link", n => n.textContent), /Latest profile · Updates apply to future games/);
@@ -575,7 +576,7 @@ try {
     await status("Nemesis won");
     if (mock) {
       await page.waitForSelector(".import-status");
-      assert.match(await page.$eval(".import-status", node => node.textContent), /Retrying/);
+      assert.match(await page.$eval(".import-status", node => node.textContent), /Trying the import again/);
     }
     await assertPhoneLayout(".rematch-replay", ".rematch-moves");
     assert.match(await page.$eval(".match-result", (node) => node.textContent), /You resigned/);
@@ -587,7 +588,7 @@ try {
     const frame = await page.waitForSelector(".rematch-document iframe[srcdoc]");
     const reviewFrame = await frame.contentFrame();
     await reviewFrame.waitForSelector("h1");
-    assert.equal(await reviewFrame.$eval("h1", (heading) => heading.textContent), "Game review");
+    assert.equal(await reviewFrame.$eval("h1", (heading) => heading.textContent), "Mistakes");
     await screenshot("rematch-review");
     await button("Close view").click();
 
@@ -604,7 +605,7 @@ try {
     await status("You won");
     assert.match(await page.$eval(".match-result", (node) => node.textContent), /Checkmate/);
     if (mock) {
-      await page.waitForFunction(() => document.querySelector('.rematch-details [role="alert"]')?.textContent.includes("couldn’t be added"));
+      await page.waitForFunction(() => document.querySelector('.rematch-details [role="alert"]')?.textContent.includes("We couldn’t save this game."));
       assert.equal(await page.$(".import-status"), null);
       assert.equal(await page.$(review), null);
     }
@@ -645,19 +646,42 @@ try {
     const profileFrame = await (await page.waitForSelector("iframe[srcdoc]")).contentFrame();
     await profileFrame.waitForSelector("h1");
     if (mock) {
-      assert.equal(await profileFrame.$eval(".nem-evidence", n => n.textContent), "From 38 of your games · 500 games reviewed");
+      assert.equal(await profileFrame.$eval(".nem-evidence", n => n.textContent), "From 38 of your games · 500 games checked");
       const example = await profileFrame.$eval('.nem-head a[href*="/analysis"]', (node) => node.textContent);
       assert.match(example, /Move 14/);
       assert.doesNotMatch(example, /Move 4\b/);
       assert.match(await profileFrame.$eval(".nem-counter", n => n.textContent), /Guard it or move a target/);
       assert.equal(await profileFrame.$eval("a.nem-play", n => n.getAttribute("href")), "/rematch");
       assert.equal(await profileFrame.$eval('.nem-actions a[href="/drills?moment=smoke"]', n => n.target), "_top");
+      if (width === 390) {
+        // Phone: the board, then "Practice this position" directly under it, both on the first screen.
+        // The profile is an iframe, so its own place in the page is part of every position.
+        const order = await page.evaluate(() => {
+          const frame = document.querySelector(".owner-frame"), top = frame.getBoundingClientRect().top, doc = frame.contentDocument;
+          const board = doc.querySelector(".nem-head .board").getBoundingClientRect();
+          const practice = doc.querySelector(".nem-head a.nem-practice");
+          const link = practice.getBoundingClientRect();
+          const between = Array.from(doc.querySelectorAll(".nem-head *")).filter(e =>
+            !e.closest(".board") && e !== practice && e.getClientRects().length &&
+            Array.from(e.childNodes).some(n => n.nodeType === 3 && n.textContent.trim())).filter(e => {
+            const r = e.getBoundingClientRect();
+            return r.top >= board.bottom - 1 && r.bottom <= link.top + 1;
+          }).map(e => e.textContent.trim());
+          return { boardTop: top + board.top, boardBottom: top + board.bottom, linkTop: top + link.top, linkBottom: top + link.bottom,
+            linkHeight: practice.offsetHeight, between, screen: innerHeight, filled: doc.defaultView.getComputedStyle(practice).backgroundColor };
+        });
+        assert(order.boardTop >= 0 && order.boardBottom <= order.linkTop && order.linkBottom <= order.screen,
+          "The profile needs its board followed by Practice on the first screen " + JSON.stringify(order));
+        assert(order.linkHeight >= 44, "Practice on the profile is a 44px target " + JSON.stringify(order));
+        assert.deepEqual(order.between, [], "No text between the profile board and Practice");
+        assert.notEqual(order.filled, "rgba(0, 0, 0, 0)", "Practice is the filled action on the profile");
+      }
       await profileFrame.click(".nem-extra > summary");
       learnedGames++;
       publishProfile();
       await page.waitForFunction(count => {
         const profile = document.querySelector(".owner-frame")?.contentDocument;
-        return profile?.querySelector(".nem-extra[open]") && profile.querySelector(".nem-evidence")?.textContent === `From 38 of your games · ${count} games reviewed`;
+        return profile?.querySelector(".nem-extra[open]") && profile.querySelector(".nem-evidence")?.textContent === `From 38 of your games · ${count} games checked`;
       }, {}, learnedGames);
       learnedGames = 500;
       assert(await profileFrame.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -674,6 +698,12 @@ try {
       await page.waitForSelector(".an-mini");
       assert.match(await page.$eval(".an-streak-summary .an-head", n => n.textContent), /1 of your last 2 losses/);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      const meter = ".an-streak-focus .an-evaluation[role=meter]";
+      assert(await page.$(meter));
+      assert.equal(await page.$eval(meter, n => n.closest("button, a")), null);
+      const streakUrl = page.url();
+      await page.click(meter);
+      assert.equal(page.url(), streakUrl);
       await page.click(".an-mini");
       await page.waitForSelector(".an-beats");
       assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), {
@@ -681,6 +711,10 @@ try {
       });
       await page.goto(url);
       await page.waitForSelector(".an-beats");
+      const toggleOptions = async () => {
+        if (await page.$eval(".an-options", b => b.offsetWidth > 0)) await page.click(".an-options");
+      };
+      await toggleOptions();
       await page.click('.an-tabs [aria-selected="true"]');
       assert.equal(page.url(), url);
       const hiddenReply = async () => {
@@ -690,17 +724,19 @@ try {
       };
       await hiddenReply();
       assert.deepEqual(await page.$$eval(".an-moment .button-primary", nodes =>
-        nodes.filter(n => n.getClientRects().length).map(n => n.textContent)), ["Find a better move"]);
+        nodes.filter(n => n.getClientRects().length).map(n => n.textContent)), ["Practice this position"]);
+      assert.equal(await page.$eval(".an-beats button:last-child", n => n.textContent), "Find a better move");
       assert.equal(await page.$$eval(".an-chrome .board-tools button", nodes => nodes.filter(n => n.getBoundingClientRect().width > 30).length), 3);
       const labels = await page.$$eval(".an-chrome .board-tools button", nodes =>
         nodes.filter(n => parseFloat(getComputedStyle(n).fontSize) >= 12).map(n => n.innerText.trim()));
       assert.deepEqual(labels, ["Draw", "Clear", "Sound"]);
       assert.equal(await page.$eval(".an-more", el => el.open), false);
+      await toggleOptions();
       await screenshot("analysis-before");
-      await page.click(".an-beats .button-primary");
+      await page.click(".an-beats button:last-child");
       await page.waitForSelector('.an-key[data-square="h2"][aria-pressed=false]');
       await hiddenReply();
-      assert.equal(await page.$(".an-moment .button-primary:not([hidden])"), null);
+      assert.equal(await page.$(".an-beats .button-primary:not([hidden])"), null);
       assert.equal(await page.$(".an-beats button:last-child:not([hidden])"), null);
       await screenshot("analysis-try");
       await page.click(".an-unveil");
@@ -760,7 +796,7 @@ try {
       await page.click(".an-beats .an-watch");
       assert.equal(await page.$eval(".an-meter-score", n => n.textContent), "90% → 37%");
       assert.match(await page.$eval(".an-film-cap", n => n.textContent), /becomes a knight/);
-      await page.click(".an-beats .button-primary");
+      await page.click(".an-beats button:last-child");
       assert.equal(await page.$eval(".an-meter-score", n => n.textContent), "90% → 37%");
       assert.match(await page.$eval(".an-film-cap", n => n.textContent), /Their knight moves to d6/);
       assert.equal(await page.$eval(".an-notation", n => n.textContent), "Nd6+");
@@ -769,7 +805,7 @@ try {
       assert.match(await page.$eval(".an-film-cap", n => n.textContent), /attacks your king and queen/);
       assert.equal(await page.$$eval(".an-knight-arrow.t-threat", arrows => arrows.length), 2);
       await screenshot("analysis-fork");
-      await page.click(".an-beats .button-primary");
+      await page.click(".an-beats button:last-child");
       assert.equal(await page.$eval(".an-notation", n => n.textContent), "h1=Q+");
       assert.match(await page.$eval(".an-film-cap", n => n.textContent), /must answer the check/);
       assert.deepEqual(await page.$$eval(".an-option img", imgs => imgs.map(img => img.src.split("/").pop())), ["bN.svg", "bQ.svg"]);
@@ -777,7 +813,7 @@ try {
       assert.match(await page.$eval(".an-film-cap", n => n.textContent), /becomes a knight/);
       await page.click(".an-option:last-child");
       await screenshot("analysis-compare");
-      await page.click(".an-beats .button-primary");
+      await page.click(".an-beats button:last-child");
       assert.equal(await page.$(".an-arrow"), null);
       assert.doesNotMatch(await page.$eval(".an-film-cap", n => n.textContent), /becomes a queen|h1=Q/);
       assert.equal(await page.$$eval(".an-key", keys => keys.length), 64);
@@ -816,10 +852,12 @@ try {
       await screenshot("analysis");
       await page.click(".an-beats button:first-child");
       if (await page.$(".an-more:not([open]):not([hidden])")) await page.click(".an-more summary");
-      await page.waitForSelector('.an-actions a[href="/drills?moment=smoke"]', { visible: true });
+      await page.waitForSelector('.an-moment a[href="/drills?moment=smoke"]', { visible: true });
+      await toggleOptions();
       await page.focus('[role="tab"][aria-selected="true"]');
-      await page.keyboard.press("ArrowLeft");
+      await page.keyboard.press("ArrowRight");
       await page.waitForSelector(".an-decided-chips");
+      assert.equal(await page.$eval(".an-options", b => b.getAttribute("aria-expanded")), "false");
       await page.click(".an-decided-chips button:nth-child(4)");
       await page.waitForSelector(".an-decided-facts");
       assert.match(await page.$eval(".an-decided-facts", n => n.textContent), /Ungraded.*2:08/);
@@ -833,7 +871,7 @@ try {
       assert.equal(new URL(page.url()).searchParams.get("ply"), "0");
       await page.goto(origin + "/analysis?view=moment&game=demo");
       await page.waitForSelector(".an-moment-picker");
-      assert.equal(await page.$eval(".an-moment .an-head", n => n.textContent), "No turning point was confirmed.");
+      assert.equal(await page.$eval(".an-moment .an-head", n => n.textContent), "No mistakes found in this game.");
       assert.equal(await page.$(".an-moment .an-beats"), null);
       await page.select(".an-moment-picker", "0");
       await page.waitForSelector(".an-moment .an-beats");
@@ -879,7 +917,7 @@ try {
     await page.waitForSelector(".progress-hero");
     if (mock) {
       const recent = await page.$eval(".recent-analysis a", a => ({ href: a.href, text: a.textContent }));
-      assert.match(recent.text, /Review move 14 vs /);
+      assert.match(recent.text, /Lesson · Move 14 vs /);
       assert.equal(new URL(recent.href).pathname, "/analysis");
       assert.deepEqual(Object.fromEntries(new URL(recent.href).searchParams), {
         view: "moment", game: "demo", ply: "0", hash: "fork-revision",
@@ -898,15 +936,15 @@ try {
       assert.notEqual(await page.$eval(".practice-effect select", n => n.value), "fork");
       await page.select(".practice-effect select", "fork");
       const comparison = () => page.$eval('.practice-effect [aria-live="polite"]', n => n.textContent);
-      assert.match(await comparison(), /8 of 20.*3 of 20.*Flagged in fewer games after practice\..*fell by 25 percentage points.*Opponents/);
+      assert.match(await comparison(), /8 of 20.*3 of 20.*This mistake showed up in fewer games after practice\..*fell by 25 percentage points.*Opponents/);
       assert.deepEqual(await page.$$eval(".practice-effect meter", meters => meters.map(m => m.ariaLabel)), ["Before", "After"]);
       if (width === 390) await screenshot("comparison");
       await page.select(".practice-effect select", "pin");
       assert.match(await comparison(), /same number of games before and after practice/);
       assert.doesNotMatch(await page.$eval(".practice-effect .practice-verdict", n => n.textContent), /percentage points/);
-      assert.match(await page.$eval(".practice-effect .practice-caveat", n => n.textContent), /one game moves the share/);
+      assert.match(await page.$eval(".practice-effect .practice-caveat", n => n.textContent), /one game changes the rate/);
       await page.select(".practice-effect select", "promotion");
-      assert.match(await comparison(), /Flagged in more games after practice\..*rose by 20 percentage points.*Small sample/);
+      assert.match(await comparison(), /This mistake showed up in more games after practice\..*rose by 20 percentage points.*Small sample/);
       await page.select(".practice-effect select", "skewer");
       assert.match(await comparison(), /Before 1 of 1 · After 0 of 1.*Too few games/);
       assert.doesNotMatch(await comparison(), /percentage|%|more games|fewer games/);
@@ -916,37 +954,37 @@ try {
         await page.setViewport(viewport);
       }
       await page.select(".practice-effect select", "endgame");
-      assert.match(await page.$eval(".practice-effect", n => n.textContent), /reviewed so far.*before.*after.*first graded/);
+      assert.match(await page.$eval(".practice-effect", n => n.textContent), /checked so far.*before.*after.*first graded/);
       await page.click('[data-section="weekly"] > summary');
       await page.select(".trend-card select", "fork");
       assert(await page.$('.trend-current-summary a[href="/drills?moment=smoke"]'));
       assert.equal(await page.$eval(".trend-bars", (node) => node.children.length), 12);
-      assert.equal(await page.$eval(".trend-no-games", (node) => node.title.split(" · ").at(-1)), "No reviewed games");
-      assert.match(await page.$eval(".trend-zero", (node) => node.title), /0 flagged · 6 reviewed · 0 per game/);
+      assert.equal(await page.$eval(".trend-no-games", (node) => node.title.split(" · ").at(-1)), "No games checked");
+      assert.match(await page.$eval(".trend-zero", (node) => node.title), /0 lessons · 6 games · 0 per game/);
       await page.click(".trend-plot ~ details summary");
       assert.match(await page.$eval(".trend-plot ~ details tbody", (node) => node.textContent), /No games——/);
       await page.click('[data-section="types"] > summary');
-      assert.match(await page.$eval(".progress-recent tbody", node => node.textContent), /Other \(older reviews\)1/);
+      assert.match(await page.$eval(".progress-recent tbody", node => node.textContent), /Other \(older games\)1/);
       failProgress = true;
       await page.select(".progress-recent select", "500");
       await page.waitForSelector(".progress-recent [role=alert]");
       assert.equal(await page.$eval(".progress-recent select", n => n.value), "30");
-      assert.match(await page.$eval(".progress-summary", n => n.textContent), /30 reviewed/);
+      assert.match(await page.$eval(".progress-summary", n => n.textContent), /30 games/);
       await button("Retry 500 games").click();
-      await page.waitForFunction(() => document.querySelector(".progress-summary")?.textContent.startsWith("500 reviewed"));
+      await page.waitForFunction(() => document.querySelector(".progress-summary")?.textContent.startsWith("500 games"));
       assert.equal(await page.$eval(".practice-effect select", n => n.value), "endgame");
       await page.select(".practice-effect select", "fork");
       assert.equal(await page.$eval(".trend-card select", n => n.value), "fork");
       assert(await page.$eval(".trend-card details", n => n.open));
       assert.equal(await page.$eval(".progress-recent select", n => n.value), "500");
-      assert.match(await page.$eval(".progress-summary", (node) => node.textContent), /500 reviewed · 250 flagged · 0\.5 per game/);
+      assert.match(await page.$eval(".progress-summary", (node) => node.textContent), /500 games · 250 lessons · 0\.5 per game/);
     }
     await screenshot("progress-expanded");
     if (mock) {
       // The unscored link reopens this exact loss, with hints hidden. Try a different promotion.
       await Promise.all([page.waitForNavigation(), page.click(".recent-analysis a")]);
-      await page.waitForSelector(".an-beats .button-primary");
-      await page.click(".an-beats .button-primary");
+      await page.waitForSelector(".an-beats button:last-child");
+      await page.click(".an-beats button:last-child");
       await page.waitForSelector(".an-unveil", { visible: true });
       // Moving the queen out of the fork resolves it. Reset must restore the
       // original question without revealing the opponent's move.
@@ -994,7 +1032,7 @@ try {
     }
 
     if (mock) {
-      assert.equal(await page.$eval(".progress-action", (node) => node.textContent), "Practice Fork");
+      assert.equal(await page.$eval(".progress-action", (node) => node.textContent), "Practice this theme");
       await Promise.all([page.waitForNavigation(), page.click('.progress-action[href="/drills?moment=smoke"]')]);
     } else await page.goto(origin + "/drills");
     await page.waitForSelector('#app .puzzle-panel[aria-busy="false"], #app .puzzle-finish[aria-busy="false"]');
@@ -1024,10 +1062,17 @@ try {
       await page.waitForSelector(".board .bd-user-arrow");
       await page.keyboard.press("Escape");
       assert.equal(await page.$(".board .bd-user-arrow"), null);
+      for (const label of ["Show hint", "Show square hint", "Show answer"]) {
+        await page.waitForFunction(text => document.querySelector(".puzzle-quiet")?.textContent === text, {}, label);
+        await page.click(".puzzle-quiet");
+      }
+      await page.waitForSelector(".puzzle-board .bd-arrow");
+      assert.match(await page.$eval(".puzzle-heading", n => n.textContent), /Answer · Qg7#/);
+      assert.match(await page.$eval(".puzzle-answer", n => n.textContent), /queen from f7 to g7/);
       await Promise.all([page.waitForNavigation(), page.click('.puzzle-modes a[href="/drills?mode=blitz"]')]);
       const next = ".blitz-panel .button-primary";
       await page.waitForSelector(next);
-      assert.match(await page.$eval(".blitz-status", n => n.textContent), /4 from your Blitz losses · 4 on recurring themes · 2 random tactics/);
+      assert.match(await page.$eval(".blitz-status", n => n.textContent), /4 from your Blitz games · 4 on recurring themes · 2 random tactics/);
       await page.select(".blitz-duration select", "12");
       assert.equal(await page.$eval(".blitz-clock strong", n => n.textContent), "12.0");
       await page.reload();
@@ -1086,12 +1131,12 @@ try {
       await page.waitForSelector('.blitz[data-state="correct"] .an-arrow');
       assert.equal(await page.$(".blitz .bd-user"), null);
       assert.match(await page.$eval(".blitz-progress", n => n.textContent), /1 correct/);
-      assert.match(await page.$eval(".blitz-source", n => n.textContent), /Blitz loss vs Rival.*Ra3.*under time pressure/);
+      assert.match(await page.$eval(".blitz-source", n => n.textContent), /Blitz win vs Rival.*Ra3.*under time pressure/);
       assert.equal(await page.$(".blitz-source a"), null);
       await page.click(next);
       await page.waitForSelector('.blitz[data-state="timeout"] .an-arrow', { timeout: 8000 });
       assert.equal(await page.$(".blitz .an-key"), null);
-      assert.deepEqual(await page.$$eval(".blitz .an-arrow", nodes => nodes.map(n => n.className)), ["an-arrow t-good"]);
+      assert.deepEqual(await page.$$eval(".blitz .an-arrow", nodes => nodes.map(n => n.getAttribute("class"))), ["an-arrow t-good"]);
       assert.equal(await page.$eval(".blitz .an-stage", n => n.ariaLabel), "Solution Rc1# from c8 to c1");
       assert.match(await page.$eval(".blitz-status", n => n.textContent), /Rc1#/);
       assert.match(await page.$eval(".blitz-source", n => n.textContent), /Lichess · 1020 · Matched to your games/);
@@ -1117,7 +1162,7 @@ try {
       assert(await page.$(".blitz .an-trace"));
       await page.click(".blitz-compare button:first-child");
       assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "Missed with Ra2");
-      assert.deepEqual(await page.$$eval(".blitz .an-arrow", nodes => nodes.map(n => n.className)), ["an-arrow t-threat"]);
+      assert.deepEqual(await page.$$eval(".blitz .an-arrow", nodes => nodes.map(n => n.getAttribute("class"))), ["an-arrow t-threat"]);
       await page.click(".blitz-compare button:last-child");
       assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "Solution · Ra8#");
       for (let i = 3; i < 10; i++) {
@@ -1128,6 +1173,12 @@ try {
       }
       assert.match(await page.$eval(".blitz-progress", n => n.textContent), /Round complete8 \/ 10/);
       await screenshot("blitz-recap");
+      for (const [i, outcome] of [[0, "win"], [4, "draw"]]) {
+        await page.click(`.blitz-marks button:nth-child(${i + 1})`);
+        assert.match(await page.$eval(".blitz-source", n => n.textContent), new RegExp(`Blitz ${outcome} vs Rival`));
+        assert.equal(await page.$eval(".blitz-retry a[href^='/timeline']", n => n.getAttribute("href")),
+          `/timeline?gameId=game%2F${i}#ply-26`);
+      }
       assert.equal((await page.$$(".blitz-practice li")).length, 2);
       await page.click(".blitz-marks button:nth-child(3)");
       await page.click('.blitz-practice [aria-label="Retry puzzle 2 untimed"]');

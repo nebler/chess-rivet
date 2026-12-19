@@ -1,3 +1,4 @@
+import type { GameOutcome } from "../domain/types.ts";
 import { Chess } from "chess.js";
 import { moveUci } from "../drill/judge.ts";
 import { START_LEVEL } from "./blitz-level.ts";
@@ -10,6 +11,7 @@ interface Position {
 }
 
 export interface BlitzCandidate extends Position {
+  outcome: GameOutcome;
   gameId: string;
   pgnHash: string;
   ply: number;

@@ -1,12 +1,15 @@
 import { Chess, type Square } from "chess.js";
 import { capturesAlong, pieceName, type Finding, type LineStep } from "./moment-story.ts";
 import type { Cost, Focus } from "./story.ts";
+import { LINE, type MaterialFact } from "../../domain/material-fact.ts";
 
 const value = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
 
 export function focusAndCost(
   fenBefore: string, fenAfter: string, line: readonly LineStep[], finding: Finding,
   before: number, after: number, mateIn: number | null,
+  /** The move's material fact, or null for none. Given, the piece named here is one the fact names. */
+  material?: MaterialFact | null,
 ): { focus: Focus; cost: Cost } {
   const board = new Chess(fenAfter);
   const opponent = board.turn();
@@ -37,15 +40,17 @@ export function focusAndCost(
   // Count material exactly as the headline does (moment-story.ts): the owner's move and the
   // next four half-moves, so the piece named here is one the headline names too, and a trade
   // the owner's move started is not called a loss.
-  const { captures } = capturesAlong(fenAfter, line.slice(0, 4).map((step) => step.uci));
+  const shared = material !== undefined;
+  const { captures } = capturesAlong(fenAfter, line.slice(0, shared ? LINE : 4).map((step) => step.uci));
   const lost = captures.filter((capture) => capture.by === opponent)
     .sort((a, b) => value[b.type] - value[a.type]);
-  const capture = lost[0];
+  // With the fact, a piece that was only traded (queen for queen) is never "the piece you lose".
+  const capture = shared ? lost.find((item) => material?.lost.some((piece) => piece.type === item.type)) : lost[0];
   const theirs = (fen: string) => new Chess(fen).board().flat()
     .reduce((sum, piece) => sum + (piece && piece.color === opponent && piece.type !== "k" ? value[piece.type] : 0), 0);
   const tookFirst = Math.max(0, theirs(fenBefore) - theirs(fenAfter));
   const net = captures.reduce((sum, item) => sum + value[item.type] * (item.by === opponent ? 1 : -1), 0) - tookFirst;
-  if (capture && (net > 0 || ["ignored-threat", "moved-into", "removed-guard", "material"].includes(finding.kind))) {
+  if (capture && (shared || net > 0 || ["ignored-threat", "moved-into", "removed-guard", "material"].includes(finding.kind))) {
     const { square, type } = capture;
     // An immediate capture can open the attack that wins a more valuable piece later.
     const attack = lost.find((item) => item.ply === 0) ?? capture;

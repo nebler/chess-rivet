@@ -1,14 +1,15 @@
+import { cause, vocab } from "../../vocab.ts";
 import { Chess } from "chess.js";
 import type { Cause, DecidedMoment, DecidedResult, Guess } from "../../../server/analysis/decided-analyse.ts";
 
 /** The words for "What decided it?": pure, so they can be tested without a page. */
 
 export const GUESSES: ReadonlyArray<{ id: Guess; label: string }> = [
-  { id: "blunder", label: "I lost material or allowed mate" },
-  { id: "threat", label: "I missed their threat" },
-  { id: "slip", label: "I was winning and let it slip" },
-  { id: "clock", label: "The clock" },
-  { id: "tactic", label: "I missed a tactic" },
+  { id: "blunder", label: `${cause.piece} or checkmate` },
+  { id: "threat", label: cause.threat },
+  { id: "slip", label: cause.slip },
+  { id: "clock", label: cause.time },
+  { id: "tactic", label: cause.tactic },
   { id: "unsure", label: "Not sure" },
 ];
 
@@ -102,27 +103,27 @@ export function verdict(guess: Guess, r: DecidedResult): [string, string] {
       if (!r.clock.has || !left) return ["You said the clock.", "This game has no clock times, so it can't be checked."];
       return [`Not the clock. You had ${left} left when it turned.`, `It was ${turned}: ${short(m!)}.`];
     case "blunder":
-      if (has("blunder") && lostWhat) return [`You did. You lost ${lostWhat} on ${turned}.`, `Win chance ${drop}.`];
+      if (has("blunder") && lostWhat) return [`You did. You lost ${lostWhat} on ${turned}.`, `${vocab.winChance} ${drop}.`];
       if (has("threat") && lostWhat) return [`Close: you lost ${lostWhat} on ${turned},`, "but the attack was already on the board before you moved."];
       if (m && m.winBefore - m.winAfter >= 20) return ["No piece went straight away.", `But one move, ${moveText(m.ply, m.san)}, took you from ${drop}.`];
-      return ["No single blunder lost this one.", "It slipped away a little at a time."];
+      return ["No single mistake lost this one.", "It slipped away a little at a time."];
     case "threat":
-      if (has("threat")) return [`Yes, you missed their threat on ${turned}.`, `Win chance ${drop}.`];
+      if (has("threat")) return [`Yes, you missed their threat on ${turned}.`, `${vocab.winChance} ${drop}.`];
       if (has("blunder") && lostWhat) return [`Not quite: your own move made the threat.`, `You lost ${lostWhat} on ${turned}.`];
-      if (m && m.winBefore - m.winAfter >= 20) return ["No piece was hanging to a threat.", `${moveText(m.ply, m.san)} took you from ${drop}.`];
+      if (m && m.winBefore - m.winAfter >= 20) return ["No piece was hanging.", `${moveText(m.ply, m.san)} took you from ${drop}.`];
       return ["There was no one threat to miss.", "It slipped away a little at a time."];
     case "slip":
-      if (has("slip")) return [`Yes, you were at ${r.peak.win}% on ${peakAt}.`, m ? `It turned on ${turned}: ${drop}.` : "Then it slipped."];
+      if (has("slip")) return [`Yes, you were at ${r.peak.win}% on ${peakAt}.`, m ? `It turned on ${turned}: ${drop}.` : "Then you lost the lead."];
       return [`You were never clearly winning.`, `Your best was ${r.peak.win}%, on ${peakAt}.`];
     case "tactic":
-      return [has("tactic") ? "You missed a tactic." : "No confirmed tactic.", m ? `Win chance ${drop}.` : ""];
+      return [has("tactic") ? "You missed a tactic." : "No confirmed tactic.", m ? `${vocab.winChance} ${drop}.` : ""];
     case "outplayed":
-      if (has("outplayed")) return ["Yes, no single move lost it.", m ? `Your biggest drop was ${drop} on ${turned}.` : ""];
+      if (has("outplayed")) return ["Yes, no single move lost it.", m ? `${vocab.winChance} on ${turned} · ${drop}.` : ""];
       return [`Not really. You were at ${m!.winBefore}% until ${turned}.`, `One move took you to ${m!.winAfter}%.`];
     case "unsure":
     default:
       if (r.clock.lostOnTime && r.clock.finalWin >= 30) return ["The clock decided it.", `You ran out of time with ${r.clock.finalWin}% still on the board.`];
-      if (!m || has("outplayed")) return ["No single move decided it.", m ? `Your biggest drop was ${drop} on ${turned}.` : ""];
+      if (!m || has("outplayed")) return ["No single move decided it.", m ? `${vocab.winChance} on ${turned} · ${drop}.` : ""];
       return [`It was ${turned}:`, `${short(m)}.`];
   }
 }
@@ -158,7 +159,7 @@ export function rule(r: DecidedResult) {
 
 const NOUN: Record<Exclude<Guess, "unsure">, string> = {
   tactic: "a missed tactic",
-  blunder: "a blundered piece",
+  blunder: `a ${cause.piece.toLowerCase()} or checkmate`,
   threat: "a missed threat",
   slip: "letting a win slip",
   clock: "the clock",

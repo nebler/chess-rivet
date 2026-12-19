@@ -1,0 +1,38 @@
+.rv-explore {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0;
+  padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--panel-rule);
+}
+.rv-explore-head, .rv-trail, .rv-lines .control { display: flex; align-items: center; min-width: 0; }
+.rv-explore-head { gap: 10px; }
+.rv-explore-head h2 { font-size: var(--t-head); letter-spacing: -.025em; }
+.rv-explore-head span, .rv-lines p { color: var(--ink-2); font-size: var(--t-small); }
+.rv-explore .control { box-shadow: none; padding: 0 8px; min-height: 34px; font-size: var(--t-ui); }
+.rv-explore-head .control { margin-left: auto; color: var(--action-text); font-weight: var(--w-bold); }
+.rv-trail { position: relative; overflow-x: auto; gap: 2px; scrollbar-width: thin; }
+.rv-trail .control { flex: none; font-size: var(--t-small); color: var(--ink-2); }
+.rv-trail .control[aria-current] { color: var(--action-ink); background: var(--action); }
+.rv-trail [aria-current] ~ .control { color: var(--ink-3); font-weight: var(--w-regular); }
+.rv-lines { min-height: 105px; border-top: 1px solid var(--hair); font-variant-numeric: tabular-nums; }
+.rv-lines p { margin-block: 10px; }
+.rv-lines .control { width: 100%; gap: 12px; justify-content: start; border-bottom: 1px solid var(--hair); }
+.rv-lines .control:first-child { color: var(--action-text); background: var(--good-tint); }
+.rv-lines .control::after { content: "›"; margin-left: auto; font-size: var(--t-body); color: var(--ink-3); }
+.rv-lines .control:hover::after { color: var(--ink); }
+.rv-lines .control span { white-space: pre; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
+.rv-lines .control strong { min-width: 4ch; text-align: right; }
+.rv-explore .control:focus-visible { outline-offset: -2px; }
+@media (hover: hover) {
+  .rv-explore .control:not([aria-current]):hover { background: var(--raised); }
+}
+@media (pointer: coarse) {
+  .rv-explore .control { min-height: var(--control-h); }
+  .rv-lines { min-height: 132px; }
+}
+
+@media (max-width: 860px) {
+  .rv-explore { padding: 4px 12px 10px; gap: 2px; }
+  .rv-explore-head { gap: 6px; }
+  .rv-explore-head h2 { font-size: var(--t-body); }
+  .rv-explore-head .control { padding-inline: 2px; }
+  .rv-lines .control { gap: 8px; }
+}

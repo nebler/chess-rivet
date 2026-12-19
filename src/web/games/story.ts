@@ -87,10 +87,13 @@ export function readStory(moment: MomentRecord, owner: Color, game?: GameMoves |
   const trainable = isTrainableMoment(moment);
   const base = { owner, fen: moment.fen, played, targets: [] as Target[] };
   const actualMove = gameReply(typeof game === "string" ? gameMoves(game) : game, moment);
+  // A missed-threat question must reveal the same move its explanation teaches.
+  const threat = moment.evidence?.threat?.uci;
   const step = moment.evidence?.punishLine?.[0];
   let reply: Move | undefined;
   try {
-    if (step?.uci) reply = new Chess(played.after).move(step.uci);
+    const uci = moment.kind === "missed-threat" && threat ? threat : step?.uci;
+    if (uci) reply = new Chess(played.after).move(uci);
   } catch { reply = undefined; }
   if (!reply) {
     const record: GameRecordState = actualMove ? "differs" : actualMove === null ? "ended" : "unknown";
@@ -118,7 +121,6 @@ export function readStory(moment: MomentRecord, owner: Color, game?: GameMoves |
   } else if (after.inCheck()) consequence = "check";
   else consequence = "quiet";
 
-  const threat = moment.evidence?.threat?.uci;
   // Missed-threat drills ask for the threatened square, so the reply's route stays hidden until asked.
   const guarded = trainable && (moment.kind === "missed-threat" || threat === reply.lan);
   const happened = actualMove === undefined ? undefined : actualMove?.lan === reply.lan;
@@ -141,6 +143,13 @@ const plainSan = (san: string) => san.replace(/[+#]$/, "");
  */
 export const hypothetical = (story: Story) => story.record !== "followed";
 
+function unevenExchange(story: Story) {
+  const m = story.reply;
+  return story.consequence === "capture" && m?.captured && !m.promotion && !story.played.captured &&
+    VALUE[m.piece]! < VALUE[m.captured]! &&
+    new Chess(m.after).moves({ verbose: true }).some(move => move.captured && move.to === m.to);
+}
+
 function canTradeBack(story: Story) {
   const move = story.reply;
   return story.consequence === "capture" && story.capturable && move?.captured &&
@@ -150,7 +159,7 @@ function canTradeBack(story: Story) {
 /** Under the win-chance bar when the threat isn't the recorded reply: the drop doesn't prove it happened. */
 export function swingNote(story: Story | null): string | undefined {
   if (!story?.reply || story.consequence === "quiet" || !hypothetical(story)) return undefined;
-  return "Estimate after your move, not proof the threat was played.";
+  return "The engine rates your move before your opponent replies.";
 }
 
 /** Why a reply is only a threat, for labels: "not played in the game" and its siblings. */
@@ -184,6 +193,9 @@ export function headline(story: Story): string {
       case "check": return "That allowed a check on your king.";
       default: return moveCaption(story.played, story.owner[0] as "w" | "b");
     }
+  }
+  if (unevenExchange(story) && reply.captured) {
+    return `Even taking back would trade your ${pieceWord(reply.captured)} for their ${pieceWord(reply.piece)}.`;
   }
   if (consequence === "mate") return hypothetical(story) ? `That allowed checkmate: ${reply.san}.` : `That let them checkmate: ${reply.san}.`;
   if (hypothetical(story)) {
@@ -230,7 +242,7 @@ export function detail(story: Story): string {
     case "check": sentence = `${reply.san} from ${reply.from} ${would("checked", "check")} your king${story.capturable ? ", though you could take that piece" : ""}.`; break;
     default: sentence = `The engine’s reply ${done ? "was" : "would be"} ${reply.san}.`;
   }
-  if (canTradeBack(story)) {
+  if (canTradeBack(story) || unevenExchange(story)) {
     const recapture = new Chess(reply.after).moves({ verbose: true })
       .find(move => move.captured && move.to === reply.to);
     if (recapture) sentence += ` Your ${pieceWord(recapture.piece)} on ${recapture.from} could take back with ${recapture.san}.`;

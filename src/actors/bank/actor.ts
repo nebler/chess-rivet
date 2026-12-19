@@ -3,6 +3,7 @@ import { blitzProfile } from "./blitz.ts";
 import { checkAlternative } from "../../puzzles/alternatives.ts";
 import { blitzRound } from "../../puzzles/blitz.ts";
 import { readCatalog } from "../../puzzles/catalog.ts";
+import { isFixed, practiceHistory, practicePositions, type PracticeCache } from "./practice.ts";
 import { DrillStore } from "./drills.ts";
 import { judgeMove, type Submission } from "../../drill/judge.ts";
 import { actor, UserError, type ActorSchedule } from "rivetkit";
@@ -33,6 +34,7 @@ import {
 } from "../../progress/query.ts";
 import { getImportProgress } from "../../progress/import.ts";
 import { migrateBankSchema } from "./schema.ts";
+import { coachResult, extendsResult, modeOf, type CoachResult } from "../../domain/coach.ts";
 import {
   POLL_ACTION,
   RECOVERY_ACTION,
@@ -122,6 +124,7 @@ export interface PollArchivesOutcome {
 }
 
 export interface MistakeBankDeps {
+  readonly practiceCache?: PracticeCache;
   readonly importer?: ChessComImporter;
   readonly engine?: EngineService;
   readonly reviewRunner?: ReviewRunner;
@@ -808,9 +811,11 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
       },
 
       listGames: async (c, opts?: { limit?: number; offset?: number; selection?: GameSelection }) => {
-        await ensurePlayerConfig(c);
+        const cfg = await ensurePlayerConfig(c);
         const store = storeOf(c);
+        // The list describes the same review getReview returns: the configured profile's.
         const games = await store.listGames({
+          profileId: cfg.profileId,
           ...(opts?.limit !== undefined ? { limit: num(opts.limit) } : {}),
           ...(opts?.selection !== undefined ? { selection: opts.selection } : {}),
           ...(opts?.offset !== undefined ? { offset: num(opts.offset) } : {}),
@@ -820,6 +825,36 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
           count: games.length,
           games,
         };
+      },
+
+      coachResults: async (c, input?: CoachResult) => {
+        if (input) {
+          const mode = modeOf(input);
+          // Insert first so simultaneous snapshots cannot both observe a missing row.
+          // Compare the stored JSON on update so a stale snapshot cannot erase later decisions.
+          const encoded = JSON.stringify(input);
+          await c.db.execute(`INSERT OR IGNORE INTO coach_attempts(lesson, completed_at, result, mode)
+            VALUES (?, ?, ?, ?)`, input.id, input.at, encoded, mode);
+          for (;;) {
+            const [saved] = await c.db.execute(`SELECT result FROM coach_attempts WHERE lesson = ? AND completed_at = ?`,
+              input.id, input.at);
+            if (!saved || saved.result === encoded) break;
+            const previous = coachResult(JSON.parse(String(saved.result)));
+            if (!previous || !extendsResult(previous, input) || extendsResult(input, previous)) break;
+            const updated = await c.db.execute(`UPDATE coach_attempts SET result = ?
+              WHERE lesson = ? AND completed_at = ? AND result = ? RETURNING completed_at`,
+              encoded, input.id, input.at, saved.result);
+            if (updated.length) break;
+          }
+        }
+        // Retrying never changes the baseline. Send the first and latest row per lesson and mode:
+        // the first test, the first study, and the latest practice.
+        const rows = await c.db.execute(`
+          SELECT result FROM coach_attempts WHERE mode = 'recall' OR (lesson, mode, completed_at) IN (
+            SELECT lesson, mode, MIN(completed_at) FROM coach_attempts GROUP BY lesson, mode
+            UNION SELECT lesson, mode, MAX(completed_at) FROM coach_attempts GROUP BY lesson, mode
+          ) ORDER BY completed_at`);
+        return rows.map(row => JSON.parse(String(row.result)) as CoachResult);
       },
 
       getKingPractice: async (c) => {
@@ -836,7 +871,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
           games: Math.max(1, Math.min(MAX_PROGRESS_GAMES, num(opts?.games, DEFAULT_PROGRESS_GAMES))),
           weeks: Math.max(1, Math.min(MAX_PROGRESS_WEEKS, num(opts?.weeks, DEFAULT_PROGRESS_WEEKS))),
           now: now(),
-        });
+        }, storeOf(c), deps.practiceCache);
       },
 
       getStatus: async (c) => {
@@ -875,10 +910,11 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
       getReview: async (c, input: { gameId: string; profileId?: string; includeScan?: boolean }) => {
         const cfg = await ensurePlayerConfig(c);
         const store = storeOf(c);
-        const game = await store.getGame(input.gameId);
+        const targetProfileId = input.profileId ?? cfg.profileId;
+        // The game's listed phase, revision and moment count are this profile's, like the review below.
+        const game = await store.getGame(input.gameId, targetProfileId);
         if (!game) return null;
 
-        const targetProfileId = input.profileId ?? cfg.profileId;
         const review = await store.getReviewForGame(input.gameId, targetProfileId);
         const moments = review
           ? await store.getMomentsForReview(review.gameId, review.pgnHash, review.profileId)
@@ -896,10 +932,15 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
           (review.phase === "completed" || review.phase === "nemesis_pending")
           ? Object.fromEntries(await store.getEvaluations(game.gameId, game.pgnHash, review.profileId, "scan"))
           : undefined;
+        const practiceMoments = scan && review ? practicePositions({
+          ...game, moments, scan, profileId: targetProfileId, revision: game.pgnHash + ":" + targetProfileId,
+        }) : moments;
+        const history = input.includeScan ? await practiceHistory(c.db) : undefined;
         return {
           game,
           review,
           ...(scan && { scan }),
+          ...(history && { practiceMoments, fixedPlies: practiceMoments.filter(m => isFixed(history(m.fen))).map(m => m.ply) }),
           moments,
           insights,
           evaluationCount,

@@ -1,3 +1,4 @@
+import { cause } from "../../vocab.ts";
 import type { PieceSymbol } from "chess.js";
 import type { StreakCause } from "../../../server/analysis/streak-classify.ts";
 import type { StreakGameResult } from "../../../server/analysis/streak-game.ts";
@@ -13,33 +14,20 @@ export const pieceName = (type: PieceSymbol) => PIECE[type];
 
 /** Short cause names for the ranked list and the rows. */
 export const causeName: Record<StreakCause, string> = {
-  threat: "Missed threat",
-  hung: "You left a piece hanging",
-  mate: "You missed their checkmate",
-  slip: "You were winning and let it slip",
-  opening: "Lost in the opening",
-  time: "Lost on the clock, not the board",
-  other: "No single clear cause",
+  threat: cause.threat, hung: cause.piece, mate: cause.mate, slip: cause.slip,
+  opening: cause.opening, time: cause.time, other: cause.unclear,
 };
 
-export const causeShort: Record<StreakCause, string> = {
-  threat: "Missed threat",
-  hung: "Hung a piece",
-  mate: "Missed mate",
-  slip: "Let a win slip",
-  opening: "Opening",
-  time: "Clock",
-  other: "Unclear",
-};
+export const causeShort = causeName;
 
 /** The headline: one finding about these losses. */
 export function headline(cause: StreakCause, count: number, total: number, done: boolean): string {
-  const of = done ? `${count} of your last ${total} losses` : `So far, ${count} of ${total} analysed losses`;
+  const of = done ? `${count} of your last ${total} losses` : `${count} of the ${total} losses checked so far`;
   switch (cause) {
     case "threat": return `${of} turned on a threat that was already on the board.`;
-    case "hung": return `${of} turned on a piece you left hanging.`;
+    case "hung": return `${of} turned on a piece you left unguarded.`;
     case "mate": return `${of} ended in a checkmate you didn’t see coming.`;
-    case "slip": return done ? `In ${count} of your last ${total} losses you were winning, then let it slip.` : `So far, in ${count} of ${total} analysed losses you were winning, then let it slip.`;
+    case "slip": return `You lost a winning position in ${of}.`;
     case "opening": return `${of} ${count === 1 ? "was" : "were"} decided before move 12.`;
     case "time": return `${of} ended when your clock ran out.`;
     case "other": return `${of} ${count === 1 ? "has" : "have"} no single clear cause.`;

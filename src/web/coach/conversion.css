@@ -1,0 +1,113 @@
+/* Win with king and queen. Scoped to .cs-kq so nothing leaks into other Coach lessons. */
+.cs-kq .an-mate-shade {
+  background: color-mix(in srgb, var(--good) 42%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--good) 60%, transparent);
+}
+.cs-kq-side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.cs-kq-path {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cs-kq-path li {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.cs .cs-kq-path button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 0;
+  justify-content: center;
+  font-size: var(--t-small);
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.cs .cs-kq-path button b {
+  font-size: var(--t-ui);
+}
+.cs .cs-kq-path button span {
+  color: var(--ink-2);
+  font-weight: var(--w-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.cs .cs-kq-path button[aria-current="step"] {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+  font-weight: var(--w-bold);
+}
+.cs .cs-kq-path button[data-done="clean"] {
+  background: var(--good-tint);
+  border-color: var(--good);
+}
+.cs .cs-kq-path button[data-done="tried"] {
+  border-style: dashed;
+}
+.cs-kq-count {
+  font-variant-numeric: tabular-nums;
+}
+.cs-kq .cs-kq-key :nth-child(2) {
+  color: var(--mistake);
+}
+.cs-kq .cs-kq-key :first-child {
+  color: var(--ink-2);
+}
+.cs .cs-kq .cs-panel > .quiet {
+  align-self: flex-start;
+}
+@media (max-width: 760px) {
+  .cs-kq-side {
+    gap: 8px;
+  }
+  .cs .cs-kq-path button {
+    min-height: 40px;
+    font-size: var(--t-small);
+  }
+  /* On phones the steps go below the lesson: the board and the question get the first screen. */
+  .cs-kq-side {
+    display: contents;
+  }
+  .cs-kq-path {
+    order: 3;
+    margin-top: 8px;
+  }
+}
+/* The entry on the Coach shelf and the link from a stalemate lesson. */
+.cs .cs-kq-entry {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  min-height: 56px;
+  margin-block: 8px;
+  padding: 10px 14px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.cs .cs-kq-entry span {
+  font-weight: var(--w-bold);
+  color: var(--ink);
+}
+.cs .cs-kq-entry small {
+  font-size: var(--t-small);
+}
+.cs .cs-panel > .cs-kq-open {
+  align-self: flex-start;
+}
+@media (max-width: 760px) {
+  .cs-kq .cs-panel .cs-actions { position: static; }
+  .cs-kq .cs-panel .cs-actions::before { display: none; }
+}

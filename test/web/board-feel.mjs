@@ -101,6 +101,10 @@ try {
     assert.equal(await page.$(".bd-arrow"), null);
     await page.click(".puzzle-original");
     await page.waitForSelector(".bd-arrow");
+    // The arrow draws itself with clip-path only: never a property that repaints the stroke.
+    const animated = await page.$eval(".bd-arrow", node => node.getAnimations().flatMap(animation =>
+      animation.effect.getKeyframes().flatMap(frame => Object.keys(frame))).filter(key => !["offset", "computedOffset", "easing", "composite"].includes(key)));
+    assert.deepEqual([...new Set(animated)].filter(key => key !== "clipPath"), [], "Board arrows may animate clip-path only");
     await wait(490);
     await shot("original");
     await page.click(".puzzle-original");
@@ -328,7 +332,7 @@ try {
     await page.waitForSelector('[data-state=complete]');
     assert.equal(await page.$(".an-stage :is(.is-moving,.is-taken)"), null);
     const recapTop = (await rect()).y;
-    assert.equal(await page.$eval(".blitz-marks [aria-pressed=true]", el => el.ariaLabel), "Review puzzle 2, Miss");
+    assert.equal(await page.$eval(".blitz-marks [aria-pressed=true]", el => el.ariaLabel), "See puzzle 2, Miss");
     if (mobile) assert(await page.$eval(next, el => el.getBoundingClientRect().bottom <= innerHeight));
     await shot('recap');
     await page.focus(".blitz-marks [aria-pressed=true]");

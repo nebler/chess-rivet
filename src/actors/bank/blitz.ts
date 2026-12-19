@@ -33,9 +33,10 @@ export async function blitzProfile(sql: RawAccess, profileId: string): Promise<B
       games.add(String(row.game_id));
       counts[group].set(theme, games);
     }
-    if (group !== "blitz" || row.result !== "loss" || !row.trainable) continue;
+    if (group !== "blitz" || !row.trainable) continue;
     if (String(row.fen).split(" ")[1] !== (row.color === "white" ? "w" : "b")) continue;
     own.push({
+      outcome: row.result as BlitzCandidate["outcome"],
       gameId: String(row.game_id), pgnHash: String(row.pgn_hash),
       ply: Number(row.ply), momentId: String(row.moment_id),
       fen: String(row.fen), solution: String(row.best_uci),

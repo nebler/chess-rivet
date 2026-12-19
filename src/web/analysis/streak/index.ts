@@ -1,16 +1,18 @@
+import { cause, lessonLink, mistakeLabel, noTurningPoints, vocab } from "../../vocab.ts";
 import { Chess, type Square } from "chess.js";
 import type { Story, StoryKind } from "../../../server/analysis/story.ts";
 import type { StreakGameResult } from "../../../server/analysis/streak-game.ts";
 import type { StreakLoss, StreakSelection } from "../../../server/analysis/streak.ts";
 import { loading } from "../moment/index.ts";
+import { alreadySafe, practiceHeadline, practiceLink, practiceNote } from "../../practice.ts";
+import { boardFrame } from "../../ui/board-frame.ts";
 import { Stage, wait } from "../shared/stage.ts";
 import type { AnalysisContext, AnalysisView } from "../types.ts";
 import { CAUSE_ORDER, causeName, headline, pieceName, rule, type Decisive, type StreakCause } from "./copy.ts";
 import "./streak.css";
 
 /**
- * "Your streak": every loss as one small board at the move that decided it, grouped by cause.
- * The pattern is what you see across the boards; any board opens its moment.
+ * Show one loss at a time. Keep the requested game in focus as results arrive.
  */
 
 interface SetResponse {
@@ -32,7 +34,7 @@ const day = (seconds: number) => new Date(seconds * 1000).toLocaleDateString(und
 function mini(loss: StreakLoss, d: Decisive, story: Story | null | undefined, open: () => void) {
   const card = node("button", "an-mini");
   card.type = "button";
-  const stage = new Stage(loss.color);
+  const stage = new Stage(loss.color, { coords: true });
   const facts = d.classification.threat;
   const from = d.uci.slice(0, 2), to = d.uci.slice(2, 4);
   let fen = d.fen;
@@ -51,47 +53,54 @@ function mini(loss: StreakLoss, d: Decisive, story: Story | null | undefined, op
   }
   stage.set(fen);
   if (fen !== d.fen) stage.wash(shown.from, shown.to);
+  const threat = (a: string, b: string) => {
+    const dx = a.charCodeAt(0) - b.charCodeAt(0);
+    const dy = Number(a[1]) - Number(b[1]);
+    if (Math.abs(dx * dy) === 2) stage.knightArrow(a, b, "threat");
+    else stage.arrow(a, b, "threat");
+  };
   const focus = story?.focus;
   if (focus?.kind === "mate") {
-    if (focus.move) stage.arrow(focus.move.from, focus.move.to, "threat");
+    if (focus.move) threat(focus.move.from, focus.move.to);
     if (focus.target) stage.ring(focus.target.square, "threat");
   } else if (focus?.kind === "capture" && focus.target) {
     const target = story?.cost.piece?.square ?? focus.target.square;
     const board = new Chess(fen);
     const attackers = story && story.cost.at > 0 ? board.attackers(target as Square, board.turn()) : focus.attackers;
-    for (const attacker of attackers) stage.arrow(attacker, target, "threat");
-    if (!attackers.length && focus.move) stage.arrow(focus.move.from, focus.move.to, "threat");
+    for (const attacker of attackers) threat(attacker, target);
+    if (!attackers.length && focus.move) threat(focus.move.from, focus.move.to);
     stage.ring(target, "threat");
   } else if (!story && facts) {
-    stage.arrow(facts.attacker.square, facts.target.square, "threat");
+    threat(facts.attacker.square, facts.target.square);
     stage.ring(facts.target.square, "threat");
   } else stage.arrow(from, to, "played");
-  const label = node("span", "an-mini-label");
+
   const piece = story?.cost.piece;
   const lost = piece ? `${pieceName(piece.type)} on ${piece.square}` : story?.focus.kind === "mate" ? "Mate threat" : null;
   const move = story?.moveNumber ?? d.moveNumber;
   const title = lost ? `${lost[0]!.toUpperCase()}${lost.slice(1)} · move ${move}` : `Move ${move}`;
-  label.append(node("b", "", title), node("span", "", `${story?.before ?? d.before}% → ${story?.after ?? d.after}% · ${loss.opponent}`));
-  if (story && story.cost.at > 0) label.append(node("span", "", "Engine line"));
-  card.title = story?.headline ?? loss.opponent;
-  card.append(stage.el, label);
-  card.setAttribute("aria-label", `${title}, against ${loss.opponent} on ${day(loss.playedAt)}. Open this moment.`);
+  card.title = story ? practiceHeadline(story.headline, d.bestSan, d.san) : loss.opponent;
+  card.append(stage.el);
+  const { el: board, evaluate } = boardFrame(card, { evaluation: loss.color });
+  evaluate(story && story.cost.at > 0 ? null : fen === d.fen ? d.before : d.after);
+
+  card.setAttribute("aria-label", `${title}, against ${loss.opponent} on ${day(loss.playedAt)}. Open the lesson.`);
   card.addEventListener("click", open);
-  return card;
+  return board;
 }
 
 /** A story's group. A drop from a winning game is its own group: it is a different habit. */
 type Group = StoryKind | "slip" | "tactic";
 const storyGroup: Record<Group, string> = {
-  "moved-into": "Moved into danger",
+  "moved-into": "Moved onto an attacked square",
   "removed-guard": "Moved a defender away",
-  "ignored-threat": "Missed threat",
-  material: "Risked material",
-  tactic: "Missed a tactic",
-  mate: "Missed a mate threat",
-  slip: "Winning, then let it slip",
-  drop: "Lost ground in one move",
-  held: "No single move decided it",
+  "ignored-threat": cause.threat,
+  material: cause.piece,
+  tactic: cause.tactic,
+  mate: cause.mate,
+  slip: cause.slip,
+  drop: "Win chance fell",
+  held: cause.unclear,
 };
 /** The groups that all mean the same thing on the board: a piece was lost in one move. */
 const PIECE_LOSS: readonly Group[] = ["moved-into", "removed-guard", "ignored-threat", "material"];
@@ -110,7 +119,8 @@ export const view: AnalysisView<Pick<AnalysisContext, "open" | "api">> = {
     let alive = true;
     let data: SetResponse | null = null;
     const done = new Map<string, StreakGameResult | null>();
-    const cards = new Map<string, HTMLElement>();
+    let selected = new URLSearchParams(location.search).get("game");
+    let expanded = false;
     const root = node("div", "an-streak");
     mount.replaceChildren(root);
 
@@ -146,86 +156,92 @@ export const view: AnalysisView<Pick<AnalysisContext, "open" | "api">> = {
         if (!top) {
           if (!finished) return "Checking your losses…";
           if (!all.length) return "No rated losses in recent games.";
-          return analysed ? "No turning point was confirmed." : "Couldn’t load the analysis.";
+          return analysed ? noTurningPoints : "Couldn’t load the lessons.";
         }
         const [cause, positions] = top;
         if (!positions[0]!.story) return headline(cause as StreakCause, positions.length, analysed, analysed === all.length);
-        if (pieceLed) return `A piece was at risk in ${pieceLosses} of ${analysed} losses.`;
+        if (pieceLed) return `A piece was left hanging in ${pieceLosses} of ${analysed} losses.`;
         if (positions.length > 1) return `${storyGroup[cause as Group]} in ${positions.length} of ${analysed} losses`;
-        return found.length === 1 ? "One key move to replay" : `Key moves in ${found.length} losses`;
+        return found.length === 1 ? "One mistake to learn from" : `Mistakes in ${found.length} losses`;
       }
       const head = node("h2", "an-head", summaryTitle());
 
       const replayMove = ({ loss, d, hash }: (typeof found)[number]) =>
         ctx.open(loss.gameId, "moment", { ply: d.ply, hash });
-      const sections = ranked.map(([cause, list]) => {
-        const section = node("section", "an-streak-group");
-        if (list.length > 2) section.classList.add("is-wide");
-        const title = node("h3", "an-streak-cause");
-        title.append(node("b", "", String(list.length)), list.some((item) => item.story) ? storyGroup[cause as Group] : causeName[cause as StreakCause]);
-        const row = node("div", "an-streak-row");
-        list.forEach((item, i) => {
-          const { loss, d, story } = item;
-          let card = cards.get(loss.gameId);
-          if (!card) {
-            card = mini(loss, d, story, () => replayMove(item));
-            card.style.setProperty("--i", String(i));
-            cards.set(loss.gameId, card);
-            // Once it has arrived, moving it between groups must not replay its entrance.
-            const arrived = card;
-            setTimeout(() => arrived.classList.add("is-in"), 600);
-          }
-          row.append(card);
-        });
-        section.append(title, row);
-        return section;
-      });
-
-      const tail: HTMLElement[] = [];
-      if (!finished) tail.push(loading("Checking your losses:", done.size, all.length));
-      else if (top) {
-        const line = node("p", "an-rule");
-        line.append(node("small", "", "Over the board"), top[1][0]!.story?.rule ?? rule(top[0] as StreakCause, top[1][0]!.d));
-        tail.push(line);
-      }
-      const stories = found.flatMap(({ story }) => story ? [story] : []);
-      const early = stories.filter((story) => story.kind !== "held" && story.moveNumber < 15).length;
       const summary = node("div", "an-streak-summary");
-      const earlyNote = early ? ` · ${early} key ${early === 1 ? "move" : "moves"} before move 15` : "";
-      const coverage = finished && analysed < all.length ? ` · ${analysed} analysed` : "";
-      summary.append(head, node("p", "an-note", sample + coverage + earlyNote));
-      const practice = node("a", "review-link an-streak-practice", "Practice against your Nemesis");
-      practice.href = "/rematch";
-      const groupsEl = node("div", "an-streak-groups");
-      groupsEl.append(...sections);
-      const lesson = ranked.flatMap(([, list]) => list).find(item => item.story?.practiceId);
-      const actions = node("div", "an-actions");
-      const opponent = (name: string) => name.length > 24 ? name.slice(0, 23) + "…" : name;
-      if (lesson) {
-        const train = node("a", "button-primary", `Practice move ${lesson.story!.moveNumber} vs ${opponent(lesson.loss.opponent)}`);
-        train.href = `/drills?moment=${encodeURIComponent(lesson.story!.practiceId!)}`;
-        actions.append(train);
-      } else if (top && found.length > 1) {
-        const target = top[1][0]!;
-        const replay = node("button", "button-primary", `Replay vs ${opponent(target.loss.opponent)}`);
-        replay.onclick = () => replayMove(target);
-        actions.append(replay);
+      summary.append(head, node("p", "an-note", sample));
+      const active = document.activeElement;
+      const focus = active && root.contains(active) ? [...root.querySelectorAll("button, a, summary")].findIndex(x => x === active) : -1;
+      root.replaceChildren(summary);
+      const ordered = ranked.flatMap(([, list]) => list);
+      const current = ordered.find(item => item.loss.gameId === selected) ?? ordered[0];
+      if (current) {
+        if (!selected || !all.some(loss => loss.gameId === selected)) selected = current.loss.gameId;
+        const { loss, story, d } = current;
+        const index = ordered.indexOf(current);
+        const layout = node("div", "an-streak-focus");
+        const board = mini(loss, d, story, () => replayMove(current));
+        const side = node("div", "an-streak-side");
+        const controls = node("div", "an-step-controls");
+        const switchTo = (id: string, focus: string) => {
+          selected = id;
+          render();
+          root.querySelector<HTMLElement>(focus)?.focus({ preventScroll: true });
+        };
+        const arrow = (delta: number, label: string) => {
+          const button = node("button", "control", label);
+          button.onclick = () => switchTo(ordered[(index + delta + ordered.length) % ordered.length]!.loss.gameId,
+            delta === 1 ? ".an-step-controls button:last-child" : ".an-step-controls button:first-child");
+          return button;
+        };
+        if (ordered.length > 1) controls.append(arrow(-1, "← Previous"), node("span", "an-note", `${index + 1} of ${ordered.length}`), arrow(1, "Next →"));
+        const replay = node("button", story?.practiceId ? "control" : "button-primary", lessonLink(d.moveNumber));
+        replay.onclick = () => replayMove(current);
+        const move = node("h3", "", `You played ${d.san}`);
+        const target = story?.focus.target;
+        const attacker = story?.focus.move?.from;
+        const piece = attacker && new Chess(d.fen).get(attacker);
+        const reason = story?.focus.kind === "capture" && target && piece && story.cost.at === 0
+          ? `Their ${pieceName(piece.type)} on ${attacker} can take your ${pieceName(target.type)} on ${target.square}.`
+          : story ? practiceHeadline(story.headline, d.bestSan, d.san) : rule(d.classification.cause, d);
+        const label = story?.lesson ? mistakeLabel(story.lesson, story.ply, done.get(loss.gameId)?.summary) : story ? storyGroup[groupOf(story)] : causeName[d.classification.cause];
+        side.append(controls, node("p", "an-note", `Move ${d.moveNumber} vs ${loss.opponent} · ${label}`),
+          move, node("p", "an-reason", reason),
+          story?.practiceId ? practiceLink(story.practiceId) : story?.playedMovePasses ? node("small", "", alreadySafe) : practiceNote(),
+          node("p", "an-note", `${vocab.winChance} · ${d.before}% → ${d.after}%`), replay);
+        layout.append(board, side);
+        root.append(layout);
+        if (ordered.length > 1) {
+          const groups = node("details", "an-loss-list");
+          groups.open = expanded;
+          groups.ontoggle = () => { if (groups.isConnected) expanded = groups.open; };
+          groups.append(node("summary", "", "Browse by mistake type"));
+          for (const [cause, items] of ranked) {
+            groups.append(node("h3", "", items.some(i => i.story) ? storyGroup[cause as Group] : causeName[cause as StreakCause]));
+            for (const item of items) {
+              const pick = node("button", "control", `vs ${item.loss.opponent} · Move ${item.d.moveNumber} · ${item.d.san}`);
+              pick.setAttribute("aria-pressed", String(item === current));
+              pick.onclick = () => {
+                expanded = false;
+                switchTo(item.loss.gameId, ".an-mini");
+                root.scrollIntoView({ block: "start" });
+              };
+              groups.append(pick);
+            }
+          }
+          root.append(groups);
+        }
       }
-      const intro = node("div", "an-streak-intro");
-      intro.append(summary, actions);
-      // With only one replay, put the invitation on the board itself.
-      if (finished && found.length === 1 && !lesson) {
-        const label = groupsEl.querySelector(".an-mini-label");
-        label?.append(node("span", "an-mini-open", "Replay this move"));
+      if (focus >= 0 && active) {
+        const match = [...root.querySelectorAll<HTMLElement>("button, a, summary")].find(x => x.className === active.className && x.textContent === active.textContent);
+        match?.focus({ preventScroll: true });
       }
-      const guide = node("p", "an-note an-streak-guide", "Possible threats and estimated win chances." +
-        (stories.some(s => s.source === "preview") ? " Includes preliminary analysis." : ""));
-      if (finished && [...done.values()].some(v => !v)) {
+      if (!finished) root.append(loading("Checking your losses:", done.size, all.length));
+      else if ([...done.values()].some(v => !v)) {
         const retry = node("button", "control", "Retry failed games");
-        retry.onclick = () => { done.clear(); cards.clear(); void load(); };
-        actions.append(retry);
+        retry.onclick = () => { done.clear(); void load(); };
+        root.append(retry);
       }
-      root.replaceChildren(intro, ...(found.length ? [guide, groupsEl] : []), ...tail, practice);
     }
 
     async function load() {

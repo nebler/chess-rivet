@@ -52,8 +52,8 @@ it("states the board's verdict, not an engine match, as the last try", () => {
   rememberAnalysisPractice("alex", game, moment, { uci: "h2h1n", hinted: true, verdict: "failed", ...open });
   const shown = note();
   expect(shown?.className).toBe("recent-analysis");
-  expect(shown?.attrs["aria-label"]).toBe("Last analysis try this session");
-  expect(text(shown)).toEqual(["Review move 14 vs Marin", "Last try: h1=N didn’t hold · Hint used · Excluded from stats"]);
+  expect(shown?.attrs["aria-label"]).toBe("Last lesson attempt this session");
+  expect(text(shown)).toEqual(["Lesson · Move 14 vs Marin", "Last try: h1=N didn’t hold · Hint used · Excluded from stats"]);
   expect(shown?.children[0]?.href).toBe("/analysis?view=moment&game=game+1&ply=0&hash=revision");
 
   rememberAnalysisPractice("alex", game, moment, { uci: "h2h1q", hinted: false, verdict: "lost", ...open });
@@ -99,7 +99,7 @@ it("ignores stale, edited or malformed breadcrumbs", () => {
 it("shortens a long opponent name and keeps the full name as a title", () => {
   rememberAnalysisPractice("alex", { ...game, opponent: "AnExtremelyLongOpponentHandle42" }, moment, { uci: "h2h1q", hinted: false, verdict: "held" });
   const link = note()?.children[0];
-  expect(link?.textContent).toBe("Review move 14 vs AnExtremelyLongOppone…");
+  expect(link?.textContent).toBe("Lesson · Move 14 vs AnExtremelyLongOppone…");
   expect(link?.title).toBe("AnExtremelyLongOpponentHandle42");
 });
 
@@ -125,7 +125,7 @@ it("never keeps or shows the move for a protected or unlabelled position", () =>
     expect(JSON.parse(stored).san).toBeNull();
     expect(stored).not.toMatch(/h1|h2|=Q/);
     const shown = note();
-    expect(text(shown)).toEqual(["Review move 14 vs Marin", expected]);
+    expect(text(shown)).toEqual(["Lesson · Move 14 vs Marin", expected]);
     expect(JSON.stringify(shown)).not.toMatch(/h1|=Q/);
   }
   // Without a board verdict, an exact match is still reported without the move.

@@ -1,15 +1,20 @@
+import type { GameSummary } from "../../domain/game-sheet.ts";
 import type { GameInsight, GameRecord, MomentRecord, ReviewRecord, TimelineRecord } from "../../domain/types.ts";
 
-export const puzzleUnavailable = "Puzzle service unavailable. Restart the Chess Rivet server and retry.";
+// What the player reads. The server's own 503 text keeps the operator hint (restart the server).
+export const puzzleUnavailable = "Puzzles are unavailable right now.";
 
 export type Credentials = { player: string; token: string };
 
 export type ImportProgress = Awaited<ReturnType<typeof import("../../progress/import.ts").getImportProgress>>;
 
 export interface GameReview {
+  summary?: GameSummary | null;
   game: GameRecord;
   review: ReviewRecord | null;
   moments: MomentRecord[];
+  practiceMoments?: readonly MomentRecord[];
+  fixedPlies?: readonly number[];
   insights?: readonly GameInsight[];
   timeline: TimelineRecord[];
 }

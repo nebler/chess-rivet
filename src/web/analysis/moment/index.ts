@@ -1,7 +1,9 @@
+import { costliestNote, lessonLink, noMistakesFound, vocab, mistakeLabel } from "../../vocab.ts";
 import { rememberAnalysisPractice } from "../../analysisPractice.ts";
 import { takeTurn } from "../../rematch/studies.ts";
-import { isTrainableMoment } from "../../../puzzles/eligibility.ts";
+import { practiceAt, practiceHeadline } from "../../practice.ts";
 import { Chess } from "chess.js";
+import { positions } from "../shared/positions.ts";
 import { scanDelay } from "../shared/scan.ts";
 import { Stage } from "../shared/stage.ts";
 import type { MomentReplay, ScanMove, ScanState } from "../../../server/analysis/moment.ts";
@@ -22,10 +24,10 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", tex
 }
 
 export function recoveryNote(ctx: AnalysisContext, recovery: NonNullable<MomentReplay["recovery"]>) {
-  const note = node("p", "an-note", `You recovered to an estimated ${recovery.win}% win chance by move ${recovery.moveNumber}. `);
+  const note = node("p", "an-note", `${vocab.winChance} rose to ${recovery.win}% by move ${recovery.moveNumber}. `);
   const later = recovery.later;
   if (later) {
-    const button = node("button", "control", `Review ${later.moveNumber}${ctx.game.color === "white" ? "." : "…"}${later.san}`);
+    const button = node("button", "control", lessonLink(later.moveNumber));
     button.type = "button";
     button.onclick = () => ctx.open(ctx.game.gameId, "moment", { ply: later.ply, hash: ctx.game.pgnHash });
     note.append(button);
@@ -45,11 +47,31 @@ export function loading(text: string, done = 0, total = 0) {
 }
 
 /** Both review views compare the same estimates shown by the replay meter. */
-export function reviewFilm(ctx: AnalysisContext, detail: MomentReplay, place: Pick<FilmOptions, "lead" | "tail" | "drillThreat" | "onHeading" | "protectedPosition"> = {}) {
+const histories = new WeakMap<AnalysisContext, ReturnType<typeof positions>>();
+function recorded(ctx: AnalysisContext) {
+  if (!histories.has(ctx)) histories.set(ctx, positions(ctx.game.pgn));
+  return histories.get(ctx);
+}
+
+export function reviewFilm(ctx: AnalysisContext, detail: MomentReplay, place: Pick<FilmOptions, "lead" | "tail" | "onHeading"> = {}) {
+  const replies = new Map<string, TryResult>();
+  const { moment, lesson, action } = practiceAt(ctx.review.practiceMoments ?? ctx.review.moments, detail.ply, detail.fenBefore, detail.played.uci);
   return film(detail, {
     ...place,
+    mistake: moment ? mistakeLabel(moment.kind, moment.ply, ctx.review.summary) : undefined,
+    practice: action,
+    drillThreat: lesson?.kind === "missed-threat" ? lesson.evidence.threat?.uci : undefined,
+    protectedPosition: Boolean(lesson),
+    history: recorded(ctx)?.history,
     onAttempt: attempt => rememberAnalysisPractice(ctx.credentials.player, ctx.game, detail, attempt),
-    tryMove: (fen, uci) => ctx.api<TryResult>("moment/try", { method: "POST", body: { fen, uci, owner: detail.owner } }),
+    async tryMove(fen, uci) {
+      const key = fen + " " + uci;
+      const cached = replies.get(key);
+      if (cached) return cached;
+      const result = await ctx.api<TryResult>("moment/try", { method: "POST", body: { fen, uci, owner: detail.owner } });
+      replies.set(key, result);
+      return result;
+    },
   });
 }
 
@@ -74,8 +96,8 @@ function gameLine(moves: readonly ScanMove[], selected: number | null, choose: (
   svg.append(mid, path);
   el.append(svg);
   const picker = node("select", "an-moment-picker");
-  picker.setAttribute("aria-label", "Replay a move");
-  if (selected === null) picker.add(new Option("Choose a move to replay", "", true, true));
+  picker.setAttribute("aria-label", "Choose a move for a lesson");
+  if (selected === null) picker.add(new Option("Choose a move", "", true, true));
   picker.addEventListener("change", () => { if (picker.value) choose(Number(picker.value)); });
   moves.forEach((m, i) => {
     const costly = m.confirmed && m.drop >= 10;
@@ -104,8 +126,9 @@ function gameLine(moves: readonly ScanMove[], selected: number | null, choose: (
 
 export const view: AnalysisView = {
   id: "moment",
-  label: "Replay the move",
+  label: vocab.lesson,
   open(mount, ctx) {
+    const record = recorded(ctx);
     let alive = true;
     let timer: number | undefined;
     let playing: ReturnType<typeof film> | null = null;
@@ -125,7 +148,7 @@ export const view: AnalysisView = {
 
     function showLoading(label: string, done = 0, total = 0) {
       status.replaceChildren(loading(label, done, total));
-      if (!placeholder.isConnected) root.replaceChildren(node("h2", "an-head", "Key move"), placeholder);
+      if (!placeholder.isConnected) root.replaceChildren(node("h2", "an-head", vocab.lesson), placeholder);
     }
 
     const fail = (text: string, retry: () => void) => {
@@ -151,18 +174,11 @@ export const view: AnalysisView = {
       catch { if (alive && mine === request) fail("The engine couldn't look at this move.", () => void show(ply)); return; }
       if (!alive || mine !== request) return;
       const rule = node("p", "an-rule");
-      rule.append(node("small", "", "Over the board"), detail.finding.rule);
+      rule.append(node("small", "", "For your next game"), detail.finding.rule);
       const index = ctx.losses.findIndex((g) => g.gameId === ctx.game.gameId);
       const next = ctx.losses[index + 1];
-      // The replay owns this page's one primary button; these follow it as plain controls.
       const actions = node("div", "an-actions");
-      const lesson = ctx.review.moments.find(m => m.ply === ply && m.fen === detail.fenBefore && isTrainableMoment(m));
-      if (lesson) {
-        const practice = node("a", "control", "Practice this position");
-        practice.href = `/drills?moment=${encodeURIComponent(lesson.momentId)}`;
-        actions.append(practice);
-      }
-      actions.append(takeTurn(ctx.credentials, { gameId: ctx.game.gameId, pgnHash: ctx.game.pgnHash, ply }));
+      actions.append(takeTurn(ctx.credentials, { gameId: ctx.game.gameId, pgnHash: ctx.game.pgnHash, ply }, "Play from this position"));
       if (next) {
         const button = node("button", "control", `Next loss: ${next.opponent}`);
         button.type = "button";
@@ -173,28 +189,81 @@ export const view: AnalysisView = {
       // Name the threat itself when the board can show it before the move; otherwise the review's finding.
       // While a drill keeps the threat hidden, the heading names only what is in danger.
       const head = node("h2", "an-head");
+      const headline = practiceHeadline(detail.finding.headline, detail.best?.san, detail.played.san);
       const film = reviewFilm(ctx, detail, {
         tail: [rule, actions],
-        drillThreat: lesson?.kind === "missed-threat" ? lesson.evidence.threat?.uci : undefined,
-        protectedPosition: Boolean(lesson),
-        onHeading: () => { head.textContent = film.heading() ?? detail.finding.headline; },
+        onHeading: () => { head.textContent = film.heading() ?? headline; },
       });
       playing = film;
-      head.textContent = film.heading() ?? detail.finding.headline;
+      const saved = history.state?.lesson;
+      if (saved?.fen === detail.fenBefore && saved.hash === ctx.game.pgnHash) film.restore(saved);
+      head.textContent = film.heading() ?? headline;
       const lineWrap = node("div", "an-moment-game");
-      lineWrap.append(node("p", "an-note", "Estimated win chance after each of your moves"), gameLine(scan.moves, ply, (p) => {
+      const repeats = record?.repeats(detail.fenBefore).filter(at => at !== ply) ?? [];
+      if (repeats.length) {
+        const links = node("div", "an-repeats");
+        links.append(node("strong", "", "Same position, another chance"));
+        for (const at of repeats) {
+          const other = scan.moves.find(m => m.ply === at);
+          if (!other) continue;
+          const link = node("button", "control", lessonLink(other.moveNumber) + " →");
+          link.type = "button";
+          link.onclick = () => ctx.open(ctx.game.gameId, "moment", { ply: at, hash: ctx.game.pgnHash });
+          links.append(link);
+        }
+        lineWrap.append(links);
+      }
+      const chooseMove = (p: number) => {
         if (p === ply && !root.classList.contains("is-swapping")) return;
         const url = new URL(location.href);
         url.searchParams.set("ply", String(p));
         url.searchParams.set("hash", ctx.game.pgnHash);
+        history.replaceState({ ...history.state, lesson: {
+          ...film.checkpoint(), fen: detail.fenBefore, hash: ctx.game.pgnHash,
+        } }, "");
         history.pushState(null, "", url);
         void show(p);
-      }));
+      };
+      const jump = node("details", "an-jump");
+      const summary = node("summary", "control", "Move " + detail.moveNumber);
+      summary.setAttribute("aria-label", "Move " + detail.moveNumber + ", choose another move");
+      const choices = node("div", "an-jump-list");
+      jump.append(summary, choices);
+      for (const m of scan.moves) {
+        const button = node("button", "control", String(m.moveNumber));
+        button.type = "button";
+        button.setAttribute("aria-label", "Move " + m.moveNumber + ", " + m.san);
+        if (m.ply === ply) button.setAttribute("aria-current", "step");
+        button.onclick = () => {
+          jump.open = false;
+          summary.focus({preventScroll:true});
+          chooseMove(m.ply);
+        };
+        choices.append(button);
+      }
+      jump.onkeydown = e => {
+        if (e.key === "Escape") { jump.open = false; summary.focus(); }
+      };
+      jump.ontoggle = () => {
+        if (!jump.open) return;
+        const current = choices.querySelector<HTMLElement>("[aria-current]");
+        if (current) choices.scrollTop = current.offsetTop - choices.clientHeight / 2;
+      };
+      const trend = node("details", "an-trend");
+      trend.open = !matchMedia("(max-width: 860px)").matches;
+      trend.append(node("summary", "an-note", "Lessons on other moves"),
+        node("p", "an-note", vocab.winChance + " after your moves." + (scan.moves.length >= 3
+          ? " The filled dot is this move. Red rings mark moves with lessons that cost at least 10 points." : "")),
+        gameLine(scan.moves, ply, chooseMove));
+      lineWrap.append(trend);
       const returnToBoard = root.querySelector(".an-moment-game")?.contains(document.activeElement);
       root.classList.remove("is-swapping");
-      root.replaceChildren(head, ...(detail.source === "preview" ? [node("p", "an-note", "Preview · this move is unconfirmed")] : []),
+      const restoreJump = root.querySelector(".an-jump")?.contains(document.activeElement);
+      root.replaceChildren(...(scan.moves.length > 1 ? [jump] : []), head, ...(detail.source === "preview" ? [node("p", "an-note", "Preview · this move is unconfirmed")]
+          : scan.decisivePly === null && ply === scan.openPly ? [node("p", "an-note", costliestNote)] : []),
         ...(detail.recovery ? [recoveryNote(ctx, detail.recovery)] : []),
         playing.el, ...(scan.moves.length > 1 ? [lineWrap] : []));
+      if (restoreJump) summary.focus({ preventScroll: true });
       if (returnToBoard) {
         head.tabIndex = -1;
         head.focus({ preventScroll: true });
@@ -216,7 +285,7 @@ export const view: AnalysisView = {
       catch {
         if (!alive) return;
         if (++misses < 3) timer = window.setTimeout(() => void poll(), 1500);
-        else fail("Couldn’t load the analysis.", reconnect);
+        else fail("Couldn’t load the lesson.", reconnect);
         return;
       }
       misses = 0;
@@ -231,14 +300,16 @@ export const view: AnalysisView = {
       else {
         scan = state;
         const requested = new URLSearchParams(location.search).get("ply");
-        if (requested === null && state.decisivePly === null) {
+        // Without a confirmed lesson, open the biggest counted mistake as an unconfirmed move, like Review does.
+        const lead = state.decisivePly ?? state.openPly ?? null;
+        if (requested === null && lead === null) {
           const line = node("div", "an-moment-game");
-          line.append(node("p", "an-note", "Estimated win chance after each of your moves"),
+          line.append(node("p", "an-note", vocab.winChance + " after each of your moves"),
             gameLine(state.moves, null, ply => ctx.open(ctx.game.gameId, "moment", { ply, hash: ctx.game.pgnHash })));
-          root.replaceChildren(node("h2", "an-head", "No turning point was confirmed."), line);
-        } else if (requested === null) void show(state.decisivePly!);
+          root.replaceChildren(node("h2", "an-head", noMistakesFound), line);
+        } else if (requested === null) void show(lead!);
         else if (/^\d+$/.test(requested) && state.moves.some(m => m.ply === Number(requested))) void show(Number(requested));
-        else fail("This move is unavailable. Try again to see the key move.", () => ctx.open(ctx.game.gameId, "moment"));
+        else fail("This move is unavailable. Try again to open the lesson.", () => ctx.open(ctx.game.gameId, "moment"));
       }
     }
 

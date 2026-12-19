@@ -26,9 +26,13 @@ export function terminalScore(board: Chess): PositionEvaluation | null {
   return null;
 }
 
+/** The one win-chance curve (the Lichess logistic), unrounded. Every other score is built on it. */
 export function winChance(cp: number): number {
   return 100 / (1 + Math.exp(-0.00368208 * cp));
 }
+
+/** Scores beyond a full extra queen all read as won; the curve is flat there anyway. */
+export const WIN_CHANCE_CP_LIMIT = 1000;
 
 export function scoreFor(evaluation: PositionEvaluation, turn: Color, player: Color): number {
   const cp = turn === player ? evaluation.cp : -evaluation.cp;
@@ -37,7 +41,17 @@ export function scoreFor(evaluation: PositionEvaluation, turn: Color, player: Co
     return (evaluation.mateIn > 0) === (turn === player) ? 100 : 0;
   }
   if (evaluation.mate) return cp > 0 ? 100 : 0;
-  return winChance(Math.max(-1000, Math.min(1000, cp)));
+  return winChance(Math.max(-WIN_CHANCE_CP_LIMIT, Math.min(WIN_CHANCE_CP_LIMIT, cp)));
+}
+
+/** The whole-number win chance shown to the player. Round here and nowhere else. */
+export function winPercent(evaluation: PositionEvaluation, turn: Color, player: Color): number {
+  return Math.round(scoreFor(evaluation, turn, player));
+}
+
+/** The same number for a bare engine score from the side to move (mates arrive as ±(10000 − distance)). */
+export function winPercentOfCp(cp: number): number {
+  return winPercent({ cp, mate: Math.abs(cp) >= 9000, pv: [] }, "w", "w");
 }
 
 export function meetsThreshold(value: number, threshold: number): boolean {

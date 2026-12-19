@@ -67,13 +67,20 @@ export interface DecidedMoment {
 
 export interface DecidedResult {
   readonly gameId: string;
+  /** The PGN this result is of. With `summary.revision` it tells the page which version of the game it describes. */
+  readonly pgnHash?: string;
   readonly color: "white" | "black";
   readonly plies: readonly DecidedPly[];
   /** Owner's win chance (0–100) in each position, start included (length plies + 1). */
   readonly curve: readonly number[];
-  /** Owner moves with the biggest drops (≥ 15 points), biggest first. */
+  /** One-based plies of the bank's turning points. A preview lists its own biggest drops (≥ 15 points). */
   readonly turning: readonly number[];
   readonly decisive: DecidedMoment | null;
+  /**
+   * 0-based ply the page opens on when nothing is `decisive`: the game's biggest counted mistake,
+   * which the bank did not confirm as a lesson. It is shown as an unconfirmed move, never graded.
+   */
+  readonly openPly?: number | null;
   /** Owner's best win chance before the decisive move, and when. */
   readonly peak: { readonly ply: number; readonly win: number };
   readonly clock: {
@@ -91,6 +98,8 @@ export interface DecidedResult {
   readonly causes: readonly Cause[];
   /** The shared story for this game (story.ts); the same one the other views show. */
   readonly story?: Story | null;
+  /** The mistakes and turning points every route reports for this game. Null for a preview. */
+  readonly summary?: import("../../domain/game-sheet.ts").GameSummary | null;
 }
 
 export type Analyse = (fen: string) => Promise<readonly Line[]>;

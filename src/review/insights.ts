@@ -1,12 +1,15 @@
 import { Chess, type Move } from "chess.js";
-import { cpFromPlayerPov, mateDistance } from "../domain/classify.ts";
+import { cpFromPlayerPov, mateDistance, MISTAKE_DROP_THRESHOLD } from "../domain/classify.ts";
+import { winPercentOfCp } from "../domain/threats.ts";
 import { endingTheme, motifLabel, nonPawnPieces } from "../domain/motifs.ts";
 import type { GameInsight, GameRecord, MomentRecord, PositionEvaluation } from "../domain/types.ts";
 
-export const GAME_INSIGHTS_VERSION = 1;
+/** 2, 3: a thrown win is reported only where a move cost enough to count as a mistake, or the tablebase proves it. */
+export const GAME_INSIGHTS_VERSION = 3;
 
-export type InsightMoment = Pick<MomentRecord, "ply" | "playedSan" | "moveNumber" | "kind"> & {
-  readonly evidence: Pick<MomentRecord["evidence"], "punishLine" | "explanation">;
+export type InsightMoment = Pick<MomentRecord, "ply" | "playedSan" | "moveNumber" | "kind"> &
+  Partial<Pick<MomentRecord, "beforeWin" | "afterWin">> & {
+  readonly evidence: Pick<MomentRecord["evidence"], "punishLine" | "explanation"> & Partial<Pick<MomentRecord["evidence"], "conversion">>;
 };
 
 export function clockSeconds(comment: string): number | undefined {
@@ -87,14 +90,31 @@ export function buildGameInsights(input: {
 
   const winningPly = moves.findIndex((move, ply) => move.color === player && cp[ply]! >= 600);
   if (game.result !== "win" && winningPly >= 0) {
-    const slip = moments.find((moment) => moment.kind === "thrown-win")?.ply ??
-      moves.findLastIndex((move, ply) => ply >= winningPly && move.color === player &&
-        cp[ply]! >= 600 && cp[ply + 1]! < 600 && cp.slice(ply + 1).every((score) => score < 600));
+    // What the move gave up, counted as every page counts it: the confirmed numbers for a
+    // lesson, the scan's otherwise, and nothing for the engine's own choice.
+    const lossAt = (ply: number) => {
+      const moment = moments.find((entry) => entry.ply === ply);
+      if (moment?.beforeWin !== undefined && moment.afterWin !== undefined) return Math.round(moment.beforeWin) - Math.round(moment.afterWin);
+      if (evaluations[ply]?.pv[0] === moves[ply]!.lan) return 0;
+      return winPercentOfCp(cp[ply]!) - winPercentOfCp(cp[ply + 1]!);
+    };
+    // An engine score sliding under the winning line by a point or two is a position to
+    // practise, not a win thrown away. Say "lost a winning position" only for a counted loss
+    // or a tablebase proof.
+    const lesson = moments.find((moment) => moment.kind === "thrown-win");
+    const proven = (ply: number) =>
+      (lesson?.ply === ply && lesson.evidence.conversion?.source === "tablebase") || lossAt(ply) >= MISTAKE_DROP_THRESHOLD;
+    // Otherwise: the last move that cost that much from a position still clearly ahead (80%, the
+    // missed-win line), after which the lead never came back. The move that merely crossed the
+    // winning line by a point is not it.
+    const last = moves.findLastIndex((move, ply) => ply >= winningPly && move.color === player &&
+      winPercentOfCp(cp[ply]!) >= 80 && proven(ply) && cp.slice(ply + 1).every((score) => score < 600));
+    const slip = lesson && proven(lesson.ply) ? lesson.ply : last;
     const move = moves[slip];
     if (move) {
       gameInsights.push({ kind: "thrown-win", ply: slip,
-        explanation: moments.find((moment) => moment.ply === slip && moment.kind === "thrown-win")?.evidence.explanation?.join(" ") ??
-          `You had a winning advantage earlier. After ${move.san} on move ${move.before.split(" ")[5]}, it slipped and you never regained it.` });
+        explanation: (lesson?.ply === slip ? lesson.evidence.explanation?.join(" ") : undefined) ??
+          `You were winning earlier. After ${move.san} on move ${move.before.split(" ")[5]}, you lost the lead and never got it back.` });
     }
   }
 
@@ -132,7 +152,7 @@ export function buildGameInsights(input: {
   }
   if (finalMove && finalBoard.isCheckmate()) {
     const explanation = finalMove.color === player ? `You finished with ${finalMove.san} for checkmate.`
-      : `${finalMove.san} was checkmate. Replay the final position and look at which pieces covered your king's escape squares.`;
+      : `${finalMove.san} was checkmate. Look at the final position. Which pieces covered your king’s escape squares?`;
     return [{ kind: "game-summary", explanation, ply: finalPly }];
   }
   // Prefer a concrete position to revisit even when the drop missed the training threshold.
@@ -149,11 +169,11 @@ export function buildGameInsights(input: {
   const turningMove = moves[turningPly];
   if (turningMove && largestSwing > 0) {
     return [{ kind: "game-summary", ply: turningPly,
-      explanation: `A position worth replaying is move ${turningMove.before.split(" ")[5]}. You played ${turningMove.san} and lost about ${(largestSwing / 100).toFixed(1)} points of advantage.` }];
+      explanation: `On move ${turningMove.before.split(" ")[5]} you played ${turningMove.san}. Win chance ${winPercentOfCp(cp[turningPly]!)}% → ${winPercentOfCp(cp[turningPly + 1]!)}%.` }];
   }
   if (finalMove && game.result === "win" && finalCp >= 200) {
     return [{ kind: "game-summary", ply: finalPly,
-      explanation: `You won and still held an advantage of about +${(finalCp / 100).toFixed(1)} when the game ended after ${finalMove.san}.` }];
+      explanation: `You won after ${finalMove.san}. Your win chance was ${winPercentOfCp(finalCp)}% when the game ended.` }];
   }
   if (finalMove) {
     const finish = game.result === "win" ? "You won" : game.result === "loss" ? "You lost" : "You drew";

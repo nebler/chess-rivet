@@ -1,3 +1,4 @@
+import { vocab } from "../vocab.ts";
 import { legalTargets } from "../boardTargets.ts";
 import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
@@ -29,7 +30,7 @@ const Message = UiSchema.TaggedEnum({
   Start: { color: Schema.String }, Resign: {}, ConfirmResign: {}, Cancel: {},
   Board: { event: Schema.Unknown }, Promote: { piece: Schema.String },
   Reply: { operation: Schema.String, value: Schema.Unknown, error: Schema.String, revision: Schema.Number },
-  Profile: { weakness: Schema.String, symbol: Schema.String, counter: Schema.String, example: Example },
+  Profile: { weakness: Schema.String, symbol: Schema.String, counter: Schema.String, example: Example, ready: Schema.Boolean },
   Live: { value: Schema.Unknown, revision: Schema.Number },
   Disconnected: { revision: Schema.Number }, RetryReview: {}, RetryRestore: {},
   Open: { path: Schema.String }, Close: {},
@@ -45,14 +46,14 @@ const Model = Schema.Struct({
   busy: Schema.Boolean, error: Schema.String, syncError: Schema.String,
   selected: Schema.NullOr(Schema.String), promotion: Schema.NullOr(Schema.String),
   confirming: Schema.Boolean, reviewed: Schema.Boolean, reviewChecks: Schema.Number, weakness: Schema.String, focusSymbol: Schema.String,
-  counter: Schema.String, example: Example,
+  counter: Schema.String, example: Example, planReady: Schema.Boolean,
   polling: Schema.Boolean, restoreId: Schema.NullOr(Schema.String),
   document: Schema.String, opening: Schema.Boolean, reconcile: Schema.Boolean, revision: Schema.Number,
 });
 const clearInput = { selected: null, promotion: null, drag: null, confirming: false };
 const initial = {
   ...clearInput, match: null, optimistic: null, busy: false, error: "", syncError: "",
-  counter: "", example: null,
+  counter: "", example: null, planReady: false,
   reviewed: false, reviewChecks: 0, polling: false, restoreId: null, weakness: "", focusSymbol: "mistake", document: "", opening: false, reconcile: false, revision: 0,
 };
 const request = (operation: Operation, path: string, body: unknown = null, delay = false, revision = 0) =>
@@ -155,7 +156,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
 
   const previewUpdates = Subscription.make("profile", [], () =>
     SubscriptionRef.changes(preview).pipe(Stream.map(value => Message.Profile({
-      ...value, counter: value.counter ?? "", example: value.example ?? null,
+      ...value, counter: value.counter ?? "", example: value.example ?? null, ready: value.ready ?? false,
     }))));
   let lastEvidence: { key: string; hit: ReturnType<typeof planHit> } | undefined;
   const soundReply = (match: MatchState, previous: MatchState | null) => {
@@ -173,12 +174,12 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
       return following(match) && !model.busy && !model.polling ? [subscribe(match, model.revision)] : [];
     },
     update: {
-      Profile: ($, { weakness, symbol, counter, example }) => $.model.match ? $.model
-        : $.evolve({ weakness, focusSymbol: symbol, counter, example }),
+      Profile: ($, { weakness, symbol, counter, example, ready }) => $.model.match ? $.model
+        : $.evolve({ weakness, focusSymbol: symbol, counter, example, planReady: ready }),
       Start: ($, { color }) => $.model.busy || $.model.restoreId || ($.model.match as MatchState | null)?.status === "ongoing"
         ? $.model
         : $.evolve({ ...initial, busy: true, revision: $.model.revision + 1, weakness: $.model.weakness,
-          focusSymbol: $.model.focusSymbol, counter: $.model.counter, example: $.model.example })
+          focusSymbol: $.model.focusSymbol, counter: $.model.counter, example: $.model.example, planReady: $.model.planReady })
           .run(request("start", "/matches", { ownerColor: color })),
       Resign: ($) => $.evolve({ ...clearInput, confirming: true }),
       Cancel: ($) => $.evolve(clearInput),
@@ -292,6 +293,8 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
       const plan = match?.plan;
       const copy = plan && matchCopy(plan);
       const example = !match && !model.restoreId && !study ? model.example : null;
+      // Until the profile answers, the plan and the line above the board keep their place, so the board does not jump down.
+      const pendingPlan = !match && !model.restoreId && !study && !model.planReady;
       const counter = match ? copy?.counter : model.counter;
       const weakness = match ? plan?.behavior ?? "" : model.weakness;
       const decision = !optimistic && history.at(-1)?.by === "bot" ? history.at(-1)?.decision : undefined;
@@ -336,7 +339,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
       const seat = (who: "nemesis" | "you") => {
         const color = who === "you" ? yourColor : yourColor === "white" ? "black" : "white";
         return h.p.key(who).class("seat").children(h.i.class(`side ${color === "black" ? "b" : "w"}`).attr("aria-hidden", "true"),
-          who === "you" ? "You" : "Your nemesis", h.span.class("seat-meta").children(who === "you" ? credentials.player : color === "black" ? "plays Black" : "plays White"));
+          who === "you" ? "You" : vocab.nemesis, h.span.class("seat-meta").children(who === "you" ? credentials.player : color === "black" ? "plays Black" : "plays White"));
       };
       return h.div.class(`rematch${waiting ? " thinking" : ""}${match ? " in-game" : ""}`).children(
         h.div.class("drill-layout").children(
@@ -344,7 +347,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
             h.div.class("match-status").children(
               h.h2.attr("role", "status").class("status").children(h.span.class("breath").attr("aria-hidden", "true"), statusText),
               match ? h.p.class("drill-meta").children(`You play ${match.ownerColor}`)
-                : !model.restoreId && !study ? h.p.class("context").children(example ? "Start a new game from the opening." : "Nemesis learns from your game reviews.") : null,
+                : !model.restoreId && !study ? h.p.class("context").children(example ? `${vocab.nemesisPlan} · New games start from the opening.` : "Nemesis learns from your games.") : null,
               finished ? h.p.class("match-result").children(reason, h.strong.children(match.result === "1/2-1/2" ? "½–½" : (match.result ?? "").replace("-", "–"))) : null,
             ),
             !match && !model.restoreId ? study ? h.p.children("This line is no longer available.") : choices : null,
@@ -365,9 +368,9 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
                 hit ? h.p.key(evidenceKey).class("plan-hit").children(hit.caption) : decision && weakness
                   ? h.p.class("plan-hit").children(`${history.at(-1)!.san} · ${plainPlan(decision.reason)}`) : null,
               )),
-          ) : null,
-          h.div.class("board-col").children(example
-            ? h.p.class("example-source").children("From your game", h.a.attr("href", example.href).children(`Review move ${example.move}`))
+          ) : pendingPlan ? h.div.class("plan plan-pending").attr("aria-hidden", "true") : null,
+          h.div.class("board-col").children(pendingPlan ? h.p.class("example-source").attr("aria-hidden", "true").children("\u00a0") : example
+            ? h.p.class("example-source").children("From your game", h.a.attr("href", example.href).children(`${vocab.lesson} · Move ${example.move}`))
             : match ? seat("nemesis") : null, Board(h, {
             fen: example?.fen ?? chess.fen(), flipped: example?.flipped ?? match?.ownerColor === "black", selected: model.selected,
             ...(model.selected ? { targets: legalTargets(chess, model.selected) } : {}),
@@ -418,17 +421,17 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
               model.confirming ? button("Confirm resignation", Message.ConfirmResign()) : null,
             ) : null,
             finished && model.reviewed && !won && match.result !== "1/2-1/2" && history.some(m => m.by === "owner")
-              ? h.a.attr("href", `/analysis?game=${encodeURIComponent("rematch:" + match.matchId)}&view=moment`).children("Replay this loss") : null,
+              ? h.a.attr("href", `/analysis?game=${encodeURIComponent("rematch:" + match.matchId)}&view=moment`).children("Open lesson") : null,
             finished && match.importStatus?.state === "failed"
-              ? h.p.attr("role", "alert").class("drill-meta").children("The game couldn’t be added to your reviews.")
+              ? h.p.attr("role", "alert").class("drill-meta").children("We couldn’t save this game.")
               : finished && following(match) ? h.p.attr("role", "status").class("drill-meta import-status").children(
-                match.importStatus?.state === "retrying" ? "Game saved. Retrying the review import…" : "Adding game to your reviews…")
-              : finished && !study && history.length > 0 ? model.reviewed ? viewLink("/views/timeline" + query(match), "Review this game")
+                match.importStatus?.state === "retrying" ? "Game saved. Trying the import again…" : "Saving this game…")
+              : finished && !study && history.length > 0 ? model.reviewed ? viewLink("/views/timeline" + query(match), "See mistakes")
               : model.reviewChecks >= reviewLimit ? h.div.children(
-                h.p.class("drill-meta").children("This review is taking longer than usual."),
-                button("Check for review", Message.RetryReview()),
-              ) : h.p.class("drill-meta").children("Waiting for game review…") : null,
-            study ? h.p.class("profile-link").children(h.a.attr("href", "#coach").children("Review this line"), " · Practice only") : null,
+                h.p.class("drill-meta").children("Checking this game is taking longer than usual."),
+                button("Check again", Message.RetryReview()),
+              ) : h.p.class("drill-meta").children("Checking the game for mistakes…") : null,
+            study ? h.p.class("profile-link").children(h.a.attr("href", "#coach").children("Open saved line"), " · Practice only") : null,
             model.opening ? h.p.attr("role", "status").children("Opening view…") : null,
           ),
         ),

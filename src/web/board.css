@@ -1,16 +1,13 @@
-@import "./motion.css";
 
 /*
  * The chessboard. Each theme brings its own board (--board-light, --board-dark, --board-frame,
- * --board-last); the board sits on a frame edge with the page's 2px radius.
+ * --board-last). The frame (corner and edge) is the shared board frame in ui/ui.css.
  */
 .board.bd {
   --sq-last: color-mix(in srgb, var(--board-last) 62%, transparent);
   container-type: inline-size;
-  border-radius: var(--r);
   -webkit-tap-highlight-color: transparent;
   overflow: visible;
-  box-shadow: 0 4px 0 var(--board-frame);
 }
 .board.bd > div:first-child { border-radius: var(--r); overflow: hidden; }
 /* Allow the held sprite above the top rank without adding horizontal page scroll. */
@@ -24,7 +21,7 @@
 .bd-sel, .an-sel { background: color-mix(in srgb, var(--board-pick) 72%, transparent); }
 
 /* Coordinates scale with the board, not the window. */
-.bd-coord { color: var(--board-ink); font-size: clamp(9px, 2.3cqi, 12px); font-weight: 650; }
+.bd-coord { color: var(--board-ink); font-size: clamp(9px, 2.3cqi, 12px); font-weight: var(--w-bold); }
 .bd-rank { left: 6%; top: 5%; }
 .bd-file { right: 7%; bottom: 5%; }
 
@@ -78,19 +75,27 @@
 .bd-check { background: radial-gradient(circle, var(--mistake) 0%, color-mix(in srgb, var(--mistake) 55%, transparent) 34%, transparent 74%); animation: m-fade-in 180ms ease-out both; }
 .bd-mated { background: radial-gradient(circle, var(--mistake) 0%, color-mix(in srgb, var(--mistake) 70%, transparent) 50%, color-mix(in srgb, var(--mistake) 25%, transparent) 90%); animation: m-fade-in 220ms ease-out both; }
 
-.bd-hint { z-index: 3; box-shadow: inset 0 0 0 3px var(--good); animation: m-pop 220ms var(--m-out) both; }
+.bd-hint { z-index: 3; box-shadow: inset 0 0 0 3px var(--board-good); animation: m-pop 220ms var(--m-out) both; }
 
 .bd-badge { box-shadow: 0 0 0 2px var(--board-light); animation: m-pop 300ms var(--m-out) both; }
 
-/* Arrows draw from tail to tip, after any piece motion has landed. */
-.bd-arrow { opacity: 0.86; }
-@keyframes bd-draw { to { stroke-dashoffset: 0; } }
-/* A mask stroke: white means "show", it is never painted. */
-.bd-arrow-draw { fill: none; stroke: white; stroke-width: 0.52; stroke-dasharray: 1 1; stroke-dashoffset: 1; animation: bd-draw 420ms var(--m-out) both; }
+/* Arrows draw from tail to tip, after any piece motion has landed.
+   The outline is opaque board ink and about 2px wide on screen at every board size (the stroke
+   does not scale with the board; half of it sits behind the fill), so the shape reads on a
+   light and on a dark square in both themes whatever the fill colour is. */
+.bd-arrow { stroke: var(--board-key); stroke-width: 4px; vector-effect: non-scaling-stroke; stroke-linejoin: round; paint-order: stroke; }
+/* The reveal moves clip-path only. A knight's bent arrow opens along one leg, then the other. */
+.bd-arrow-draw { animation: bd-arrow-reveal 420ms var(--m-out) both; }
+.bd-arrow-bend { animation-name: bd-arrow-bend; animation-timing-function: linear; }
+@keyframes bd-arrow-bend {
+  from { clip-path: var(--arrow-start) view-box; }
+  62% { clip-path: var(--arrow-mid) view-box; }
+  to { clip-path: var(--arrow-end) view-box; }
+}
 
 /* The player's own marks (right-click): the same green as the engine's arrows, a touch lighter. */
-.bd-user-arrow { fill: var(--good); opacity: 0.8; }
-.bd-user-ring { fill: none; stroke: var(--good); stroke-width: 0.09; opacity: 0.8; }
+.bd-user-arrow { fill: var(--board-good); opacity: 0.8; }
+.bd-user-ring { fill: none; stroke: var(--board-good); stroke-width: 0.09; opacity: 0.8; }
 .bd-user.is-live { opacity: 0.55; }
 
 /* A verdict: the frame takes the colour for a moment. Wrong answers also shake once. */
@@ -121,7 +126,7 @@
   .bd-piece { transition: none; }
   .bd-hint, .bd-badge, .bd .bd-reappear { animation: none; }
   .bd-verdict { animation: none; opacity: 0; }
-  .bd-arrow-draw { animation: none; stroke-dashoffset: 0; }
+  .bd-arrow-draw { animation: none; }
   .bd-pill { animation: m-fade-in 200ms ease-out both; }
   .bd-loading::before { animation: none; opacity: 0.2; }
 }
@@ -140,11 +145,14 @@
 .board-tools { display: flex; align-items: center; gap: 4px; margin-left: auto; }
 .board-tools button {
   display: inline-flex; gap: 6px; align-items: center; justify-content: center;
-  font: 550 14px/1 var(--font); background: transparent; color: var(--ink-2);
+  font: var(--w-medium) var(--t-ui)/1 var(--font); background: transparent; color: var(--ink-2);
   padding: 0 10px; height: 44px; cursor: pointer; border: 0; border-radius: var(--r);
 }
 .board-tools button:hover { background: var(--hair); }
 .board-tools svg { width: 18px; height: 18px; }
+/* Draw, Clear and Sound act on a board. With no board on the page (a failed or pending load) they
+   are not offered; they keep their room so nothing moves when the board arrives. */
+main:not(:has(.board.bd, .an-stage)) .board-tools { visibility: hidden; }
 .board-tools [aria-pressed=true] .mute, .board-tools [aria-pressed=false] .waves { display: none; }
 .board-tools button:first-child[aria-pressed=true] { color: var(--action-ink); background: var(--action); }
 [data-drawing] :is(.bd, .bd .bd-sq, .an-stage) { cursor: crosshair; touch-action: none; }
@@ -152,8 +160,7 @@
 .an-stage .bd-user-marks { pointer-events: none; position: absolute; inset: 0; width: 100%; height: 100%; z-index: 4; }
 .an-stage .an-promote { z-index: 5; }
 @media (max-width: 760px) {
-  .page-heading:has(.board-tools) { display: flex; align-items: center; gap: 6px; padding-block: 14px; }
-  .page-heading:has(.board-tools) h1 { width: 100%; }
+  .page-heading:has(.board-tools) { gap: 6px; }
   .board-tools { gap: 0; }
   .board-tools button { padding: 0 7px; }
   .page-heading .puzzle-modes a { padding-inline: 8px; }

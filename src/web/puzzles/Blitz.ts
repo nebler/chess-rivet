@@ -1,8 +1,10 @@
+import { vocab } from "../vocab.ts";
 import { Chess, type Move } from "chess.js";
 import { MAX_LEVEL, MIN_LEVEL, START_LEVEL, nextLevel } from "../../puzzles/blitz-level.ts";
 import type { BlitzPuzzle } from "../../puzzles/blitz.ts";
 import { playSound } from "../boardTools.ts";
 import { blitzTurn, moveSeconds } from "../../puzzles/blitz-clock.ts";
+import { reportUrl } from "../games/copy.ts";
 import { ownerJson, puzzleUnavailable, type Credentials } from "../games/api.ts";
 import { Stage, pieceImage, type MoveRef } from "../analysis/shared/stage.ts";
 import { PIECE, moveCaption } from "../moveCaption.ts";
@@ -10,6 +12,7 @@ import { immediate } from "../analysis/shared/lesson.ts";
 import { forkExample } from "./combination.ts";
 import { mateDiagram } from "./mate.ts";
 import { takeTurn } from "../rematch/studies.ts";
+import { errorState, loadingState } from "../ui/state.ts";
 import "./blitz.css";
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = "") {
@@ -24,14 +27,14 @@ function roundMix(puzzles: BlitzPuzzle[]) {
   const matched = puzzles.filter(p => p.source === "lichess" && p.match).length;
   const general = puzzles.filter(p => p.source === "lichess" && !p.match).length;
   const starter = puzzles.length - own - matched - general;
-  const parts = [own && `${own} from your Blitz losses`, matched && `${matched} on recurring themes`,
+  const parts = [own && `${own} from your Blitz games`, matched && `${matched} on recurring themes`,
     general && `${general} random tactics`, starter && `${starter} starter mates`];
   return parts.filter(Boolean).join(" · ");
 }
 
 function sourceNote(puzzle: BlitzPuzzle) {
   if (puzzle.source === "own") {
-    return `Your Blitz loss vs ${puzzle.opponent} · In that game you played ${puzzle.played} on move ${puzzle.moveNumber}${puzzle.pressure ? " under time pressure" : ""}.`;
+    return `Your Blitz ${puzzle.outcome} vs ${puzzle.opponent} · In that game you played ${puzzle.played} on move ${puzzle.moveNumber}${puzzle.pressure ? " under time pressure" : ""}.`;
   }
   if (puzzle.source === "starter") return "Starter puzzle · Mate in one";
   return `Lichess · ${puzzle.rating}${puzzle.match ? " · Matched to your games" : ""}`;
@@ -39,8 +42,13 @@ function sourceNote(puzzle: BlitzPuzzle) {
 
 type OwnPuzzle = Extract<BlitzPuzzle, { source: "own" }>;
 
-function analysisLink(puzzle: OwnPuzzle) {
-  const link = node("a", "review-link", "Analyse");
+function reviewLink(puzzle: OwnPuzzle) {
+  if (puzzle.outcome !== "loss") {
+    const link = node("a", "review-link", vocab.mistakes);
+    link.href = `${reportUrl(puzzle.gameId)}#ply-${puzzle.ply}`;
+    return link;
+  }
+  const link = node("a", "review-link", vocab.lesson);
   link.href = "/analysis?" + new URLSearchParams({
     game: puzzle.gameId, view: "moment", hash: puzzle.pgnHash, ply: String(puzzle.ply),
   });
@@ -104,27 +112,23 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     const saved = Number(localStorage.getItem(levelKey));
     if (Number.isInteger(saved) && saved >= MIN_LEVEL && saved <= MAX_LEVEL) level = saved;
   } catch { /* use the default when browser storage is disabled */ }
-  const loading = node("p", "drill-meta", "Setting up Blitz…");
-  loading.setAttribute("role", "status");
-  mount.replaceChildren(loading);
+  mount.replaceChildren(loadingState({ board: true }));
   let puzzles: BlitzPuzzle[];
   try {
     const pieces = [..."wb"].flatMap(color => [..."pnbrqk"].map(type => pieceImage(color, type).decode()));
     [puzzles] = await Promise.all([ownerJson<BlitzPuzzle[]>(credentials, `drills/blitz?level=${level}`), Promise.all(pieces)]);
     if (!puzzles.length) throw new Error("No positions available.");
   } catch (error) {
-    loading.textContent = error instanceof Error && error.message === puzzleUnavailable
-      ? puzzleUnavailable : "Couldn’t load the Blitz round.";
-    const retry = node("button", "control", "Retry");
-    retry.onclick = () => void openBlitz(mount, credentials);
-    mount.append(retry);
-    if (restoreFocus && document.activeElement === document.body) retry.focus();
+    const failed = errorState(error instanceof Error && error.message === puzzleUnavailable
+      ? puzzleUnavailable : "Couldn’t load the Blitz round.", () => void openBlitz(mount, credentials));
+    mount.replaceChildren(failed);
+    if (restoreFocus && document.activeElement === document.body) failed.querySelector("button")?.focus();
     return;
   }
 
   const root = node("section", "blitz");
   const board = node("div", "blitz-board");
-  const preview = new Stage("white");
+  const preview = new Stage("white", { coords: true });
   // A separate example keeps the first timed position hidden until the clock starts.
   const example = new Chess("1k6/ppp5/8/8/8/8/5PP1/6KR w - - 0 1");
   const demo = example.move("Rh8#");
@@ -345,9 +349,9 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
         retry.textContent = `Retry puzzle ${i + 1} untimed`;
       }
       if (complete && puzzle.source === "own") {
-        const practice = node("a", "review-link", "Daily drill");
+        const practice = node("a", "review-link", vocab.practiceThis);
         practice.href = "/drills?" + new URLSearchParams({ moment: puzzle.momentId });
-        tools.append(takeTurn(credentials, puzzle, "Play Nemesis"), practice, analysisLink(puzzle));
+        tools.append(takeTurn(credentials, puzzle, "Play Nemesis"), practice, reviewLink(puzzle));
       }
     }
     const practise = () => {
@@ -440,13 +444,13 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     root.prepend(progress);
     marks.removeAttribute("aria-hidden");
     marks.setAttribute("role", "toolbar");
-    marks.setAttribute("aria-label", "Review puzzles");
+    marks.setAttribute("aria-label", "Puzzle results");
     results.forEach(({ result, puzzle }, i) => {
       const mark = marks.children[i]!;
       const jump = node("button", result);
       jump.append(node("span", "", String(i + 1)), mark.textContent ?? "");
       const outcome = result === "timeout" ? "Time out" : result === "miss" ? "Miss" : "Correct";
-      jump.setAttribute("aria-label", `Review puzzle ${i + 1}, ${outcome}`);
+      jump.setAttribute("aria-label", `See puzzle ${i + 1}, ${outcome}`);
       jump.onclick = () => inspect(i);
       jump.onkeydown = event => {
         const last = results.length - 1;
@@ -600,7 +604,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
           counter.textContent = "Round complete";
           score.textContent = solved + " / " + index;
           record.textContent = `Best ${best}/${index}${adjustment}`;
-          record.prepend(node("span", "", "Review"));
+          record.prepend(node("span", "", "Results"));
           progress.insertBefore(record, marks);
           button.textContent = "Play again";
           recap();

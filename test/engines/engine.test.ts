@@ -609,3 +609,17 @@ it("reports exact ranked lines for a restricted MultiPV search and keeps the pri
   expect(single.variations).toBeUndefined();
   await expect(engine.evaluate({ fen: "startpos", searchMoves: [] })).rejects.toThrow("Invalid UCI root moves");
 }, 30_000);
+
+it("reuses exact judge searches and separates history, forced moves and budgets", async () => {
+  const engine = makeService();
+  const request = { fen: "startpos", lane: "judge" as const, searchNodes: 1_000 };
+  const first = await engine.evaluate(request);
+  expect(await engine.evaluate({ ...request, requestKey: "retry" })).toEqual(first);
+  const forced = { ...request, searchMove: "e2e4" };
+  expect((await engine.evaluate(forced)).pv[0]).toBe("e2e4");
+  await engine.evaluate(forced);
+  await engine.evaluate({ ...request, searchMove: "d2d4" });
+  await engine.evaluate({ ...request, history: ["e2e4"] });
+  await engine.evaluate({ ...request, searchNodes: 2_000 });
+  expect(engine.evaluationStats()).toEqual({ hits: 2, cached: 5, submitted: 5 });
+});

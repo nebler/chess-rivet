@@ -71,7 +71,7 @@ it("keeps a coarse drop on the curve without inventing a lesson when review conf
   const moves = board.history({ verbose: true });
   const fens = [moves[0]!.before, ...moves.map(move => move.after)];
   const scan = Object.fromEntries(fens.map((fen, i) => [`ply:${i}`, {
-    fen, stepKey: `ply:${i}`, evaluatedAt: 1, eval: { cp: i === 3 ? 650 : 0, mate: false, pv: [] },
+    fen, stepKey: `ply:${i}`, evaluatedAt: 1, eval: { cp: i === 3 ? 650 : 0, mate: false, pv: [i === 2 ? "f1c4" : moves[i]?.lan ?? "e1g1"] },
   }]));
   const record = { color: "white", pgn: board.pgn(), gameId: "test", pgnHash: "test", termination: "resigned" } as GameRecord;
   const engine = vi.spyOn(analysisEngine, "analyse").mockRejectedValue(new Error("unexpected rescan"));
@@ -79,12 +79,16 @@ it("keeps a coarse drop on the curve without inventing a lesson when review conf
   expect(engine).not.toHaveBeenCalled();
   expect(result.moves[1]!.drop).toBeGreaterThan(15);
   expect(result.moves.every(move => !move.confirmed)).toBe(true);
-  expect(buildReplay(parseGame(record), 2, result).source).toBe("preview");
+  expect(buildReplay(parseGame(record), 2, result)).toMatchObject({ source: "review", confirmed: false });
   expect(result).toMatchObject({
     source: "review", finding: null,
     streak: { status: "ok", story: null, decisive: null, trace: result.moves.map(move => move.after) },
     decided: { story: null, decisive: null, turning: [], causes: [] },
   });
+  // The biggest counted mistake is still where every page opens. It is published apart from the
+  // decisive move, so nothing treats it as a confirmed lesson.
+  expect(result.summary).toMatchObject({ primary: null, biggest: 2, turningPoints: [] });
+  expect(result).toMatchObject({ openPly: 2, streak: { openPly: 2 }, decided: { openPly: 2 } });
 });
 
 it("uses the bank's confirmed move and owner scores without running a new scan", async () => {
@@ -93,7 +97,7 @@ it("uses the bank's confirmed move and owner scores without running a new scan",
   const moves = board.history({ verbose: true });
   const fens = [moves[0]!.before, ...moves.map(m => m.after)];
   const scan = Object.fromEntries(fens.map((fen, i) => [`ply:${i}`, { fen, stepKey: `ply:${i}`, evaluatedAt: 1,
-    eval: { cp: 0, mate: false, pv: [] } }]));
+    eval: { cp: 0, mate: false, pv: moves[i] ? [moves[i].lan] : [] } }]));
   const record = { color: "black", pgn: board.pgn(), gameId: "test", pgnHash: "test", termination: "checkmate" } as GameRecord;
   const engine = vi.spyOn(analysisEngine, "analyse").mockRejectedValue(new Error("unexpected rescan"));
   const result = await analyseGame({ ...record, bank: { revision: "r1", scan, moments: [{
@@ -106,7 +110,7 @@ it("uses the bank's confirmed move and owner scores without running a new scan",
   const replay = buildReplay(parsed, 5, result);
   expect(replay).toMatchObject({ before: 68, after: 0, best: { san: "g6" }, source: "review",
     punish: { line: [{ san: "Qxf7#" }], mateIn: 1 }, actual: [{ san: "Qxf7#" }] });
-  expect(buildReplay(parsed, 1, result)).toMatchObject({ before: 50, after: 50, best: null });
+  expect(buildReplay(parsed, 1, result)).toMatchObject({ before: 50, after: 50, best: { uci: "e7e5" } });
   expect(engine).not.toHaveBeenCalled();
   expect(result.streak.story).toMatchObject({ source: "review", practiceId: "test:ply:5", ply: 5, before: 68, after: 0, kind: "mate" });
   expect(result.decided.decisive).toMatchObject({ winBefore: 68, winAfter: 0 });
@@ -129,7 +133,8 @@ async function reviewedPosition(fen: string, moves: string[], kind: "blunder" | 
   const history = board.history({ verbose: true });
   const first = history[0]!;
   const scan = Object.fromEntries([first.before, ...history.map(m => m.after)].map((fen, i) =>
-    ["ply:" + i, { fen, stepKey: "ply:" + i, evaluatedAt: 1, eval: { cp: 0, mate: false, pv: [] } }]));
+    ["ply:" + i, { fen, stepKey: "ply:" + i, evaluatedAt: 1, eval: { cp: 0, mate: false,
+      pv: history[i] ? [history[i].lan] : board.moves({ verbose: true }).slice(0, 1).map(move => move.lan) } }]));
   const record = { color: "white", pgn: board.pgn(), gameId: "test", pgnHash: "test", termination: "resigned" } as GameRecord;
   const beforeWin = kind === "missed-tactic" ? 71 : 59;
   const afterWin = kind === "missed-tactic" ? 55 : 9;

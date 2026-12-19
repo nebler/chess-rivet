@@ -18,7 +18,7 @@ it("returns the same receipt under concurrent retries and after reopening SQLite
   try {
     // Set up the file-backed schema atomically instead of syncing every DDL statement.
     await sql.transaction(tx => migrateBankSchema(tx));
-    await sql.execute("INSERT INTO drills VALUES ('moment', 'rev', 0, 0, 0)");
+    await sql.execute("INSERT INTO drills (moment_id, revision_id, due_at, streak, generation) VALUES ('moment', 'rev', 0, 0, 0)");
     await sql.execute(`INSERT INTO drill_assignments VALUES ('assignment', 'moment', 'rev', 0, '{"pgn":"*"}', 100, NULL)`);
     const input = { assignmentId: "assignment", attemptId: "attempt", move: "e2e4", square: null };
     const judge = vi.fn(async () => ({
@@ -36,7 +36,7 @@ it("returns the same receipt under concurrent retries and after reopening SQLite
     expect(results[0]).not.toHaveProperty("dueAt");
     expect(results[1]).toEqual(results[0]);
     expect(await sql.execute("SELECT streak, generation, due_at FROM drills"))
-      .toEqual([{ streak: 0, generation: 1, due_at: 1 }]);
+      .toEqual([{ streak: 1, generation: 1, due_at: 1 }]);
     expect(await sql.execute("SELECT id FROM drill_attempts")).toEqual([{ id: "attempt" }]);
     await sql.close();
     sql = open(file);
@@ -128,6 +128,14 @@ it("grades the named square separately from the move and probes a surviving capt
   const input = { assignmentId: "a", attemptId: "b", move: "a2b2", square: null };
   expect(await judgeMove(position, input, { evaluate })).toEqual({ status: "square_required" });
   expect(evaluate).not.toHaveBeenCalled();
+  const saved = new Chess(fen).move("Qb2");
+  const reviewed = { ...position, fingerprint: "current", evidence: { ...position.evidence,
+    bestLine: [{ uci: saved.lan, san: saved.san, from: saved.from, to: saved.to, fen: saved.after }] } };
+  expect(await judgeMove(reviewed, { ...input, square: "b2" }, { evaluate, defaultProfileFingerprint: "current" }))
+    .toMatchObject({ status: "graded", movePassed: true, squarePassed: false, candidateLine: [{ san: "Qb2" }] });
+  expect(evaluate).not.toHaveBeenCalled();
+  await judgeMove(reviewed, { ...input, square: "a2" }, { evaluate, defaultProfileFingerprint: "different" });
+  expect(evaluate).toHaveBeenCalled();
   expect(await judgeMove(position, { ...input, square: "b2" }, { evaluate }))
     .toMatchObject({ status: "graded", movePassed: true, squarePassed: false, threatenedSquare: "a2" });
   expect(await judgeMove(position, { ...input, move: "e1f1", square: "a2" }, { evaluate }))

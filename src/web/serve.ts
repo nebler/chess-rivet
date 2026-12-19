@@ -12,7 +12,7 @@ const types: Record<string, string> = {
 
 export async function serveDrillWeb(path: string, response: ServerResponse) {
   const match = /^\/drills\/(assets\/[\w-]+\.(?:js|css)|pieces\/[wb][KQRBNP]\.svg|fonts\/[\w-]+\.woff2)$/.exec(path);
-  const target = ["/", "/games", "/drills", "/rematch", "/progress", "/nemesis", "/timeline", "/analysis"].includes(path) ? "index.html" : match?.[1];
+  const target = ["/", "/games", "/drills", "/rematch", "/progress", "/nemesis", "/timeline", "/analysis", "/review"].includes(path) ? "index.html" : match?.[1];
   if (!target) return false;
   const body = await readFile(resolve(buildRoot, target)).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;

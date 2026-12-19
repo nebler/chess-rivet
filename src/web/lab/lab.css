@@ -3,20 +3,19 @@
   align-items: start; padding-top: clamp(12px, 5vh, 60px);
 }
 .lab-chooser header { padding-top: 16px; }
-.lab-chooser h2 { font-size: clamp(38px, 4vw, 56px); line-height: 1; letter-spacing: -.045em; font-weight: 630; }
+.lab-chooser h2 { font-size: var(--t-title); line-height: 1; letter-spacing: -.045em; font-weight: var(--w-bold); }
 .lab-chooser p { color: var(--ink-2); line-height: 1.5; margin-top: 18px; max-width: 37ch; }
 .lab-chooser a {
   display: grid; grid-template-columns: auto 1fr auto; align-items: center;
   gap: clamp(14px, 2vw, 24px); padding: 18px 8px; border-top: 1px solid var(--hair);
-  transition: background var(--dur-press) var(--ease-out);
 }
 .lab-chooser a:last-child { border-bottom: 1px solid var(--hair); }
 .lab-chooser a::after {
   content: ""; width: 10px; height: 10px; margin-right: 5px;
   border: solid var(--ink-2); border-width: 2px 2px 0 0; transform: rotate(45deg);
 }
-.lab-chooser strong { display: block; font-size: 21px; line-height: 1.2; letter-spacing: -.02em; }
-.lab-chooser strong + span { display: block; margin-top: 4px; color: var(--ink-2); font-size: 16px; line-height: 1.35; }
+.lab-chooser strong { display: block; font-size: var(--t-head); line-height: 1.2; letter-spacing: -.02em; }
+.lab-chooser strong + span { display: block; margin-top: 4px; color: var(--ink-2); font-size: var(--t-body); line-height: 1.35; }
 .lab-crop {
   display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr);
   width: 78px; aspect-ratio: 1; border-radius: var(--r); overflow: hidden; background: var(--board-light);
@@ -29,21 +28,19 @@
 }
 .lab-exercise header {
   display: flex; grid-column: 1 / -1; align-items: center; gap: 4px 20px;
-  flex-wrap: wrap; margin-bottom: 16px; font-size: 15px; color: var(--ink-2);
+  flex-wrap: wrap; margin-bottom: 16px; font-size: var(--t-ui); color: var(--ink-2);
 }
-.lab-exercise header a { text-decoration: underline; }
+.lab-exercise header a { display: inline-flex; align-items: center; min-height: var(--control-h); text-decoration: underline; }
 .lab-exercise header a::before { content: "‹ "; }
-.lab-exercise header h2 { font-size: 18px; color: var(--ink); font-weight: 650; }
+.lab-exercise header h2 { font-size: var(--t-body); color: var(--ink); font-weight: var(--w-bold); }
 .lab-exercise header span { margin-left: auto; }
 .lab-board { aspect-ratio: 1; width: 100%; background-color: var(--surface); }
 .lab-panel { display: flex; flex-direction: column; gap: 14px; align-items: start; line-height: 1.45; }
 .lab-exercise .lab-panel { padding-top: clamp(16px, 5vh, 48px); }
-.lab-panel h2 { font-weight: 620; font-size: clamp(25px, 2.4vw, 34px); line-height: 1.12; letter-spacing: -.025em; }
+.lab-panel h2 { font-weight: var(--w-bold); font-size: var(--t-title); line-height: 1.12; letter-spacing: -.025em; }
 .lab-panel p { color: var(--ink-2); max-width: 42ch; }
-.lab-panel .lab-note { font-size: 15px; color: var(--ink-3); }
+.lab-panel .lab-note { font-size: var(--t-ui); color: var(--ink-3); }
 .lab-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
-.lab-actions :is(.control,.button-primary) { min-height: 48px; padding: 8px 18px; }
-.lab-actions .button-primary { background: var(--action); color: var(--action-ink); box-shadow: none; }
 @media (hover: hover) {
   .lab-chooser a:hover { background: var(--surface); }
   .lab-actions .button-primary:hover:not(:disabled) { background: var(--action-hover); }
@@ -52,12 +49,12 @@
   .lab-chooser, .lab-exercise { grid-template-columns: minmax(0, 1fr); gap: 16px; max-width: 540px; margin-inline: auto; }
   .lab-chooser { padding-top: 8px; }
   .lab-chooser header { padding: 0; }
-  .lab-chooser p { margin-top: 10px; font-size: 16px; max-width: none; }
+  .lab-chooser p { margin-top: 10px; font-size: var(--t-body); max-width: none; }
   .lab-chooser a { padding: 14px 0; gap: 12px; }
-  .lab-chooser strong { font-size: 18px; }
-  .lab-chooser strong + span { font-size: 15px; }
+  .lab-chooser strong { font-size: var(--t-body); }
+  .lab-chooser strong + span { font-size: var(--t-ui); }
   .lab-crop { width: clamp(54px, 16vw, 72px); }
-  .lab-exercise header { margin: 0; gap: 2px 12px; font-size: 14px; }
+  .lab-exercise header { margin: 0; gap: 2px 12px; font-size: var(--t-ui); }
   .lab-exercise header h2 { order: 1; width: 100%; }
   .lab-exercise .lab-panel { padding: 0; gap: 10px; }
   .lab-actions { margin-top: 2px; gap: 8px; width: 100%; }
@@ -91,5 +88,5 @@
   background: var(--board-ink);
 }
 #app > .lab-exercise, #app > .lab-chooser { animation: none; }
-.lab-mate .mate-clock { font-size: 23px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.lab-mate .mate-clock { font-size: var(--t-head); line-height: 1.15; font-variant-numeric: tabular-nums; }
 .lab-king .lab-note { line-height: 1.4; }

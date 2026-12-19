@@ -52,6 +52,13 @@ describe("PGN game insights", () => {
     expect(inspect(pgn, scores)).toContainEqual(expect.objectContaining({ kind: "opening-loss", ply: 2 }));
   });
 
+  it("gives win chances from the player’s side in summary takeaways", () => {
+    expect(inspect("1. e4 e5", [0, 0, 150], { result: "draw", color: "black" })[0]?.explanation)
+      .toBe("On move 1 you played e5. Win chance 50% → 37%.");
+    expect(inspect("1. e4", [0, -250], { result: "win" })[0]?.explanation)
+      .toBe("You won after e4. Your win chance was 72% when the game ended.");
+  });
+
   it("reports a thrown win and the move that stalemated", () => {
     const pgn = '[SetUp "1"]\n[FEN "k7/8/2K5/2Q5/8/8/8/8 w - - 0 1"]\n\n1. Qb6 1/2-1/2';
     expect(inspect(pgn, [700, 0], { result: "draw", termination: "stalemate" }))
@@ -59,6 +66,28 @@ describe("PGN game insights", () => {
         expect.objectContaining({ kind: "thrown-win", ply: 0 }),
         expect.objectContaining({ kind: "stalemate", ply: 0 }),
       ]));
+  });
+
+  it("does not call an engine-only slip of a few points a thrown win", () => {
+    // White is winning (about 90%), plays a move the engine likes two points less, and later loses the game.
+    const pgn = "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 1-0";
+    const scores = [620, -620, 620, -590, 580, -200, -700];
+    const slip = (extra: Partial<InsightMoment> = {}, conversion?: "engine" | "tablebase"): InsightMoment => ({
+      ply: 2, playedSan: "Nf3", moveNumber: 2, kind: "thrown-win", beforeWin: 91, afterWin: 89,
+      evidence: { punishLine: [], explanation: ["Nf3 lets the win slip.", "d4 keeps the winning position."],
+        ...(conversion && { conversion: { source: conversion } as never }) }, ...extra,
+    });
+    // The lesson is still a lesson; the takeaway moves to the move that really gave the lead away (3.Bc4, 90% to 32%).
+    const engineOnly = inspect(pgn, scores, { result: "loss" }, [slip({}, "engine")]).filter(i => i.kind === "thrown-win");
+    expect(engineOnly).toEqual([{ kind: "thrown-win", ply: 4,
+      explanation: "You were winning earlier. After Bc4 on move 3, you lost the lead and never got it back." }]);
+    // A counted loss at the lesson, or a tablebase proof, keeps the bank's own words there.
+    expect(inspect(pgn, scores, { result: "loss" }, [slip({ afterWin: 70 }, "engine")]).filter(i => i.kind === "thrown-win"))
+      .toEqual([{ kind: "thrown-win", ply: 2, explanation: "Nf3 lets the win slip. d4 keeps the winning position." }]);
+    expect(inspect(pgn, scores, { result: "loss" }, [slip({}, "tablebase")]).filter(i => i.kind === "thrown-win"))
+      .toEqual([{ kind: "thrown-win", ply: 2, explanation: "Nf3 lets the win slip. d4 keeps the winning position." }]);
+    // Without any move that cost enough there is no thrown-win takeaway at all.
+    expect(inspect(pgn, [620, -620, 620, -590, 580, -570, 560], { result: "draw" }, [slip({}, "engine")]).filter(i => i.kind === "thrown-win")).toEqual([]);
   });
 
   it("credits a clean rook endgame conversion without any moments", () => {

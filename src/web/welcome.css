@@ -1,0 +1,51 @@
+/* One real position introduces the same board the player will use in review. */
+main:has(#welcome:not([hidden])) { padding-bottom: 32px; }
+#welcome:not([hidden]) {
+  display: grid; grid-template-columns: 1.15fr 1fr; gap: clamp(32px, 6vw, 100px);
+  align-items: center; min-height: calc(100svh - 110px); padding: 32px 0;
+}
+.welcome-copy { padding-left: 3%; }
+.welcome-kicker, .demo-meta {
+  text-transform: uppercase; letter-spacing: .14em; font-weight: var(--w-bold); font-size: var(--t-small); color: var(--ink-2);
+}
+.welcome-kicker { display: flex; align-items: center; gap: 12px; }
+.welcome-kicker::before { content: ""; width: 26px; height: 3px; background: var(--action); }
+#welcome-title { font-size: var(--t-hero); font-weight: var(--w-bold); line-height: .98; letter-spacing: -.048em; margin: 24px 0; }
+#welcome-title em { font-family: Georgia, serif; font-weight: var(--w-regular); color: var(--good); }
+.welcome-lede { font-size: var(--t-head); max-width: 35ch; color: var(--ink-2); line-height: 1.45; }
+/* The shared primary button (ui/ui.css pins its height, type and corner); only the arrow and spacing are local. */
+.welcome-link { background: var(--action); color: var(--action-ink); padding: 0 var(--space-5); display: inline-flex; gap: 20px; align-items: center; margin: 32px 0 12px; }
+.welcome-link span { font-size: var(--t-head); line-height: 1; }
+.welcome-link:hover { background: var(--action-hover); }
+.welcome-help { color: var(--ink-3); font-size: var(--t-ui); }
+.welcome-demo {
+  justify-self: center; width: min(100%, max(378px, 100svh - 334px), 474px);
+  background: var(--panel); padding: 0 18px 18px; border: 1px solid var(--panel-rule); border-radius: var(--r);
+  box-shadow: 0 24px 62px -32px color-mix(in srgb, var(--shade) 45%, transparent);
+}
+.demo-meta { display: flex; justify-content: space-between; align-items: center; font-size: var(--t-small); }
+.demo-reset { min-height: 44px; font-weight: var(--w-bold); color: var(--ink); letter-spacing: normal; font-size: var(--t-ui); cursor: pointer; }
+.demo-reset:disabled { visibility: hidden; }
+.welcome-position { overflow: hidden; border-radius: var(--r); aspect-ratio: 1; }
+.demo-copy { padding: 14px 0 8px; }
+.demo-title { font-size: var(--t-head); font-weight: var(--w-bold); line-height: 1.22; letter-spacing: -.035em; }
+.demo-note { font-size: var(--t-ui); color: var(--ink-2); line-height: 1.4; margin-top: 5px; min-height: 2.8em; }
+.demo-options { display: flex; gap: 10px; min-height: 46px; }
+.demo-options button { flex: 1; min-height: 46px; font-size: var(--t-body); font-weight: var(--w-bold); background: var(--page); border-radius: var(--r); border: 1px solid var(--panel-rule); cursor: pointer; }
+.demo-options button:only-child, .demo-options button:hover { color: var(--action-ink); background: var(--action); }
+.token-help, .demo-link { color: var(--ink-2); font-size: var(--t-ui); }
+.token-help summary { cursor: pointer; font-weight: var(--w-bold); padding-block: 12px; }
+.token-help p { margin-top: 6px; overflow-wrap: anywhere; }
+.demo-link { display: flex; align-items: center; justify-content: center; min-height: var(--control-h); text-align: center; font-weight: var(--w-bold); }
+.demo-link:hover { text-decoration: underline; }
+@media (max-width: 760px) {
+  #welcome:not([hidden]) { display: flex; flex-direction: column; padding: 22px 0; gap: 22px; }
+  .welcome-copy { width: min(100%, 440px); padding: 0; }
+  .welcome-kicker,.welcome-help { display: none; }
+  #welcome-title { margin: 0 0 12px; }
+  #welcome-title br { display: none; }
+  .welcome-lede { font-size: var(--t-body); line-height: 1.35; max-width: 42ch; }
+  .welcome-link { margin: 14px 0 0; }
+  .welcome-demo { width: min(100%, 440px); padding: 0 11px 12px; border-radius: var(--r); }
+  .demo-options button { font-size: var(--t-ui); }
+}

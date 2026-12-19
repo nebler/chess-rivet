@@ -36,6 +36,15 @@ group("readStory", () => {
     expect(story("4kq1r/4r3/8/4P3/4N3/8/8/4K3 b - - 0 1")?.consequence).toBe("check");
   });
 
+  it("shows the recorded threat even when the game and punishment use another check", () => {
+    const other = moment(forkFen, "h2h1n", "e4d6");
+    const story = readStory({ ...other, kind: "missed-threat", motif: ["fork"], beforeWin: 95, afterWin: 8, drop: 87,
+      evidence: { ...other.evidence!, threat: { square: "f6", uci: "e4f6" } } }, "black", gamePgn);
+    expect(story?.reply?.san).toBe("Nf6+");
+    expect(story?.actual?.san).toBe("Nd6+");
+    expect(story?.consequence).toBe("fork");
+  });
+
   it("names a fork for Black and keeps a missed-threat practice answer hidden", () => {
     const practice = moment(forkFen, "h2h1n", "e4f6", {
       kind: "missed-threat", motif: ["fork"], bestUci: "h2h1q", bestSan: "h1=Q+",
@@ -63,7 +72,7 @@ group("readStory", () => {
     expect(detail(shown)).toBe("Nf6+ from e4 would fork your king on e8 and queen on d7. In the game they played Nd6+ instead, which checked your king but did not fork your queen.");
     expect(story.record).toBe("differs");
     expect(threatNote(shown)).toBe("not played in the game");
-    expect(swingNote(shown)).toBe("Estimate after your move, not proof the threat was played.");
+    expect(swingNote(shown)).toBe("The engine rates your move before your opponent replies.");
     expect(describe(shown, "played")).toMatch(/Arrow: the threat Nf6\+ from e4 to f6\. Outlined: your king on e8 and queen on d7/);
     expect(describe(shown, "reply")).toBe("After the threat Nf6+, not played in the game, Black at the bottom. Outlined: your king on e8 and queen on d7.");
   });
@@ -204,6 +213,13 @@ group("readStory", () => {
 });
 
 group("defended pieces", () => {
+  it("explains why a possible recapture still trades a rook for a bishop", () => {
+    const fen = "r1bq2k1/ppp3p1/5r2/3p3Q/3R4/4P1P1/PPp2PP1/2K4R w - - 0 23";
+    const story = readStory(moment(fen, "d4g4", "c8g4"), "white")!;
+    expect(headline(story)).toContain("your rook for their bishop");
+    expect(detail(story)).toContain("could take back with Qxg4");
+    expect(headline({ ...story, guarded: true })).not.toMatch(/bishop|Qxg4/);
+  });
   it("explains the check when the queen would lose material by taking the rook", () => {
     const fen = "r4r1k/6pp/8/8/8/8/6PP/3Q2K1 b - - 0 1";
     const story = readStory(moment(fen, "h8g8", "d1d5"), "black")!;

@@ -7,6 +7,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { createClient } from "rivetkit/client";
+import { readCached, storeCached } from "./analysis/game-cache.ts";
+import { PRACTICE_VERSION } from "../actors/bank/practice.ts";
 import { analysisEngine } from "./analysis/engine.ts";
 import { createEngineService } from "../engines/index.ts";
 import { stopChessEngineProcesses } from "../engines/processes.ts";
@@ -150,6 +152,7 @@ export async function startProductionServer(
   const storagePath = process.env.RIVETKIT_STORAGE_PATH || undefined;
 
   const engine = createEngineService({
+    lanes: { judge: { concurrency: 2 } },
     ...(options.stockfishPath ? { binaryPath: options.stockfishPath } : {}),
   });
   const effectiveProfile = engine.defaultProfile;
@@ -177,6 +180,7 @@ export async function startProductionServer(
       internalToken,
     },
     bank: {
+      practiceCache: { readCached, storeCached, version: PRACTICE_VERSION },
       importer,
       engine,
       nemesisAuthToken: internalToken,

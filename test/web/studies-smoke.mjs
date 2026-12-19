@@ -94,7 +94,10 @@ try {
     playedAt: 124, myRating: 1300, opponentRating: 1450, opponent: "Nemesis", opening: "", url: "",
   }, "test-internal");
   await page.goto(url + "/analysis?" + new URLSearchParams({ game: "rematch:old-fork", hash: oldHash, view:"moment", ply:"0" }));
-  await page.waitForSelector(".an-actions .study-action button");
+  // At phone widths the play-from-here action lives inside the lesson tools.
+  await page.waitForSelector(".an-more > summary", { visible: true });
+  await page.click(".an-more > summary");
+  await page.waitForSelector(".an-actions .study-action button", { visible: true });
   await page.click(".an-actions .study-action button");
   await move("f1", "d3");
   await page.waitForSelector(".lab-nemesis-offer > button");

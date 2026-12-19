@@ -1,3 +1,7 @@
+import { gradeName } from "../vocab.ts";
+import { boardFrame } from "../ui/board-frame.ts";
+import { Chess } from "chess.js";
+import { moveCaption, PIECE } from "../moveCaption.ts";
 import type { Color } from "../../domain/types.ts";
 import { Stage, wait } from "../analysis/shared/stage.ts";
 import { el } from "./dom.ts";
@@ -24,7 +28,7 @@ function stepButton(text: string, label: string) {
  * practice position the outlined pieces show at once, but the reply's route and notation
  * wait for "Show threat".
  */
-export function storyBoard(read: Story | null, color: Color, options: { onReveal?: (story: Story) => void } = {}) {
+export function storyBoard(read: Story | null, color: Color, options: { alternative?: string | null; scores?: { before: number; after: number }; onReveal?: (story: Story) => void; onAlternative?: () => void } = {}) {
   if (!read) {
     const unavailable = el("p", "Position unavailable.");
     unavailable.className = "report-position story-unavailable";
@@ -35,7 +39,10 @@ export function storyBoard(read: Story | null, color: Color, options: { onReveal
   let revealed = !story.guarded;
   const shown = (): Story => ({ ...story, guarded: !revealed });
   const stage = new Stage(color, { coords: true });
-  const figure = el("figure", stage.el);
+  const frame = boardFrame(stage.el, options.scores ? { evaluation: color } : {});
+  const board = frame.el;
+  const setEvaluation = options.scores ? frame.evaluate : null;
+  const figure = el("figure", board);
   figure.className = "report-position story";
   figure.dataset.consequence = story.consequence ?? "none";
   if (story.guarded) figure.dataset.guarded = "true";
@@ -46,7 +53,7 @@ export function storyBoard(read: Story | null, color: Color, options: { onReveal
   const steps = el("div");
   steps.className = "story-steps";
   steps.setAttribute("role", "group");
-  steps.setAttribute("aria-label", "Replay this turning point");
+  steps.setAttribute("aria-label", "Replay this mistake");
   // A reply the game didn't follow is labelled as the threat it was, everywhere it shows.
   const ifOnly = hypothetical(story);
   const replayLabel = () => `Replay ${story.played.san}${reply && revealed ? ifOnly ? " and the threat" : " and their reply" : ""}`;
@@ -67,7 +74,24 @@ export function storyBoard(read: Story | null, color: Color, options: { onReveal
   const stepButtons = [before, yours, ...(theirs ? [theirs] : [])];
   const reveal = reply && !revealed ? stepButton("Show threat", "Show their threat on the board") : undefined;
   reveal?.classList.add("story-reveal");
+  if (reveal) {
+    const expand = stepButton("Replay options", "Replay options");
+    expand.classList.add("story-options");
+    expand.setAttribute("aria-expanded", "false");
+    expand.onclick = () => {
+      const open = expand.getAttribute("aria-expanded") !== "true";
+      expand.setAttribute("aria-expanded", String(open));
+      if (!open) show("played");
+    };
+    steps.append(expand);
+  }
   steps.append(replay, ...stepButtons, ...(reveal ? [reveal] : []));
+  // Only a deliberate reveal should disclose the alternative to a drill.
+  const better = stepButton("Show best move", "Show the best move on the board");
+  better.classList.add("story-better");
+  const alternative = options.alternative && options.alternative !== story.played.lan
+    ? new Chess(story.fen).moves({ verbose: true }).find(m => m.lan === options.alternative) : null;
+  if (alternative) caption.append(better);
   caption.append(steps);
   figure.append(caption);
 
@@ -94,7 +118,10 @@ export function storyBoard(read: Story | null, color: Color, options: { onReveal
   }
 
   function paint(step: Step) {
+    better.textContent = "Show best move";
+    better.setAttribute("aria-label", "Show the best move on the board");
     figure.dataset.step = step;
+    if (options.scores) setEvaluation?.(step === "reply" ? null : step === "before" ? options.scores.before : options.scores.after);
     for (const button of stepButtons) button.setAttribute("aria-pressed", String(button.dataset.step === step));
     text.textContent = step === "before" ? `Before ${story.played.san}. ${story.owner === "black" ? "Black" : "White"} to move.`
       : detail(shown()) || "";
@@ -134,6 +161,36 @@ export function storyBoard(read: Story | null, color: Color, options: { onReveal
     paint("reply");
   }
 
+  better.onclick = () => {
+    if (!alternative) return;
+    if (figure.dataset.step === "alternative") { show("played"); return; }
+    run++;
+    figure.dataset.step = "alternative";
+    options.onAlternative?.();
+    for (const button of stepButtons) button.setAttribute("aria-pressed", "false");
+    stage.set(story.fen);
+    setEvaluation?.(null);
+    if (alternative.piece === "n") stage.knightArrow(alternative.from, alternative.to, "good");
+    else stage.arrow(alternative.from, alternative.to, "good");
+    stage.ring(alternative.to, "good");
+    text.textContent = `${gradeName.best} · ${alternative.san}. ${moveCaption(alternative, alternative.color)}`;
+    // Explain a newly available recapture only if both plies are legal.
+    if (reply?.captured && !reply.isEnPassant()) {
+      const after = new Chess(alternative.after);
+      const capture = after.moves({ verbose: true }).find(m => m.lan === reply.lan && m.captured === reply.captured);
+      if (capture) {
+        after.move(capture);
+        const recapture = after.moves({ verbose: true }).find(m => m.from === alternative.to && m.to === capture.to && m.captured);
+        if (recapture) {
+          stage.ring(capture.to, "good");
+          text.textContent += ` If they take your ${PIECE[reply.captured]} on ${capture.to}, you can take back with ${recapture.san}.`;
+        }
+      }
+    }
+    stage.el.setAttribute("aria-label", text.textContent);
+    better.textContent = "Back to your move";
+    better.setAttribute("aria-label", better.textContent);
+  };
   replay.addEventListener("click", () => { void play(); });
   before.addEventListener("click", () => show("before"));
   yours.addEventListener("click", () => show("played"));

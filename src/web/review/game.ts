@@ -1,0 +1,512 @@
+import { gradedMistakeLabel, mistakeCounter, vocab } from "../vocab.ts";
+import { Chess } from "chess.js";
+import type { Color, GameRecord } from "../../domain/types.ts";
+import type { GameReviewResult, ReviewedMove } from "../../server/analysis/review-types.ts";
+import { gradeBadge, Stage } from "../analysis/shared/stage.ts";
+import { boardFrame } from "../ui/board-frame.ts";
+import { button, el, link, moveNumberText } from "../games/dom.ts";
+import { explorer } from "./explore.ts";
+import type { Credentials, GameReview } from "../games/api.ts";
+import { uiButton } from "../ui/button.ts";
+import { isTrainableMoment } from "../../puzzles/eligibility.ts";
+import { namesBestMove, practiceAt } from "../practice.ts";
+import { resultLabel } from "../games/copy.ts";
+import { advantage } from "./graphs.ts";
+import { accuracy, block, gradeName, marked, ratingHelp, title } from "./ui.ts";
+
+type Move = Pick<ReviewedMove, "moveNumber" | "from" | "to" | "color" | "san" | "fenBefore" | "fenAfter">;
+type Player = { name: string; rating: number | null };
+
+function replay(game: GameRecord) {
+  const chess = new Chess();
+  chess.loadPgn(game.pgn);
+  const headers = chess.getHeaders();
+  const player = (color: Color): Player => ({
+    name: (color === "white" ? headers.White : headers.Black) || (color === game.color ? "You" : game.opponent),
+    rating: (color === game.color ? game.myRating : game.opponentRating) || null,
+  });
+  const moves = chess.history({ verbose: true }).map((move): Move => ({
+    moveNumber: Number(move.before.split(" ")[5]), from: move.from, to: move.to, san: move.san,
+    color: move.color === "w" ? "white" : "black", fenBefore: move.before, fenAfter: move.after,
+  }));
+  return { ...game, white: player("white"), black: player("black"), ownerColor: game.color, moves };
+}
+
+function playerRow(player: Player, color: Color, owner: Color) {
+  const square = el("i");
+  square.dataset.color = color;
+  square.setAttribute("aria-label", title(color));
+  const label = el("b", player.name);
+  label.title = player.name;
+  const meta = [player.rating, owner === color && player.name !== "You" ? "You" : ""].filter(Boolean).join(" · ");
+  const score = el("strong", "—");
+  const estimate = el("strong", "—");
+  const row = block("name", square, block("identity", label, el("small", meta)),
+    block("metric", el("small", "Accuracy"), score),
+    block("metric", el("small", "Game rating · est."), estimate));
+  return {
+    row,
+    update(result: GameReviewResult) {
+      const side = result[color];
+      score.textContent = accuracy(side.accuracy);
+      if (side.gameRating != null && result.gameRatingFit) {
+        estimate.replaceChildren(String(side.gameRating), el("span", " ±" + result.gameRatingFit.range));
+      }
+    },
+  };
+}
+
+function ending(result: GameReviewResult["result"], termination: string) {
+  const reasons: Record<string, string> = {
+    resigned: "resignation", checkmated: "checkmate", agreed: "agreement",
+    repetition: "repetition", insufficient: "insufficient material", "50move": "the 50-move rule",
+    timevsinsufficient: "time and insufficient material", abandoned: "abandonment",
+  };
+  const outcome = result === "win" ? "You won" : result === "loss" ? "You lost" : "Draw";
+  if (termination === "timeout") return outcome + " on time";
+  return termination && termination !== "draw" ? outcome + " by " + (reasons[termination] ?? termination) : outcome;
+}
+
+function counts(side: GameReviewResult[Color]) {
+  const grades = ["blunder", "best", "mistake", "good", "inaccuracy", "missed-win"] as const;
+  const plurals = { blunder: "Blunders", mistake: "Mistakes", inaccuracy: "Inaccuracies", "missed-win": "Missed wins" };
+  return block("counts", ...grades.flatMap(grade => {
+    const n = side.counts[grade];
+    if (!n && grade === "missed-win") return [];
+    const word = grade === "best" ? "Best" : grade === "good" ? "Good" : n === 1 ? gradeName(grade) : plurals[grade];
+    const badge = gradeBadge(grade);
+    badge.setAttribute("aria-hidden", "true");
+    const count = el("span", badge, el("b", String(n)), word);
+    if (!n) count.className = "rv-zero";
+    return count;
+  }));
+}
+
+function guide() {
+  const grades = block("key");
+  for (const grade of ["blunder", "mistake", "missed-win", "inaccuracy", "best", "good", "book", "forced"] as const) {
+    grades.append(el("span", gradeBadge(grade), gradeName(grade)));
+  }
+  const details = el("details", el("summary", "Grades and controls"), block("help", grades,
+    el("p", "Win chance is the engine’s estimate of how likely you are to win. Accuracy measures how well your moves kept that chance."),
+    el("p", "Green shows the best move, grey the move played and red the reply. Drag a piece or tap two squares to try another move."),
+    el("p", "Numbers on the graph rank your biggest mistakes. The mistake buttons include mistakes, blunders and missed wins, and skip inaccuracies."),
+    el("p", "Select a move on the graph or use ← and → to step, Home and End to jump, M for your next mistake and Shift + M for the previous one.")));
+  details.className = "rv-guide";
+  details.name = "review-help";
+  return details;
+}
+
+function forcedReason(move: ReviewedMove) {
+  return new Chess(move.fenBefore).moves().length === 1
+    ? "No other move is legal."
+    : "Every other move drops the win chance by at least 25 points to 20% or less.";
+}
+
+function gradeTitle(move: ReviewedMove) {
+  const name = gradeName(move.grade);
+  return move.grade === "forced" ? name + " · " + forcedReason(move) : name;
+}
+
+function caption(move: Move | undefined, info: ReviewedMove | undefined, owner: Color, counter: string, label?: string, conceal = false) {
+  const heading = move ? el("h2", el("span", moveNumberText(move.moveNumber, move.color)), " ", move.san) : el("h2", "Starting position");
+  const line = block("caption", heading);
+  const progress = el("small", counter);
+  if (!info) {
+    line.append(progress);
+    return line;
+  }
+  const badge = gradeBadge(info.grade);
+  badge.setAttribute("aria-hidden", "true");
+  const grade = el("span", gradeName(info.grade));
+  grade.dataset.grade = info.grade;
+  const forced = info.grade === "forced" ? forcedReason(info) : null;
+  if (forced) grade.title = forced;
+  line.dataset.grade = info.grade;
+  heading.append(badge, grade);
+  const chance = (white: number) => (owner === "white" ? white : 100 - white) + "%";
+  const before = chance(info.whiteBefore), after = chance(info.whiteAfter);
+  const note = !conceal && info.note;
+  const sentence = note || forced || (info.grade === "book" ? "This move follows a known opening."
+    : `Your win chance ${before === after ? "stayed at " + after : "went from " + before + " to " + after}.`);
+
+  const why = label?.split(" · ")[1];
+  const context = [title(info.color), why, note && `${vocab.winChance} ${before} → ${after}`].filter(Boolean).join(" · ");
+  line.append(block("swing", el("span", context), progress), el("p", sentence));
+  return line;
+}
+
+export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult, credentials: Credentials) {
+  const game = "pgn" in data ? replay(data) : data;
+  const { ownerColor, moves } = game;
+  if (!moves.length) throw new Error("This game has no moves to review.");
+  let report: GameReviewResult | undefined;
+  let saved: GameReview | null = null;
+  let chart: ReturnType<typeof advantage> | undefined;
+  let moments: readonly number[] = [];
+  let current = -1;
+  let navigated = false;
+  let played = false;
+  const revealed = new Set<number>();
+  let conceal = false;
+  let visible: ReviewedMove | undefined;
+
+  // The opponent's best reply can be the very next puzzle. Earlier variations
+  // and neighbouring notes can name the same solution too. Filter once, before
+  // creating any labels, arrows, autoplay timers or variation controls.
+  function withoutAnswers(move: ReviewedMove): ReviewedMove {
+    const hidden = (saved?.practiceMoments ?? saved?.moments ?? []).filter(m =>
+      !revealed.has(m.ply) && !saved?.fixedPlies?.includes(m.ply) && isTrainableMoment(m));
+    if (!hidden.length) return move;
+    const leaks = (text: string) => hidden.some(m => namesBestMove(text, m.bestSan));
+    const beforePuzzle = hidden.some(m => m.ply === move.ply + 1);
+    // Keep a harmless prefix playable, especially after an explicit reveal.
+    const safeLine = (line: readonly string[]) => {
+      const stop = line.findIndex((san, i) => !(i === 0 && revealed.has(move.ply)) && leaks(san));
+      return stop < 0 ? line : line.slice(0, stop);
+    };
+    const hideBest = !conceal && !revealed.has(move.ply) && move.best && leaks(move.best.san);
+    const hideReply = conceal || beforePuzzle || (move.reply && leaks(move.reply.san));
+    return {
+      ...move,
+      note: conceal || beforePuzzle || move.note && leaks(move.note) ? null : move.note,
+      best: hideBest ? null : move.best,
+      bestLine: hideBest ? [] : safeLine(move.bestLine),
+      reply: hideReply ? null : move.reply,
+      replyLine: hideReply ? [] : safeLine(move.replyLine),
+    };
+  }
+  let playback: number | undefined;
+  let resume: (() => void) | undefined;
+
+  const back = link("← Back to Review", "/review");
+  const opening = el("span", game.opening || vocab.review);
+  opening.title = opening.textContent!;
+  const top = block("top", back, opening, el("strong", resultLabel[game.result]));
+  const help = block("info", el("span", "Drag a piece to explore"), guide());
+  const opponent = ownerColor === "white" ? "black" : "white";
+  const above = playerRow(game[opponent], opponent, ownerColor);
+  const below = playerRow(game[ownerColor], ownerColor, ownerColor);
+  const stage = new Stage(ownerColor, { coords: true });
+  stage.set(moves[0]!.fenBefore);
+  const { el: board, evaluate: meter } = boardFrame(stage.el, { className: "rv-board", evaluation: ownerColor });
+  const text = block("text");
+  text.setAttribute("aria-live", "polite");
+  const graph = block("advantage");
+  const list = block("moves");
+  // The list itself represents the starting position. Only one element
+  // in the group participates in the tab order at any time.
+  list.setAttribute("role", "group");
+  const moveButtons = moves.map((move, i) => {
+    if (move.color === "white" || i === 0) list.append(el("span", move.moveNumber + "."));
+    const step = button(move.san, () => {
+      go(i);
+      revealBoard();
+    });
+    step.tabIndex = -1;
+    step.dataset.color = move.color;
+    step.setAttribute("aria-label", `${move.moveNumber} ${move.color} ${move.san}`);
+    list.append(step);
+    return step;
+  });
+  const labels = block("labels", el("div", "White"), el("div", "Black"));
+  const moveTable = block("table", labels, list);
+  const toggle = button("Show move played", () => {
+    played = !played;
+    showBoard();
+    if (played && visible?.reply && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      // Leave the actual position and red arrow visible before previewing the reply.
+      playback = window.setTimeout(() => playLine(true), 1400);
+    }
+  });
+  toggle.classList.add("rv-toggle");
+  const play = button("", () => playLine());
+  play.classList.add("rv-play");
+  const variation = block("variation");
+  const alternative = block("matched");
+  const previous = button("‹", () => step(-1));
+  const next = button("›", () => step(1));
+  const explore = explorer(credentials, stage, ownerColor, meter, text, previous, next, () => {
+    navigated = true;
+    clearTimeout(playback);
+    resume = undefined;
+    variation.replaceChildren();
+  }, () => {
+    explore.stop();
+    present(undefined, played);
+  });
+
+  function step(direction: number) {
+    if (explore.active) explore.step(direction);
+    else go(current + direction);
+  }
+  const earlier = uiButton("Previous mistake", () => jump(-1));
+  const later = uiButton("Next mistake", () => jump(1));
+  const controls = block("controls", previous, next, earlier, later);
+  for (const [control, name, key] of [
+    [earlier, "Previous mistake", "Shift+M"], [previous, "Previous move", "ArrowLeft"],
+    [next, "Next move", "ArrowRight"], [later, "Next mistake", "M"],
+  ] as const) {
+    control.title = `${name} (${key})`;
+    control.setAttribute("aria-label", name);
+    control.setAttribute("aria-keyshortcuts", key);
+  }
+  body.replaceChildren(block("game", top, above.row, board, below.row, controls, block("side", text, graph, moveTable), help));
+
+  function revealBoard() {
+    if (matchMedia("(max-width: 860px)").matches && board.getBoundingClientRect().top < 0) {
+      above.row.scrollIntoView({ block: "start" });
+    }
+  }
+
+  function jump(direction: number) {
+    if (!moments.length) return;
+    const target = direction > 0
+      ? moments.find(ply => ply > current) ?? moments[0]!
+      : moments.findLast(ply => ply < current) ?? moments.at(-1)!;
+    go(target);
+    revealBoard();
+  }
+
+  function go(index: number) {
+    navigated = true;
+    if (index < -1 || index >= moves.length || (current === index && !explore.active && !variation.childElementCount && stage.fen === moves[index]?.fenAfter)) return;
+    const old = moveButtons[current] ?? list;
+    old.removeAttribute("aria-current");
+    old.tabIndex = -1;
+    const reverse = current === index + 1 && !explore.active ? moves[current] : undefined;
+    explore.stop();
+    current = index;
+    present(reverse, true);
+  }
+
+  function playLine(preview = false) {
+    clearTimeout(playback);
+    if (resume) {
+      resume();
+      return;
+    }
+    if (variation.childElementCount) {
+      showBoard();
+      return;
+    }
+    const info = visible;
+    if (!info || conceal || !(played ? info.reply : info.best)) return;
+    const line = played ? info.replyLine : info.bestLine;
+    const chess = new Chess(played ? info.fenAfter : info.fenBefore);
+    if (!line.length) return;
+    const steps = line.map(san => chess.move(san));
+    const labels = steps.map((step, i) => {
+      const number = step.before.split(" ")[5];
+      return el("span", (step.color === "w" ? number + ". " : i === 0 ? number + "… " : "") + step.san);
+    });
+    variation.replaceChildren(...labels);
+    play.textContent = "Stop line";
+    function advance(i: number) {
+      labels[i - 1]?.removeAttribute("aria-current");
+      const label = labels[i]!;
+      label.setAttribute("aria-current", "step");
+      if (label.offsetLeft + label.offsetWidth > variation.scrollLeft + variation.clientWidth) {
+        variation.scrollLeft = label.offsetLeft + label.offsetWidth - variation.clientWidth;
+      }
+      stage.clear();
+      stage.step(steps[i]!);
+      explore.enable();
+      explore.evaluate();
+      const next = steps[i + 1];
+      if (!next) play.textContent = "Back to position";
+      else if (preview && i === 1) {
+        stage.arrow(next.from, next.to, "threat");
+        play.textContent = "▶ Continue reply";
+        resume = () => {
+          resume = undefined;
+          play.textContent = "Stop line";
+          advance(i + 1);
+        };
+      } else playback = window.setTimeout(() => advance(i + 1), 1100);
+    }
+    advance(0);
+  }
+
+  function showBoard(reverse?: Move) {
+    clearTimeout(playback);
+    resume = undefined;
+    variation.replaceChildren();
+    const move = moves[current];
+    const info = visible;
+    const compare = info?.best && !played && (marked(info.grade) || info.lesson || conceal || revealed.has(current));
+    stage.clear();
+    if (compare && info.best) {
+      if (stage.fen === info.fenAfter) stage.step(new Chess(info.fenBefore).move(info.san), true);
+      else stage.set(info.fenBefore);
+      stage.arrow(info.from, info.to, "played", { thin: true });
+      if (!conceal) stage.arrow(info.best.from, info.best.to, "good");
+    } else {
+      if (reverse) stage.step(new Chess(reverse.fenBefore).move(reverse.san), true);
+      else if (move && stage.fen !== move.fenAfter) stage.step(new Chess(move.fenBefore).move(move.san));
+      else if (!move) stage.set(moves[0]!.fenBefore);
+      if (move) stage.wash(move.from, move.to);
+    }
+    explore.enable();
+    if (info) stage.badge(info.to, info.grade);
+    if (played && info?.reply) stage.arrow(info.reply.from, info.reply.to, "threat");
+    toggle.textContent = played ? "Compare moves" : "Show move played";
+    const suggestion = conceal ? null : played ? info?.reply : info?.best;
+    alternative.hidden = !played || conceal || !info?.best;
+    alternative.textContent = !alternative.hidden && info?.best ? "Best move · " + info.best.san : "";
+    play.hidden = !suggestion;
+    play.dataset.reply = String(played);
+    play.textContent = suggestion ? (played ? "▶ Best reply · " : "▶ Best move · ") + suggestion.san : "";
+    const white = info ? (compare ? info.whiteBefore : info.whiteAfter) : report?.moves[0]?.whiteBefore;
+    const score = compare ? report?.moves[current - 1]?.evalAfter : info?.evalAfter;
+    if (white === undefined || !score) explore.evaluate();
+    else meter(ownerColor === "white" ? white : 100 - white, score);
+  }
+
+  function present(reverse?: Move, actual = false) {
+    const raw = report?.moves[current];
+    const exercise = raw?.color === ownerColor && saved
+      ? practiceAt(saved.practiceMoments ?? saved.moments, raw.ply, raw.fenBefore, raw.uci) : undefined;
+    conceal = Boolean(exercise?.lesson && !saved?.fixedPlies?.includes(current) && !revealed.has(current));
+    const info = visible = raw && withoutAnswers(raw);
+    played = Boolean(actual && info?.best && (marked(info.grade) || info.lesson || exercise?.lesson));
+    showBoard(reverse);
+    chart?.show(current);
+    const summary = report?.summary;
+    const rank = moments.indexOf(current);
+    const savedMove = exercise?.moment;
+    const label = savedMove && info && marked(info.grade) ? gradedMistakeLabel(savedMove.kind, info.grade) : undefined;
+    const counter = summary ? mistakeCounter(summary.moves, current) : "Checking moves…";
+    const description = caption(moves[current], info, ownerColor, counter, label, conceal);
+    // A terminal draw note already explains how the game ended.
+    const drawExplained = !conceal && game.result === "draw" && info?.note && !info.reply;
+    if (current === moves.length - 1 && !drawExplained) {
+      const result = ending(game.result, game.termination) + ".";
+      const note = description.querySelector("p");
+      if (note) note.append(note.textContent ? " " : "", result);
+      else description.append(el("p", result));
+    }
+    if (rank >= 0 || exercise?.moment) description.append(exercise?.action ?? el("small", "Couldn’t load practice positions."));
+    if (conceal && info?.best) {
+      description.append(uiButton("Show best move", () => {
+        revealed.add(current);
+        present();
+        play.focus({ preventScroll: true });
+      }, "quiet"));
+    } else if (info?.best) {
+      const compare = marked(info.grade) || info.lesson || exercise?.lesson;
+      if (compare) description.append(alternative);
+      description.append(compare ? block("actions", play, toggle) : block("actions", play), variation);
+    } else if (info && raw?.best === null && !conceal) {
+      description.append(block("matched", "Best move · " + info.san));
+    }
+    text.replaceChildren(description);
+    previous.disabled = current === -1;
+    next.disabled = current === moves.length - 1;
+    earlier.disabled = later.disabled = !moments.length || (moments.length === 1 && moments[0] === current);
+    reveal();
+  }
+
+  function reveal() {
+    const focusable = moveButtons[current] ?? list;
+    list.setAttribute("aria-label", current < 0 ? "Moves, starting position" : "Moves");
+    list.tabIndex = current < 0 ? 0 : -1;
+    if (current >= 0) focusable.tabIndex = 0;
+    if (list.contains(document.activeElement) && document.activeElement !== focusable) focusable.focus({ preventScroll: true });
+    const step = moveButtons[current];
+    if (step) {
+      step.setAttribute("aria-current", "step");
+      const top = step.offsetTop, bottom = top + step.offsetHeight;
+      if (top < list.scrollTop || bottom > list.scrollTop + list.clientHeight || (!navigated && list.scrollTop === 0)) {
+        list.scrollTop = top - Math.floor(list.clientHeight / step.offsetHeight / 2) * step.offsetHeight;
+      }
+    } else list.scrollTop = 0;
+  }
+
+  new ResizeObserver(() => {
+    const height = moveButtons[0]!.offsetHeight;
+    if (height) list.scrollTop = Math.round(list.scrollTop / height) * height;
+    reveal();
+  }).observe(list);
+  window.addEventListener("keydown", event => {
+    if (!body.contains(board) || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented ||
+        (event.target instanceof Element && event.target.closest("input,select,textarea,[contenteditable]"))) return;
+    switch (event.key.toLowerCase()) {
+      case "arrowup":
+      case "arrowdown":
+        if (!list.contains(document.activeElement)) return;
+        if (current < 0 && event.key === "ArrowDown") go(0);
+        else go(current + (event.key === "ArrowUp" ? -2 : 2));
+        break;
+      case "arrowleft": step(-1); break;
+      case "arrowright": step(1); break;
+      case "home": go(-1); revealBoard(); break;
+      case "end": go(moves.length - 1); break;
+      case "m": jump(event.shiftKey ? -1 : 1); break;
+      default: return;
+    }
+    event.preventDefault();
+  });
+  let touch: PointerEvent | undefined;
+  stage.el.onpointerdown = event => {
+    if (event.defaultPrevented) clearTimeout(playback);
+    else if (event.pointerType === "touch" && event.isPrimary && !document.documentElement.hasAttribute("data-drawing")) touch = event;
+  };
+  stage.el.onpointerup = event => {
+    if (touch?.pointerId !== event.pointerId) return;
+    const dx = event.clientX - touch.clientX, dy = event.clientY - touch.clientY;
+    touch = undefined;
+    if (Math.abs(dx) > Math.max(32, Math.abs(dy))) step(dx < 0 ? 1 : -1);
+  };
+  stage.el.onpointercancel = () => { touch = undefined; };
+
+  // Keep the position if the owner started stepping while the review ran.
+  if ("pgn" in data) present();
+  let sample: { time: number; done: number } | undefined;
+  return {
+    graph,
+    progress(done: number, total: number) {
+      const row = el("progress");
+      row.setAttribute("aria-label", "Moves checked");
+      row.max = total || moves.length;
+      row.value = done;
+      // Measure only progress observed here. Opening a half-reviewed game
+      // or retrying one must not count work finished before this visit.
+      const now = performance.now();
+      if (!sample || done < sample.done) sample = { time: now, done };
+      const elapsed = (now - sample.time) / 1000;
+      const completed = done - sample.done;
+      const pending = block("pending", `Checking moves · ${done} of ${row.max}`, row);
+      if (completed >= 3 && elapsed >= 2 && done < row.max) {
+        const seconds = elapsed * (row.max - done) / completed;
+        const estimate = seconds < 5 ? "A few seconds left" : seconds < 90
+          ? `About ${Math.round(seconds / 5) * 5} seconds left`
+          : `About ${Math.round(seconds / 60)} minutes left`;
+        pending.append(el("small", estimate));
+      }
+      graph.replaceChildren(pending);
+    },
+    complete(result: GameReviewResult, review: GameReview | null) {
+      saved = review?.game.gameId === result.gameId ? review : null;
+      report = result;
+      above.update(result);
+      below.update(result);
+      help.lastElementChild!.before(ratingHelp(result.gameRatingFit));
+      moments = result.summary.moves.map(m => m.ply);
+      labels.children[0]!.append(counts(result.white));
+      labels.children[1]!.append(counts(result.black));
+      chart = advantage(result, go, revealBoard);
+      graph.replaceChildren(block("legend", el("b", vocab.winChance), el("span", title(ownerColor) + " above"), chart.readout), chart.area);
+      result.moves.forEach((move, i) => {
+        const step = moveButtons[i]!;
+        step.tabIndex = -1;
+        step.append(gradeBadge(move.grade));
+        step.title = gradeTitle(move);
+        step.setAttribute("aria-label", `${move.moveNumber} ${move.color} ${move.san}, ${step.title}`);
+      });
+      // Open on the move every page leads with: the primary lesson, else the biggest mistake.
+      if (!navigated) current = result.summary.primary ?? result.summary.biggest ?? 0;
+      if (!explore.active) present(undefined, navigated);
+    },
+  };
+}

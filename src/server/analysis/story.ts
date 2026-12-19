@@ -44,6 +44,7 @@ export interface Story {
   readonly source: "review" | "preview";
   readonly lesson?: MomentKind;
   readonly practiceId?: string;
+  readonly playedMovePasses?: boolean;
   readonly recovery?: {
     moveNumber: number;
     win: number;

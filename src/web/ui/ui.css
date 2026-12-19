@@ -1,0 +1,105 @@
+/*
+ * Chess Sense components: button, segmented control, board frame, page section and
+ * loading / empty / error states. Built by the helpers in this folder; the older class names
+ * (.button-primary, .control, .quiet, .puzzle-modes, .rv-tabs, .an-tabs) are the same components.
+ *
+ * Rules under "#app" pin the parts no area may change: height, radius, type size and weight.
+ */
+
+/* === Button: primary, secondary, quiet. One height. ===
+   Plain selector lists, so each class keeps its own low specificity and a screen can still
+   place or hide a button; only the pinned block below is beyond an area's reach. */
+.ui-button, .button-primary, .puzzle-primary, .control, .access-form button, .drill-card button, .drill-controls button {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
+  min-height: var(--control-h); padding: 0 18px; border: 0; border-radius: var(--r);
+  background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink);
+  font: var(--w-medium) var(--t-ui)/1.2 var(--font); text-decoration: none; cursor: pointer;
+  transition: transform var(--dur-press) var(--ease-out);
+}
+.ui-button[data-kind="primary"], .button-primary, .puzzle-primary, .access-form button {
+  padding: 0 var(--space-5); background: var(--action); color: var(--action-ink); box-shadow: none;
+  font-weight: var(--w-bold);
+}
+#app a.ui-button, #app a.button-primary, #app a.control { text-decoration: none; }
+.ui-button[data-kind="quiet"], .control.quiet, .quiet {
+  box-shadow: none; padding: 0 2px; background: none;
+  text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 6px; text-decoration-color: var(--ink-3);
+}
+#app a.ui-button[data-kind="quiet"], #app a.control.quiet { text-decoration: underline; }
+.ui-button:active:not(:disabled), .button-primary:active:not(:disabled), .puzzle-primary:active:not(:disabled), .control:active:not(:disabled),
+.access-form button:active:not(:disabled), .drill-card button:active:not(:disabled), .drill-controls button:active:not(:disabled) { transform: scale(.97); }
+.ui-button:disabled, .button-primary:disabled, .puzzle-primary:disabled, .control:disabled, .drill-card button:disabled, .drill-controls button:disabled { opacity: .45; cursor: default; }
+.access-form button:disabled { opacity: .6; cursor: wait; }
+.control[aria-pressed="true"], .drill-card button[aria-pressed="true"] { background: var(--ink); color: var(--page); }
+@media (hover: hover) and (pointer: fine) {
+  .ui-button[data-kind="primary"]:hover:not(:disabled), .button-primary:hover:not(:disabled), .puzzle-primary:hover:not(:disabled), .access-form button:hover:not(:disabled) { background: var(--action-hover); }
+  .control:hover:not(:disabled):not([aria-pressed="true"]):not(.quiet), .drill-card button:hover:not(:disabled), .drill-controls button:hover:not(:disabled) { background: var(--surface); }
+  .ui-button[data-kind="quiet"]:hover, .quiet:hover, .review-link:hover { text-decoration-color: var(--ink); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-button:active:not(:disabled), .button-primary:active:not(:disabled), .puzzle-primary:active:not(:disabled), .control:active:not(:disabled),
+  .access-form button:active:not(:disabled), .drill-card button:active:not(:disabled), .drill-controls button:active:not(:disabled) { transform: none; }
+}
+/* Pinned: no screen gets its own button size or corner. Only the primary is bold; a
+   secondary or quiet button built by ui/button.ts keeps the medium weight of .control. */
+#app :is(.ui-button, .button-primary, .puzzle-primary), #login button, .welcome-link {
+  min-height: var(--control-h); border-radius: var(--r);
+}
+#app :is(.control, .drill-controls button) { border-radius: var(--r); }
+#app :is(.ui-button[data-kind="primary"], .button-primary, .puzzle-primary), #login button, .welcome-link {
+  font-size: var(--t-ui); font-weight: var(--w-bold);
+}
+
+/* === Segmented control: one look for tabs and mode switches. === */
+:is(.ui-seg, .puzzle-modes, .rv-tabs, .an-tabs) {
+  display: inline-flex; align-items: stretch; gap: 2px; padding: 0 3px; margin: 0; border: 0;
+  background: var(--surface); border-radius: var(--r);
+}
+:is(.ui-seg, .puzzle-modes, .rv-tabs, .an-tabs) > :is(a, button) {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  /* The whole 44px of the track is the tap target; the selected plate is drawn 3px inside it. */
+  position: relative; isolation: isolate;
+  min-height: var(--control-h); min-width: 44px; padding: 0 14px; border: 0; border-radius: var(--r);
+  background: none; color: var(--ink-2); box-shadow: none;
+  font: var(--w-medium) var(--t-ui)/1.2 var(--font); font-variant-numeric: tabular-nums;
+  text-decoration: none; white-space: nowrap; cursor: pointer;
+}
+#app :is(.ui-seg, .rv-tabs, .an-tabs) > :is(a, button):is([aria-current], [aria-pressed="true"], [aria-selected="true"]),
+:is(.ui-seg, .puzzle-modes) > a[aria-current] {
+  background: none; color: var(--ink); font-weight: var(--w-bold); box-shadow: none;
+}
+#app :is(.ui-seg, .rv-tabs, .an-tabs) > :is(a, button):is([aria-current], [aria-pressed="true"], [aria-selected="true"])::before,
+:is(.ui-seg, .puzzle-modes) > a[aria-current]::before {
+  content: ""; position: absolute; inset: 3px 0; z-index: -1; border-radius: var(--r);
+  background: var(--page); box-shadow: inset 0 0 0 1px var(--ink);
+}
+:is(.ui-seg, .puzzle-modes, .rv-tabs, .an-tabs) svg { width: 17px; height: 17px; flex: none; }
+@media (hover: hover) and (pointer: fine) {
+  :is(.ui-seg, .puzzle-modes, .rv-tabs, .an-tabs) > :is(a, button):hover { color: var(--ink); }
+}
+
+/* === Board frame: every board sits on the same edge with the same corner. ===
+   The squares carry the edge; .ui-board (ui/board-frame.ts) is the holder around them, which
+   may add the win-chance rail (.an-evaluated, analysis/shared/shared.css). The page column is
+   not a component: `main` takes --page-wide and --gutter in styles.css. */
+:is(.board.bd, .an-stage) { border-radius: var(--r); box-shadow: var(--board-edge); }
+.ui-board { min-width: 0; }
+
+/* === States: loading, empty, error. One sentence, at most one action, the same on every route. === */
+.ui-state {
+  display: grid; justify-items: start; gap: var(--space-3); max-width: var(--page-read);
+  padding-block: var(--space-5); color: var(--ink-2); font-size: var(--t-body); line-height: 1.45;
+}
+.ui-state-title { color: var(--ink); font-size: var(--t-head); font-weight: var(--w-medium); letter-spacing: -.02em; line-height: 1.2; }
+.ui-state-text { margin: 0; max-width: 52ch; }
+#app .ui-state[data-state="error"] .ui-state-text { color: var(--mistake); }
+.ui-state[data-state="loading"] .ui-state-text { display: inline-flex; align-items: center; }
+/* Loading with a board: an empty board holds the place the position will take. */
+.ui-state-board {
+  width: min(100%, 360px); aspect-ratio: 1; border-radius: var(--r); box-shadow: var(--board-edge);
+  background: repeating-conic-gradient(var(--board-dark) 0 25%, var(--board-light) 0 50%) 0 0 / 25% 25%;
+  opacity: .45;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ui-state { animation: m-fade-in 200ms ease-out both; }
+}

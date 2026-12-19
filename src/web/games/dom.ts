@@ -1,4 +1,7 @@
-import type { GameRecord } from "../../domain/types.ts";
+import type { GameSummary } from "../../domain/game-sheet.ts";
+import type { GameRecord, MomentRecord } from "../../domain/types.ts";
+import { symbolNode } from "../symbols.ts";
+import { gradeMarks, gradeName, mistakeLabel, savedGrade, vocab } from "../vocab.ts";
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, ...children: Array<Node | string>) {
   const node = document.createElement(tag);
@@ -57,7 +60,7 @@ export function swing(before: number, after: number, trace?: SVGSVGElement, note
   bar.setAttribute("aria-hidden", "true");
   const figures = el("span", el("strong", `${from}%`), " → ", el("strong", `${to}%`));
   figures.className = "swing-figures";
-  const block = el("p", el("span", "Win chance"), figures, trace ?? bar);
+  const block = el("p", el("span", vocab.winChance), figures, trace ?? bar);
   block.className = "swing";
   block.dataset.direction = to < from ? "drop" : "gain";
   if (note) {
@@ -73,9 +76,19 @@ export function moveNumberText(moveNumber: number, color: GameRecord["color"]) {
   return `${moveNumber}${color === "black" ? "…" : "."}`;
 }
 
-/** The annotation a turning point earns: "??" for a blunder-sized drop, "?" for a mistake. */
-export function annotation(kind: string) {
-  return kind === "mistake" ? "?" : "??";
+export function annotation(moment: Pick<MomentRecord, "kind" | "ply">, summary?: GameSummary | null) {
+  const grade = savedGrade(moment.kind, moment.ply, summary);
+  return grade && grade !== "good" ? gradeMarks[grade] : "";
+}
+
+/** One grade and at most one cause. A tactic symbol like ! would contradict the grade. */
+export function mistakeTag(moment: MomentRecord, summary?: GameSummary | null) {
+  const grade = savedGrade(moment.kind, moment.ply, summary);
+  const tag = el("p", el("b", mistakeLabel(moment.kind, moment.ply, summary)));
+  tag.className = "tag";
+  if (grade === "blunder" || grade === "mistake") tag.prepend(symbolNode(grade));
+  else if (grade && grade !== "good") tag.prepend(gradeMarks[grade]);
+  return tag;
 }
 
 /** "4… g6??" set large, with the marks in the mistake colour. */
@@ -88,7 +101,9 @@ export function annotatedMove(moveNumber: number, color: GameRecord["color"], sa
   node.className = "annot";
   // Reserve space for the move number and punctuation even on long promotions.
   node.style.setProperty("--move-length", String(san.length));
-  node.setAttribute("aria-label", `Move ${moveNumber} for ${color === "black" ? "Black" : "White"}, ${san}, ${mark === "??" ? "a blunder" : mark === "?" ? "a mistake" : "a good move"}`);
+  const grade = (Object.keys(gradeMarks) as (keyof typeof gradeMarks)[]).find(key => gradeMarks[key] === mark);
+  const label = grade ? ", " + gradeName[grade].toLowerCase() : "";
+  node.setAttribute("aria-label", `Move ${moveNumber} for ${color === "black" ? "Black" : "White"}, ${san}${label}`);
   return node;
 }
 

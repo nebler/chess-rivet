@@ -239,12 +239,17 @@ export class SupervisedEngineService implements EngineService {
       throw new EngineTimeoutError();
     }
 
-    // Only standalone, unrestricted, cold, single-thread background searches
-    // are interchangeable. A move history changes repetition semantics.
+    // Background scans may share normalized positions. For a fixed-budget
+    // interactive retry, require the exact FEN, repetition history and root move.
     const normalized = lane === "background" && !request.history?.length &&
       request.searchMove === undefined && request.searchMoves === undefined && profile.resetHashPerEval && profile.threads === 1
       ? normalizeFen(request.fen) : null;
-    const cacheKey = normalized === null ? null : JSON.stringify([
+    const retry = lane === "judge" && profile.resetHashPerEval && profile.threads === 1
+      && request.searchNodes !== undefined && request.searchMoves === undefined;
+    const cacheKey = retry ? JSON.stringify([
+      "judge", request.fen, request.history ?? [], request.searchMove ?? null,
+      computeProfileHash(profile), request.searchNodes,
+    ]) : normalized === null ? null : JSON.stringify([
       normalized,
       computeProfileHash(profile),
       request.searchNodes ?? null,

@@ -1,9 +1,14 @@
 import { legalTargets, type Destination } from "../../boardTargets.ts";
 import { boardGrip, dragging, gripOffsetY, navigateBoard, type BoardGrip } from "../../boardGrip.ts";
-import { Chess, type Square } from "chess.js";
+import { gradeMarks, gradeName } from "../../vocab.ts";
+import type { MoveGrade } from "../../../server/analysis/review-types.ts";
+import { travel } from "./step.ts";
+import { Chess, type Move, type Square } from "chess.js";
 import { attachMarks, buildArrow, pos } from "../../marks.ts";
 import { playSound } from "../../boardTools.ts";
+import { describePressure, pressure } from "./pressure.ts";
 import "./shared.css";
+import "./pressure.css";
 
 /**
  * The Analysis board. Pieces are their own elements, so a move slides and a capture fades;
@@ -25,7 +30,27 @@ type Gesture = "key" | "tap" | "drop";
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 export const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+export function gradeBadge(grade: MoveGrade) {
+  const badge = document.createElement("span");
+  badge.className = "an-grade";
+  badge.dataset.grade = grade;
+  badge.title = gradeName[grade];
+  badge.setAttribute("aria-label", badge.title);
+  if (grade === "book") {
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("viewBox", "0 0 16 16");
+    icon.setAttribute("aria-hidden", "true");
+    const pages = document.createElementNS(icon.namespaceURI, "path");
+    pages.setAttribute("d", "M8 4Q5 2 1 3V13Q5 12 8 14Q11 12 15 13V3Q11 2 8 4V14");
+    icon.append(pages);
+    badge.append(icon);
+  } else badge.textContent = { ...gradeMarks, good: "✓", best: "★", forced: "!" }[grade];
+  return badge;
+}
+
 export class Stage {
+  readonly #arrows = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  #settle: (() => void) | undefined;
   readonly el: HTMLElement;
   readonly #black: boolean;
   readonly #under: HTMLElement;
@@ -33,6 +58,9 @@ export class Stage {
   readonly #over: HTMLElement;
   readonly #at = new Map<string, HTMLImageElement>();
   #fen = new Chess().fen();
+  #pressure: HTMLElement | null = null;
+  /** Where the inspection text goes instead of straight under the board, when a screen needs that place. */
+  pressureHost: (() => HTMLElement | null) | null = null;
   #play: PlayOptions | null = null;
   #selected: string | null = null;
   #targets = new Map<string, Destination>();
@@ -51,6 +79,9 @@ export class Stage {
     this.#under = layer("an-stage-under");
     this.#pieces = layer("an-stage-pieces");
     this.#over = layer("an-stage-over");
+    this.#arrows.setAttribute("viewBox", "0 0 8 8");
+    this.#arrows.setAttribute("class", "an-arrows");
+    this.#arrows.setAttribute("aria-hidden", "true");
     this.el.append(this.#under, this.#pieces, this.#over);
     if (options.coords) this.#coords();
     const marks = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -77,7 +108,9 @@ export class Stage {
 
   /** Show a position at once, and clear every mark. */
   set(fen: string) {
+    this.#settle?.();
     this.#endDrag(true);
+    this.inspectable(false);
     this.el.dispatchEvent(new Event("clear-marks"));
     this.#fen = fen;
     this.#selected = null;
@@ -102,51 +135,74 @@ export class Stage {
     let made;
     try { made = chess.move({ from: move.from, to: move.to, promotion: move.promotion ?? move.san?.match(/=([QRBN])/)?.[1]?.toLowerCase() ?? "q" }); }
     catch { return; }
-    this.el.dispatchEvent(new Event("clear-marks"));
-    // Film playback needs time to read. A drop has already travelled the full distance.
     const ms = !animate || reduced() || this.#gesture === "key" || this.#gesture === "drop"
       ? 0 : this.#gesture === "tap" ? TAP_MS : MOVE_MS;
-    this.#fen = chess.fen();
-    this.#selected = null;
-    this.#clear(".an-dest");
-    const img = this.#at.get(made.from);
-    const takenAt = made.isEnPassant() ? `${made.to[0]}${made.from[1]}` : made.to;
-    const taken = made.captured ? this.#at.get(takenAt) : undefined;
-    if (taken) {
-      this.#at.delete(takenAt);
-      taken.classList.remove("is-returning");
-      if (!ms) taken.remove();
-      else {
-        taken.classList.add("is-taken");
-        if (ms === TAP_MS) taken.classList.add("is-quick");
-        setTimeout(() => taken.remove(), ms);
-      }
+    return this.#travel(made, false, ms);
+  }
+
+  /** Replay the final ply of a jump, or undo one ply from its recorded position. */
+  step(move: Move, reverse = false) {
+    const start = reverse ? move.after : move.before;
+    if (this.#fen !== start) this.set(start);
+    void this.#travel(move, reverse, reduced() ? 0 : 225);
+  }
+
+  async #travel(move: Move, reverse: boolean, ms: number) {
+    this.#settle?.();
+    this.#endDrag(true);
+    this.inspectable(false);
+    this.el.dispatchEvent(new Event("clear-marks"));
+    this.#select(null);
+    const { slides, capture, promoteTo, fen } = travel(move, reverse);
+    // Commit the logical position immediately. The next step can synchronously
+    // finish this one, including a promotion, before looking up its own pieces.
+    this.#fen = fen;
+    const animations: Animation[] = [];
+    const moving: HTMLImageElement[] = [];
+    const taken = capture && !reverse ? this.#at.get(capture.at) : undefined;
+    if (capture && taken) {
+      this.#at.delete(capture.at);
+      taken.classList.add("is-taken");
+      if (ms) animations.push(taken.animate({ opacity: [1, 0] }, { delay: ms * .48, duration: ms * .44, fill: "both" }));
     }
-    const shift = (piece: HTMLImageElement, from: string, to: string, promotion?: string) => {
+    for (const { from, to } of slides) {
+      const piece = this.#at.get(from);
+      if (!piece) continue;
       this.#at.delete(from);
       this.#at.set(to, piece);
+      moving.push(piece);
       piece.classList.remove("is-returning");
-      if (ms) {
-        piece.classList.add("is-moving");
-        if (ms === TAP_MS) piece.classList.add("is-quick");
-      }
       this.#place(piece, to);
-      const finish = () => {
-        piece.classList.remove("is-moving", "is-quick");
-        if (promotion) piece.src = pieceSrc(made.color, promotion);
-      };
-      if (ms) setTimeout(finish, ms);
-      else finish();
-    };
-    if (img) shift(img, made.from, made.to, made.promotion);
-    if (made.isKingsideCastle() || made.isQueensideCastle()) {
-      const rank = made.color === "w" ? "1" : "8";
-      const [from, to] = made.isKingsideCastle() ? [`h${rank}`, `f${rank}`] : [`a${rank}`, `d${rank}`];
-      const rook = this.#at.get(from);
-      if (rook) shift(rook, from, to);
+      if (!ms) continue;
+      piece.classList.add("is-moving");
+      const [x, y] = this.#xy(from), [u, v] = this.#xy(to);
+      const start = `translate(${(x - u) * 100}%, ${(y - v) * 100}%)`;
+      animations.push(piece.animate({ transform: [start, "translate(0%, 0%)"] },
+        { duration: ms, easing: "cubic-bezier(.27,.05,.22,1)" }));
     }
-    this.wash(made.from, made.to);
+    if (capture && reverse) {
+      const restored = pieceImage(capture.color, capture.type);
+      this.#place(restored, capture.at);
+      this.#at.set(capture.at, restored);
+      this.#pieces.append(restored);
+      if (ms) animations.push(restored.animate({ opacity: [0, 1] }, { delay: ms * .22, duration: ms * .62, fill: "both" }));
+    }
+    if (!reverse) this.wash(move.from, move.to);
+    const finish = () => {
+      for (const animation of animations) animation.cancel();
+      for (const piece of moving) piece.classList.remove("is-moving");
+      taken?.remove();
+      if (promoteTo && moving[0]) moving[0].src = pieceSrc(move.color, promoteTo);
+      this.#settle = undefined;
+    };
+    this.#settle = finish;
     if (ms) await wait(ms);
+    if (this.#settle === finish) finish();
+  }
+
+  /** A lesson can mute unrelated pieces while retaining the complete position. */
+  spotlight(squares: ReadonlySet<string> | null) {
+    for (const [square, img] of this.#at) img.classList.toggle("an-muted", !!squares && !squares.has(square));
   }
 
   /** Tint the two squares of the last move. */
@@ -194,38 +250,43 @@ export class Stage {
     this.#under.append(path);
   }
 
-  /** The same bent route as the review board for a knight fork. */
-  knightArrow(from: string, to: string, tone: Tone) {
-    const geometry = buildArrow(pos(from, this.#black), pos(to, this.#black), false, .36);
-    if (!geometry) return;
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("class", `an-knight-arrow t-${tone}`);
-    svg.setAttribute("viewBox", "0 0 8 8");
-    svg.setAttribute("aria-hidden", "true");
-    const path = document.createElementNS(svg.namespaceURI, "path");
-    path.setAttribute("d", geometry.d);
-    svg.append(path);
-    this.#over.append(svg);
+  #path(d: string, classes: string) {
+    if (!this.#arrows.parentElement) this.#over.prepend(this.#arrows);
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("class", classes);
+    path.setAttribute("d", d);
+    this.#arrows.append(path);
+    return path;
   }
 
-  /** An arrow from square to square. `thin` is for supporting arrows (guards, other options). */
+  knightArrow(from: string, to: string, tone: Tone) {
+    const shape = buildArrow(pos(from, this.#black), pos(to, this.#black), false, 0, 0);
+    if (shape) this.#path(shape.d, "an-knight-arrow t-" + tone);
+  }
+
+  /** One silhouette per arrow so the head and shaft share a single opacity. */
   arrow(from: string, to: string, tone: Tone, options: { thin?: boolean; delay?: number; stopShort?: boolean } = {}) {
-    const [x1, y1] = this.#xy(from).map((v) => v + 0.5) as [number, number];
-    const [x2, y2] = this.#xy(to).map((v) => v + 0.5) as [number, number];
-    const length = Math.hypot(x2 - x1, y2 - y1);
-    if (!length) return;
-    const ux = (x2 - x1) / length, uy = (y2 - y1) / length;
-    const short = length < 1.5 && !options.stopShort;
-    const start = short ? 0 : 0.3, end = options.stopShort ? 0.4 : short ? 0.31 : 0.12;
-    const el = document.createElement("div");
-    el.className = `an-arrow t-${tone}${options.thin ? " thin" : ""}`;
-    el.style.left = `${((x1 + ux * start) / 8) * 100}%`;
-    el.style.top = `${((y1 + uy * start) / 8) * 100}%`;
-    el.style.width = `${((length - start - end) / 8) * 100}%`;
-    el.style.rotate = `${Math.atan2(uy, ux)}rad`;
-    if (options.delay) el.style.transitionDelay = `${options.delay}ms`;
-    el.append(document.createElement("i"));
-    this.#over.append(el);
+    const [x, y] = this.#xy(from), [u, v] = this.#xy(to);
+    const length = Math.hypot(u - x, v - y) - (options.stopShort ? .36 : 0);
+    if (length <= 0) return;
+    const stem = options.thin ? .059 : .078;
+    const wing = options.thin ? .175 : .218;
+    const base = length - (options.thin ? .30 : .36);
+    const d = `M0 ${-stem}H${base}V${-wing}L${length} 0 ${base} ${wing}V${stem}H0A${stem} ${stem} 0 0 1 0 ${-stem}Z`;
+    const path = this.#path(d, "an-arrow t-" + tone);
+    path.setAttribute("transform", `translate(${x + .5} ${y + .5}) rotate(${Math.atan2(v - y, u - x) * 180 / Math.PI})`);
+    if (options.delay) path.style.transitionDelay = options.delay + "ms";
+    return path;
+  }
+
+  badge(square: string, grade: MoveGrade) {
+    this.#clear(".an-badge");
+    const corner = this.#cell("an-badge", square);
+    const [x, y] = this.#xy(square);
+    corner.classList.toggle("edge", x === 7);
+    corner.classList.toggle("top", y === 0);
+    corner.append(gradeBadge(grade));
+    this.#over.append(corner);
   }
 
   /** A small label in a square's corner, e.g. a win chance. */
@@ -239,7 +300,9 @@ export class Stage {
 
   /** Remove arrows, rings, tags and washes. */
   clear() {
+    this.#dismissPressure();
     this.#under.replaceChildren();
+    this.#arrows.replaceChildren();
     this.#over.replaceChildren();
   }
 
@@ -259,7 +322,50 @@ export class Stage {
     this.#keys(null, pick);
   }
 
+  /** Opt in only on a revealed replay frame. Advancing or entering practice ends inspection. */
+  inspectable(enabled: boolean, history?: (square: Square) => string | undefined) {
+    if (this.#pressure) {
+      this.#dismissPressure();
+      this.#pressure.remove();
+      this.#pressure = null;
+      this.#clear(".an-inspect");
+      this.el.removeAttribute("aria-description");
+      this.el.setAttribute("role", "img");
+    }
+    if (!enabled || this.#play || this.el.querySelector(".an-key")) return;
+    const panel = this.#pressure = layer("an-pressure");
+    panel.setAttribute("role", "status");
+    const host = this.pressureHost?.();
+    if (host) host.replaceChildren(panel); else this.el.after(panel);
+    this.el.setAttribute("role", "group");
+    this.el.setAttribute("aria-description", "Select any square to see who covers it. Select again or press Escape to close.");
+    const board = new Chess(this.#fen);
+    this.#keys(null, square => {
+      const same = panel.dataset.square === square;
+      this.#dismissPressure();
+      if (same) return;
+      panel.dataset.square = square;
+      this.el.classList.add("is-inspecting");
+      this.#under.append(this.#cell("an-pressure-mark an-pressure-target", square));
+      const info = pressure(board, square);
+      for (const { squares, tone } of info.groups) for (const from of squares) {
+        this.#under.append(this.#cell("an-pressure-mark t-" + tone, from));
+        this.arrow(from, square, tone, { thin: true, stopShort: true })?.classList.add("an-pressure-mark");
+      }
+      describePressure(panel, info, history?.(square));
+    });
+  }
+
+  #dismissPressure() {
+    if (!this.#pressure?.dataset.square) return;
+    this.#clear(".an-pressure-mark");
+    this.el.classList.remove("is-inspecting");
+    delete this.#pressure.dataset.square;
+    this.#pressure.replaceChildren();
+  }
+
   playable(options: PlayOptions | null) {
+    this.inspectable(false);
     this.#endDrag(true);
     this.#clear(".an-key, .an-promote");
     this.el.setAttribute("role", options ? "group" : "img");
@@ -287,7 +393,7 @@ export class Stage {
       const piece = chess.get(square);
       button.dataset.square = square;
       if (piece?.color === color) button.setAttribute("aria-pressed", "false");
-      if (pick) button.classList.add("an-pick");
+      if (pick) button.classList.add(this.#pressure ? "an-inspect" : "an-pick");
       button.dataset.label = square + (piece ? ` ${piece.color === "w" ? "white" : "black"} ${names[piece.type]}` : " empty");
       button.setAttribute("aria-label", button.dataset.label);
       this.#place(button, square);
@@ -297,7 +403,7 @@ export class Stage {
         button.tabIndex = 0;
       };
       button.onkeydown = e => {
-        if (e.key === "Escape") { this.#endDrag(true); this.#select(null); return; }
+        if (e.key === "Escape") { this.#dismissPressure(); this.#endDrag(true); this.#select(null); return; }
         navigateBoard(e, keys, button, !!this.#drag);
       };
       button.onclick = e => {
@@ -400,6 +506,7 @@ export class Stage {
     const piece = chess.get(from as Square);
     const img = this.#at.get(from);
     if (!piece || !img || piece.color !== this.#play.color || chess.turn() !== this.#play.color) { this.#select(null); return; }
+    this.#settle?.();
     e.preventDefault();
     this.el.setPointerCapture(e.pointerId);
     this.#drag = {

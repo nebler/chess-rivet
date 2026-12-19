@@ -106,6 +106,9 @@ try {
 
           if (page.url() !== "about:blank") await page.evaluate(() => sessionStorage.clear());
           await open("/");
+          await page.waitForSelector(".welcome-position .an-stage");
+          await capture("welcome");
+          await open("/games");
           await capture("sign-in");
           await page.$eval("[name=player]", (node, value) => { (node as HTMLInputElement).value = value; }, player);
           await page.$eval("[name=token]", (node, value) => { (node as HTMLInputElement).value = value; }, token);

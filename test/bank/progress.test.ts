@@ -5,6 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { RawAccess } from "rivetkit/db";
 import { expect, it } from "vitest";
 import { migrateBankSchema } from "../../src/actors/bank/schema.ts";
+import type { PracticeCache } from "../../src/actors/bank/practice.ts";
 import { BankStore } from "../../src/actors/bank/store.ts";
 import { hashPgn } from "../../src/domain/game-identity.ts";
 import type { GameInsight, ImportedGame, MomentRecord } from "../../src/domain/types.ts";
@@ -81,10 +82,81 @@ it("returns empty progress for a bank without reviews or practice receipts", asy
       totals: { gamesReviewed: 0, moments: 0, byKind: { "missed-threat": 0, "thrown-win": 0, blunder: 0 }, byMotif: {} },
       lastGames: { gamesReviewed: 0, moments: 0, byKind: { "missed-threat": 0, "thrown-win": 0, blunder: 0 }, byMotif: {}, limit: 2 },
       weekly: [], practiceByTheme: [],
+      ownPractice: { waiting: 0, learning: 0, fixed: 0, nextMomentId: null },
     });
   } finally {
     await sql.close();
   }
+});
+
+it("queues current eligible mistakes once, including unpublished drills, and counts retries only once", async () => {
+  const sql = openDatabase();
+  try {
+    await migrateBankSchema(sql);
+    const store = new BankStore(sql);
+    for (const id of ["1", "2", "3"]) {
+      const record = game(id, `2026-11-2${id}T12:00:00Z`);
+      const sample = moment(record, profileId, { kind: "blunder", motif: ["fork", "pin"],
+        fen: "6k1/5ppp/8/8/8/8/5PPP/4R1K1 " + (id === "1" ? "b" : "w") + " - - 0 23" });
+      await commit(store, record, profileId, [{ ...sample, evidence: { ...sample.evidence,
+        bestLine: [{ uci: "d2d4", san: "d4", from: "d2", to: "d4", fen: "fixture" }], tacticalLesson: id !== "3" } }]);
+    }
+    const queue = async () => (await getPlayerProgress(sql, settings)).ownPractice;
+    await sql.execute("DELETE FROM drills WHERE moment_id='rematch:1:ply:0'");
+    expect(await queue()).toEqual({ waiting: 2, learning: 0, fixed: 0, nextMomentId: "rematch:2:ply:0" });
+    await sql.execute("UPDATE drills SET generation=3 WHERE moment_id='rematch:2:ply:0'");
+    expect(await queue()).toMatchObject({ waiting: 2, learning: 0, fixed: 0, nextMomentId: "rematch:1:ply:0" });
+    await sql.execute("UPDATE drills SET streak=4, generation=4 WHERE moment_id='rematch:2:ply:0'");
+    expect(await queue()).toEqual({ waiting: 1, learning: 0, fixed: 1, nextMomentId: "rematch:1:ply:0" });
+    await store.importGame({ ...game("1", "2026-11-21T12:00:00Z"), pgnHash: "changed" }, profileId, now);
+    expect(await queue()).toEqual({ waiting: 0, learning: 0, fixed: 1, nextMomentId: null });
+  } finally { await sql.close(); }
+});
+
+it("resumes a cold practice index after a restart without publishing partial counts", async () => {
+  const sql = openDatabase();
+  try {
+    await migrateBankSchema(sql);
+    const store = new BankStore(sql);
+    for (const id of ["1", "2", "3", "4", "5"]) {
+      const record = game(id, `2026-11-2${id}T12:00:00Z`);
+      await commit(store, record, profileId, []);
+    }
+    let snapshot: Awaited<ReturnType<PracticeCache["readCached"]>> = null;
+    const disk: PracticeCache = {
+      version: "fixture", readCached: async () => snapshot,
+      storeCached: async (_, data) => { snapshot = data; },
+    };
+    const first = await getPlayerProgress(sql, settings, {}, disk);
+    expect(first.practicePending).toBe(true);
+    expect(first.ownPractice).toBeUndefined();
+    expect(first.totals.gamesReviewed).toBe(5);
+    expect(Object.keys(snapshot!)).toHaveLength(3);
+    const resumed = await getPlayerProgress(sql, settings, {}, disk);
+    expect(resumed.practicePending).toBeUndefined();
+    expect(resumed.ownPractice).toEqual({ waiting: 0, learning: 0, fixed: 0, nextMomentId: null });
+    expect(Object.keys(snapshot!)).toHaveLength(5);
+  } finally { await sql.close(); }
+});
+
+it("shares spacing across five identical boards, ignoring the halfmove and move counters", async () => {
+  const sql = openDatabase();
+  try {
+    await migrateBankSchema(sql);
+    const store = new BankStore(sql);
+    for (const id of ["1", "2", "3", "4", "5"]) {
+      const record = game(id, `2026-11-2${id}T12:00:00Z`);
+      const sample = moment(record, profileId, { kind: "blunder", fen: `6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - ${id} 2${id}` });
+      await commit(store, record, profileId, [{ ...sample, evidence: { ...sample.evidence, tacticalLesson: true,
+        bestLine: [{ uci: "d2d4", san: "d4", from: "d2", to: "d4", fen: "fixture" }] } }]);
+    }
+    const queue = async () => (await getPlayerProgress(sql, settings)).ownPractice;
+    expect(await queue()).toEqual({ waiting: 1, learning: 0, fixed: 0, nextMomentId: "rematch:5:ply:0" });
+    await sql.execute("UPDATE drills SET generation=4, streak=4 WHERE moment_id='rematch:1:ply:0'");
+    expect(await queue()).toEqual({ waiting: 0, learning: 0, fixed: 1, nextMomentId: null });
+    await sql.execute("UPDATE drills SET generation=1, due_at=? WHERE moment_id='rematch:3:ply:0'", now + 1);
+    expect(await queue()).toMatchObject({ waiting: 0, learning: 1, fixed: 0, nextMomentId: null });
+  } finally { await sql.close(); }
 });
 
 it("aggregates current reviews by UTC week and last games and counts finalized attempts once per theme", async () => {
@@ -478,4 +550,21 @@ it("pairs rated games by play time around first practice, counting a theme once 
       .toMatchObject({ gamesPerSide: 0, availableBefore: 0, availableAfter: 1, afterAffected: 0 });
     expect((await getPlayerProgress(sql, { ...input, selection: "rematch" })).recurrence).toBeUndefined();
   } finally { await sql.close(); }
+});
+
+it("keeps first and latest coach results per lesson even when retries arrive out of order", async () => {
+  const db = openDatabase();
+  try {
+    await migrateBankSchema(db);
+    const results = createMistakeBankActor().config.actions!.coachResults;
+    const ctx = { db } as unknown as Parameters<typeof results>[0];
+    const first = { id: "entry", plan: true, move: false, finish: null, hint: true, revealed: false, seconds: 4, at: now };
+    const retry = { ...first, move: true, hint: false, at: now + 1 };
+    expect(await results(ctx)).toEqual([]);
+    await results(ctx, retry);
+    await results(ctx, first);
+    await migrateBankSchema(db);
+    expect(await results(ctx)).toEqual([first, retry]);
+    expect(await results(ctx, { ...first, id: "counter" })).toHaveLength(3);
+  } finally { await db.close(); }
 });

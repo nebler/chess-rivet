@@ -1,6 +1,15 @@
+import { MOVE_TOLERANCE } from "../domain/threats.ts";
+import { CONVERSION_WIN } from "../domain/classify-conversion.ts";
+
 // Keep this predicate aligned with isTrainableMoment in src/puzzles/eligibility.ts.
 export const eligible = `m.best_uci IS NOT NULL AND m.best_uci <> m.played_uci
+  AND CASE WHEN m.kind='thrown-win' AND json_extract(m.evidence_json, '$.conversion.source') IS NOT NULL
+    THEN json_extract(m.evidence_json, '$.conversion.source')='tablebase' OR m.after_win < ${CONVERSION_WIN}
+    ELSE m.before_win - m.after_win > ${MOVE_TOLERANCE}
+      OR (json_extract(m.evidence_json, '$.mateAfter') < 0 AND coalesce(json_extract(m.evidence_json, '$.mateBefore'), 0) >= 0)
+    END
   AND json_extract(m.evidence_json, '$.bestLine[0].uci') = m.best_uci AND (
+    json_extract(m.evidence_json, '$.classifierVersion')='game-sheet-v1' OR
     (m.kind='missed-threat' AND json_extract(m.evidence_json, '$.threat.uci') IS NOT NULL) OR
     (m.kind='thrown-win' AND json_extract(m.evidence_json, '$.conversion.source') IS NOT NULL) OR
     (m.kind='missed-tactic' AND json_array_length(m.motif) > 0

@@ -1,3 +1,4 @@
+import { vocab } from "../vocab.ts";
 import type { MatchState, PlanEvidence } from "../../domain/types.ts";
 import type { Exploit } from "../../bot/strategy.ts";
 
@@ -62,5 +63,5 @@ export function matchCopy(plan: NonNullable<MatchState["plan"]>) {
   const { id, behavior, source, gamesSeen } = plan;
   const copy = id === "opening" ? openingCopy(behavior) : { text: planCopy[id] ?? behavior, counter: counters[id] };
   const origin = planOrigin(gamesSeen, source);
-  return { ...copy, label: source === "practice" ? "Your training plan" : origin ? `This game · ${origin}` : "This game" };
+  return { ...copy, label: origin && source !== "practice" ? `${vocab.nemesisPlan} · ${origin}` : vocab.nemesisPlan };
 }

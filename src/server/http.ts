@@ -1,3 +1,4 @@
+import { coachResult } from "../domain/coach.ts";
 import { MAX_LEVEL, MIN_LEVEL, START_LEVEL } from "../puzzles/blitz-level.ts";
 import { serveDrillWeb } from "../web/serve.ts";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
@@ -19,6 +20,11 @@ import type { ChessRegistry } from "../registry.ts";
 import { renderNemesis, renderTimeline } from "./views/launch.ts";
 import { kingHistory } from "./king-practice.ts";
 import { handleAnalysisRoute } from "./analysis/index.ts";
+import { claimVerifier } from "./analysis/claims.ts";
+import { analysisEngine } from "./analysis/engine.ts";
+import { engineStamp, readCached, sheetOf, storeCached, withBankReview } from "./analysis/game-cache.ts";
+import { withoutUnprovenSlips } from "./analysis/lesson-fact.ts";
+import { MAX_CLAIMS, tacticClaim, type ClaimCheck, type TacticClaim } from "../domain/tactic-check.ts";
 
 export const DEFAULT_MAX_JSON_BODY_BYTES = 64 * 1024;
 export const MAX_LIST_LIMIT = 500;
@@ -49,6 +55,8 @@ export interface HttpServerOptions {
   readonly enableNemesisGit?: boolean;
   /** Optional bounds/configuration for the mounted nemesis Git handler. */
   readonly nemesisGit?: Omit<NemesisGitHandlerOptions, "canonicalizePlayerId">;
+  /** Engine check for generated Coach tactics (default: local Stockfish with a disk cache). */
+  readonly verifyClaims?: (claims: readonly TacticClaim[]) => Promise<ClaimCheck[]>;
 }
 
 export interface RunningHttpServer {
@@ -228,6 +236,13 @@ export function createBankHttpHandler(
   const store = () => studies ??= new Studies(client, dir);
   const focus = (player: string) => (studies || existsSync(join(dir, "index.sqlite"))) ? store().focus(player)?.focus : undefined;
   const kingScans = new Map<string, ReturnType<typeof kingHistory>>();
+  let verifyClaims = options.verifyClaims;
+  const verifier = () => verifyClaims ??= claimVerifier({
+    analyse: (fen, o) => analysisEngine.analyse(fen, o),
+    read: key => readCached<ClaimCheck>(key),
+    store: (key, value) => storeCached(key, value),
+    stamp: engineStamp,
+  });
   const handler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const method = req.method ?? "GET";
     try {
@@ -348,6 +363,29 @@ export function createBankHttpHandler(
       // Fail quickly before the actor client starts its connection retries.
       if (rest.startsWith("drills/") && options.engineReady && !await options.engineReady()) {
         throw new HttpRequestError(503, "Puzzle service unavailable. Restart the Chess Rivet server and retry.");
+      }
+
+      if (rest === "coach" && (method === "GET" || method === "POST")) {
+        const input = method === "POST" ? coachResult(await readBoundedJsonBody(req, maxBodyBytes)) : null;
+        // coachResult validates the full generated spot ID, including its PGN hash and ply.
+        const lessons = ["rook-lift", "push", "pause", "back-rank", "entry", "tempo", "counter", "block", "race", "clearance"];
+        if (method === "POST" && (!input || (!input.id.startsWith("spot:") && !lessons.includes(input.id)))) {
+          throw new HttpRequestError(400, "Invalid lesson result");
+        }
+        const bank = client.mistakeBank.getOrCreate([playerId]);
+        sendJson(res, 200, await (input ? bank.coachResults(input) : bank.coachResults()), { "cache-control": "no-store" });
+        return;
+      }
+
+      // Generated tactics claim material. A short engine check decides whether a miss counts.
+      if (method === "POST" && rest === "coach/verify") {
+        const body = await readBoundedJsonBody(req, maxBodyBytes) as { claims?: unknown } | null;
+        const raw = body && Array.isArray(body.claims) ? body.claims : null;
+        if (!raw || !raw.length || raw.length > MAX_CLAIMS) throw new HttpRequestError(400, "Invalid claims");
+        const claims = raw.map(tacticClaim);
+        if (claims.some(c => !c)) throw new HttpRequestError(400, "Invalid claim");
+        sendJson(res, 200, { checks: await verifier()(claims as TacticClaim[]) }, { "cache-control": "no-store" });
+        return;
       }
 
       if (method === "GET" && rest === "king-practice") {
@@ -472,46 +510,22 @@ export function createBankHttpHandler(
         return;
       }
 
-      if (method === "GET" && rest === "review") {
-        const gameId = parseBoundedString(
-          "gameId",
-          url.searchParams.get("gameId") ?? undefined,
-          MAX_GAME_ID_LENGTH,
-        );
-        if (!gameId) {
-          sendJson(res, 400, { error: "Missing gameId query parameter" });
-          return;
-        }
-        const profileId = parseBoundedString(
-          "profileId",
-          url.searchParams.get("profileId") ?? undefined,
-          MAX_PROFILE_ID_LENGTH,
-        );
-        const bank = client.mistakeBank.getOrCreate([playerId]);
-        const review = await bank.getReview({
-          gameId,
-          ...(profileId !== undefined ? { profileId } : {}),
-        });
-        if (!review) {
-          sendJson(res, 404, { error: "Game not found", gameId });
-          return;
-        }
-        sendJson(res, 200, review);
-        return;
-      }
-
+      // Games and the game report read the bank's review here. Both spellings share one
+      // handler, which adds the same summary the Review and Analysis routes report.
       const gameReviewMatch = /^games\/(.+)\/review$/.exec(rest);
-      if (method === "GET" && gameReviewMatch) {
-        let decodedGameId: string;
-        try {
-          decodedGameId = decodeURIComponent(gameReviewMatch[1]!);
-        } catch {
-          sendJson(res, 400, { error: "Invalid gameId encoding" });
-          return;
+      if (method === "GET" && (rest === "review" || gameReviewMatch)) {
+        let rawGameId = url.searchParams.get("gameId") ?? undefined;
+        if (gameReviewMatch) {
+          try {
+            rawGameId = decodeURIComponent(gameReviewMatch[1]!);
+          } catch {
+            sendJson(res, 400, { error: "Invalid gameId encoding" });
+            return;
+          }
         }
-        const gameId = parseBoundedString("gameId", decodedGameId, MAX_GAME_ID_LENGTH);
+        const gameId = parseBoundedString("gameId", rawGameId, MAX_GAME_ID_LENGTH);
         if (!gameId) {
-          sendJson(res, 400, { error: "Invalid gameId" });
+          sendJson(res, 400, { error: gameReviewMatch ? "Invalid gameId" : "Missing gameId query parameter" });
           return;
         }
         const profileId = parseBoundedString(
@@ -522,13 +536,18 @@ export function createBankHttpHandler(
         const bank = client.mistakeBank.getOrCreate([playerId]);
         const review = await bank.getReview({
           gameId,
+          includeScan: true,
           ...(profileId !== undefined ? { profileId } : {}),
         });
         if (!review) {
           sendJson(res, 404, { error: "Game not found", gameId });
           return;
         }
-        sendJson(res, 200, review);
+        // The scan stays on the server. Its reading of the game goes out as the summary.
+        const { scan: _scan, ...body } = review;
+        const read = withBankReview(review);
+        const sheet = sheetOf(read);
+        sendJson(res, 200, { ...withoutUnprovenSlips(body, sheet), summary: sheet?.summary ?? null, bank: read.bankState ?? "missing" });
         return;
       }
 

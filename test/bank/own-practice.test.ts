@@ -1,0 +1,196 @@
+import { Chess } from "chess.js";
+import { expect, it } from "vitest";
+import { gamePractice, type PracticeCache } from "../../src/actors/bank/practice.ts";
+import { isTrainableMoment, playedMovePasses } from "../../src/puzzles/eligibility.ts";
+import { DrillStore } from "../../src/actors/bank/drills.ts";
+import { migrateBankSchema } from "../../src/actors/bank/schema.ts";
+import { BankStore } from "../../src/actors/bank/store.ts";
+import { DAY } from "../../src/domain/recall.ts";
+import { judgeMove } from "../../src/drill/judge.ts";
+import { getPlayerProgress } from "../../src/progress/query.ts";
+import { open } from "../drill/sqlite.ts";
+
+const now = Date.parse("2026-12-10T12:00Z");
+const board = new Chess();
+const played = board.move("Nh3");
+const game = {
+  gameId: "rematch:example", provider: "rematch", externalId: "example", pgnHash: "fixture", pgn: board.pgn(),
+  playedAt: now / 1000, color: "white", result: "loss", termination: "resigned", rated: false,
+  timeControl: "-", timeClass: null, myRating: 800, opponentRating: 800, opponent: "Test", opening: "", url: "",
+} as const;
+const id = game.gameId + ":ply:0";
+async function fixture() {
+  const sql = open(":memory:");
+  await migrateBankSchema(sql);
+  const store = new BankStore(sql), drills = new DrillStore(sql);
+  const progress = (at = now, profileId = "first") =>
+    getPlayerProgress(sql, { now: at, profileId, playerId: "owner", games: 1, weeks: 1 });
+  const review = async (profileId: string, pv = ["e2e4"]) => {
+    await store.importGame(game, profileId, now);
+    await store.enqueueReview(game.gameId, profileId);
+    const claim = await store.claimReviewSlice({ gameId: game.gameId, profileId, profileFingerprint: "recorded", now, leaseMs: 1000 });
+    const data = { ...claim!.review, totalSteps: 2, leaseUntil: 0 };
+    await store.checkpointReviewSlice({ ...data, nextCursor: 2, evaluations: [
+      { stepKey: "ply:0", fen: played.before, eval: { cp: 0, mate: false, pv }, evaluatedAt: now },
+      { stepKey: "ply:1", fen: played.after, eval: { cp: 500, mate: false, pv: ["e7e5"] }, evaluatedAt: now },
+    ] });
+    expect(await store.commitReviewMoments({ ...data, moments: [], now })).toBe(true);
+  };
+  return { sql, drills, review, progress };
+}
+
+it("grades a scan-only mistake, spaces misses and hints, and carries a clean solve across profiles", async () => {
+  const { sql, review, progress, drills } = await fixture();
+  try {
+    await review("first");
+    expect(await progress()).toMatchObject({ totals: { moments: 0 }, ownPractice: { waiting: 1, learning: 0, fixed: 0, nextMomentId: id } });
+    expect(await sql.execute("SELECT id FROM drill_assignments")).toHaveLength(0);
+    const answer = async (at: number, move: string, hinted = false) => {
+      const { assignment } = await drills.forMoment(at, "first", id);
+      expect(assignment).toMatchObject({ source: "own", fen: played.before, clearAnswer: false, context: { momentId: id, playedSan: "Nh3" } });
+      const input = { assignmentId: assignment!.id, attemptId: String(at), move, square: null, hinted };
+      return drills.submit(input, () => at, position => judgeMove(position, input, {
+        defaultProfileFingerprint: "recorded",
+        evaluate: async request => ({ cp: request.searchMove ? -500 : 0, mate: false, pv: [request.searchMove ?? "e2e4"] }),
+      }));
+    };
+    expect(await answer(now, "g1h3")).toMatchObject({ status: "graded", movePassed: false, clean: false });
+    expect((await progress(now + DAY - 1)).ownPractice).toEqual({ waiting: 1, learning: 0, fixed: 0, nextMomentId: null, retryAt: now + DAY });
+    expect((await progress(now + DAY)).ownPractice?.nextMomentId).toBe(id);
+    expect(await answer(now + DAY, "e2e4", true)).toMatchObject({ status: "graded", clean: false });
+    expect((await progress(now + DAY)).ownPractice).toMatchObject({ waiting: 1, learning: 0, fixed: 0, retryAt: now + 2 * DAY });
+    expect(await answer(now + 2 * DAY, "e2e4")).toMatchObject({ status: "graded", clean: true });
+    await drills.nextAlarm(now + 3 * DAY, "first");
+    await review("second");
+    expect((await progress(now + 3 * DAY, "second")).ownPractice).toEqual({ waiting: 0, learning: 1, fixed: 0, nextMomentId: id });
+    // A legacy database with a pruned assignment has only the receipt.
+    await sql.execute("UPDATE drills SET streak=0");
+    await sql.execute("ALTER TABLE drills DROP COLUMN solved");
+    await migrateBankSchema(sql);
+    expect((await progress(now + 3 * DAY, "second")).ownPractice?.learning).toBe(1);
+    let at = now + 2 * DAY;
+    expect((await progress(at, "second")).ownPractice?.retryAt).toBe(at + DAY);
+    expect(await answer(at + 1, "e2e4")).toMatchObject({ clean: true });
+    for (const days of [1, 3, 7]) {
+      at += days * DAY;
+      expect((await progress(at - 1, "second")).ownPractice).toEqual({ waiting: 0, learning: 1, fixed: 0, nextMomentId: null, retryAt: at });
+      expect((await progress(at, "second")).ownPractice?.nextMomentId).toBe(id);
+      expect(await answer(at, "e2e4")).toMatchObject({ clean: true });
+    }
+    expect((await progress(at, "second")).ownPractice).toEqual({ waiting: 0, learning: 0, fixed: 1, nextMomentId: null });
+    expect(await answer(++at, "g1h3")).toMatchObject({ clean: false });
+    expect((await progress(at, "second")).ownPractice).toEqual({ waiting: 0, learning: 1, fixed: 0, nextMomentId: null, retryAt: at + DAY });
+    const { assignment } = await drills.forMoment(at, "second", id);
+    await sql.execute("UPDATE games SET pgn_hash='different'");
+    expect(await drills.submit({ assignmentId: assignment!.id, attemptId: "stale", move: "e2e4", square: null },
+      () => at, async () => { throw Error("Stale PGN"); })).toEqual({ status: "expired" });
+  } finally { await sql.close(); }
+});
+
+it("rejects the original move even when its evaluation is within tolerance", async () => {
+  const { sql, drills, progress } = await fixture();
+  try {
+    const store = new BankStore(sql);
+    const board = new Chess("6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 23");
+    const original = board.move("Re2");
+    const pgn = board.pgn(), profileId = "first";
+    await store.importGame({ ...game, pgn }, profileId, now);
+    await store.enqueueReview(game.gameId, profileId);
+    const claim = await store.claimReviewSlice({ gameId: game.gameId, profileId, now, leaseMs: 1000 });
+    const data = { ...claim!.review, totalSteps: 2, leaseUntil: 0 };
+    const best = { cp: 9999, mate: true, mateIn: 1, pv: ["e1e8"] };
+    await store.checkpointReviewSlice({ ...data, nextCursor: 2, evaluations: [
+      { stepKey: "ply:0", fen: original.before, eval: best, evaluatedAt: now },
+      { stepKey: "ply:1", fen: original.after, eval: { cp: -1500, mate: false, pv: ["g8f8"] }, evaluatedAt: now },
+    ] });
+    await store.commitReviewMoments({ ...data, moments: [], now });
+    const [moment] = await gamePractice(sql, game.gameId, profileId);
+    expect(moment?.bestSan).toBe("Re8#");
+    const verdict = await judgeMove({ ...moment!, pgn, fingerprint: null }, {
+      move: original.lan, square: null, assignmentId: "example", attemptId: "example",
+    }, { evaluate: async request => request.searchMove ? { cp: 1500, mate: false, pv: [original.lan] } : best });
+    expect(verdict).toMatchObject({ status: "graded", movePassed: false, candidateLine: [{ san: "Re2" }, { san: "Kf8" }] });
+    expect(playedMovePasses(moment!)).toBe(true);
+    expect(isTrainableMoment(moment!)).toBe(false);
+    expect((await progress()).ownPractice?.waiting).toBe(0);
+    expect((await drills.forMoment(now, profileId, id)).assignment).toBeNull();
+  } finally { await sql.close(); }
+});
+
+it("never awards a clean solve for the game move even if a fresh search prefers it", async () => {
+  const { sql, drills, review, progress } = await fixture();
+  try {
+    await review("first");
+    for (const [move, passed] of [[played.lan, false], ["e2e4", true]] as const) {
+      const { assignment } = await drills.forMoment(now, "first", id);
+      const input = { assignmentId: assignment!.id, attemptId: move, move, square: null };
+      const receipt = await drills.submit(input, () => now, position => judgeMove(position, input, {
+        defaultProfileFingerprint: "recorded",
+        evaluate: async () => ({ cp: 0, mate: false, pv: [played.lan] }),
+      }));
+      expect(receipt).toMatchObject({ status: "graded", movePassed: passed, clean: passed });
+      expect((await progress()).ownPractice?.learning).toBe(Number(passed));
+    }
+    // A pre-migration miss reset the streak, but an older solve still belongs to this position.
+    await sql.execute("UPDATE drills SET streak=0, due_at=?", now + 1);
+    await sql.execute("ALTER TABLE drills DROP COLUMN solved");
+    await migrateBankSchema(sql);
+    expect((await progress()).ownPractice).toMatchObject({ waiting: 0, learning: 1, fixed: 0 });
+  } finally { await sql.close(); }
+});
+
+it("reads the scan once per committed revision, outside the progress transaction", async () => {
+  const { sql, review } = await fixture();
+  try {
+    await review("first");
+    let snapshot: Awaited<ReturnType<PracticeCache["readCached"]>> = null;
+    const disk: PracticeCache = {
+      version: "test", readCached: async () => snapshot,
+      storeCached: async (_, data) => { snapshot = data; },
+    };
+    const load = (bank: object) => getPlayerProgress(sql, {
+      now, profileId: "first", playerId: "owner", games: 1, weeks: 1,
+    }, bank, disk);
+    let inTransaction = false, reads = 0;
+    const { transaction, execute } = sql;
+    sql.transaction = callback => transaction(async tx => {
+      inTransaction = true;
+      try { return await callback(tx); } finally { inTransaction = false; }
+    });
+    sql.execute = (query, ...values) => {
+      if (query.includes("FROM evaluations")) {
+        expect(inTransaction).toBe(false);
+        reads++;
+      }
+      return execute(query, ...values);
+    };
+    await load(sql);
+    await load(sql);
+    expect((await load({})).ownPractice?.waiting).toBe(1);
+    expect(reads).toBe(1);
+    await sql.execute("UPDATE reviews SET fence=fence+1");
+    await load({});
+    expect(reads).toBe(2);
+  } finally { await sql.close(); }
+});
+
+it("keeps the queue usable when a stored PGN cannot be parsed", async () => {
+  const { sql, review, progress, drills } = await fixture();
+  try {
+    await review("first");
+    await sql.execute("UPDATE games SET pgn='1. Nh9'");
+    expect((await progress(now)).ownPractice?.waiting).toBe(0);
+    expect((await drills.forMoment(now, "first", id)).assignment).toBeNull();
+  } finally { await sql.close(); }
+});
+
+it("does not offer an illegal or missing first move", async () => {
+  const { sql, review, progress, drills } = await fixture();
+  try {
+    for (const [profile, pv] of [["bad", ["e2e6"]], ["empty", []], ["original", [played.lan]]] as const) {
+      await review(profile, [...pv]);
+      expect((await progress(now, profile)).ownPractice?.waiting).toBe(0);
+      expect((await drills.forMoment(now, profile, id)).assignment).toBeNull();
+    }
+  } finally { await sql.close(); }
+});

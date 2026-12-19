@@ -4,15 +4,26 @@
  *   - light: the Ice board look (card 3): a light page and header, a pale blue-grey hero panel,
  *     navy ink, with forest green for "good" (Dove grey & forest, card 37)
  *   - dark: Harbour navy (card 5) all the way through, with navy panels
- *   - buttons: forest green in light (Dove grey & forest, card 37), Ice blue in dark (Ice board, card 3)
+ *   - buttons: one hue in both themes. Forest green in light (Dove grey & forest, card 37) and the same
+ *     green lifted for the navy page in dark, with dark ink on it.
  *   - both: the blue-grey board and red mistakes
  * Red is only ever a mistake (squares, ??, the cliff); a button is never red.
  * Each block also applies to a switcher swatch carrying the same data-theme.
  * The server-rendered nemesis view inlines this file, so both stay in step.
  */
 
-/* The board stays light in both themes. Its markings need the same dark ink on both. */
-:root { --board-ink: #102033; --board-pick: #65b5ed; }
+/* The board stays light in both themes. Its markings need the same dark ink on both.
+   Marks drawn ON the board (arrows, rings, tags) use these, never --good / --mistake: those
+   are tuned for the page, and the dark page's light green and red vanish on the pale squares.
+   --board-key is the opaque outline that keeps a mark's shape at 3:1 or better on both squares. */
+:root {
+  --board-ink: #102033; --board-pick: #65b5ed;
+  --board-good: #24573a; --board-bad: #b8301f; --board-idea: #b85a14;
+  --board-key: var(--board-ink);
+  --arrow-best: #07944e; --arrow-reply: #e4392d; --arrow-played: #3a4c67;
+  --grade-inaccuracy: #a9680d; --grade-mistake: #d54e1e;
+  --grade-blunder: #cb2937; --grade-missed: #7941ae;
+}
 
 /* Light · Ice board: no coloured blocks, a pale blue-grey hero panel, navy ink. The header is the page with a rule. */
 :root,
@@ -55,7 +66,7 @@
   --shade: #18213a;
 }
 
-/* Dark · Harbour navy: a navy night page, deeper navy header, navy hero panel, an Ice-blue action and red mistakes. */
+/* Dark · Harbour navy: a navy night page, deeper navy header, navy hero panel, the green action and red mistakes. */
 :root[data-theme="dark"],
 [data-theme-swatch="dark"] {
   color-scheme: dark;
@@ -66,7 +77,7 @@
   --band-ink: #e7ecf4;
   --band-ink-2: #a9b1c0;
   --band-rule: #2c3954;
-  --band-accent: #7fb0e6;
+  --band-accent: #e7ecf4;
   --panel: #172744;
   --panel-ink: #f0f3f8;
   --panel-ink-2: #b8bec9;
@@ -76,9 +87,9 @@
   --ink-3: #939cad;
   --rule: #7c879c;
   --hair: #26334c;
-  --action: #2f6fb0;
-  --action-ink: #ffffff;
-  --action-text: #8dbbec;
+  --action: #6fbf8f;
+  --action-ink: #0b1424;
+  --action-text: #84cfa2;
   --mistake: #ff7a66;
   --mistake-on-panel: #ff8370;
   --good: #6fbf8f;

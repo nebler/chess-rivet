@@ -1,6 +1,6 @@
 import { Chess } from "chess.js";
 import { CONVERSION_WIN, keepsWin, type ExactConversionProbe } from "../domain/classify-conversion.ts";
-import { CONFIRM_NODES, RECHECK_MARGIN, RECHECK_NODES, copyPosition, scoreFor, terminalScore } from "../domain/threats.ts";
+import { MOVE_TOLERANCE, CONFIRM_NODES, RECHECK_MARGIN, RECHECK_NODES, copyPosition, scoreFor, terminalScore, winPercentOfCp } from "../domain/threats.ts";
 import { explainMove } from "../domain/motifs.ts";
 import type { EngineEvalRequest, EngineService, MomentEvidence, PositionEvaluation } from "../domain/types.ts";
 
@@ -96,9 +96,9 @@ export async function judgeMove(
     const near = (value: number, gate: number) => Math.abs(value - gate) <= RECHECK_MARGIN;
     return {
       best, candidate, drop, newMate, inverted: playedScore > baseline + RECHECK_MARGIN,
-      passed: thrownWin ? playedScore >= CONVERSION_WIN : drop <= 5 && !newMate && threatDrop <= 5,
+      passed: thrownWin ? playedScore >= CONVERSION_WIN : drop <= MOVE_TOLERANCE && !newMate && threatDrop <= MOVE_TOLERANCE,
       borderline: thrownWin ? near(playedScore, CONVERSION_WIN)
-        : near(drop, 5) || (threatLegal && near(threatDrop, 5)),
+        : near(drop, MOVE_TOLERANCE) || (threatLegal && near(threatDrop, MOVE_TOLERANCE)),
     };
   };
 
@@ -107,7 +107,25 @@ export async function judgeMove(
     let drop = 0;
     let candidateLine;
     let bestLine;
-    if (usesTablebase) {
+    // A verified, current review already searched this exact move. Preserve
+    // history, square grading and tablebase checks, and replay the legal line.
+    const saved = position.evidence.bestLine;
+    const original = moves[position.ply];
+    const punishLine = original ? replay(copyPosition(root),
+      [original.lan, ...position.evidence.punishLine.map(step => step.uci)]) : [];
+    if (original?.lan === played.lan) {
+      // Replaying the mistake cannot solve the exercise, even if a fresh
+      // search would put it within tolerance. Show its saved reply.
+      movePassed = false;
+      drop = Math.max(0, winPercentOfCp(position.evidence.cpBefore) - winPercentOfCp(position.evidence.cpAfter));
+      candidateLine = punishLine;
+      bestLine = saved;
+    } else if (!usesTablebase && position.fingerprint && position.fingerprint === engine.defaultProfileFingerprint
+      && saved[0]?.uci === played.lan && (!thrownWin || position.evidence.conversion?.source === "engine")) {
+      bestLine = replay(copyPosition(root), saved.map(step => step.uci));
+      candidateLine = bestLine;
+      movePassed = true;
+    } else if (usesTablebase) {
       const exact = await exactConversion?.(root, board, played);
       // The confirmed review already established that this root qualifies.
       const verdict = exact ? keepsWin(CONVERSION_WIN, 0, exact) : null;
@@ -131,7 +149,6 @@ export async function judgeMove(
         : replay(copyPosition(root), result.best.pv);
     }
 
-    const original = moves[position.ply];
     const explanation = position.evidence.explanation?.length ? position.evidence.explanation
       : original ? explainMove(original, new Chess(original.after),
         bestLine, position.evidence.punishLine, thrownWin) : [];
@@ -139,9 +156,7 @@ export async function judgeMove(
       status: "graded", movePassed,
       squarePassed: threat ? input.square === threat.square : null,
       threatenedSquare: threat?.square ?? null,
-      drop, candidateLine, bestLine, explanation,
-      punishLine: original ? replay(copyPosition(root),
-        [original.lan, ...position.evidence.punishLine.map((step) => step.uci)]) : [],
+      drop, candidateLine, bestLine, explanation, punishLine,
     } as const;
   } catch {
     return { status: "indeterminate" } as const;

@@ -190,6 +190,7 @@ function mapGameRow(row: Record<string, unknown>): GameRecord {
     ...(row.nemesis_commit != null ? { nemesisCommit: str(row.nemesis_commit) } : {}),
     importedAt: num(row.imported_at),
     reviewPhase: nullableStr(row.review_phase) as ReviewPhase | null,
+    reviewRevision: nullableStr(row.review_revision),
     momentCount: num(row.moment_count, 0),
   };
 }
@@ -281,6 +282,12 @@ function mapTimelineRow(row: Record<string, unknown>): TimelineRecord {
     ref: nullableStr(row.ref),
     detail: nullableStr(row.detail),
   };
+}
+
+/** The profile filter of the three per-game sub-selects in listGames and getGame, with its parameters in order. */
+function reviewOf(profileId: string | undefined) {
+  return profileId === undefined ? { review: "", moments: "", params: [] as string[] }
+    : { review: "AND r.profile_id = ?", moments: "AND m.profile_id = ?", params: [profileId, profileId, profileId] };
 }
 
 export class BankStore {
@@ -859,7 +866,13 @@ export class BankStore {
     return action;
   }
 
-  async listGames(opts?: { limit?: number; offset?: number; selection?: GameSelection }): Promise<GameRecord[]> {
+  /**
+   * `profileId` limits the review phase, the review revision and the moment count to that
+   * analysis profile: the one whose review the pages show. Without it they describe whichever
+   * profile finished last, which is another review once a game has been checked under two.
+   */
+  async listGames(opts?: { limit?: number; offset?: number; selection?: GameSelection; profileId?: string }): Promise<GameRecord[]> {
+    const own = reviewOf(opts?.profileId);
     const limit = Math.max(1, Math.min(500, opts?.limit ?? 100));
     const offset = Math.max(0, opts?.offset ?? 0);
     const filter =
@@ -871,31 +884,40 @@ export class BankStore {
       `SELECT
          g.*,
          (SELECT r.phase FROM reviews r
-          WHERE r.game_id = g.game_id AND r.pgn_hash = g.pgn_hash
+          WHERE r.game_id = g.game_id AND r.pgn_hash = g.pgn_hash ${own.review}
           ORDER BY r.completed_at DESC NULLS LAST LIMIT 1) AS review_phase,
+         (SELECT r.profile_id || ':' || COALESCE(r.profile_fingerprint, '') || ':' || r.fence FROM reviews r
+          WHERE r.game_id = g.game_id AND r.pgn_hash = g.pgn_hash ${own.review}
+          ORDER BY r.completed_at DESC NULLS LAST LIMIT 1) AS review_revision,
          (SELECT COUNT(*) FROM moments m
-          WHERE m.game_id = g.game_id AND m.pgn_hash = g.pgn_hash) AS moment_count
+          WHERE m.game_id = g.game_id AND m.pgn_hash = g.pgn_hash ${own.moments}) AS moment_count
        FROM games g
        ${filter}
        ORDER BY g.played_at DESC, g.game_id DESC
        LIMIT ? OFFSET ?`,
+      ...own.params,
       limit,
       offset,
     );
     return rows.map(mapGameRow);
   }
 
-  async getGame(gameId: string): Promise<GameRecord | null> {
+  async getGame(gameId: string, profileId?: string): Promise<GameRecord | null> {
+    const own = reviewOf(profileId);
     const rows = await this.#sql.execute(
       `SELECT
          g.*,
          (SELECT r.phase FROM reviews r
-          WHERE r.game_id = g.game_id AND r.pgn_hash = g.pgn_hash
+          WHERE r.game_id = g.game_id AND r.pgn_hash = g.pgn_hash ${own.review}
           ORDER BY r.completed_at DESC NULLS LAST LIMIT 1) AS review_phase,
+         (SELECT r.profile_id || ':' || COALESCE(r.profile_fingerprint, '') || ':' || r.fence FROM reviews r
+          WHERE r.game_id = g.game_id AND r.pgn_hash = g.pgn_hash ${own.review}
+          ORDER BY r.completed_at DESC NULLS LAST LIMIT 1) AS review_revision,
          (SELECT COUNT(*) FROM moments m
-          WHERE m.game_id = g.game_id AND m.pgn_hash = g.pgn_hash) AS moment_count
+          WHERE m.game_id = g.game_id AND m.pgn_hash = g.pgn_hash ${own.moments}) AS moment_count
        FROM games g
        WHERE g.game_id = ?`,
+      ...own.params,
       gameId,
     );
     return rows[0] ? mapGameRow(rows[0]) : null;

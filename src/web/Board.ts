@@ -1,3 +1,4 @@
+import { gradeName } from "./vocab.ts";
 import type { Destination } from "./boardTargets.ts"
 import { boardGrip, dragging, gripOffsetY, navigateBoard, type BoardGrip } from "./boardGrip.ts"
 import { attachMarks, buildArrow, pos } from "./marks.ts"
@@ -168,15 +169,15 @@ const pieceSrc = (p: string) => `/drills/pieces/${p === p.toUpperCase() ? "w" : 
 const PIECE_NAME: Record<string, string> = { k: "king", q: "queen", r: "rook", b: "bishop", n: "knight", p: "pawn" }
 
 // Arrow colours after Chess.com's Game Review: green = better move, red = problem, orange = threat/idea.
-const TONE_COLOR: Record<Tone, string> = { good: "var(--good)", bad: "var(--mistake)", threat: "var(--s-mistake)", history: "var(--board-ink)" }
+const TONE_COLOR: Record<Tone, string> = { good: "var(--board-good)", bad: "var(--board-bad)", threat: "var(--board-idea)", history: "var(--board-ink)" }
 
 export type Badge = "best" | "good" | "inaccuracy" | "mistake" | "blunder"
 const BADGE: Record<Badge, { glyph: string; color: string; textColor: string; label: string }> = {
-  best: { glyph: "star", color: "var(--good)", textColor: "var(--s-on)", label: "Best move" },
-  good: { glyph: "check", color: "var(--s-tactic)", textColor: "var(--s-on)", label: "Good move" },
-  inaccuracy: { glyph: "?!", color: "var(--s-mistake)", textColor: "var(--s-on)", label: "Inaccuracy" },
-  mistake: { glyph: "?", color: "var(--s-mistake)", textColor: "var(--s-on)", label: "Mistake" },
-  blunder: { glyph: "??", color: "var(--mistake)", textColor: "var(--s-on)", label: "Blunder" }
+  best: { glyph: "star", color: "var(--good)", textColor: "var(--s-on)", label: gradeName.best },
+  good: { glyph: "check", color: "var(--s-tactic)", textColor: "var(--s-on)", label: gradeName.good },
+  inaccuracy: { glyph: "?!", color: "var(--s-mistake)", textColor: "var(--s-on)", label: gradeName.inaccuracy },
+  mistake: { glyph: "?", color: "var(--s-mistake)", textColor: "var(--s-on)", label: gradeName.mistake },
+  blunder: { glyph: "??", color: "var(--mistake)", textColor: "var(--s-on)", label: gradeName.blunder }
 }
 
 type PositionStatus =
@@ -230,12 +231,35 @@ const inspectPosition = (fen: string): PositionStatus => {
   }
 }
 
-/** Sweep a band along the arrow, with enough width to cover its head. */
+/** Sweep a band along the arrow, with enough width to cover its head and outline. */
 const revealBand = (from: ReturnType<typeof pos>, to: ReturnType<typeof pos>, length: number) => {
   const angle = Math.atan2(to.y - from.y, to.x - from.x)
   const point = (along: number, across: number) =>
     `${(from.x + .5 + along * Math.cos(angle) - across * Math.sin(angle)) * 12.5}% ${(from.y + .5 + along * Math.sin(angle) + across * Math.cos(angle)) * 12.5}%`
-  return `polygon(${point(0, -1)},${point(length, -1)},${point(length, 1)},${point(0, 1)})`
+  // The band starts just behind the tail and, once open, ends just past the tip, so the outline is never cut.
+  const far = length === 0 ? -.1 : length + .15
+  return `polygon(${point(-.1, -1)},${point(far, -1)},${point(far, 1)},${point(-.1, 1)})`
+}
+
+/**
+ * The same reveal for a knight's bent arrow: an L-shaped clip that opens along the first leg,
+ * then along the second. Three polygons with the same six corners, so they interpolate.
+ */
+const revealBend = (from: ReturnType<typeof pos>, to: ReturnType<typeof pos>) => {
+  const dx = to.x - from.x, dy = to.y - from.y
+  const longFirst = Math.abs(dy) === 2
+  // The first leg runs along the long side, as buildArrow draws it.
+  const u1 = longFirst ? { x: 0, y: Math.sign(dy) } : { x: Math.sign(dx), y: 0 }
+  const u2 = longFirst ? { x: Math.sign(dx), y: 0 } : { x: 0, y: Math.sign(dy) }
+  const start = { x: from.x + .5, y: from.y + .5 }
+  const half = .32
+  const at = (along1: number, along2: number) =>
+    `${(start.x + along1 * u1.x + along2 * u2.x) * 12.5}% ${(start.y + along1 * u1.y + along2 * u2.y) * 12.5}%`
+  const shape = (lead: number, turn: number) => {
+    const inner = Math.min(lead, 2 - half)
+    return `polygon(${at(-.1, -half)},${at(lead, -half)},${at(lead, turn)},${at(inner, turn)},${at(inner, half)},${at(-.1, half)})`
+  }
+  return { start: shape(-.1, half), mid: shape(2 + half, half), end: shape(2 + half, 1.15) }
 }
 
 /**
@@ -648,21 +672,18 @@ export const Board = <M>(h: Html.H<M>, o: {
               return [h.path.key(o.arrowReveal + i).class("bd-arrow bd-arrow-reveal").attr("d", geom.d)
                 .attr("style", `fill:${TONE_COLOR[a.tone]};--arrow-start:${revealBand(from, to, 0)};--arrow-end:${revealBand(from, to, length)};animation-delay:${arrowDelay}ms`)]
             }
-            // Same id means same geometry, so two boards sharing a mask still draw the same arrow.
-            const id = `bd-arrow-${o.flipped ? "b" : "w"}-${a.from}${a.to}`
-            const key = `${a.from}${a.to}${a.tone}${i}`
+            // Draw from tail to tip with clip-path only: nothing is laid out or repainted.
+            const bent = (Math.abs(from.x - to.x) === 1 && Math.abs(from.y - to.y) === 2) || (Math.abs(from.x - to.x) === 2 && Math.abs(from.y - to.y) === 1)
+            const bend = bent ? revealBend(from, to) : null
+            const clip = bend
+              ? `--arrow-start:${bend.start};--arrow-mid:${bend.mid};--arrow-end:${bend.end}`
+              : `--arrow-start:${revealBand(from, to, 0)};--arrow-end:${revealBand(from, to, Math.hypot(to.x - from.x, to.y - from.y))}`
             return [
-              h.mask.key(`mask-${key}`).attr("id", id).attr("maskUnits", "userSpaceOnUse")
-                .attr("x", "0").attr("y", "0").attr("width", "8").attr("height", "8").children(
-                  h.path.attr("d", geom.spine).attr("pathLength", "1").class("bd-arrow-draw")
-                    .attr("style", `animation-delay:${arrowDelay + i * 70}ms`)
-                ),
               h.path
-                .key(key)
-                .class("bd-arrow")
+                .key(`${a.from}${a.to}${a.tone}${i}`)
+                .class(`bd-arrow bd-arrow-draw${bend ? " bd-arrow-bend" : ""}`)
                 .attr("d", geom.d)
-                .attr("mask", `url(#${id})`)
-                .attr("style", `fill:${TONE_COLOR[a.tone]}`)
+                .attr("style", `fill:${TONE_COLOR[a.tone]};${clip};animation-delay:${arrowDelay + i * 70}ms`)
             ]
           })
         ),

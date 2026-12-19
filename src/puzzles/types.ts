@@ -26,6 +26,7 @@ export interface OwnAssignment {
   context: GameContext;
   hints: Hints;
   needsSquare: boolean;
+  clearAnswer?: boolean;
 }
 
 export interface CatalogAssignment {

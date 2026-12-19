@@ -1,0 +1,1093 @@
+/* Coach has no use for the board tools on its home screen. Remove them outright, so they are
+   neither seen nor reachable by keyboard, and the heading row takes no room. */
+main:has(.cs) > .page-heading { min-height: 0; padding: 0; }
+main:has(.cs) > .page-heading .board-tools { display: none; }
+.cs {
+  margin: 0 0 80px;
+  line-height: 1.45;
+}
+.cs-home,
+.cs-play {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: clamp(24px, 5vw, 76px);
+}
+.cs-side,
+.cs-list,
+.cs-panel,
+.cs-evidence,
+.cs-choices,
+.cs-topic {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.cs-evidence {
+  padding: clamp(18px, 3vw, 34px);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+.cs h2,
+.cs h3,
+.cs p {
+  margin: 0;
+}
+.cs h2 {
+  font-size: var(--t-title);
+  line-height: 1.13;
+  letter-spacing: -0.035em;
+  font-weight: var(--w-bold);
+}
+.cs h2:focus {
+  outline: none;
+}
+.cs h3 {
+  font-size: var(--t-head);
+  font-weight: var(--w-bold);
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+.cs p,
+.cs small,
+.cs-note {
+  color: var(--ink-2);
+}
+.cs-tag,
+.cs-meta {
+  font-size: var(--t-small);
+  font-weight: var(--w-bold);
+  color: var(--good);
+  letter-spacing: 0.015em;
+}
+.cs-meta {
+  margin-bottom: 8px;
+  color: var(--ink-2);
+}
+.cs-note {
+  font-size: var(--t-small);
+}
+.cs-stat,
+.cs-top,
+.cs-row,
+.cs-stats {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.cs-stat {
+  font-size: var(--t-ui);
+  border-bottom: 1px solid var(--hair);
+  padding-bottom: 10px;
+}
+.cs-metric {
+  display: grid;
+  font-size: var(--t-small);
+}
+.cs-metric b {
+  font-size: var(--t-head);
+}
+.cs-topic {
+  gap: 6px;
+  border-top: 1px solid var(--hair);
+  padding-top: 16px;
+}
+.cs-topic p {
+  font-size: var(--t-ui);
+  margin-bottom: 6px;
+}
+.cs-topic .control {
+  justify-content: space-between;
+  color: var(--ink);
+  font-size: var(--t-ui);
+}
+.cs-topic span {
+  color: var(--good);
+  font-weight: var(--w-medium);
+}
+.cs button:not(.an-key) {
+  min-height: 44px;
+  white-space: normal;
+  height: auto;
+  line-height: 1.25;
+}
+.cs-top {
+  margin-bottom: 16px;
+}
+.cs-panel {
+  align-self: center;
+  gap: 18px;
+}
+.cs-panel p {
+  font-size: var(--t-body);
+}
+.cs-choices {
+  gap: 8px;
+}
+/* A rejected option stays readable; its reason is in the line above the list. */
+.cs-choices button.is-wrong {
+  background: var(--mistake-tint);
+  text-decoration: line-through;
+  text-decoration-color: var(--mistake);
+}
+.cs-choices button,
+.cs-evidence details button {
+  text-align: left;
+  justify-content: flex-start;
+  padding: 14px;
+  width: 100%;
+}
+.cs-evidence details button {
+  margin: 3px 0;
+}
+.cs-row {
+  flex-wrap: wrap;
+}
+.cs-row button {
+  flex: 1;
+  padding: 10px;
+}
+.cs-row .button-primary {
+  flex: 2;
+}
+.cs-position {
+  min-width: 0;
+}
+@media (max-width: 760px) {
+  .cs {
+    margin: 12px auto 56px;
+  }
+  .cs-home,
+  .cs-play {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .cs-side {
+    display: contents;
+  }
+  .cs-note,
+  .cs-evidence {
+    order: 2;
+  }
+  .cs-top {
+    margin-bottom: 6px;
+  }
+  .cs-position {
+    width: min(100%, max(300px, calc(100svh - 352px)));
+    margin: auto;
+  }
+  .cs-panel {
+    gap: 10px;
+  }
+  .cs-panel h2 {
+    font-size: var(--t-head);
+  }
+  .cs-panel p {
+    font-size: var(--t-body);
+  }
+  .cs-choices button {
+    padding: 10px 12px;
+  }
+  .cs-choices {
+    gap: 6px;
+  }
+  .cs-row button {
+    font-size: var(--t-ui);
+  }
+}
+.cs-side > .control {
+  display: none;
+}
+@media (max-width: 760px) {
+  .cs-side > .control {
+    display: flex;
+    order: 0;
+  }
+  .cs-evidence {
+    scroll-margin-top: 16px;
+  }
+}
+.cs-rule {
+  background: var(--surface);
+  padding: 14px;
+  border-radius: var(--r);
+}
+.cs .cs-rule p {
+  font-size: var(--t-ui);
+  margin-top: 5px;
+}
+.cs-topic .control {
+  gap: 8px;
+  padding-inline: 12px;
+}
+.cs-guide-head {
+  margin-bottom: 20px;
+  justify-content: flex-start;
+  gap: 16px;
+}
+.cs-guide-head h2 {
+  font-size: var(--t-title);
+}
+.cs-guide-head button {
+  flex: none;
+}
+.cs-guide {
+  align-items: center;
+}
+.cs-guide .cs-panel {
+  margin-top: 16px;
+}
+.cs-guide .cs-routes {
+  border-bottom: 1px solid var(--hair);
+  padding-bottom: 10px;
+}
+.cs-panel .cs-learn {
+  border: 1px solid var(--hair);
+  text-align: left;
+  justify-content: start;
+  padding: 10px 12px;
+  color: var(--good);
+  box-shadow: none;
+}
+@media (max-width: 760px) {
+  .cs-guide-head {
+    margin-bottom: 6px;
+    gap: 10px;
+  }
+  .cs-guide .cs-panel {
+    margin-top: 8px;
+  }
+  .cs-guide .cs-routes {
+    padding-bottom: 5px;
+  }
+  .cs-guide .cs-row button {
+    padding: 7px 5px;
+  }
+  .cs-guide .cs-panel h3 {
+    font-size: var(--t-head);
+  }
+  .cs-guide .cs-panel p {
+    font-size: var(--t-ui);
+  }
+}
+.cs .cs-guide-head {
+  flex-wrap: nowrap;
+}
+.cs .cs-guide-head h2 {
+  flex: 1;
+}
+.cs-guide .cs-panel .cs-row .control {
+  min-width: 0;
+}
+.cs-key {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--t-small);
+  line-height: 1.6;
+  margin-top: 6px;
+  color: var(--ink-2);
+}
+/* Hidden legends keep their line so the text below the board does not jump between steps. */
+.cs-key[hidden] {
+  display: flex;
+  visibility: hidden;
+}
+.cs-key :first-child {
+  color: var(--good);
+}
+.cs-key :nth-child(2) {
+  color: var(--mistake);
+}
+.cs-track {
+  display: flex;
+  gap: 3px;
+}
+.cs-track i {
+  background: var(--hair);
+  height: 4px;
+  flex: 1;
+  border-radius: var(--r);
+}
+.cs-track .read {
+  background: var(--good);
+}
+.cs-count {
+  font-weight: var(--w-bold);
+  font-size: var(--t-ui);
+  color: var(--ink-2);
+}
+.cs-guide .cs-routes button {
+  font-size: var(--t-ui);
+  padding-inline: 8px;
+}
+.cs .cs-routes[hidden] {
+  display: none;
+}
+.cs-guide .cs-panel > .control,
+.cs-guide .cs-panel > .button-primary {
+  width: 100%;
+}
+.cs-guide .cs-row button {
+  border-radius: var(--r);
+  line-height: 1.2;
+}
+.cs-guide .cs-panel > .control {
+  border-color: transparent;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.cs-guide .cs-panel h3 {
+  line-height: 1.18;
+}
+.cs-guide .cs-routes .control[aria-pressed="true"] {
+  background: var(--good-tint);
+  color: var(--ink);
+  border-color: var(--good);
+}
+.cs-guide .an-muted {
+  opacity: 0.33;
+}
+/* Coach marks use the shared board colours and keyline (analysis/shared/shared.css); only the
+   ring is a little heavier here because a lesson often rings an empty square. */
+.cs-play .an-ring {
+  box-shadow:
+    inset 0 0 0 1cqw var(--tone),
+    inset 0 0 0 calc(1cqw + var(--key)) var(--board-key);
+}
+.cs-guide .cs-routes .control:not([aria-pressed="true"]) {
+  background: var(--surface);
+  color: var(--ink);
+}
+.cs-guide .cs-panel > .control {
+  border: 0;
+}
+
+/* === Coach home ===
+ * One board-led lead (the screen's hero panel) with one action and the first-attempt record,
+ * then three themes as ledger columns, then everything else folded. Colours are theme tokens. */
+.cs-kicker {
+  font-size: var(--t-small);
+  font-weight: var(--w-bold);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.cs .cs-lead {
+  display: grid;
+  grid-template-columns: minmax(280px, 440px) minmax(0, 1fr);
+  grid-template-areas: "board head" "board actions" "board record";
+  grid-template-rows: auto auto 1fr;
+  gap: 0 clamp(32px, 5vw, 64px);
+  padding: clamp(24px, 4vw, 44px);
+  align-items: start;
+}
+.cs-lead-head {
+  grid-area: head;
+  display: grid;
+  gap: 10px;
+}
+.cs .cs-lead h2 {
+  font-size: var(--t-title);
+  letter-spacing: -0.03em;
+}
+.cs .cs-lead-head p {
+  font-size: var(--t-body);
+  max-width: 44ch;
+}
+.cs-lead-board {
+  grid-area: board;
+  min-width: 0;
+}
+.cs-lead-board.is-busy .an-stage {
+  opacity: 0.55;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cs-lead-board.is-busy .an-stage {
+    animation: cs-breathe 1.6s ease-in-out infinite alternate;
+  }
+  .cs-lead-board:not(.is-busy) {
+    animation: cs-arrive 320ms var(--ease-out);
+  }
+}
+@keyframes cs-breathe {
+  to {
+    opacity: 0.3;
+  }
+}
+@keyframes cs-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.cs-lead-actions {
+  grid-area: actions;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  margin-top: 28px;
+}
+.cs-lead-actions .button-primary {
+  min-width: 220px;
+}
+.cs-record {
+  grid-area: record;
+  display: grid;
+  gap: 12px;
+  margin-top: 36px;
+  padding-top: 18px;
+  border-top: 1px solid var(--rule);
+  align-content: start;
+}
+.cs .cs-record p {
+  font-size: var(--t-ui);
+  max-width: 52ch;
+}
+.cs-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  justify-content: start;
+}
+.cs-metric {
+  display: grid;
+  gap: 2px;
+  font-size: var(--t-small);
+  color: var(--ink-2);
+}
+.cs-metric b {
+  font-size: var(--t-title);
+  line-height: 1.1;
+  color: var(--ink);
+  font-weight: var(--w-bold);
+}
+.cs-metric::after {
+  content: "";
+  height: 3px;
+  margin-top: 6px;
+  border-radius: var(--r);
+  background: linear-gradient(90deg, var(--good) calc(var(--share, 0) * 100%), var(--rule) 0);
+}
+.cs-record-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: var(--t-small);
+  color: var(--ink-2);
+}
+.cs-personal-count {
+  font-weight: var(--w-bold);
+  color: var(--ink);
+}
+.cs-recall-note {
+  display: grid;
+  gap: 2px;
+  font-size: var(--t-small);
+  line-height: 1.4;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.cs-recall-note strong {
+  font-weight: var(--w-bold);
+  color: var(--ink);
+}
+.cs .cs-retry {
+  justify-self: start;
+}
+
+.cs-ledger {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 32px;
+  border-top: 1px solid var(--rule);
+  padding-top: 18px;
+  margin-bottom: 24px;
+}
+.cs .cs-ledger h2 {
+  font-size: var(--t-head);
+  font-weight: var(--w-bold);
+  letter-spacing: -0.02em;
+}
+.cs .cs-ledger p {
+  font-size: var(--t-ui);
+  max-width: 52ch;
+}
+.cs-lessons,
+.cs-more {
+  margin-top: 64px;
+}
+.cs-lessons > small {
+  display: block;
+  margin-top: 10px;
+  font-size: var(--t-small);
+}
+.cs-lessons > .cs-due {
+  margin-bottom: 4px;
+}
+.cs-tracks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 44px 56px;
+  margin-top: 28px;
+}
+/* Why the lead was chosen: evidence from the player's games, never a guess. */
+.cs .cs-why {
+  margin-top: 4px;
+  padding-left: 10px;
+  border-left: 3px solid var(--good);
+  font-size: var(--t-ui);
+  font-weight: var(--w-bold);
+  color: var(--ink);
+  max-width: 46ch;
+}
+/* What the games show for a goal, and one tap to its best position. */
+.cs .cs-goal-games {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+  width: 100%;
+  min-height: var(--control-h);
+  padding: 10px 14px;
+  border: 0;
+  border-radius: var(--r);
+  background: var(--good-tint);
+  box-shadow: inset 3px 0 0 var(--good);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cs-goal-games > span {
+  font-size: var(--t-small);
+  font-weight: var(--w-bold);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.cs-goal-games > strong {
+  font-size: var(--t-ui);
+  font-weight: var(--w-bold);
+}
+.cs .cs-goal-games.is-empty {
+  display: block;
+  min-height: 0;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  font-size: var(--t-small);
+  color: var(--ink-2);
+  cursor: default;
+}
+@media (hover: hover) and (pointer: fine) {
+  .cs button.cs-goal-games:hover {
+    box-shadow: inset 3px 0 0 var(--good), inset 0 0 0 1px var(--good);
+  }
+}
+.cs-theme-track {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+  min-width: 0;
+}
+.cs .cs-track-open {
+  display: grid;
+  grid-template-columns: 116px minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--r);
+}
+.cs-track-open .an-stage {
+  pointer-events: none;
+}
+.cs-track-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.cs .cs-track-copy h3 {
+  font-size: var(--t-body);
+}
+.cs-track-copy > span {
+  margin-top: 4px;
+  font-size: var(--t-ui);
+  font-weight: var(--w-bold);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 5px;
+  text-decoration-color: var(--ink-3);
+}
+@media (hover: hover) and (pointer: fine) {
+  .cs-track-open:hover .cs-track-copy > span {
+    text-decoration-color: var(--ink);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cs-track-open:active {
+    transform: scale(0.98);
+    transition: transform var(--dur-press) var(--ease-out);
+  }
+}
+.cs-pips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.cs .cs-pip {
+  width: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r);
+  font: var(--w-bold) var(--t-ui)/1 var(--font);
+  cursor: pointer;
+  color: var(--ink-2);
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+.cs .cs-pip.is-clean {
+  background: var(--good);
+  color: var(--page);
+  box-shadow: none;
+}
+.cs .cs-pip.is-helped {
+  background: var(--good-tint);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--good);
+}
+.cs .cs-pip.is-studied {
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink-2);
+}
+.cs-pips small {
+  flex-basis: 100%;
+  font-size: var(--t-small);
+}
+.cs-shelf {
+  display: grid;
+  border-top: 1px solid var(--hair);
+}
+.cs .cs-book {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border: 0;
+  border-bottom: 1px solid var(--hair);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.cs-book img {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 3px;
+  border-radius: var(--r);
+  background: var(--board-dark);
+}
+.cs-book strong {
+  display: block;
+  font-size: var(--t-ui);
+  line-height: 1.25;
+}
+.cs .cs-book small {
+  display: block;
+  font-size: var(--t-small);
+  margin-top: 2px;
+}
+.cs-book::after {
+  content: "›";
+  margin-left: auto;
+  padding-left: 8px;
+  font-size: var(--t-head);
+  color: var(--ink-3);
+}
+@media (hover: hover) and (pointer: fine) {
+  .cs-book:hover strong {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+    text-decoration-thickness: 1px;
+  }
+}
+.cs-recap {
+  padding: 0 16px 8px;
+  border-radius: var(--r);
+  background: var(--surface);
+  margin-top: 14px;
+}
+.cs-recap summary {
+  cursor: pointer;
+  line-height: 1.4;
+  padding-top: 12px;
+  min-height: 44px;
+  font-weight: var(--w-bold);
+}
+.cs-recap strong {
+  display: block;
+  margin: 16px 0 6px;
+}
+.cs-more > .cs-ledger {
+  margin-bottom: 0;
+}
+.cs-more > .cs-note {
+  margin-top: 20px;
+}
+.cs-more > .cs-discovery .cs-fold {
+  border-top: 0;
+}
+.cs-more > .cs-discovery > :is(small, p) {
+  display: block;
+  padding-block: 14px;
+}
+.cs-record-foot small {
+  font-size: inherit;
+}
+.cs-lead-actions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: var(--t-ui);
+}
+
+
+@media (max-width: 760px) {
+  .cs .cs-lead {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "head" "board" "actions" "record";
+    grid-template-rows: none;
+    padding: 18px 16px 20px;
+  }
+  .cs-lead-head {
+    gap: 4px;
+  }
+  .cs .cs-lead h2 {
+    font-size: var(--t-title);
+  }
+  .cs .cs-lead-head p {
+    font-size: var(--t-ui);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .cs .cs-why {
+    font-size: var(--t-small);
+    margin-top: 6px;
+  }
+  .cs-lead-board {
+    width: min(100%, max(220px, calc(100svh - 400px)));
+    justify-self: center;
+    margin-top: 16px;
+  }
+  .cs-lead-actions {
+    margin-top: 16px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+  }
+  .cs-lead-actions .button-primary {
+    min-width: 0;
+    width: 100%;
+  }
+  .cs-lead-actions :is(.quiet, a) {
+    align-self: center;
+  }
+  .cs-record {
+    margin-top: 16px;
+    padding-top: 14px;
+    gap: 10px;
+  }
+  .cs-stats {
+    gap: 12px;
+  }
+  .cs-metric b {
+    font-size: var(--t-head);
+  }
+  .cs-lessons,
+  .cs-more {
+    margin-top: 44px;
+  }
+  .cs-ledger {
+    margin-bottom: 8px;
+  }
+  .cs-tracks {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+    margin-top: 20px;
+  }
+  .cs .cs-track-open {
+    grid-template-columns: 104px minmax(0, 1fr);
+    gap: 14px;
+  }
+}
+
+/* === Lesson screens: guided study, set lesson, personal test and walk ===
+ * Back + title + one-line status on top, a fixed-size board, then the step. The step's
+ * next action sits in .cs-actions, which stays anchored to the bottom on phones; less
+ * frequent tools fold into .cs-tools. */
+.cs .cs-head {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+.cs .cs-head > button {
+  flex: none;
+}
+.cs-head-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.cs .cs-head-copy > :first-child {
+  font-size: var(--t-title);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  font-weight: var(--w-bold);
+  color: var(--ink);
+}
+.cs .cs-head .cs-meta {
+  margin: 0;
+  font-size: var(--t-small);
+  line-height: 1.35;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cs .cs-top .cs-head-copy > strong {
+  font-size: var(--t-small);
+  letter-spacing: 0.015em;
+  color: var(--good);
+}
+.cs .cs-top .cs-meta {
+  order: -1;
+  font-size: var(--t-head);
+  font-weight: var(--w-bold);
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+.cs .cs-actions {
+  flex-wrap: nowrap;
+  align-items: stretch;
+}
+.cs .cs-actions > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.cs .cs-actions > .button-primary {
+  flex: 1.6 1 0;
+}
+.cs-panel .cs-choices + .quiet {
+  align-self: flex-start;
+  border: 0;
+  padding-inline: 0;
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.cs-tools {
+  border-top: 1px solid var(--hair);
+}
+.cs-tools > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: var(--t-ui);
+  font-weight: var(--w-bold);
+  color: var(--ink-2);
+  cursor: pointer;
+  list-style: none;
+}
+.cs-tools > summary::-webkit-details-marker {
+  display: none;
+}
+.cs-tools > div {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 8px;
+}
+.cs .cs-tools > div > :is(button, a) {
+  width: 100%;
+  min-height: 44px;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 10px 12px;
+}
+.cs .cs-tools .button-primary {
+  background: none;
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  box-shadow: none;
+}
+.cs-tools > div > a {
+  display: flex;
+  align-items: center;
+}
+.cs .cs-segment button[aria-pressed="true"] {
+  background: var(--good-tint);
+  color: var(--ink);
+  border-color: var(--good);
+}
+@media (max-width: 760px) {
+  .cs:has(.cs-head) {
+    margin-top: 8px;
+  }
+  .cs .cs-head {
+    gap: 10px;
+    margin-bottom: 10px;
+    min-height: 44px;
+  }
+  .cs .cs-head > button {
+    padding: 8px 10px;
+    font-size: var(--t-ui);
+  }
+  .cs .cs-head-copy > :first-child {
+    font-size: var(--t-body);
+  }
+  .cs .cs-top .cs-meta {
+    font-size: var(--t-body);
+  }
+  .cs .cs-head .cs-meta {
+    text-align: left;
+  }
+  .cs .cs-play {
+    gap: 8px;
+  }
+  .cs .cs-play .cs-panel {
+    margin-top: 0;
+    align-self: stretch;
+  }
+  .cs .cs-play .cs-key {
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+  .cs .cs-play .cs-panel h2 {
+    font-size: var(--t-head);
+  }
+  .cs-panel .cs-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    padding: 8px 0 calc(8px + env(safe-area-inset-bottom));
+    background: var(--page);
+  }
+  .cs-panel .cs-actions::before {
+    content: "";
+    position: absolute;
+    inset: auto 0 100%;
+    height: 10px;
+    background: linear-gradient(to top, var(--page), transparent);
+    pointer-events: none;
+  }
+  .cs .cs-panel .cs-actions button {
+    padding: 8px 6px;
+    font-size: var(--t-ui);
+  }
+}
+@media (max-width: 760px) and (max-height: 710px) {
+  /* Keep the guide heading in view even before the first question fills the panel. */
+  .cs:has(.cs-head) {
+    min-height: 100svh;
+  }
+  .cs .cs-play .cs-panel {
+    gap: 6px;
+  }
+  .cs .cs-play .cs-panel h2 {
+    font-size: var(--t-head);
+    line-height: 1.2;
+  }
+  .cs .cs-play .cs-panel p {
+    line-height: 1.35;
+  }
+  .cs .cs-panel .cs-choices button {
+    min-height: 44px;
+    padding-block: 7px;
+  }
+}
+/* Options are the main controls. Hint and reveal follow them in normal flow. */
+.cs-panel .cs-choices + .cs-actions {
+  position: static;
+}
+.cs-panel .cs-choices + .cs-actions::before {
+  content: none;
+}
+.cs .cs-choices button.is-wrong:disabled {
+  color: var(--ink);
+  opacity: 1;
+}
+.cs-guide:has(.cs-panel > .cs-choices) .cs-key {
+  display: none;
+}
+/* While a question is open the board is the control: hint and reveal sit in normal flow so
+ * feedback above them is never covered, and the mark legend (no marks yet) gives up its row. */
+.cs-panel .cs-actions.cs-ask {
+  position: static;
+}
+.cs-panel .cs-actions.cs-ask::before {
+  content: none;
+}
+.cs-guide:has(.cs-panel > .cs-ask) .cs-key {
+  display: none;
+}
+@media (max-height: 710px) and (max-width: 760px) {
+  .cs-guide .cs-panel:has(> .cs-choices, > .cs-ask) > small:first-child {
+    display: none;
+  }
+}
+/* A wrong answer can be played out. The offer sits right under the note that prompted it. */
+.cs-panel > .cs-branch {
+  align-self: flex-start;
+  min-height: 44px;
+  border-color: var(--mistake);
+}
+.cs-panel > .cs-branch::before {
+  content: "▸ ";
+}
+.cs-whatif {
+  display: contents;
+}
+
+.cs-quick-studies {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+.cs-quick-studies .control {
+  min-height: 44px;
+  padding-inline: 4px;
+  font-size: var(--t-ui);
+}
+.cs-pips > span {
+  font-size: var(--t-ui);
+  color: var(--ink-2);
+  margin-right: 4px;
+}
+@media (max-width: 760px) {
+  .cs .cs-lead-head p { display: block; overflow: visible; }
+  .cs-lead-board { margin-top: 10px; }
+  .cs-lead-actions { margin-top: 10px; }
+}
+/* The lead while games are checked, and a failed check: the shared states, fitted to the lead. */
+.cs-lead-head > .ui-state { padding-block: 0; color: var(--ink); font-size: var(--t-head); font-weight: var(--w-medium); }
+.cs-lead-slot > .ui-state[data-state="error"] { padding-block: 0 var(--space-4); }

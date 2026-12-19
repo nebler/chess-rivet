@@ -176,7 +176,7 @@ The Blitz clock stops on submission. If Stockfish cannot verify a move, **Retry 
 
 The round starts with a breakdown of the positions. Each answer reveals where the puzzle came from. After a miss, the board shows your move and the solution. When the round ends, you can practise missed positions from your own games without the timer or open the original move in Analysis.
 
-- Up to four positions come from your rated Blitz losses. Reviewed mistakes under time pressure get priority.
+- Up to four positions come from trainable mistakes in your latest 50 reviewed rated Blitz games, including wins, draws and losses. Reviewed mistakes under time pressure get priority.
 - Up to four short Lichess puzzles target themes flagged in at least two distinct games. The app checks your latest 50 reviewed rated Blitz games, then uses your latest 50 reviewed rated Rapid games if needed.
 - Two random tactics complete the round. Extra random tactics fill gaps when your history is short. Built-in mates cover missing catalog positions.
 

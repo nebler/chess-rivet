@@ -68,7 +68,7 @@ async function mate({ page, button, panel, pick, shot, phone }) {
   await panel("1 of 1 correct");
   await button("New set");
   if (!phone) {
-    await button("Start 5-second drill");
+    await button("Start 5-second practice");
     await panel("Time’s up");
     await button("Next position");
     await page.waitForSelector(".an-pick");
@@ -162,7 +162,7 @@ async function king({ page, move, button, panel, shot, phone }) {
     await target.focus();
     await page.keyboard.down("Space");
   }
-  await panel("Original lesson · Re8#");
+  await panel("Example · Re8#");
   await shot("king-held");
   if (phone) await page.touchscreen.touchEnd();
   else await page.keyboard.up("Space");
@@ -253,8 +253,8 @@ async function run(browser, phone) {
       await panel("Rated Blitz against Rival");
       await move("d8d1");
       assert.doesNotMatch(await page.$eval(".lab-panel", el => el.innerText), /Nf3|Before practice/);
-      await button("Show lesson");
-      await panel("Original lesson · Ra8#");
+      await button("Show example");
+      await panel("Example · Ra8#");
       await button("Show game");
       await panel("You played Nf3+");
       await panel("1 of 3");

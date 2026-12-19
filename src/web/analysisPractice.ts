@@ -1,3 +1,4 @@
+import { lessonLink } from "./vocab.ts";
 import { Chess } from "chess.js";
 import type { GameRecord } from "../domain/types.ts";
 import type { MomentReplay } from "../server/analysis/moment.ts";
@@ -119,12 +120,12 @@ export function recentAnalysisPractice(player: string, preview?: (fen: string) =
     if (!last) return null;
     const note = document.createElement("aside");
     note.className = "recent-analysis";
-    note.setAttribute("aria-label", "Last analysis try this session");
+    note.setAttribute("aria-label", "Last lesson attempt this session");
     const link = document.createElement("a");
     const query = new URLSearchParams({ view: "moment", game: last.game, ply: String(last.ply), hash: last.hash });
     link.href = "/analysis?" + query;
     const name = last.opponent.length > 22 ? last.opponent.slice(0, 21) + "…" : last.opponent;
-    link.textContent = "Review move " + last.number + (name ? " vs " + name : "");
+    link.textContent = lessonLink(last.number) + (name ? " vs " + name : "");
     if (name !== last.opponent) link.title = last.opponent;
     const info = document.createElement("span");
     info.className = "recent-analysis-result";

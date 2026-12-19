@@ -53,7 +53,7 @@ function crop(diagram: string) {
 export async function openLab(mount: HTMLElement, owner: Credentials, id: string | null) {
   const lesson = lessons.find(item => item.id === id);
   if (!lesson) {
-    const intro = el("header", el("h2", "Puzzle lab"), el("p", "Try five exercises on the board. Practice here won’t change your scores."));
+    const intro = el("header", el("h2", "Lab"), el("p", "Try five exercises on the board. Practice here won’t change your scores."));
     const choices = el("nav");
     choices.setAttribute("aria-label", "Exercises");
     for (const item of lessons) {
@@ -67,9 +67,9 @@ export async function openLab(mount: HTMLElement, owner: Credentials, id: string
     return;
   }
 
-  document.title = `${lesson.name} · Puzzle lab · Chess Rivet`;
+  document.title = `${lesson.name} · Lab · Chess Sense`;
   document.querySelector(".page-heading")!.append(boardTools());
-  const back = link("All exercises", list);
+  const back = link("Back to Lab", list);
   const meta = el("span");
   const heading = el("header", back, el("h2", lesson.name), meta);
   const board = el("div");

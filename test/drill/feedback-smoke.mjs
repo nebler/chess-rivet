@@ -28,13 +28,14 @@ const directory = await mkdtemp(join(tmpdir(), "rivet-feedback-"));
 process.env.CHESS_PUZZLES_DIR = directory;
 await mkdir(output, { recursive: true });
 
-const sql = open(":memory:");
+// Production has one bank per player. Two players can start on the same board.
+const banks = new Map(examples.map(({ profile }) => [profile, open(":memory:")]));
 const engine = createEngineService();
 let http;
 let browser;
 try {
-  await migrateBankSchema(sql);
-  for (const { profile } of examples) {
+  for (const [profile, sql] of banks) {
+    await migrateBankSchema(sql);
     await sql.execute(`INSERT INTO games
       (game_id, provider, external_id, pgn_hash, pgn, played_at, color, result, termination,
        rated, time_control, my_rating, opponent_rating, opponent, opening, url, imported_at)
@@ -51,11 +52,13 @@ try {
         conversion: { source: "engine" },
       }));
   }
-  const store = new DrillStore(sql);
-  http = await startHttpServer({ mistakeBank: { getOrCreate: ([profile]) => ({
-    nextDrill: () => store.next(now(), profile),
-    submitAttempt: (input) => store.submit(input, now, (position) => judgeMove(position, input, engine)),
-  }) } }, { ownerToken: token, port: 0, enableNemesisGit: false });
+  http = await startHttpServer({ mistakeBank: { getOrCreate: ([profile]) => {
+    const store = new DrillStore(banks.get(profile));
+    return {
+      nextDrill: () => store.next(now(), profile),
+      submitAttempt: (input) => store.submit(input, now, (position) => judgeMove(position, input, engine)),
+    };
+  } } }, { ownerToken: token, port: 0, enableNemesisGit: false });
   browser = await puppeteer.launch({ executablePath: chrome, headless: true });
   for (const { profile, width, height, move, san, passed } of examples) {
     const page = await browser.newPage();
@@ -67,7 +70,7 @@ try {
     await page.type("[name=token]", token);
     await page.click("#login button");
     await page.waitForSelector(".puzzle-board .board.playable");
-    assert.match(await page.$eval(".puzzle-instruction", (node) => node.textContent), /White to move.*Keep the win/);
+    assert.match(await page.$eval(".puzzle-instruction", (node) => node.textContent), /White to move.*Find a better move/);
     const placement = await page.evaluate(() => {
       const prompt = document.querySelector(".puzzle-instruction").getBoundingClientRect();
       const board = document.querySelector(".puzzle-board").getBoundingClientRect();
@@ -130,6 +133,6 @@ try {
   await browser?.close();
   await http?.close();
   await engine.close();
-  await sql.close();
+  for (const sql of banks.values()) await sql.close();
   await rm(directory, { recursive: true, force: true });
 }

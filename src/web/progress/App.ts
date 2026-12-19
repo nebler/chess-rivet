@@ -1,19 +1,25 @@
-import { motifLabel } from "../../domain/motifs.ts";
+import { mistakeName, mistakeTheme, themeLabel, vocab } from "../vocab.ts";
 import type { PlayerProgress, ThemeRecurrence } from "../../progress/query.ts";
+import { practiceQueue, showQueue } from "../practice.ts";
 import { recentAnalysisPractice } from "../analysisPractice.ts";
 import { Stage } from "../analysis/shared/stage.ts";
 import { symbolFor, symbolNode } from "../symbols.ts";
 import { comparableWindow, compare, defaultPracticeTheme, groupGames, heroComparisonTheme, recentTrend, topTheme, WINDOW_SIZES } from "./summary.ts";
+import { errorState, loadingState } from "../ui/state.ts";
 import "./progress.css";
 
 type Credentials = { player: string; token: string };
+// Progress aggregates all saved lessons, including those on uncounted moves.
 type Counts = PlayerProgress["totals"];
 type Motif = keyof Counts["byMotif"];
 
 const number = new Intl.NumberFormat();
 const rateNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
-const kindLabels = { "missed-threat": "Missed threats", "missed-tactic": "Missed tactics", "thrown-win": "Lost winning positions", blunder: "Blunders" };
+const kindLabels = {
+  "missed-threat": mistakeName["missed-threat"], "missed-tactic": mistakeName["missed-tactic"],
+  "thrown-win": mistakeName["thrown-win"], blunder: mistakeName.blunder,
+};
 
 function rate(count: number, games: number) {
   if (!games) return "—";
@@ -24,8 +30,7 @@ function rate(count: number, games: number) {
 /** Theme names read as names: "Fork", "Mate in one". */
 function label(value: string) {
   if (value === "untagged") return "Uncategorized";
-  const name = motifLabel(value);
-  return name.charAt(0).toUpperCase() + name.slice(1);
+  return mistakeTheme(value);
 }
 
 function sentence(text: string) {
@@ -75,7 +80,7 @@ function meter(table: HTMLTableElement, column: number, shares: Array<number | u
   return table;
 }
 
-function puzzleLink(text = "Open puzzles", moment?: string) {
+function puzzleLink(text = "Open practice", moment?: string) {
   const link = el("a", text);
   link.className = "review-link";
   link.href = moment ? `/drills?moment=${encodeURIComponent(moment)}` : "/drills";
@@ -107,7 +112,7 @@ function method(key: string, open: OpenState, hint: string, ...items: string[]) 
 /** What one game is worth in the share, and that the counts carry no cause. Always visible, one line. */
 function caveat(n: number, small: boolean) {
   const step = rateNumber.format(100 / n);
-  const note = meta(`${small ? "Small sample. " : ""}With ${plural(n, "game")} a side, one game moves the share ${step} percentage ${step === "1" ? "point" : "points"}. Counts don’t show what caused a change.`);
+  const note = meta(`${small ? "Small sample. " : ""}With ${plural(n, "game")} before and after, one game changes the rate by ${step} percentage ${step === "1" ? "point" : "points"}. Counts don’t show what caused a change.`);
   note.classList.add("practice-caveat");
   return note;
 }
@@ -115,26 +120,26 @@ function caveat(n: number, small: boolean) {
 /** Before/after counts for one theme, in plain words. Shared by the summary and the all-themes view. */
 function comparisonNodes(row: ThemeRecurrence, limit: number, group: string, open: OpenState, key: string): Node[] {
   const result = compare(row);
-  const theme = label(row.theme);
+  const theme = themeLabel(row.theme);
   const date = new Date(row.startedAt).toLocaleDateString(undefined, { dateStyle: "medium" });
   const start = `your first graded ${theme} puzzle on ${date}`;
   if (result.kind === "waiting") {
     return [
-      el("p", `${sentence(group)} reviewed so far: ${number.format(result.availableBefore)} before and ${number.format(result.availableAfter)} after ${start}.`),
-      meta("A comparison needs at least 5 reviewed games on each side."),
+      el("p", `${sentence(group)} checked so far: ${number.format(result.availableBefore)} before and ${number.format(result.availableAfter)} after ${start}.`),
+      meta("A comparison needs at least 5 games on each side."),
     ];
   }
   const n = result.n;
   const sides = plural(n, "game");
   const notes = method(key, open, `${sides} each side`,
-    `${sentence(group)} Chess Rivet reviewed, split at ${start}.`,
-    `A game counts once if it has any flagged ${theme} moment, however many it has.`,
+    `${sentence(group)} Chess Sense checked, split at ${start}.`,
+    `Each game with this mistake counts once, even if it happened twice.`,
     `Uses the ${sides} nearest that date on each side, at most ${number.format(limit)} (your Latest games setting).`,
     "This shows a difference in counts, not its cause. Opponents and game conditions change too.");
   if (result.kind === "few") {
     return [
       el("p", `Before ${result.before} of ${n} · After ${result.after} of ${n}`),
-      meta(`Too few games to compare: ${plural(n, "reviewed game")} on each side so far. A comparison needs 5.`),
+      meta(`Too few games to compare: ${plural(n, "game")} on each side so far. A comparison needs 5.`),
       notes,
     ];
   }
@@ -148,10 +153,10 @@ function comparisonNodes(row: ThemeRecurrence, limit: number, group: string, ope
   }
   const bars = el("div", bar("Before", result.before), bar("After", result.after));
   bars.className = "practice-bars";
-  const direction = result.direction === "same" ? "Flagged in the same number of games before and after practice."
-    : `Flagged in ${result.direction} games after practice.`;
+  const direction = result.direction === "same" ? "This mistake showed up in the same number of games before and after practice."
+    : `This mistake showed up in ${result.direction} games after practice.`;
   const delta = result.direction === "same" ? ""
-    : ` The share ${result.direction === "fewer" ? "fell" : "rose"} by ${rateNumber.format(result.points)} percentage ${result.points === 1 ? "point" : "points"}.`;
+    : ` The rate ${result.direction === "fewer" ? "fell" : "rose"} by ${rateNumber.format(result.points)} percentage ${result.points === 1 ? "point" : "points"}.`;
   const verdict = el("p", el("strong", direction), delta);
   verdict.className = "practice-verdict";
   return [
@@ -170,9 +175,9 @@ function summaryPanel(data: PlayerProgress, selection: string, open: OpenState) 
   const totals = data.totals;
   const group = groupGames(selection);
   if (!totals.gamesReviewed) {
-    const title = el("h2", "No reviewed games yet");
+    const title = el("h2", "No games checked yet");
     title.id = "progress-hero-title";
-    const intro = el("p", `Once Chess Rivet reviews a finished game in this group, its mistakes will appear here. No ${group} are reviewed yet; you can choose another group above.`);
+    const intro = el("p", `Once Chess Sense checks a finished game, its mistakes will appear here. Try another group above.`);
     intro.className = "progress-intro";
     const action = puzzleLink();
     action.className = "button-primary progress-action";
@@ -180,7 +185,7 @@ function summaryPanel(data: PlayerProgress, selection: string, open: OpenState) 
     return hero;
   }
   const top = topTheme(totals);
-  const games = `${number.format(totals.gamesReviewed)} reviewed ${totals.gamesReviewed === 1 ? group.replace(/games$/, "game") : group}`;
+  const games = `${number.format(totals.gamesReviewed)} ${totals.gamesReviewed === 1 ? group.replace(/games$/, "game") : group}`;
   const focus = el("div");
   focus.className = "progress-focus";
   const kicker = el("p", !top ? "Most frequent theme" : top.tied ? "Tied for most frequent theme" : top.count === 1 ? "Recorded theme" : "Most frequent theme");
@@ -192,18 +197,18 @@ function summaryPanel(data: PlayerProgress, selection: string, open: OpenState) 
     const tile = el("span", mark);
     tile.className = "progress-mark";
     tile.setAttribute("aria-hidden", "true");
-    const counts = el("p", `${number.format(top.count)} of ${plural(top.moments, "flagged moment")} in ${games}`);
+    const counts = el("p", `${number.format(top.count)} of ${plural(top.moments, vocab.lesson.toLowerCase())} in ${games}`);
     counts.className = "progress-intro";
     focus.append(tile, kicker, name, counts);
   } else {
     const name = el("h2", "No theme recorded yet");
     name.id = "progress-hero-title";
-    const counts = el("p", `${plural(totals.moments, "flagged moment")} in ${games}, none with a named theme.`);
+    const counts = el("p", `${plural(totals.moments, vocab.lesson.toLowerCase())} in ${games}, none with a named theme.`);
     counts.className = "progress-intro";
     focus.append(kicker, name, counts);
   }
   const target = top && data.practiceTargets?.[top.theme];
-  const action = target ? puzzleLink(`Practice ${label(top!.theme)}`, target) : puzzleLink("Open puzzles");
+  const action = target ? puzzleLink(vocab.practiceThis + " theme", target) : puzzleLink("Open practice");
   action.className = "button-primary progress-action";
   focus.append(action);
   hero.append(focus);
@@ -214,7 +219,7 @@ function summaryPanel(data: PlayerProgress, selection: string, open: OpenState) 
     const row = data.recurrence.find(r => r.theme === top.theme);
     effect.append(el("h3", "In real games after practice"));
     if (row) effect.append(...comparisonNodes(row, data.lastGames.limit, group, open, "method-top"));
-    else effect.append(el("p", `No graded ${label(top.theme)} puzzles yet. After your first one, later ${group} are compared with earlier ones.`));
+    else effect.append(el("p", `No graded ${themeLabel(top.theme)} puzzles yet. After your first one, later ${group} are compared with earlier ones.`));
     hero.append(effect);
   } else if (top && selection === "rematch") {
     const note = el("p", "Puzzle practice is compared with rated games only, so Nemesis practice games have no before and after view.");
@@ -228,11 +233,11 @@ function trend(data: PlayerProgress, previous?: HTMLElement) {
   const section = el("div");
   section.className = "trend-card";
   if (!data.weekly.some(week => week.gamesReviewed)) {
-    section.append(el("p", "No games reviewed from the last 12 weeks."));
+    section.append(el("p", "No games checked from the last 12 weeks."));
     return section;
   }
   const motifs = new Set(data.weekly.flatMap((week) => Object.keys(week.byMotif) as Motif[]));
-  const select = el("select", ...[["", "All flagged moments"], ...[...motifs].sort().map((motif) => [motif, label(motif)])]
+  const select = el("select", ...[["", "All lessons"], ...[...motifs].sort().map((motif) => [motif, label(motif)])]
     .map(([value, name]) => {
       const option = el("option", name!);
       option.value = value!;
@@ -242,7 +247,7 @@ function trend(data: PlayerProgress, previous?: HTMLElement) {
   const selected = previous?.querySelector("select")?.value;
   const wasOpen = previous?.querySelector("details")?.open ?? false;
   if (selected && motifs.has(selected as Motif)) select.value = selected;
-  const caption = meta("Weekly average per reviewed game. Solid marks mean zero flagged. Dashes mean no reviews.");
+  const caption = meta("Average lessons per game. Solid marks mean none. Dashes mean no games checked.");
   // Keep the scale fixed when filtering to a subset of the same moments.
   const peak = Math.max(...data.weekly.map(week => week.moments / Math.max(1, week.gamesReviewed)));
   const axisMax = peak === 0 ? 1 : [0.04, 0.1, 0.2, 0.4, 1, 2].find(limit => limit >= peak) ?? Math.ceil(peak);
@@ -264,8 +269,8 @@ function trend(data: PlayerProgress, previous?: HTMLElement) {
     const columns = el("div", ...weeks.map(({ date, games, count }) => {
       const bar = el("span");
       bar.title = games
-        ? `${date} · ${number.format(count)} flagged · ${number.format(games)} reviewed · ${rate(count, games)} per game`
-        : `${date} · No reviewed games`;
+        ? `${date} · ${plural(count, vocab.lesson.toLowerCase())} · ${plural(games, "game")} · ${rate(count, games)} per game`
+        : `${date} · No games checked`;
       if (!games) bar.className = "trend-no-games";
       else if (!count) bar.className = "trend-zero";
       else bar.style.setProperty("--bar", `${100 * Math.min(1, count / games / axisMax)}%`);
@@ -284,17 +289,17 @@ function trend(data: PlayerProgress, previous?: HTMLElement) {
     columns.lastElementChild?.classList.add("trend-current");
     const currentSummary = el("p", el("strong", "Week to date"), el("span",
       current.games
-        ? `${number.format(current.games)} reviewed · ${plural(current.count, "flagged moment")} · ${rate(current.count, current.games)} per game`
-        : "No reviewed games"));
+        ? `${plural(current.games, "game")} · ${plural(current.count, vocab.lesson.toLowerCase())} · ${rate(current.count, current.games)} per game`
+        : "No games checked"));
     currentSummary.className = "trend-current-summary";
     const target = key && data.practiceTargets?.[key];
     if (target) {
-      const practice = puzzleLink("Practice this theme", target);
-      practice.setAttribute("aria-label", `Practice this theme · ${label(key)}`);
+      const practice = puzzleLink(vocab.practiceThis + " theme", target);
+      practice.setAttribute("aria-label", `${vocab.practiceThis} theme · ${label(key)}`);
       currentSummary.append(practice);
     }
     const details = el("details", el("summary", "Weekly counts and rates"), table(
-      ["Week of", "Games reviewed", "Flagged", "Per game"],
+      ["Week of", "Games checked", "Lessons", "Per game"],
       weeks.map(({ date, games, count }, index) => [index === weeks.length - 1 ? `${date} (Week to date)` : date,
         games ? number.format(games) : "No games",
         games ? number.format(count) : "—", rate(count, games)]),
@@ -332,7 +337,7 @@ function afterPractice(rows: ThemeRecurrence[], limit: number, data: PlayerProgr
     const row = rows[themes.selectedIndex]!;
     body.replaceChildren(...comparisonNodes(row, limit, group, open, "method-all"));
     const target = data.practiceTargets?.[row.theme];
-    if (target) body.append(puzzleLink(`Practice ${label(row.theme)}`, target));
+    if (target) body.append(puzzleLink(vocab.practiceThis + " theme", target));
   }
   themes.onchange = draw;
   draw();
@@ -344,10 +349,10 @@ function puzzleResults(data: PlayerProgress) {
   const shares = sorted.map(({ attempts, clean }) => attempts >= 5 ? clean / attempts : undefined);
   const rows = sorted.map(({ theme, attempts, clean }, index) => {
     const share = shares[index];
-    return [label(theme), `${number.format(clean)} of ${number.format(attempts)}`, share === undefined ? "—" : `${rateNumber.format(100 * share)}%`];
+    return [themeLabel(theme), `${number.format(clean)} of ${number.format(attempts)}`, share === undefined ? "—" : `${rateNumber.format(100 * share)}%`];
   });
   const body = el("div", meta("All-time results from your games and the puzzle catalog. A puzzle can have several themes."),
-    meter(table(["Theme", "Unaided", "Rate"], rows), 2, shares, "win"));
+    meter(table(["Theme", "Without help", "Rate"], rows), 2, shares, "win"));
   body.className = "table-card";
   if (shares.includes(undefined)) body.append(meta("Rates appear after 5 attempts per theme."));
   return body;
@@ -396,27 +401,23 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
   recent.setAttribute("aria-label", "Recent games");
   const content = el("div");
   content.className = "progress-page";
-  mount.replaceChildren(...analysis ? [analysis] : [], filter, content);
+  const queue = practiceQueue();
+  mount.replaceChildren(...analysis ? [analysis] : [], queue, filter, content);
   const open: OpenState = new Map();
   let currentHero: HTMLElement | undefined;
   let currentMore: HTMLElement | undefined;
   let displayedGames = games;
-  const setStatus = (body: HTMLElement, role: string, message: string) => {
-    const status = el("p", message);
-    status.setAttribute("role", role);
-    body.replaceChildren(status);
-  };
   windowSize.addEventListener("change", () => { games = Number(windowSize.value); void load(false); });
 
   function renderRecent(data: PlayerProgress) {
     const stats = data.lastGames;
     const totals = data.totals;
     recent.hidden = !stats.gamesReviewed;
-    summary.textContent = `${number.format(stats.gamesReviewed)} reviewed · ${number.format(stats.moments)} flagged · ${rate(stats.moments, stats.gamesReviewed)} per game`;
+    summary.textContent = `${plural(stats.gamesReviewed, "game")} · ${plural(stats.moments, vocab.lesson.toLowerCase())} · ${rate(stats.moments, stats.gamesReviewed)} per game`;
     const change = recentTrend(data, games);
     verdict.replaceChildren();
     if (change.kind === "compare") {
-      const words = change.direction === "same" ? "Same rate as" : `${change.direction === "fewer" ? "Fewer" : "More"} flagged moments per game than`;
+      const words = change.direction === "same" ? "Same rate as" : `${change.direction === "fewer" ? "Fewer" : "More"} lessons per game than`;
       verdict.append(el("strong", `${words} the previous ${number.format(change.games)} games`),
         ` · ${rate(change.previous * change.games, change.games)} per game then.`);
     } else if (change.kind === "needs-more") {
@@ -432,17 +433,17 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
           windowSize.focus({ preventScroll: true });
           void load(false);
         });
-        verdict.append(`${plural(totals.gamesReviewed, "reviewed game")}: not enough for two windows of ${number.format(games)}. `, switcher);
+        verdict.append(`${plural(totals.gamesReviewed, "game")}: not enough for two windows of ${number.format(games)}. `, switcher);
       } else if (games > smallest && totals.gamesReviewed < smallest * 2) {
-        verdict.append(`Comparisons start at ${number.format(smallest * 2)} reviewed games: the latest ${number.format(smallest)} against the ${number.format(smallest)} before them. ${number.format(totals.gamesReviewed)} so far.`);
+        verdict.append(`Comparisons start at ${number.format(smallest * 2)} games: the latest ${number.format(smallest)} against the ${number.format(smallest)} before them. ${number.format(totals.gamesReviewed)} so far.`);
       } else {
-        verdict.append(`${plural(change.needed, "more review")} needed to compare with the previous ${number.format(change.games)} games.`);
+        verdict.append(`${plural(change.needed, "more game")} needed to compare with the previous ${number.format(change.games)} games.`);
       }
     }
     const previous = change.kind === "compare" ? data.previous : undefined;
     const kinds: Array<[string, string]> = Object.entries(kindLabels);
     // Older reviews stored a single undifferentiated "mistake" kind.
-    if (stats.byKind.mistake !== undefined || previous?.byKind.mistake !== undefined) kinds.push(["mistake", "Other (older reviews)"]);
+    if (stats.byKind.mistake !== undefined || previous?.byKind.mistake !== undefined) kinds.push(["mistake", "Other (older games)"]);
     const count = (counts: Counts, kind: string) => counts.byKind[kind as keyof Counts["byKind"]] ?? 0;
     const rows = kinds.map(([kind, name]) => [name, number.format(count(stats, kind)), rate(count(stats, kind), stats.gamesReviewed),
       ...(previous ? [rate(count(previous, kind), previous.gamesReviewed)] : [])]);
@@ -451,11 +452,11 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
     const notes: Node[] = [];
     if (previous) notes.push(meta(`“Before” is the rate in the previous ${number.format(games)} games.`));
     if (totals.gamesReviewed > stats.gamesReviewed) {
-      notes.push(meta(`All ${number.format(totals.gamesReviewed)} reviewed games averaged ${rate(totals.moments, totals.gamesReviewed)} flagged moments per game.`));
+      notes.push(meta(`All ${number.format(totals.gamesReviewed)} games averaged ${rate(totals.moments, totals.gamesReviewed)} lessons per game.`));
     }
     const types = el("div", breakdown, ...notes);
     types.className = "table-card";
-    recentBody.replaceChildren(disclosure("types", open, "Mistake types", `${plural(stats.moments, "flagged moment")}`, types));
+    recentBody.replaceChildren(disclosure("types", open, "Types of lesson", `${plural(stats.moments, vocab.lesson.toLowerCase())}`, types));
   }
 
   function renderMore(data: PlayerProgress, previous?: HTMLElement) {
@@ -465,7 +466,7 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
       const weeks = data.weekly.filter(week => week.gamesReviewed);
       const group = groupGames(selection.value);
       const chart = trend(data, previous?.querySelector<HTMLElement>(".trend-card") ?? undefined);
-      more.append(disclosure("weekly", open, "Flagged moments by week", weeks.length ? "Last 12 weeks" : "No reviews in 12 weeks", chart));
+      more.append(disclosure("weekly", open, "Lessons by week", weeks.length ? "Last 12 weeks" : "No games checked in 12 weeks", chart));
       const rows = data.recurrence ?? [];
       // The hero shows the leading theme's comparison; a list holding only that theme would repeat it.
       const shown = heroComparisonTheme(data);
@@ -491,19 +492,20 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
     if (first) {
       currentHero = undefined;
       currentMore = undefined;
-      setStatus(content, "status", "Loading training progress…");
+      content.replaceChildren(loadingState());
     } else {
-      setStatus(feedback, "status", `Loading ${games} games…`);
+      feedback.replaceChildren(loadingState());
     }
     try {
       const response = await fetch(`/api/players/${encodeURIComponent(credentials.player)}/progress?games=${games}&weeks=12&selection=${selection.value}`, {
         headers: { authorization: `Bearer ${credentials.token}` },
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
       });
-      if (!response.ok) throw new Error(response.status === 401 ? "Check your owner token." : "Could not load training progress.");
+      if (!response.ok) throw new Error(response.status === 401 ? "Check your owner token." : "Could not load progress.");
       const data: PlayerProgress = await response.json();
       if (controller.signal.aborted) return;
       feedback.replaceChildren();
+      void showQueue(queue, credentials, data);
       renderRecent(data);
       const hero = summaryPanel(data, selection.value, open);
       const more = renderMore(data, currentMore);
@@ -523,17 +525,12 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
         windowSize.value = String(games);
       }
       const target = first ? content : feedback;
-      setStatus(target, "alert", error instanceof TypeError || error instanceof DOMException
-        ? "Could not reach the server." : error instanceof Error ? error.message : "Could not load training progress.");
-      const retry = el("button", first ? "Try again" : `Retry ${requestedGames} games`);
-      retry.className = "control";
-      retry.addEventListener("click", () => {
+      target.replaceChildren(errorState(error, () => {
         games = requestedGames;
         windowSize.value = String(games);
         (first ? selection : windowSize).focus({ preventScroll: true });
         void load(first);
-      });
-      target.append(retry);
+      }, first ? undefined : `Retry ${requestedGames} games`));
     }
   }
   await load(true);

@@ -7,7 +7,8 @@ import type { Color, GameRecord, MomentRecord, TimelineRecord } from "../../doma
 import type { NemesisStyle, NemesisWeaknesses } from "../../actors/nemesis/update.ts";
 import { behaviors, exploitFor, momentExploit, type Exploit, type OpeningTarget } from "../../bot/strategy.ts";
 import { buildArrow, pos } from "../../web/marks.ts";
-import { insightLabel, momentLabel } from "../../web/games/copy.ts";
+import { gradeName, vocab } from "../../web/vocab.ts";
+import { insightLabel, momentLabel, takeawayText } from "../../web/games/copy.ts";
 import { isTrainableMoment } from "../../puzzles/eligibility.ts";
 import { counters, openingCopy, planCopy, planOrigin } from "../../web/rematch/planCopy.ts";
 import { planSymbol, symbolLabel, symbolSvg } from "../../web/symbols.ts";
@@ -18,6 +19,8 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) =>
 
 // The app's theme tokens, inlined so this view paints in the same palette as the page around it.
 const themeCss = readFileSync(new URL("../../web/themes.css", import.meta.url), "utf8");
+// The size tokens (type, weight, radius, control height), so this view uses the same scale as the app.
+const tokenCss = readFileSync(new URL("../../web/ui/tokens.css", import.meta.url), "utf8");
 
 function page(title: string, player: string, body: string, head?: string): string {
   return `<!doctype html>
@@ -25,63 +28,69 @@ function page(title: string, player: string, body: string, head?: string): strin
 <title>${title}</title>
 <style>
 ${themeCss}
+${tokenCss}
 @font-face{font-family:"Figtree";src:url("/drills/fonts/figtree-var-latin.woff2") format("woff2");font-weight:300 900;font-display:swap}
-:root{--r:2px;--font:"Figtree","Helvetica Neue",Arial,system-ui,sans-serif;--ease-out:cubic-bezier(.23,1,.32,1);--s-paper:var(--page)}
+:root{--font:"Figtree","Helvetica Neue",Arial,system-ui,sans-serif;--ease-out:cubic-bezier(.23,1,.32,1);--s-paper:var(--page)}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;background:var(--page)}
-body{margin:0;background:var(--page);color:var(--ink);font:400 17px/1.6 var(--font);font-variant-numeric:tabular-nums lining-nums;-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--page);color:var(--ink);font:var(--w-regular) var(--t-body)/1.6 var(--font);font-variant-numeric:tabular-nums lining-nums;-webkit-font-smoothing:antialiased}
 main{width:100%;margin:auto;padding:0 0 24px;overflow-wrap:anywhere}
 h1,h2,h3,p,dl,dd{margin:0} ul,ol{margin:0;padding:0;list-style:none}
-b,strong{font-weight:650}
+b,strong{font-weight:var(--w-bold)}
 code,time{font-variant-numeric:tabular-nums}
 :focus-visible{outline:2px solid var(--ink);outline-offset:3px}
-.meta,time{color:var(--ink-3);font-size:14px}
-.context{color:var(--ink-3);font-size:15px}
+.meta,time{color:var(--ink-3);font-size:var(--t-ui)}
+.context{color:var(--ink-3);font-size:var(--t-ui)}
 .sym{display:block;flex:none;width:32px;height:32px;overflow:visible}
 /* The hero panel: text tokens follow the panel. */
 .hero{--ink:var(--panel-ink);--ink-2:var(--panel-ink-2);--ink-3:var(--panel-ink-2);--rule:var(--panel-rule);--hair:var(--panel-rule);
 --mistake:var(--mistake-on-panel);--s-paper:var(--panel);--s-mate:var(--s-mate-on-panel);background:var(--panel);color:var(--panel-ink);border-radius:var(--r);padding:48px}
-.view-head h1{font-size:clamp(40px,6vw,64px);font-weight:600;line-height:1;letter-spacing:-.045em;margin-top:10px;text-wrap:balance}
+.view-head h1{font-size:var(--t-title);font-weight:var(--w-bold);line-height:1;letter-spacing:-.045em;margin-top:10px;text-wrap:balance}
 .view-head .context{margin-top:0}
 .ledger{margin-top:96px}
 .ledger-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 32px;border-top:1px solid var(--rule);padding-top:18px}
-.ledger-head h2{font-size:26px;font-weight:550;letter-spacing:-.02em;line-height:1.2}
-.ledger-head p{color:var(--ink-2);font-size:15px}
+.ledger-head h2{font-size:var(--t-title);font-weight:var(--w-medium);letter-spacing:-.02em;line-height:1.2}
+.ledger-head p{color:var(--ink-2);font-size:var(--t-ui)}
 .empty{color:var(--ink-2);margin-top:16px}
 .nem-head{display:grid;--board-size:clamp(12rem,28vw,21rem);grid-template-columns:minmax(0,1fr) var(--board-size);gap:32px;align-items:center;padding:clamp(20px,4vw,48px)}
-.nem-focus{display:flex;align-items:center;gap:10px;font-weight:600}
-.nem-head h1{font-size:clamp(30px,4.4vw,54px);line-height:1.04;letter-spacing:-.04em;text-wrap:balance;max-width:18ch;margin:12px 0}
+.nem-focus{display:flex;align-items:center;gap:10px;font-weight:var(--w-bold)}
+.nem-head h1{font-size:var(--t-title);font-weight:var(--w-bold);line-height:1.04;letter-spacing:-.04em;text-wrap:balance;max-width:18ch;margin:12px 0}
 .nem-board{display:block;width:min(100%,var(--board-size,10rem));color:inherit;text-decoration:none}
 .nem-board .board{position:relative;width:100%}
 .nem-board .square{position:relative;min-width:0}
-.nem-board .nem-target{box-shadow:inset 0 0 0 2px var(--mistake)}
-.nem-board .square small{position:absolute;font-size:clamp(9px,1vw,12px);font-weight:750;line-height:1;bottom:2px;right:2px;color:var(--board-ink)}
+/* Marks on the board use the board's own colours and an opaque ink outline, as in the app (themes.css). */
+.nem-board .nem-target{box-shadow:inset 0 0 0 3px var(--board-bad),inset 0 0 0 5px var(--board-key)}
+.nem-board .square small{position:absolute;font-size:clamp(9px,1vw,12px);font-weight:var(--w-bold);line-height:1;bottom:2px;right:2px;color:var(--board-ink)}
 .nem-board .square .rank{top:2px;left:2px;bottom:auto;right:auto}
-.nem-board svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;color:var(--mistake)}
+.nem-board svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;color:var(--board-bad)}
+.nem-board svg path{stroke:var(--board-key);stroke-width:4px;vector-effect:non-scaling-stroke;stroke-linejoin:round;paint-order:stroke}
 .nem-move,.nem-board .meta,.nem-caption{display:block;line-height:1.35}
-.nem-move{margin-bottom:8px;font-size:14px;color:var(--ink-2)}
+.nem-move{font-size:var(--t-ui);color:var(--ink-2)}
 .nem-move strong{color:var(--ink)}
-.nem-caption{margin-top:12px;font-size:15px;font-weight:550;text-wrap:balance}
-.nem-board .meta{margin-top:8px;text-decoration:underline;text-underline-offset:3px}
+.nem-caption{margin-top:12px;font-size:var(--t-ui);font-weight:var(--w-medium);text-wrap:balance}
+.nem-board .meta{margin-bottom:8px;text-decoration:underline;text-underline-offset:3px}
 .nem-example:has(.nem-answer:not([open])) svg{display:none}
-.nem-example:has(.nem-answer[open]) svg{color:var(--good)}
-.nem-answer{font-size:15px}
+.nem-example:has(.nem-answer[open]) svg{color:var(--board-good)}
+.nem-answer{font-size:var(--t-ui)}
 .nem-answer[open] .nem-show,.nem-answer:not([open]) .nem-hide{display:none}
 .nem-head:not(:has(.nem-board)){grid-template-columns:minmax(0,1fr)}
 .nem-plans{margin-top:12px}
 .nem-plans li{display:grid;grid-template-columns:minmax(0,1fr) min(42%,10rem);align-items:center;gap:8px 24px;padding:20px 0;border-bottom:1px solid var(--hair)}
 .nem-plans .nem-example{grid-column:2;grid-row:1/4}
 .nem-plans li:not(:has(.nem-board)){grid-template-columns:minmax(0,1fr)}
-.nem-plans h2{font-size:19px;line-height:1.25;font-weight:600}
-.nem-counter{font-size:16px;line-height:1.4;color:var(--ink-2);text-wrap:pretty}
-.nem-head .nem-counter{font-size:clamp(16px,1.8vw,20px);color:var(--ink);max-width:45ch}
+.nem-plans h2{font-size:var(--t-head);line-height:1.25;font-weight:var(--w-bold)}
+.nem-counter{font-size:var(--t-body);line-height:1.4;color:var(--ink-2);text-wrap:pretty}
+.nem-head .nem-counter{font-size:var(--t-head);color:var(--ink);max-width:45ch}
 .nem-head .nem-evidence{line-height:1.4;text-wrap:balance}
-.nem-actions{display:flex;align-items:center;gap:4px 16px;flex-wrap:wrap;font-size:15px}
-.nem-actions a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;color:inherit;font-weight:600;text-underline-offset:4px}
+.nem-actions{display:flex;align-items:center;gap:4px 16px;flex-wrap:wrap;font-size:var(--t-ui)}
+.nem-actions a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;color:inherit;font-weight:var(--w-bold);text-underline-offset:4px}
 .nem-head .nem-actions{margin-top:20px}
-.nem-actions .nem-play{min-height:48px;padding:0 20px;border-radius:var(--r);background:var(--action);color:var(--action-ink);text-decoration:none;font-size:16px}
-@media(hover:hover){.nem-actions .nem-play:hover{background:color-mix(in srgb,var(--action),var(--ink) 12%)}}
-@media(max-width:390px){.nem-actions{gap:0 12px}.nem-actions .nem-play{padding:0 14px;min-height:44px;font-size:15px}}
+.nem-actions .nem-play{min-height:var(--control-h);padding:0 var(--space-5);border-radius:var(--r);background:var(--action);color:var(--action-ink);text-decoration:none;font-size:var(--t-ui);font-weight:var(--w-bold)}
+/* Practice is the one filled action. Beside it, Play Nemesis is the outlined secondary button. */
+.nem-actions .nem-practice{min-height:var(--control-h);padding:0 var(--space-5);border-radius:var(--r);background:var(--action);color:var(--action-ink);text-decoration:none;font-size:var(--t-ui);font-weight:var(--w-bold)}
+.nem-actions:has(.nem-practice) .nem-play{padding:0 18px;background:none;color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink);font-weight:var(--w-medium)}
+@media(hover:hover){.nem-actions:not(:has(.nem-practice)) .nem-play:hover,.nem-actions .nem-practice:hover{background:color-mix(in srgb,var(--action),var(--ink) 12%)}}
+@media(max-width:390px){.nem-actions{gap:0 12px}.nem-actions .nem-play{padding:0 14px;min-height:44px;font-size:var(--t-ui)}}
 @media(max-width:320px){.nem-head .nem-actions a{width:100%}}
 .nem-plans .nem-counter,.nem-plans .nem-actions{grid-column:1}
 .nem-extra{margin-top:24px;border-top:1px solid var(--rule)}
@@ -103,20 +112,36 @@ code,time{font-variant-numeric:tabular-nums}
 .nem-updates time{white-space:nowrap}
 .nem-updates li>:first-child,.nem-board .meta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nem-updates .meta{grid-column:1/-1}
-@media(max-width:580px){.nem-head{grid-template-columns:minmax(0,1fr);gap:20px;--board-size:100%}.nem-plans li{column-gap:12px}.nem-plans h2{font-size:17px}}
+@media(max-width:580px){
+  /* On a phone the head is one column in this order: board, Practice, then the plan in words. */
+  .nem-head{grid-template-columns:minmax(0,1fr);gap:0;--board-size:100%}
+  .nem-head>div,.nem-head .nem-example,.nem-head .nem-actions{display:contents}
+  .nem-head .nem-board{order:1;margin-top:8px}
+  .nem-head .nem-practice{order:2;margin-top:12px}
+  .nem-head h1{order:3;margin:20px 0 8px}
+  .nem-head :is(.nem-caption,.nem-answer){order:4;margin:0 0 8px}
+  .nem-head .nem-counter{order:5}
+  .nem-head .nem-evidence{order:6;margin-top:8px}
+  .nem-head .nem-play{order:7;justify-self:start;margin-top:16px}
+  .nem-plans li{column-gap:12px}.nem-plans h2{font-size:var(--t-body)}
+}
 @media(max-width:440px){
   .nem-plans li{grid-template-columns:minmax(0,1fr)}
-  .nem-plans .nem-example{grid-area:3/1;--board-size:16rem;margin-top:8px}
+  .nem-plans .nem-example{display:contents;--board-size:16rem}
+  .nem-plans .nem-board{order:1;margin-top:8px}
+  .nem-plans .nem-actions{order:2}
+  .nem-plans :is(.nem-caption,.nem-answer){order:3}
+  .nem-plans .nem-counter{order:4}
 }
-summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:10px;color:var(--ink-2);font-weight:550;list-style:none}
+summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:10px;color:var(--ink-2);font-weight:var(--w-medium);list-style:none}
 summary::-webkit-details-marker{display:none}
 summary::before{content:"";width:7px;height:7px;flex:none;border-right:1.6px solid currentColor;border-bottom:1.6px solid currentColor;transform:rotate(-45deg);transition:transform 250ms var(--ease-out)}
 details[open]>summary::before{transform:rotate(45deg)}
 details.proof{margin-top:96px;border-top:1px solid var(--rule);padding-top:6px;color:var(--ink-2)}
-details.proof h2{margin:16px 0 8px;font-size:15px;color:var(--ink)}
+details.proof h2{margin:16px 0 8px;font-size:var(--t-ui);color:var(--ink)}
 details.proof ul li,details.proof .timeline li{padding:.35rem 0;border-bottom:1px solid var(--hair)}
 .block{margin-top:56px}
-section.block>h2{font-size:26px;font-weight:550;letter-spacing:-.02em;border-top:1px solid var(--rule);padding-top:18px;margin-bottom:14px}
+section.block>h2{font-size:var(--t-title);font-weight:var(--w-medium);letter-spacing:-.02em;border-top:1px solid var(--rule);padding-top:18px;margin-bottom:14px}
 p+p{margin-top:.65rem}
 .position{display:flex;flex-wrap:wrap;gap:24px 40px;align-items:center}
 .board{flex:none;display:grid;grid-template-columns:repeat(8,1fr);width:min(100%,20rem);border-radius:var(--r);overflow:hidden;box-shadow:0 4px 0 var(--board-frame)}
@@ -144,14 +169,14 @@ function board(moment: MomentRecord, color: Color): string {
       return `<span aria-hidden="true" class="${classes.join(" ")}">${piece ? `<img alt="" src="/drills/pieces/${piece.color}${piece.type.toUpperCase()}.svg">` : ""}</span>`;
     })
   ).join("")}</div><p><span class="context">${escapeHtml(momentLabel(moment.kind))}</span><br><strong>Played ${escapeHtml(moment.playedSan)}</strong><br>
-Estimated win chance ${Math.round(moment.beforeWin)}% → ${Math.round(moment.afterWin)}%
-${moment.bestSan ? `<br>Engine's choice: ${escapeHtml(moment.bestSan)}` : ""}</p></div>`;
+${vocab.winChance} ${Math.round(moment.beforeWin)}% → ${Math.round(moment.afterWin)}%
+${moment.bestSan ? `<br>${gradeName.best} · ${escapeHtml(moment.bestSan)}` : ""}</p></div>`;
 }
 
 const labels = {
-  poll: "Archive poll recorded",
-  reviewCommitted: "Review committed",
-  nemesisCommit: "Nemesis commit recorded",
+  poll: "Checked Chess.com",
+  reviewCommitted: "Game checked",
+  nemesisCommit: "Nemesis updated",
 };
 
 function timelineRow(row: TimelineRecord): string {
@@ -174,7 +199,7 @@ export async function renderTimeline(client: Client<ChessRegistry>, player: stri
   const bank = client.mistakeBank.get([player]);
   const selected = gameId ?? (await bank.listGames({ limit: 1 }).catch(emptyIfActorMissing))?.games[0]?.gameId;
   const review = selected ? await bank.getReview({ gameId: selected }).catch(emptyIfActorMissing) : null;
-  if (!review) return page("Game review", player, "<p>No imported game found. Once Chess Rivet imports a game, its review will appear here.</p>");
+  if (!review) return page(vocab.mistakes, player, "<p>No imported game found. Your games will appear here after import.</p>");
 
   const recent = await bank.getTimeline({ limit: 500 });
   // Poll rows are account-wide. Match the first import timestamp exactly.
@@ -184,27 +209,27 @@ export async function renderTimeline(client: Client<ChessRegistry>, player: stri
   const rows = [...(poll ? [poll] : []), ...review.timeline];
   const completed = review.review?.phase === "completed" || review.review?.phase === "nemesis_pending";
   const when = `${review.game.opponent ? `vs ${escapeHtml(review.game.opponent)} · ` : ""}${new Date(review.game.playedAt * 1000).toISOString().slice(0, 10)}`;
-  return page("Game review", player, `
+  return page(vocab.mistakes, player, `
     ${review.insights?.length ? `<section class="block"><h2>Takeaways</h2><ul class="takeaways">${review.insights.map((insight) =>
-      `<li><strong>${escapeHtml(insightLabel[insight.kind] ?? "Takeaway")}</strong> · ${escapeHtml(insight.explanation)}</li>`
+      `<li><strong>${escapeHtml(insightLabel[insight.kind] ?? "Takeaway")}</strong> · ${escapeHtml(takeawayText(insight.explanation))}</li>`
     ).join("")}</ul></section>` : ""}
-    <section class="block"><h2>${moment ? "Turning point" : completed ? "No mistakes recorded" : "Review pending"}</h2>
-    ${moment ? board(moment, review.game.color) : completed ? "<p>The review found no moments to save from this game.</p>"
-      : "<p>Chess Rivet is still reviewing this game.</p>"}</section>
+    <section class="block"><h2>${moment ? vocab.mistake : completed ? "No mistakes recorded" : "Waiting to check"}</h2>
+    ${moment ? board(moment, review.game.color) : completed ? "<p>No mistakes found in this game.</p>"
+      : "<p>Chess Sense is still checking this game.</p>"}</section>
     ${moment?.evidence?.explanation?.map((sentence) => `<p>${escapeHtml(sentence)}</p>`).join("") ?? ""}
-    <details class="proof"><summary>Import and review timeline</summary>
+    <details class="proof"><summary>Import history</summary>
       <p class="meta"><code>${escapeHtml(review.game.gameId)}</code></p>
       ${review.game.nemesisCommit ? `<p class="meta">Opponent profile <code title="${escapeHtml(review.game.nemesisCommit)}">${escapeHtml(review.game.nemesisCommit.slice(0, 8))}</code></p>` : ""}
       ${rows.length ? `<ol class="timeline">${rows.map(timelineRow).join("")}</ol>` : "<p>No events recorded yet.</p>"}
       ${poll ? "" : "<p class='meta'>Matching archive poll row unavailable.</p>"}
-    </details>`, `<header class="view-head hero"><p class="context">${escapeHtml(player)} · ${when}</p><h1>Game review</h1></header>`);
+    </details>`, `<header class="view-head hero"><p class="context">${escapeHtml(player)} · ${when}</p><h1>${vocab.mistakes}</h1></header>`);
 }
 
 const playLink = '<a class="nem-play" href="/rematch" target="_top">Play Nemesis</a>';
 
 function practiceLink(moment: MomentRecord) {
   return moment.momentId && isTrainableMoment(moment)
-    ? `<a href="/drills?moment=${encodeURIComponent(moment.momentId)}" target="_top">Practice this position</a>` : "";
+    ? `<a class="nem-practice" href="/drills?moment=${encodeURIComponent(moment.momentId)}" target="_top">${vocab.practiceThis} position</a>` : "";
 }
 
 function parseFile<T>(content: string | null): T | null {
@@ -258,17 +283,17 @@ function exampleBoard({ chess, color, gameId, opponent, moveNumber, arrow, ply, 
   // The opening diagram may be one ply beyond the player's linked analysis move.
   const context = played ? `Move ${moveNumber} · You played <strong>${escapeHtml(played.san)}</strong>`
     : `Move ${chess.moveNumber()} · ${turn} to play`;
-  const label = opponent ? `Review vs ${opponent}` : "Review this game";
+  const label = opponent ? `${vocab.lesson} vs ${opponent}` : vocab.lesson;
   const arrowText = arrow ? `arrow from ${arrow.slice(0, 2)} to ${arrow.slice(2, 4)}` : "";
   let answer = "";
   if (arrow && !threat) {
     const move = new Chess(chess.fen()).move(arrow);
     const action = move.isEnPassant() ? "captures en passant on" : move.captured ? `takes the ${pieceName[move.captured]} on` : "moves to";
-    answer = `<details class="nem-answer"><summary><span class="nem-show">Show missed move</span><span class="nem-hide">Hide missed move</span></summary>
+    answer = `<details class="nem-answer"><summary><span class="nem-show">Show best move</span><span class="nem-hide">Hide best move</span></summary>
       <strong title="${arrowText}">${move.san}</strong> · Your ${pieceName[move.piece]} from ${move.from} ${action} ${move.to}.</details>`;
   }
   return `<div class="nem-example"><a class="nem-board" data-fen="${escapeHtml(chess.fen())}" data-color="${color}" data-move="${moveNumber}" data-threat="${threat ?? ""}" href="${analysisLink(gameId, ply, hash)}" target="_top">
-    <span class="nem-move">${context}</span>
+    <span class="nem-move">${context}</span><span class="meta">${escapeHtml(label)}</span>
     <div class="board" role="img" aria-label="Game position, ${color} at the bottom, ${turn} to play${threat ? ", " + arrowText : ""}">
       ${ranks.flatMap((rank, row) => rank.map((piece, column) => {
         const file = "abcdefgh"[color === "white" ? column : 7 - column];
@@ -276,7 +301,7 @@ function exampleBoard({ chess, color, gameId, opponent, moveNumber, arrow, ply, 
         const marked = piece && reply?.targets?.includes(piece.square);
         return `<span class="square${(row + column) % 2 ? " dark" : ""}${marked ? " nem-target" : ""}">${piece ? `<img alt="" src="/drills/pieces/${piece.color}${piece.type.toUpperCase()}.svg">` : ""}${row === 7 ? `<small>${file}</small>` : ""}${column === 0 ? `<small class="rank">${rankNumber}</small>` : ""}</span>`;
       })).join("")}${mark}
-    </div>${reply ? `<span class="nem-caption">${escapeHtml(reply.caption)}</span>` : ""}<span class="meta">${escapeHtml(label)}</span></a>${answer}</div>`;
+    </div></a>${reply ? `<span class="nem-caption">${escapeHtml(reply.caption)}</span>` : ""}${answer}</div>`;
 }
 
 function examplePosition(moment: MomentRecord, key: Exploit): Pick<Example, "chess" | "arrow"> | null {
@@ -337,7 +362,7 @@ export async function renderNemesis(client: Client<ChessRegistry>, player: strin
     style: committed, weaknesses, bankGames: listed?.games.slice(0, 60) ?? [],
   }), training);
   if (!tip && !training && !style.openingTargets?.length) return page(title, player, "", `<header class="nem-head hero"><div><h1>${title}</h1>
-    <p class="context">After your first game review, you’ll see what your nemesis learned.</p>
+    <p class="context">After we check your first game, you’ll see what Nemesis learned.</p>
     <div class="nem-actions">${playLink}</div></div></header>`);
 
   const patterns = Object.values(weaknesses?.patterns ?? {});
@@ -399,8 +424,8 @@ export async function renderNemesis(client: Client<ChessRegistry>, player: strin
   const firstKey = [...plans.values()][0]?.[0];
   const focus = firstKey ? behaviors[firstKey] : style?.openingTargets?.[0]?.behavior;
   const symbol = planSymbol(firstKey ?? "opening", focus);
-  const label = training ? "Your training plan · " + focusName[training]
-    : first ? "Nemesis · " + symbolLabel[symbol] : "Latest profile";
+  const label = training ? vocab.nemesisPlan + " · " + focusName[training]
+    : first ? vocab.nemesisPlan + " · " + symbolLabel[symbol] : "Latest profile";
   const rows = await Promise.all(history.map(async (commit, index) => {
     const gameId = /^Nemesis-Game: (.+)$/m.exec(commit.message)?.[1]?.trim() || (index === 0 ? weaknesses?.lastGameId : null);
     if (!gameId) return "";
@@ -416,11 +441,11 @@ export async function renderNemesis(client: Client<ChessRegistry>, player: strin
     }
     const firstMoment = notes.values().next().value;
     const detail = [...notes].map(([note, moment]) => `Move ${moment.moveNumber} · ${note}`).join(" ");
-    const name = game.opponent ? `vs ${escapeHtml(game.opponent)}` : "Reviewed game";
+    const name = game.opponent ? `vs ${escapeHtml(game.opponent)}` : "Game";
     const label = analysisGames.has(gameId) ? `<a href="${analysisLink(gameId, firstMoment?.ply, game.pgnHash)}" target="_top">${name}</a>` : `<span>${name}</span>`;
     return `<li>${label}
       <time datetime="${date.toISOString().slice(0, 10)}">${shortDay.format(date)}</time>
-      <p class="meta">${escapeHtml(detail) || (moments.length ? "Recorded mistakes from this game." : "Added this game to its review history.")}</p></li>`;
+      <p class="meta">${escapeHtml(detail) || (moments.length ? "Recorded mistakes from this game." : "Added this game to its history.")}</p></li>`;
   }));
   const list = (items: typeof entries) => `<ul class="nem-plans">${items.map(({ text, board, counter, practice }) =>
     `<li><h2>${escapeHtml(text)}</h2>${board}<p class="nem-counter">${escapeHtml(counter)}</p>
@@ -430,13 +455,13 @@ export async function renderNemesis(client: Client<ChessRegistry>, player: strin
   const evidence = firstKey ? style.targetPatterns.find(t => t.exploit === firstKey) : style.openingTargets?.[0];
   const source = firstKey ? patternSource : openingSource;
   const seen = evidence?.gamesSeen;
-  const total = Number.isSafeInteger(count) && count > 0 ? `${count.toLocaleString("en")} ${count === 1 ? "game" : "games"} reviewed` : "";
+  const total = Number.isSafeInteger(count) && count > 0 ? `${count.toLocaleString("en")} ${count === 1 ? "game" : "games"} checked` : "";
   // Only name a denominator when the recorded pattern can be verified in that window.
   const comparable = firstKey && source === "commit" && seen && recent.length <= count &&
     recent.every(game => game.exploits) &&
     recent.filter(game => game.exploits?.some(([key]) => key === firstKey)).length === seen;
   const summary = comparable
-    ? recent.length === count ? `Seen in ${seen} of ${count} reviewed games` : `${total} · Seen in ${seen} of the last ${recent.length}`
+    ? recent.length === count ? `Seen in ${seen} of ${count} games checked` : `${total} · Seen in ${seen} of the last ${recent.length}`
     : [planOrigin(seen, source), total].filter(Boolean).join(" · ");
   return page(title, player, `
     ${focus ? `<span data-nemesis-focus data-symbol="${symbol}" hidden>${escapeHtml(focus)}</span>` : ""}
@@ -449,6 +474,6 @@ export async function renderNemesis(client: Client<ChessRegistry>, player: strin
     <h1>${escapeHtml(first?.text ?? "Your nemesis is learning how you play.")}</h1>
     ${first ? `<p class="nem-counter">${escapeHtml(first.counter)}</p>` : ""}
     ${summary ? `<p class="context nem-evidence">${escapeHtml(summary)}</p>` : ""}
-    <div class="nem-actions">${playLink}${first?.practice ?? ""}</div></div>
+    <div class="nem-actions">${first?.practice ?? ""}${playLink}</div></div>
     ${first?.board ?? ""}</header>`);
 }

@@ -22,7 +22,7 @@ export interface AnalysisRequest {
 /** Return true when handled. */
 export type AnalysisRoute = (request: AnalysisRequest) => Promise<boolean>;
 
-const routes: Record<string, AnalysisRoute> = { streak, decided, moment };
+const routes: Record<string, AnalysisRoute> = { streak, decided, moment, review: async request => (await import("./review.ts")).route(request) };
 
 export async function handleAnalysisRoute(request: AnalysisRequest): Promise<boolean> {
   const name = request.sub.split("/")[0] ?? "";

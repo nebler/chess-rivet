@@ -6,6 +6,7 @@ import { DrillStore } from "../../src/actors/bank/drills.ts";
 import { preparePuzzle } from "../../src/puzzles/catalog.ts";
 import { saveDailySet } from "../../src/puzzles/daily.ts";
 import { migrateBankSchema } from "../../src/actors/bank/schema.ts";
+import { DAY } from "../../src/domain/recall.ts";
 
 it("resumes a catalog line and records one result across concurrent and repeated deliveries", async () => {
   vi.stubEnv("CHESS_PUZZLES_DIR", fileURLToPath(new URL("./fixtures", import.meta.url)));
@@ -101,6 +102,22 @@ it("records a hinted own mistake once and preserves its scheduled retry and game
     expect(await sql.execute("SELECT theme, clean FROM puzzle_results ORDER BY theme"))
       .toEqual([{ theme: "backRankMate", clean: 0 }, { theme: "mateIn1", clean: 0 }, { theme: "rookEndgame", clean: 0 }]);
     expect(await store.next(now(), "profile")).toMatchObject({ assignment: { source: "lichess" }, completed: 1 });
+    let at = now();
+    const ownCount = async () => (await sql.execute("SELECT id FROM puzzle_daily_items WHERE source='own'")).length;
+    for (const days of [1, 1, 3, 7]) {
+      const before = await ownCount();
+      at += days * DAY;
+      await store.next(at - 1, "profile");
+      expect(await ownCount()).toBe(before);
+      await store.next(at, "profile");
+      expect(await ownCount()).toBe(before + 1);
+      const { assignment } = await store.forMoment(at, "profile", "m");
+      const answer = { ...input, assignmentId: assignment!.id, hinted: false, attemptId: "clean-" + at };
+      expect(await store.submit(answer, () => at, judge)).toMatchObject({ clean: true });
+    }
+    const fixed = await ownCount();
+    await store.next(at + 30 * DAY, "profile");
+    expect(await ownCount()).toBe(fixed);
   } finally {
     await sql.close();
     vi.unstubAllEnvs();
@@ -113,7 +130,7 @@ it("defers an indeterminate own position without writing a miss or advancing spa
   const fen = "7k/5Q2/6K1/8/8/8/8/8 w - - 0 1";
   try {
     await migrateBankSchema(sql);
-    await sql.execute("INSERT INTO drills VALUES ('moment', 'rev', ?, 1, 0)", now());
+    await sql.execute("INSERT INTO drills (moment_id, revision_id, due_at, streak, generation) VALUES ('moment', 'rev', ?, 1, 0)", now());
     // Exercise the legacy snapshot path with a stored PGN so the fixture can reach the judge.
     await sql.execute("INSERT INTO drill_assignments VALUES ('a', 'moment', 'rev', 0, ?, ?, NULL)",
       JSON.stringify({ fen, pgn: new Chess(fen).pgn() }), now() + 100);

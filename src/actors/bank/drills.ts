@@ -1,3 +1,5 @@
+import { cleanAttempt, gamePractice, practiceHistory, positionKey, reviewAt, nextReview } from "./practice.ts";
+import { isTrainableMoment } from "../../puzzles/eligibility.ts";
 import { checkAlternative } from "../../puzzles/alternatives.ts";
 import { eligible } from "../../puzzles/eligible-sql.ts";
 import { randomUUID } from "node:crypto";
@@ -33,6 +35,13 @@ export async function migrateDrills(sql: RawAccess) {
     id TEXT PRIMARY KEY, assignment_id TEXT NOT NULL, payload TEXT NOT NULL,
     receipt TEXT NOT NULL, committed_at INTEGER NOT NULL
   )`);
+  // A later miss resets the recall streak, but the first clean solve still counts.
+  if (!(await sql.execute("PRAGMA table_info(drills)")).some(column => column.name === "solved")) {
+    await sql.execute("ALTER TABLE drills ADD COLUMN solved INTEGER NOT NULL DEFAULT 0");
+    await sql.execute(`UPDATE drills SET solved=1 WHERE streak>0 OR (moment_id, revision_id) IN (
+      SELECT x.moment_id, x.revision_id FROM drill_assignments x
+      JOIN drill_attempts a ON a.id=x.consumed_attempt WHERE ${cleanAttempt})`);
+  }
   await sql.execute(`CREATE TABLE IF NOT EXISTS conversion_entries (
     game_id TEXT NOT NULL, profile_id TEXT NOT NULL, version INTEGER NOT NULL,
     pgn_hash TEXT NOT NULL, entry_ply INTEGER NOT NULL, material TEXT NOT NULL,
@@ -72,7 +81,7 @@ const payload = (input: Submission) => JSON.stringify([
   input.assignmentId, input.move, input.square,
   ...(input.hinted || input.step !== undefined ? [Boolean(input.hinted), input.step ?? null] : []),
 ]);
-type StoredDrillPosition = Omit<DrillPosition, "pgn"> & { pgn?: string };
+type StoredDrillPosition = Omit<DrillPosition, "pgn"> & { pgn?: string; sourceGame?: { gameId: string; pgnHash: string } };
 const drillPosition = (value: unknown) => JSON.parse(String(value)) as StoredDrillPosition;
 
 async function pruneAssignments(sql: Sql, now: number) {
@@ -100,9 +109,8 @@ export class DrillStore {
   constructor(private readonly sql: RawAccess, private readonly engine?: EngineService) {}
 
   /**
-   * There is no review schedule: every position can be practised at any time, so no drill alarm
-   * is needed (existing ones are cancelled). `drills.due_at` now only records when a position was
-   * last practised, so the daily set rotates through the least recently practised ones.
+   * Apply spacing when reading the queue. Direct practice stays available at any time.
+   * `drills.due_at` records the last attempt, so no background alarm is needed.
    */
   async nextAlarm(now: number, _profileId: string): Promise<number | null> {
     await pruneAssignments(this.sql, now);
@@ -126,9 +134,22 @@ export class DrillStore {
       const addOwn = !Number(count?.personal) && Number(summary?.due) > 0;
       const addCatalog = !plan || (plan.catalog !== "ready" && catalog.status === "ready");
       if (addOwn || addCatalog) {
-        const personal = addOwn ? await tx.execute(`SELECT m.*, g.opening ${current}
-          WHERE m.profile_id = ?
-          ORDER BY d.due_at, g.played_at DESC, d.moment_id, d.revision_id LIMIT 2`, profileId) : [];
+        const candidates = addOwn ? await tx.execute(`SELECT m.moment_id, m.revision_id, m.fen ${current}
+          WHERE m.profile_id = ? ORDER BY d.due_at, g.played_at DESC, d.moment_id, d.revision_id`, profileId) : [];
+        const personal: Row[] = [];
+        if (candidates.length) {
+          const history = await practiceHistory(tx);
+          const seen = new Set<string>();
+          for (const candidate of candidates) {
+            const fen = String(candidate.fen), key = positionKey(fen);
+            if (seen.has(key) || reviewAt(history(fen)) > now) continue;
+            seen.add(key);
+            const [row] = await tx.execute(`SELECT m.*, g.opening ${current}
+              WHERE m.moment_id=? AND m.revision_id=?`, candidate.moment_id!, candidate.revision_id!);
+            if (row) personal.push(row);
+            if (personal.length === 2) break;
+          }
+        }
         const own: OwnEntry[] = personal.map((row) => ({
           source: "own", momentId: String(row.moment_id), revisionId: String(row.revision_id),
           fen: String(row.fen), focus: focusFor(row),
@@ -185,18 +206,33 @@ export class DrillStore {
         WHERE moment_id=? AND profile_id=? AND ${eligible}`, now, momentId, profileId);
       const [row] = await tx.execute(`SELECT m.game_id, m.revision_id ${current}
         WHERE m.moment_id=? AND m.profile_id=?`, momentId, profileId);
-      const assignment = row
+      let assignment = row
         ? await this.ownAssignment(tx, momentId, String(row.revision_id), now, profileId) : null;
+      const gameId = /^(.*):ply:\d+$/.exec(momentId)?.[1];
+      if (!row && gameId) {
+        const moment = (await gamePractice(tx, gameId, profileId)).find(m => m.momentId === momentId && isTrainableMoment(m));
+        if (moment) {
+          await tx.execute("INSERT OR IGNORE INTO drills (moment_id, revision_id, due_at) VALUES (?, ?, ?)",
+            momentId, moment.revisionId, now);
+          assignment = await this.ownAssignment(tx, momentId, moment.revisionId, now, profileId, undefined, moment);
+        }
+      }
       return {
-        day: utcDay(now), practice: { gameId: row ? String(row.game_id) : null },
+        day: utcDay(now), practice: { gameId: row ? String(row.game_id) : assignment?.context.origin.gameId ?? null },
         due: Number(Boolean(assignment)),
         assignment, catalog: "missing", total: Number(Boolean(assignment)), completed: 0, clean: 0, streak: 0,
       };
     });
   }
 
-  private async ownAssignment(tx: Sql, momentId: string, revisionId: string, now: number, profileId: string, dailyItemId?: string) {
-    const [row] = await tx.execute(`SELECT m.*, d.generation, g.opponent, g.opening, g.pgn, r.profile_fingerprint
+  private async ownAssignment(tx: Sql, momentId: string, revisionId: string, now: number, profileId: string, dailyItemId?: string, extra?: MomentRecord) {
+    const [row] = extra ? await tx.execute(`SELECT d.generation, g.opponent, g.opening, g.pgn, r.profile_fingerprint,
+      g.game_id, g.pgn_hash, ? AS ply, ? AS move_number, ? AS played_san, ? AS fen, ? AS kind, ? AS evidence_json
+      FROM games g JOIN reviews r USING(game_id, pgn_hash) JOIN drills d ON d.moment_id=? AND d.revision_id=?
+      WHERE g.game_id=? AND g.pgn_hash=? AND r.profile_id=? AND r.review_committed_at IS NOT NULL`,
+      extra.ply, extra.moveNumber, extra.playedSan, extra.fen, extra.kind, JSON.stringify(extra.evidence),
+      momentId, revisionId, extra.gameId, extra.pgnHash, profileId)
+      : await tx.execute(`SELECT m.*, d.generation, g.opponent, g.opening, g.pgn, r.profile_fingerprint
       ${current} LEFT JOIN reviews r
         ON r.game_id=m.game_id AND r.pgn_hash=m.pgn_hash AND r.profile_id=m.profile_id
       WHERE d.moment_id=? AND d.revision_id=? AND m.profile_id=?`,
@@ -216,6 +252,7 @@ export class DrillStore {
     const position: StoredDrillPosition = active ? drillPosition(active.position) : {
       fen: String(row.fen), ply: Number(row.ply), kind: String(row.kind),
       fingerprint: row.profile_fingerprint == null ? null : String(row.profile_fingerprint),
+      ...(extra && { sourceGame: { gameId: extra.gameId, pgnHash: extra.pgnHash } }),
       evidence: JSON.parse(String(row.evidence_json)),
       review: { themes: focusFor(row).themes, profileId },
     };
@@ -239,9 +276,14 @@ export class DrillStore {
       : position.kind === "thrown-win" ? "Look for a move that keeps your winning position."
       : position.kind === "missed-tactic" ? "Look at your checks, captures and threats."
       : "Check what your opponent can do after your candidate move.";
-    const hints = lineHints(position.evidence.bestLine[0], prompt, threat?.square);
+    const first = position.evidence.bestLine[0];
+    const hints = lineHints(first, prompt, threat?.square);
+    // A single PV says nothing about the runner-up. Only call out a unique
+    // finish when it can be verified directly on the board.
+    const clearAnswer = !!first?.san.endsWith("#") &&
+      new Chess(position.fen).moves().filter(san => san.endsWith("#")).length === 1;
     return {
-      source: "own" as const, id, fen: position.fen, kind: position.kind, hints, needsSquare: Boolean(threat),
+      source: "own" as const, id, fen: position.fen, kind: position.kind, clearAnswer, hints, needsSquare: Boolean(threat),
       context,
     };
   }
@@ -265,7 +307,9 @@ export class DrillStore {
     const position = drillPosition(assignment.position);
     // Older assignments carry a pinned PGN. New ones resolve their exact moment
     // revision and expire if the source moved to a different PGN.
-    const pgn = position.pgn ?? (await this.sql.execute(`SELECT g.pgn FROM moments m
+    const pgn = position.sourceGame ? (await this.sql.execute("SELECT pgn FROM games WHERE game_id=? AND pgn_hash=?",
+      position.sourceGame.gameId, position.sourceGame.pgnHash))[0]?.pgn
+      : position.pgn ?? (await this.sql.execute(`SELECT g.pgn FROM moments m
       JOIN games g ON g.game_id=m.game_id AND g.pgn_hash=m.pgn_hash
       WHERE m.moment_id=? AND m.revision_id=?`, assignment.moment_id!, assignment.revision_id!))[0]?.pgn;
     if (typeof pgn !== "string") return await this.receipt(input) ?? { status: "expired" } as const;
@@ -289,9 +333,11 @@ export class DrillStore {
       await tx.execute(`INSERT INTO drill_attempts (id, assignment_id, payload, receipt, committed_at)
         VALUES (?, ?, ?, ?, ?)`, input.attemptId, input.assignmentId, payload(input), JSON.stringify(result), at);
       await tx.execute("UPDATE drill_assignments SET consumed_attempt=? WHERE id=?", input.attemptId, input.assignmentId);
-      // Last practised now: the daily set picks the least recently practised positions first.
-      await tx.execute(`UPDATE drills SET due_at=?, generation=generation+1
-        WHERE moment_id=? AND revision_id=?`, at, assignment.moment_id!, assignment.revision_id!);
+      // An immediate retry is still graded, but cannot skip a spaced review.
+      const prior = position.fen ? (await practiceHistory(tx))(position.fen) : undefined;
+      const schedule = nextReview(prior, clean, at);
+      await tx.execute(`UPDATE drills SET due_at=?, generation=generation+1, streak=?, solved=?
+        WHERE moment_id=? AND revision_id=?`, schedule.at, schedule.streak, Number(schedule.solved), assignment.moment_id!, assignment.revision_id!);
       const review = position.review;
       if (review || daily) {
         const themes = review?.themes ?? (JSON.parse(String(daily?.position)) as OwnEntry).focus.themes;

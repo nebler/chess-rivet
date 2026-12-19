@@ -41,7 +41,7 @@ describe("owner launch views", () => {
       const response = await fetch(`${server.url}/api/players/player/views/nemesis`,
         { headers: { Authorization: "Bearer test-owner" } });
       expect(response.status).toBe(200);
-      expect(await response.text()).toContain("After your first game review");
+      expect(await response.text()).toContain("After we check your first game");
     } finally {
       await server.close();
     }
@@ -59,9 +59,9 @@ describe("owner launch views", () => {
   });
 
   it.each([
-    [3, 2, "Seen in 2 of 3 reviewed games"],
-    [501, 2, "501 games reviewed · Seen in 2 of the last 3"],
-    [501, 38, "From 38 of your games · 501 games reviewed"],
+    [3, 2, "Seen in 2 of 3 games checked"],
+    [501, 2, "501 games checked · Seen in 2 of the last 3"],
+    [501, 38, "From 38 of your games · 501 games checked"],
   ] as const)("summarises %i reviews with %i plan examples", async (gamesAnalyzed, gamesSeen, expected) => {
     const recentGames = ["a", "b", "c"].map((gameId, i) => ({
       gameId, exploits: i < 2 ? [["fork", "missed-threat", 1]] : [],
@@ -104,7 +104,7 @@ describe("owner launch views", () => {
       mistakeBank: { get: () => ({ getReview, listGames: async () => ({ games: [{ gameId, result: "loss" }] }) }) },
     } as unknown as Client<ChessRegistry>;
     const html = await renderNemesis(client, "player");
-    expect(html).toContain("5 games reviewed");
+    expect(html).toContain("5 games checked");
     expect(html).toContain("It leaves pieces you could take, betting you won’t see them.");
     expect(html).toContain('href="/analysis?game=chesscom%3Alive%2F123&amp;view=moment&amp;ply=34&amp;hash=revision" target="_top"');
     expect(html).toContain("arrow from d1 to d5");
@@ -148,8 +148,8 @@ describe("owner launch views", () => {
       expect(html).toContain("Played e5");
       expect(html).toContain("00:00:02.000 UTC");
       expect(html).not.toContain("00:00:08.000 UTC");
-      expect(html.indexOf("Archive poll recorded")).toBeLessThan(html.indexOf("Review committed"));
-      expect(html.indexOf("Review committed")).toBeLessThan(html.indexOf("Nemesis commit recorded"));
+      expect(html.indexOf("Checked Chess.com")).toBeLessThan(html.indexOf("Game checked"));
+      expect(html.indexOf("Game checked")).toBeLessThan(html.indexOf("Nemesis updated"));
       expect(html).toContain(">a1b2c3d4</code>");
     } finally {
       await server.close();

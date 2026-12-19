@@ -1,5 +1,6 @@
 import { migrateDrills } from "./drills.ts";
 import type { RawAccess } from "rivetkit/db";
+import { coachResult, modeOf, type CoachResult } from "../../domain/coach.ts";
 
 async function ensureColumn(
   sql: RawAccess,
@@ -21,6 +22,29 @@ async function ensureColumn(
  */
 export async function migrateBankSchema(sql: RawAccess): Promise<void> {
   await migrateDrills(sql);
+  await sql.execute(`CREATE TABLE IF NOT EXISTS coach_results (
+    lesson TEXT PRIMARY KEY, completed_at INTEGER NOT NULL, result TEXT NOT NULL
+  )`);
+  await sql.execute(`CREATE TABLE IF NOT EXISTS coach_attempts (
+    lesson TEXT NOT NULL, completed_at INTEGER NOT NULL, result TEXT NOT NULL,
+    PRIMARY KEY (lesson, completed_at)
+  )`);
+  // The mode decides which rows are kept as the first test, the first study and the latest answer.
+  await ensureColumn(sql, "coach_attempts", "mode", "TEXT NOT NULL DEFAULT 'test'");
+  await sql.execute(`INSERT OR IGNORE INTO coach_attempts(lesson, completed_at, result)
+    SELECT lesson, completed_at, result FROM coach_results`);
+  // Older walkthroughs were saved as reveals with no mode. Read them as studies, not tests.
+  const legacy = await sql.execute(`SELECT lesson, completed_at, result FROM coach_attempts
+    WHERE mode = 'test' AND lesson LIKE 'spot:%' AND result NOT LIKE '%"mode"%' AND result LIKE '%"revealed":true%'`);
+  for (const row of legacy) {
+    let parsed: CoachResult | null = null;
+    try {
+      parsed = coachResult(JSON.parse(String(row.result)));
+    } catch {}
+    if (parsed && modeOf(parsed) === "study")
+      await sql.execute(`UPDATE coach_attempts SET mode = 'study' WHERE lesson = ? AND completed_at = ?`,
+        row.lesson, row.completed_at);
+  }
   await sql.execute(`
     CREATE TABLE IF NOT EXISTS bank_config (
       id INTEGER PRIMARY KEY CHECK (id = 1),
