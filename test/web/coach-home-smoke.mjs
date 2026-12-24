@@ -68,9 +68,9 @@ try {
     assert.match(why, /1 confirmed miss/);
     // Goals: each one shows what the games contain, examples are never counted as misses.
     const goals = await p.$$eval(".cs-goal", (list) =>
-      list.map((g) => ({ id: g.dataset.goal, text: g.innerText })),
+      list.map((g) => ({ id: g.dataset.goal, text: g.innerText || g.textContent })),
     );
-    // The lead's goal first, then by confirmed misses: 2 tactics, 1 unconfirmed endgame miss, 1 example.
+    // The lead's goal first, then by confirmed misses: 2 tactics, 1 unconfirmed endgame miss. London is for later, folded away.
     assert.deepEqual(
       goals.map((g) => g.id),
       ["finish", "convert", "endgame", "london"],
@@ -79,12 +79,13 @@ try {
     assert.match(goals[2].text, /1 missed chance/);
     assert.doesNotMatch(goals[2].text, /confirmed/);
     const london = goals.find((g) => g.id === "london");
-    assert.ok(london, "London goal shown");
+    assert.ok(london, "London goal kept");
+    assert.equal(await p.$eval(".cs-later", node => node.open), false);
+    assert.ok(await p.$('.cs-later .cs-goal[data-goal="london"]'));
     assert.doesNotMatch(london.text, /miss/i, "an example is not a miss: " + london.text);
     assert.match(london.text, /1 position/);
     assert.equal(await p.$('.cs-goal[data-goal="finish"] [data-act="goal-games"]'), null);
     assert.match(goals[0].text, /featured above/);
-    assert(await p.$eval('[data-study="london"]', b => b.getBoundingClientRect().bottom <= innerHeight));
     // Guided study for each goal, one tap away.
     assert.ok(await p.$('.cs-goal[data-goal="london"] [data-guide]'), "London study reachable");
     assert.ok(await p.$('.cs-goal[data-goal="finish"] [data-guide]'), "Finishing study reachable");
@@ -106,7 +107,8 @@ try {
     assert.ok(g.primary <= g.height, width + ": primary action below the fold at " + g.primary);
     assert.equal(g.targets, 0, width + ": small touch targets");
     if (shots) await p.screenshot({ path: shots + "/home-" + width + "x" + height + ".png", fullPage: true });
-    await p.click('[data-study="london"]');
+    await p.click(".cs-later > summary");
+    await p.click('.cs-later [data-guide="rook-lift"]');
     await p.waitForSelector(".cs-guide-head");
     assert.match(await p.$eval(".cs-guide-head", n => n.innerText), /When to stop pushing/i);
     assert.deepEqual(errors, []);

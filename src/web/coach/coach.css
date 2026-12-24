@@ -725,13 +725,14 @@ main:has(.cs) > .page-heading .board-tools { display: none; }
     text-decoration-thickness: 1px;
   }
 }
-.cs-recap {
+.cs-later > .cs-goal, .cs-later > .cs-shelf { margin-top: var(--space-4); }
+.cs-recap, .cs-later {
   padding: 0 16px 8px;
   border-radius: var(--r);
   background: var(--surface);
   margin-top: 14px;
 }
-.cs-recap summary {
+.cs-recap summary, .cs-later > summary {
   cursor: pointer;
   line-height: 1.4;
   padding-top: 12px;
@@ -1067,17 +1068,6 @@ main:has(.cs) > .page-heading .board-tools { display: none; }
   display: contents;
 }
 
-.cs-quick-studies {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  width: 100%;
-}
-.cs-quick-studies .control {
-  min-height: 44px;
-  padding-inline: 4px;
-  font-size: var(--t-ui);
-}
 .cs-pips > span {
   font-size: var(--t-ui);
   color: var(--ink-2);

@@ -196,10 +196,9 @@ async function openApp(credentials: Credentials, initial?: ImportProgress) {
     // Listen before mounting a restored match, which may answer immediately.
     await resumeSessionBar(credentials);
   }
-  if (mode === "coach" || lab) {
-    document.querySelector(".page-heading")!.append(link(lab ? "← Guides" : "Practice lab →",
-      lab ? "/drills?mode=coach" : "/drills?mode=lab", "review-link"));
-  } else if (path === "/drills") {
+  // The Lab and /wall still open from a saved address; nothing links to them.
+  if (lab) document.querySelector(".page-heading")!.append(link("← Guides", "/drills?mode=coach", "review-link"));
+  else if (path === "/drills" && mode !== "coach") {
     const icons = {
       daily: '<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="2" y="4" width="16" height="14" rx="2"/><path d="M6 2v4m8-4v4M2 9h16M6 13l2 2 4-4"/></svg>',
       blitz: '<svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor"><path d="M12 0 3 11h6L8 20l9-12h-6z"/></svg>',

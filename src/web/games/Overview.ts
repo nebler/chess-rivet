@@ -91,7 +91,7 @@ export function importStatus(banner: HTMLElement, credentials: Credentials, init
           });
           section.append(check);
         }
-        if (!data.gamesReviewed && !start) section.append(link("Try a practice puzzle", "/drills?mode=lab&lesson=pin", "review-link"));
+        if (!data.gamesReviewed && !start) section.append(link("Try a guide", "/drills?mode=coach", "review-link"));
         if (!section.isEqualNode(banner.firstChild)) banner.replaceChildren(section);
       }
       if (!first) refresh();

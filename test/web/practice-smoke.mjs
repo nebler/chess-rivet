@@ -228,8 +228,9 @@ try {
         assert.equal(await page.$(".rv-board .an-arrow"), null);
         await page.keyboard.press("ArrowRight");
         await page.locator(".rv-caption button.quiet").click();
-        await page.waitForSelector(".rv-board .an-arrow.t-good");
-        assert.match(await page.$eval(".rv-play", n => n.innerText), /Qh4/);
+        // The mistake is told as a replay that ends with the better move.
+        await page.waitForFunction(() => /Qh4/.test(document.querySelector(".rv-position strong").innerText), { timeout: 15000 });
+        assert.match(await page.$eval(".rv-variation", n => n.innerText), /Qh4/);
         await shot("revealed");
         await page.keyboard.press("ArrowLeft");
         assert.equal(await page.$(".rv-caption a"), null, "opponent mistake");
@@ -318,8 +319,9 @@ try {
         assert.equal(queue.fixed, days === 7 ? 1 : 0);
       }
       await page.goto(http.url + "/review?game=new");
+      // A fixed mistake hides nothing any more.
       await page.waitForSelector(".rv-board .an-arrow.t-good");
-      assert.match(await page.$eval(".rv-play", n => n.innerText), /Qh4/);
+      assert.equal(await page.$eval(".rv-play", n => n.innerText), "▶ Show why");
     }
     assert.deepEqual(errors, []);
     console.log("Practice links passed", width, theme);

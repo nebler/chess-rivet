@@ -65,6 +65,9 @@ export const goals: readonly Goal[] = [
     studies: ["back-rank", "block"],
   },
 ];
+/** Pawn breaks, rook lifts and opposition come after hanging pieces, forks and simple mates. */
+export const laterGoal: Goal["id"] = "london";
+export const laterStudies: ReadonlySet<string> = new Set(["entry"]);
 export const goalOf = (concept: string) => goals.find((g) => g.concepts.includes(concept));
 
 // The game itself proves these: the stalemate happened, the mate in one was on the board.

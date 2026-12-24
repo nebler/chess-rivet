@@ -68,7 +68,7 @@ export function historyView(body: HTMLElement, player: string) {
   const pageSize = 8;
   const pager = block("pager");
   const help = block("about");
-  const ledger = block("ledger", block("filters", count, help, results, link("See every game at once", "/wall", "review-link"), latest),
+  const ledger = block("ledger", block("filters", count, help, results, latest),
     block("columns", ...["", "Opponent", "Date", "Speed", "Rating", "Accuracy", "Game rating · est.", "Mistakes"].map(s => el("span", s))), list, pager);
   let games: readonly ReviewIndexGame[] = [];
   let chartable: string[] = [];

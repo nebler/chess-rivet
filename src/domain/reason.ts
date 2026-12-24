@@ -7,11 +7,16 @@ import { captureExchange, passPosition, victimSquare } from "./threats.ts";
  * is no reason, and the caller should stay silent rather than guess.
  */
 export interface Reason {
-  readonly kind: "moved-into" | "ignored" | "guard-left" | "line-opened" | "taken" | "fork" | "attack" | "later" | "promotes" | "missed";
+  readonly kind: "moved-into" | "ignored" | "guard-left" | "line-opened" | "taken" | "fork" | "attack" | "later" | "promotes";
   readonly text: string;
   /** The square of what is lost (or could have been won), and where the piece that takes it stands. */
   readonly target: Square;
   readonly by: Square;
+  /** The other piece a fork attacks. */
+  readonly also?: Square;
+  /** Where in the line the piece falls, and where the trade that follows is over. */
+  readonly at: number;
+  readonly end: number;
 }
 
 const VALUE: Record<PieceSymbol, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
@@ -57,7 +62,13 @@ function firstWin(fen: string, line: readonly string[], credit: number): Loss | 
     const back = end === at + 1 ? moves[end]!.captured : undefined;
     if (back && VALUE[back] >= worth(moves[at]!)) continue;
     let kept = true;
-    for (let i = end + 1; i < nets.length; i++) if (moves[i]!.color !== taker && nets[i]! < 1) kept = false;
+    for (let i = end + 1; i < nets.length; i++) {
+      // Halfway through the next trade nothing is lost yet.
+      const answered = moves[i]!.captured && moves[i + 1]?.captured && moves[i + 1]!.to === moves[i]!.to;
+      if (moves[i]!.color !== taker && !answered && nets[i]! < 1) kept = false;
+    }
+    // A single pawn that falls three moves later is not why the move was wrong.
+    if (at >= 4 && worth(moves[at]!) === 1) continue;
     if (kept) return { at, end, moves, total };
   }
   return null;
@@ -78,10 +89,10 @@ function hits(move: Move): Square[] {
 function describe({ at, end, moves }: Loss, whose: string): Reason {
   const first = moves[0]!, take = moves[at]!;
   const target = take.captured ? victimSquare(take) : take.to, by = take.from;
-  if (!take.captured) return { kind: "promotes", target, by, text: `${take.san} makes a new ${NAME[take.promotion!]}.` };
+  if (!take.captured) return { kind: "promotes", target, by, at, end, text: `${take.san} makes a new ${NAME[take.promotion!]}.` };
   const victim = NAME[take.captured];
   const price = end === at + 1 ? ` for a ${NAME[moves[end]!.captured!]}` : "";
-  if (at === 0) return { kind: "taken", target, by, text: `${take.san} takes ${whose} ${victim}${price}.` };
+  if (at === 0) return { kind: "taken", target, by, at, end, text: `${take.san} takes ${whose} ${victim}${price}.` };
   const threatened = hits(first), board = new Chess(first.after);
   if (threatened.includes(target) && board.get(target)?.type === take.captured) {
     const other = threatened.filter(square => square !== target)
@@ -89,11 +100,11 @@ function describe({ at, end, moves }: Loss, whose: string): Reason {
     if (other) {
       const type = board.get(other)!.type;
       const pair = type === take.captured ? `both ${whose} ${victim}s` : `${whose} ${NAME[type]} and ${victim}`;
-      return { kind: "fork", target, by: first.to, text: `${first.san} attacks ${pair} at once. Then ${take.san} takes the ${victim}${price}.` };
+      return { kind: "fork", also: other, target, by: first.to, at, end, text: `${first.san} attacks ${pair} at once. Then ${take.san} takes the ${victim}${price}.` };
     }
-    return { kind: "attack", target, by: first.to, text: `${first.san} attacks ${whose} ${victim}. Then ${take.san} takes it${price}.` };
+    return { kind: "attack", target, by: first.to, at, end, text: `${first.san} attacks ${whose} ${victim}. Then ${take.san} takes it${price}.` };
   }
-  return { kind: "later", target, by, text: `${whose === "your" ? "They win" : "You win"} ${whose} ${victim} on ${target}${price}: first ${first.san}, then ${take.san}.` };
+  return { kind: "later", target, by, at, end, text: `${whose === "your" ? "They win" : "You win"} ${whose} ${victim} on ${target}${price}: first ${first.san}, then ${take.san}.` };
 }
 
 /** What the mistake changed about a piece that is taken at once. */
@@ -137,9 +148,9 @@ export function missedBy(fenBefore: string, san: string, bestLine: readonly stri
   const whose = who === "you" ? "their" : "your", You = who === "you" ? "You" : "They";
   const first = gain.moves[0]!, take = gain.moves[gain.at]!;
   const text = describe(gain, whose);
-  if (gain.at) return { ...text, kind: "missed", text: text.kind === "later"
+  if (gain.at) return { ...text, text: text.kind === "later"
     ? text.text.replace(/^\w+ win/, `${You} could win`) : `${You} missed ${first.san}. ${text.text.replace(/^\S+ attacks/, "It attacks")}` };
-  if (!take.captured) return { ...text, kind: "missed", text: `${You} missed ${take.san}, a new ${NAME[take.promotion!]}.` };
+  if (!take.captured) return { ...text, text: `${You} missed ${take.san}, a new ${NAME[take.promotion!]}.` };
   const free = !new Chess(take.after).moves({ verbose: true }).some(m => m.to === take.to && m.captured);
-  return { ...text, kind: "missed", text: free ? `${You} could take ${whose} ${NAME[take.captured]} for free with ${take.san}.` : text.text.replace(/^(\S+) takes/, `${You} missed $1, which takes`) };
+  return { ...text, text: free ? `${You} could take ${whose} ${NAME[take.captured]} for free with ${take.san}.` : text.text.replace(/^(\S+) takes/, `${You} missed $1, which takes`) };
 }

@@ -22,7 +22,7 @@ import { transfer } from "./transfer.ts";
 import { chapters } from "./chapters.ts";
 import { guideView, paintMarks, actions, tools, lessonHead, setMeta, revealBoard } from "./GuideView.ts";
 import { guides, type Guide } from "./guides.ts";
-import { evidenceLine, goalOf, goals, tally, type Goal } from "./goals.ts";
+import { evidenceLine, goalOf, goals, laterGoal, laterStudies, tally, type Goal } from "./goals.ts";
 import { comparison, contrasts } from "./compare.ts";
 import { Chess } from "chess.js";
 import {
@@ -738,7 +738,8 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
       }
     }
     if (!view) {
-      const c = chapters.find((c) => !recall.has(c.id)) ?? chapters[0]!;
+      const later = (id: string) => laterStudies.has(id) || goals.some(g => g.id === laterGoal && g.studies.includes(id));
+      const c = chapters.find((c) => !recall.has(c.id) && !later(c.id)) ?? chapters.find((c) => !recall.has(c.id)) ?? chapters[0]!;
       const l = course.find((l) => l.id === c.id)!;
       view = lead({
         kicker: vocab.guide + " · " + c.concept,
@@ -754,19 +755,6 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
       invite.className = "quiet";
       view.querySelector(".cs-lead-actions")!.append(invite);
     }
-    if (loaded) {
-      const quick = box("cs-quick-studies");
-      quick.setAttribute("aria-label", "Guides");
-      quick.setAttribute("role", "group");
-      for (const [id, label] of [["london", "London attack"], ["endgame", "Pawn endings"]] as const) {
-        const goal = goals.find(g => g.id === id)!;
-        const guide = guides.find(g => g.id === goal.studies[0])!;
-        const shortcut = action(label, () => learn(guide), "control");
-        shortcut.dataset.study = id;
-        quick.append(shortcut);
-      }
-      view.querySelector(".cs-lead-actions")!.append(quick);
-    }
     view.append(record());
     const remembered = recallNote();
     if (remembered) view.querySelector(".cs-record")!.append(remembered);
@@ -777,6 +765,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
     return view;
   }
   const tracks = goals.map((g) => ({ goal: g.id, name: g.name, note: g.note, topics: [g.topic], studies: g.studies }));
+  let laterOpen = false;
   /** Goal tracks, the lead's goal first, then by what the games prove. */
   function goalViews() {
     const groups = loaded ? groupSpots(sources, visits) : [];
@@ -791,7 +780,37 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
         b.n.total - a.n.total ||
         a.i - b.i,
     );
-    return ranked.map(({ t, groups }) => trackView(t, groups));
+    const views = ranked.map(({ t, groups }) => ({ id: t.goal, view: trackView(t, groups) }));
+    // Advanced guides stay one tap away, but out of the way of the ones that win games now.
+    const later = el("details", el("summary", "More guides · for later"),
+      ...views.filter(({ id }) => id === laterGoal).map(({ view }) => view),
+      box("cs-shelf", ...[...laterStudies].map(id => studyLink(chapters.find(c => c.id === id)!))));
+    later.className = "cs-later";
+    later.open = laterOpen;
+    later.addEventListener("toggle", () => { laterOpen = later.open; });
+    return [...views.filter(({ id }) => id !== laterGoal).map(({ view }) => view), later];
+  }
+  function studyLink(c: (typeof chapters)[number]) {
+    const g = guides.find((g) => g.id === c.id)!;
+    const icon = el("img");
+    icon.alt = "";
+    icon.src = "/drills/pieces/" + c.piece + ".svg";
+    const go = action("", () => learn(g), "cs-book");
+    go.dataset.guide = g.id;
+    const copy = el("div", el("strong", c.name));
+    const r = recall.get(c.id);
+    copy.append(
+      el(
+        "small",
+        r
+          ? (r.later === undefined ? "First choice" : vocab.memoryCheck) +
+              " · " +
+              ((r.later ?? r.first) ? "Correct" : "Revisit why")
+          : vocab.guide + " · " + c.concept,
+      ),
+    );
+    go.append(icon, copy);
+    return go;
   }
   function trackView(t: (typeof tracks)[number], groups: Spot[][]) {
     const lessons = course.filter((l) => t.topics.includes(l.topic));
@@ -850,28 +869,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
       ),
     );
     const shelf = box("cs-shelf");
-    for (const c of t.studies.map((id) => chapters.find((c) => c.id === id)!)) {
-      const g = guides.find((g) => g.id === c.id)!;
-      const icon = el("img");
-      icon.alt = "";
-      icon.src = "/drills/pieces/" + c.piece + ".svg";
-      const go = action("", () => learn(g), "cs-book");
-      go.dataset.guide = g.id;
-      const copy = el("div", el("strong", c.name));
-      const r = recall.get(c.id);
-      copy.append(
-        el(
-          "small",
-          r
-            ? (r.later === undefined ? "First choice" : vocab.memoryCheck) +
-                " · " +
-                ((r.later ?? r.first) ? "Correct" : "Revisit why")
-            : vocab.guide + " · " + c.concept,
-        ),
-      );
-      go.append(icon, copy);
-      shelf.append(go);
-    }
+    shelf.append(...t.studies.filter(id => !laterStudies.has(id)).map(id => studyLink(chapters.find(c => c.id === id)!)));
     // Positions from the player's games for this goal: what they prove, and one tap to the best one.
     // Only unseen positions: an answered one comes back as a delayed recall, never early from here.
     let games: HTMLElement;

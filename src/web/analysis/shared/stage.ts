@@ -1,3 +1,4 @@
+import { markPaths, type Mark } from "../../marks/marks.ts";
 import { legalTargets, type Destination } from "../../boardTargets.ts";
 import { boardGrip, dragging, gripOffsetY, navigateBoard, type BoardGrip } from "../../boardGrip.ts";
 import { gradeMarks, gradeName } from "../../vocab.ts";
@@ -279,6 +280,27 @@ export class Stage {
     return path;
   }
 
+  /** Draw one mark of a replay. It grows out of the piece it belongs to. */
+  mark(mark: Mark) {
+    if (mark.kind === "tilt") {
+      this.#at.get(mark.at)?.classList.add("mk-loose");
+      return;
+    }
+    const { origin, paths } = markPaths(mark, this.#black);
+    for (const { d, turn } of paths) {
+      const path = this.#path(d, "mk");
+      path.dataset.by = mark.by;
+      if (turn) path.style.transform = turn;
+      if (reduced()) path.animate({ opacity: [0, 1] }, 120);
+      // The end of a guard's bar comes off; everything else grows from its own piece.
+      else if (turn) path.animate({ transform: ["none", "none", turn], offset: [0, .3, 1] }, { duration: 420, easing: "cubic-bezier(.23,1,.32,1)" });
+      else {
+        path.style.transformOrigin = `${origin.x}px ${origin.y}px`;
+        path.animate({ transform: ["scale(.2)", "scale(1)"], opacity: [0, 1] }, { duration: 300, easing: "cubic-bezier(.23,1,.32,1)" });
+      }
+    }
+  }
+
   badge(square: string, grade: MoveGrade) {
     this.#clear(".an-badge");
     const corner = this.#cell("an-badge", square);
@@ -301,6 +323,7 @@ export class Stage {
   /** Remove arrows, rings, tags and washes. */
   clear() {
     this.#dismissPressure();
+    for (const img of this.#at.values()) img.classList.remove("mk-loose");
     this.#under.replaceChildren();
     this.#arrows.replaceChildren();
     this.#over.replaceChildren();

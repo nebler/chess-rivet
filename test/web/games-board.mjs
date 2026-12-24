@@ -119,10 +119,29 @@ try {
     const before = ".rv-position button:first-child";
     await page.click(played);
     assert.match(await page.$eval(".rv-position strong", n => n.innerText), /Played: .*Nxe5/);
-    assert.match(await page.$eval(".rv-play", n => n.innerText), /dxe5/);
+    // The mistake is told as a short replay: what it left loose, the punishment, the better move.
+    const told = () => page.$eval(".rv-position strong", n => n.innerText);
+    assert.equal(await page.$eval(".rv-play", n => n.innerText), "▶ Show why");
     assert(await page.$(".rv-board .an-arrow.t-threat"));
     const score = await page.$eval(".an-evaluation b", n => n.innerText);
     assert((await page.$eval(".rv-legend strong", n => n.innerText)).includes(score));
+
+    await page.click(".rv-play");
+    await page.waitForFunction(() => document.querySelectorAll(".rv-board .mk[data-by=them]").length === 1 && document.querySelector(".rv-board .mk-loose"));
+    assert.equal(await told(), "Nxe5 puts your knight where they can take it.");
+    await page.click(".rv-play");
+    assert.equal(await page.$eval(".rv-play", n => n.innerText), "▶ Continue");
+    const paused = await told();
+    await new Promise(resolve => setTimeout(resolve, 2600));
+    assert.equal(await told(), paused, "a paused replay waits");
+    await page.click(".rv-play");
+    await page.waitForFunction(() => document.querySelector(".rv-play").innerText === "▶ Show again", { timeout: 12000 });
+    assert.match(await told(), /Nc3/);
+    await page.click(".mk-step:nth-child(2)");
+    assert.equal(await told(), "dxe5 takes your knight.");
+    assert.equal(await page.$(".rv-board .mk-loose"), null);
+    await page.click(".rv-moves button");
+    assert.equal(await page.$(".rv-board .mk"), null, "leaving the move ends its replay");
 
     await page.goto(origin + "/timeline?gameId=fork#ply-0");
     await page.waitForSelector(".rv-caption a.button-primary");
@@ -150,12 +169,14 @@ try {
     await page.focus(".rv-caption button.quiet");
     await page.keyboard.press("Enter");
     assert(await page.$(".rv-play:focus"));
-    assert.match(await page.$eval(".rv-play", n => n.innerText), /h1=Q/);
-    assert(await page.$(".rv-board .an-arrow.t-good"));
+    // Revealing starts the replay at once; its steps name the better move.
+    assert.equal(await page.$eval(".rv-play", n => n.innerText), "Pause");
+    assert.match(await page.$eval(".rv-variation", n => n.innerText), /h1=Q/);
+    await page.click(".rv-play");
     assert.match((await notes())[0], /underpromotion/);
     assert.match((await notes())[1], /White’s knight/);
     await page.click(played);
-    assert.match(await page.$eval(".rv-play", n => n.innerText), /Nf6/);
+    assert.equal(await page.$eval(".rv-play", n => n.innerText), "▶ Show why");
     assert(await page.$(".rv-board .an-arrow.t-threat"));
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll on the review");
     await page.screenshot({path:join(output, "review-revealed-" + width + ".png")});

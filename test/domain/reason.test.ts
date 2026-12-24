@@ -44,7 +44,7 @@ it("does not count a line that stops before the piece is won back", () => {
 
 it("names the free piece that was missed, and stays silent without proof", () => {
   const fen = "rnbq1b1r/ppp1pQpp/8/2kB4/3p4/P7/3B1PPP/RN2K1NR b KQ - 0 13";
-  expect(missedBy(fen, "c6", ["Qxd5"], ["Be4"], "you")).toMatchObject({ kind: "missed", target: "d5" });
+  expect(missedBy(fen, "c6", ["Qxd5"], ["Be4"], "you")).toMatchObject({ kind: "taken", target: "d5", text: "You missed Qxd5, which takes their bishop." });
   expect(missedBy("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1", "e3", ["e4", "Ke7"], ["Ke7"], "you")).toBeNull();
   expect(costOf("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1", "e3", ["Ke7"], "your")).toBeNull();
 });

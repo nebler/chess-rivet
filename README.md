@@ -156,7 +156,7 @@ Drag a piece or select it and then its destination. Right-drag to draw an arrow 
 
 ## Puzzle lab
 
-Open **Puzzles → Lab** (`/drills?mode=lab`). All five exercises work with examples, even without the Lichess catalog. They leave Daily results, Blitz scores and live game moves untouched.
+Open `/drills?mode=lab`. The Lab and `/wall` are hidden: they still work, but no page links to them. All five exercises work with examples, even without the Lichess catalog. They leave Daily results, Blitz scores and live game moves untouched.
 
 - **Mate or exit** gives you five seconds to tap the mating square or the king’s escape. You can learn untimed and replay misses.
 - **Change one move** lets you try a pinned recapture, rewind the king move and try again.

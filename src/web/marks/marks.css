@@ -1,0 +1,10 @@
+/* The pale edge keeps both colours readable on light and dark squares. The board looks the same in both themes. */
+.an-arrows .mk { fill: var(--mk); stroke: #f7f9fb; stroke-width: .09; stroke-linejoin: round; paint-order: stroke; }
+.an-arrows .mk[data-by=you] { --mk: #0b4f35; }
+.an-arrows .mk[data-by=them] { --mk: #d9391e; }
+.mk-loose { rotate: 18deg; transform-origin: 50% 88%; animation: mk-tip 240ms cubic-bezier(.23, 1, .32, 1); }
+@keyframes mk-tip { from { rotate: 0deg; } 60% { rotate: 24deg; } }
+@media (prefers-reduced-motion: reduce) { .mk-loose { animation: none; } }
+
+.rv-variation .mk-step { flex: none; min-height: 44px; padding: 0 4px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.rv-variation .mk-step[data-better=true] { color: var(--good); }

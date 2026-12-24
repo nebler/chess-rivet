@@ -73,6 +73,8 @@ try {
     await p.waitForSelector(".cs-evidence details");
     const tap = async (sel) => {
       await p.waitForSelector(sel);
+      // Advanced guides are folded away under "More guides".
+      if (await p.$eval(sel, node => !!node.closest(".cs-later:not([open])"))) await p.tap(".cs-later > summary");
       await p.tap(sel);
     };
     const next = () => tap(".cs-panel .button-primary");
@@ -395,7 +397,7 @@ try {
     await tap(".cs-lessons > .button-primary");
     await tap(".cs-panel .cs-choices button:first-child");
     await tap(".cs-guide-head button");
-    assert.match(await p.$eval(".cs-lessons", (el) => el.innerText), /Memory check · Correct/);
+    assert.match(await p.$eval(".cs-lessons", (el) => el.textContent), /Memory check · Correct/);
     assert.match(await p.$eval(".cs-lessons", (el) => el.innerText), /0 of 1 first choices/);
     assert.equal(await p.$(".cs-recap"), null);
     await tap('[data-guide="pause"]');
