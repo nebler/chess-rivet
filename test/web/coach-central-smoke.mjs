@@ -64,7 +64,7 @@ try {
   await p.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
   await p.goto("http://127.0.0.1:" + server.address().port + "/drills?mode=coach");
   await p.waitForSelector(".cs-lead [data-act=test]");
-  assert.match(await p.$eval(".cs-lead h2", (e) => e.textContent), /Watch the centre/);
+  assert.match(await p.$eval(".cs-lead h2", (e) => e.textContent), /Watch the center/);
   const tap = async (sel) => {
     await p.waitForSelector(sel);
     await p.tap(sel);
@@ -113,7 +113,7 @@ try {
   // 1. Play as Black: a wrong push, a hint, then the strike.
   await tap(".cs-lead [data-act=test]");
   await p.waitForSelector(".cs-play .an-stage");
-  assert.match(await text(), /Play as Black\. Push a centre pawn/);
+  assert.match(await text(), /Play as Black\. Push a center pawn/);
   assert.match(await p.$eval(".cs-meta", (e) => e.textContent), /Black · your game · White at bottom/);
   await geometry("black-question");
   await play("a5", "a4");
@@ -184,7 +184,7 @@ try {
   await play("f4", "g3");
   await p.waitForFunction(() => document.querySelector(".cs-panel").innerText.includes("can answer exd4"));
   assert.match(await text(), /Stockfish prefers dxe5/);
-  assert.match(await text(), /short count/);
+  assert.match(await text(), /looks safe, but it isn’t best/);
   assert.ok((await marks()).threats >= 1);
   await geometry("deeper-warning");
 

@@ -28,25 +28,32 @@ export function topTheme(totals: ProgressCounts): TopTheme | undefined {
 export type Comparison =
   | { kind: "waiting"; availableBefore: number; availableAfter: number }
   | { kind: "few"; n: number; before: number; after: number }
-  | { kind: "compare"; n: number; before: number; after: number; direction: "fewer" | "more" | "same"; points: number; small: boolean };
+  | { kind: "compare"; n: number; before: number; after: number; direction: "fewer" | "more" | "same"; clear: boolean; small: boolean };
+
+/**
+ * Is a gap between two equal samples bigger than chance alone usually makes? `spread` is the
+ * variance of the difference if nothing had changed. 1.64 standard errors is a 90% range.
+ */
+const beyondChance = (gap: number, spread: number) => Math.abs(gap) > 1.64 * Math.sqrt(spread);
 
 /** How a theme's before/after row can be read honestly. */
 export function compare(row: ThemeRecurrence): Comparison {
   const n = row.gamesPerSide;
   if (!n) return { kind: "waiting", availableBefore: row.availableBefore, availableAfter: row.availableAfter };
   if (n < MIN_GAMES_PER_SIDE) return { kind: "few", n, before: row.beforeAffected, after: row.afterAffected };
-  const change = 100 * (row.afterAffected - row.beforeAffected) / n;
+  const change = row.afterAffected - row.beforeAffected;
+  const share = (row.afterAffected + row.beforeAffected) / (2 * n);
   return {
     kind: "compare", n, before: row.beforeAffected, after: row.afterAffected,
     direction: change === 0 ? "same" : change < 0 ? "fewer" : "more",
-    points: Math.abs(change), small: n < SMALL_SAMPLE,
+    clear: beyondChance(change, 2 * n * share * (1 - share)), small: n < SMALL_SAMPLE,
   };
 }
 
 export type RecentTrend =
   | { kind: "none" }
   | { kind: "needs-more"; needed: number; games: number }
-  | { kind: "compare"; games: number; latest: number; previous: number; direction: "fewer" | "more" | "same" };
+  | { kind: "compare"; games: number; latest: number; previous: number; direction: "fewer" | "more" | "same"; clear: boolean };
 
 /**
  * Latest window against the window before it. The server only sends `previous` when the selection
@@ -59,7 +66,8 @@ export function recentTrend(data: Pick<PlayerProgress, "lastGames" | "previous" 
   if (previous && previous.gamesReviewed === games && latest.gamesReviewed === games) {
     const a = latest.moments / games;
     const b = previous.moments / games;
-    return { kind: "compare", games, latest: a, previous: b, direction: a === b ? "same" : a < b ? "fewer" : "more" };
+    return { kind: "compare", games, latest: a, previous: b, direction: a === b ? "same" : a < b ? "fewer" : "more",
+      clear: beyondChance(latest.moments - previous.moments, latest.moments + previous.moments) };
   }
   const needed = games * 2 - data.totals.gamesReviewed;
   return needed > 0 ? { kind: "needs-more", needed, games } : { kind: "none" };

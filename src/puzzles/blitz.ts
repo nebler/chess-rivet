@@ -1,4 +1,5 @@
-import type { GameOutcome } from "../domain/types.ts";
+import type { GameContext } from "./types.ts";
+import type { GameOutcome, LineStep } from "../domain/types.ts";
 import { Chess } from "chess.js";
 import { moveUci } from "../drill/judge.ts";
 import { START_LEVEL } from "./blitz-level.ts";
@@ -8,6 +9,8 @@ import type { CatalogPuzzle } from "./match.ts";
 interface Position {
   fen: string;
   solution: string;
+  line?: readonly LineStep[];
+  leadIn?: GameContext["leadIn"];
 }
 
 export interface BlitzCandidate extends Position {
@@ -19,6 +22,8 @@ export interface BlitzCandidate extends Position {
   opponent: string;
   moveNumber: number;
   played: string;
+  timeControl?: string;
+  timeClass?: string;
   pressure: boolean;
 }
 
@@ -101,10 +106,10 @@ export function blitzRound(
       const row = draw(pool);
       if (tried.has(row.id)) continue;
       try {
-        const { fen, line } = preparePuzzle(row);
+        const { fen, line, trigger } = preparePuzzle(row);
         // A malformed duplicate must not suppress a playable row with the same id.
         tried.add(row.id);
-        if (add({ fen, solution: line[0]!.uci, source: "lichess", rating: row.rating,
+        if (add({ fen, line, leadIn: { start: row.fen, moves: [trigger] }, solution: line[0]!.uci, source: "lichess", rating: row.rating,
           ...(match && { match }) })) return true;
       } catch { /* A bad catalog entry shouldn't break a round. */ }
     }

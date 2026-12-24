@@ -133,6 +133,12 @@ main { max-width: calc(var(--page-wide) + 2 * var(--gutter)); margin: 0 auto; pa
   #switch-account[hidden] { display: inline-flex !important; visibility: hidden; }
 }
 .practice-queue[data-pending] { min-height: var(--control-h); }
+/* On a phone the counts and the next review must fit one line, or the board is pushed down. */
+@media (max-width: 480px) {
+  .practice-queue:has(small:not([hidden])) { display: flex; align-items: center; min-height: var(--control-h); font-size: 12px; white-space: nowrap; }
+  .practice-queue:has(small:not([hidden])) > * { font-size: inherit; }
+  .practice-queue small { white-space: pre; }
+}
 #app { overflow-wrap: anywhere; min-width: 0; }
 #app:focus { outline: none; }
 #app [role="alert"] { color: var(--mistake); }

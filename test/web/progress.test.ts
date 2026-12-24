@@ -27,10 +27,16 @@ describe("compare", () => {
   it("refuses a direction below five games per side", () => {
     expect(compare(row(4, 3, 0))).toEqual({ kind: "few", n: 4, before: 3, after: 0 });
   });
-  it("reports fewer, same and more with percentage points and a small-sample flag", () => {
-    expect(compare(row(20, 8, 3))).toEqual({ kind: "compare", n: 20, before: 8, after: 3, direction: "fewer", points: 25, small: false });
-    expect(compare(row(10, 3, 3))).toMatchObject({ direction: "same", points: 0, small: false });
-    expect(compare(row(5, 0, 1))).toMatchObject({ direction: "more", points: 20, small: true });
+  it("reports fewer, same and more with a small-sample flag", () => {
+    expect(compare(row(20, 8, 3))).toEqual({ kind: "compare", n: 20, before: 8, after: 3, direction: "fewer", clear: true, small: false });
+    expect(compare(row(10, 3, 3))).toMatchObject({ direction: "same", clear: false, small: false });
+    expect(compare(row(5, 0, 1))).toMatchObject({ direction: "more", clear: false, small: true });
+  });
+  it("does not call one game in thirty a change", () => {
+    expect(compare(row(30, 21, 20))).toMatchObject({ direction: "fewer", clear: false });
+    expect(compare(row(30, 21, 13))).toMatchObject({ direction: "fewer", clear: true });
+    // Every game or no game on both sides has no spread at all.
+    expect(compare(row(30, 30, 30))).toMatchObject({ direction: "same", clear: false });
   });
 });
 
@@ -41,7 +47,9 @@ describe("recentTrend", () => {
     totals: counts(total, 0),
   });
   it("compares equal windows only", () => {
-    expect(recentTrend(data(30, [30, 30]), 30)).toEqual({ kind: "compare", games: 30, latest: 0.5, previous: 1, direction: "fewer" });
+    expect(recentTrend(data(30, [30, 30]), 30)).toEqual({ kind: "compare", games: 30, latest: 0.5, previous: 1, direction: "fewer", clear: true });
+    expect(recentTrend({ ...data(30, [30, 46]), lastGames: { ...counts(30, 48), limit: 30 } }, 30)).toMatchObject({ direction: "more", clear: false });
+    expect(recentTrend({ ...data(30, [30, 80]), lastGames: { ...counts(30, 48), limit: 30 } }, 30)).toMatchObject({ direction: "fewer", clear: true });
     expect(recentTrend(data(30, [30, 15]), 30)).toMatchObject({ direction: "same" });
     expect(recentTrend(data(30, [20, 5], 50), 30)).toEqual({ kind: "needs-more", needed: 10, games: 30 });
   });

@@ -130,13 +130,13 @@ export class Stage {
   }
 
   /** Play a legal move from the current position: the piece slides, a captured piece fades. */
-  async play(move: MoveRef, animate = true): Promise<void> {
+  async play(move: MoveRef, animate = true, duration = MOVE_MS): Promise<void> {
     const chess = new Chess(this.#fen);
     let made;
     try { made = chess.move({ from: move.from, to: move.to, promotion: move.promotion ?? move.san?.match(/=([QRBN])/)?.[1]?.toLowerCase() ?? "q" }); }
     catch { return; }
     const ms = !animate || reduced() || this.#gesture === "key" || this.#gesture === "drop"
-      ? 0 : this.#gesture === "tap" ? TAP_MS : MOVE_MS;
+      ? 0 : this.#gesture === "tap" ? TAP_MS : duration;
     return this.#travel(made, false, ms);
   }
 

@@ -7,6 +7,8 @@
   <script>var t;try{t=localStorage.getItem("chess-rivet:theme")}catch(e){}if(t==="slate")t="dark";else if(t&&t!=="dark")t=t==="light"||/^(ice|harbour|pinstripe|dove)$/.test(t)?"light":null;if(!t)t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.setAttribute("data-theme",t)</script>
   <link rel="preload" href="/drills/fonts/figtree-var-latin.woff2" as="font" type="font/woff2" crossorigin>
   <title>Games · Chess Sense</title>
+  <link rel="stylesheet" href="./analysis/shared/shared.css">
+  <link rel="stylesheet" href="./analysis/shared/pressure.css">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -22,7 +24,7 @@
         <span>Chess Sense</span>
       </a>
       <nav class="app-nav" aria-label="Main">
-        <a href="/games">Games</a><a href="/review">Review</a><a href="/drills?mode=coach">Coach</a><a href="/drills">Practice</a><a href="/rematch">Nemesis</a><a href="/analysis">Lessons</a><a href="/progress">Progress</a>
+        <a href="/">Today</a><a href="/games">Games</a><a href="/drills">Practice</a><a href="/drills?mode=coach">Guides</a><a href="/rematch">Nemesis</a><a href="/progress">Progress</a>
       </nav>
       <div class="band-end">
         <fieldset class="theme-switch" id="theme-switch">
@@ -57,7 +59,7 @@
         <p>Use the token from your Rivet host. On a local installation it’s usually in <code>~/.local/share/chess-rivet/owner-token</code>. Keep it private. Never enter your Chess.com password here.</p>
       </details>
       <button type="submit">Import games</button>
-      <a href="/" class="demo-link">Try a sample position first →</a>
+      <a href="/?sample" class="demo-link">Try a sample position first →</a>
       <p id="login-error" role="alert" hidden></p>
     </form>
     <div id="app" tabindex="-1"></div>

@@ -94,6 +94,8 @@ export interface PositionEvaluation {
   readonly mateIn?: number | null;
   readonly pv: ReadonlyArray<string>;
   readonly nodes?: number;
+  /** Ranked lines, only when the request set `multiPv` above 1. */
+  readonly variations?: ReadonlyArray<{ readonly cp: number; readonly pv: ReadonlyArray<string> }>;
 }
 
 export interface EngineEvalRequest {
@@ -103,6 +105,7 @@ export interface EngineEvalRequest {
   readonly nodes?: number;
   readonly history?: ReadonlyArray<string> | undefined;
   readonly searchMove?: string | undefined;
+  readonly multiPv?: number | undefined;
   /** A search budget for this judge probe without changing the pinned profile. */
   readonly searchNodes?: number | undefined;
   readonly lane?: "judge" | "background";
@@ -115,6 +118,12 @@ export interface EngineService {
   readonly defaultProfileFingerprint?: string;
   readonly backgroundConcurrency?: number;
   readonly evaluate: (request: EngineEvalRequest) => Promise<PositionEvaluation>;
+  /** The same judge search on a spare worker, ahead of the player's answer. `evaluate` then
+   * returns the saved result, or joins the search if it is still running. */
+  readonly evaluateAhead?: (request: EngineEvalRequest) => Promise<PositionEvaluation>;
+  readonly aheadConcurrency?: number;
+  /** False while every processor is taken. Work ahead then waits, so that it never slows a real answer. */
+  readonly hasRoom?: () => boolean;
 }
 
 export type MomentKind =

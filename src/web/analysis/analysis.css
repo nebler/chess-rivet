@@ -12,6 +12,7 @@
 
 /* At the starting position there is no earlier turn or played move to compare. */
 .an-view .an-beats:has(:disabled) { grid-template-columns: 1fr; }
+.an-view .an-beats:has(:disabled):has(.an-unveil:not([hidden])) { grid-template-columns: 1fr 1fr; }
 .an-view .an-beats:has(.an-try-direct) { grid-template-columns: 1fr 1.15fr; }
 .an-view .an-beats :disabled { display: none; }
 

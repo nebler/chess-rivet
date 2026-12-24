@@ -2,7 +2,7 @@ import { Chess } from "chess.js";
 import { describe, expect, it } from "vitest";
 import { analyseDecided, parseClocks, type DecidedResult } from "../../src/server/analysis/decided-analyse.ts";
 import type { Line } from "../../src/server/analysis/engine.ts";
-import { clockText, finding, lineText, moveText, tally, verdict } from "../../src/web/analysis/decided/copy.ts";
+import { answers, clockText, finding, lineText, moveText, tally, verdict } from "../../src/web/analysis/decided/copy.ts";
 
 const winChance = (cp: number) => Math.round(50 + 50 * (2 / (1 + Math.exp(-0.00368208 * Math.max(-1500, Math.min(1500, cp)))) - 1));
 
@@ -94,5 +94,23 @@ describe("decided words", () => {
     expect(tally({ a: "clock", b: "clock", c: "threat" }, { a: ["clock"], b: ["clock"], c: ["move"] })).toBeNull();
     expect(tally({ a: "clock", b: "clock", c: "clock", d: "threat" }, { a: ["threat"], b: ["clock"], c: ["blunder"], d: ["threat"] }))
       .toBe("Your first guess matched in 2 of 4 losses. Most common miss was guessing the clock (2).");
+  });
+});
+
+describe("a missed threat that takes a piece", () => {
+  const result = (fenBefore: string, san: string, from: string, to: string, causes: readonly string[] = ["threat"]) =>
+    ({ causes, decisive: { fenBefore, san, threat: { from, to, at: 0 } } }) as unknown as DecidedResult;
+
+  it("also accepts Hanging piece as the answer", () => {
+    // 12.Bxg7 leaves the queen on g4 to the bishop on c8.
+    const queen = "rnbq1b1r/p3k1pp/2p5/1p1pB3/6Q1/2NBP3/PPP2PPP/R3K2R w KQ - 4 12";
+    expect(answers(result(queen, "Bxg7", "c8", "g4"))).toEqual(["threat", "blunder"]);
+    expect(answers(result(queen, "Bxg7", "c8", "g4", ["slip"]))).toEqual(["slip"]);
+  });
+
+  it("does not when the capture is an even trade", () => {
+    // 21.cxb4 Bxg2 Rxg2 is bishop for bishop.
+    const trade = "r4bnr/3k4/2p1pp2/p2p4/1p1Pb1Pp/N1P1P2P/PP1NKPBB/6R1 w - - 0 21";
+    expect(answers(result(trade, "cxb4", "e4", "g2"))).toEqual(["threat"]);
   });
 });

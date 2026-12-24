@@ -196,7 +196,7 @@ function guards(b: Chess, sq: Square, c: Color) {
   return b.attackers(sq, c);
 }
 
-const SOUND = (mover: string) => " In a short count of captures, " + mover + " wins no material next. ";
+const SOUND = (mover: string) => " No capture wins " + mover + " anything next. ";
 function points(n: number) {
   return n + (n === 1 ? " point" : " points");
 }
@@ -434,7 +434,7 @@ function drill(
       (m.captured
         ? " is a capture. Look for a push that attacks a piece."
         : exchange(after, m.to as Square) > 0
-          ? " can simply be taken. Find a push the pawn survives."
+          ? " can simply be taken. Find a push that doesn’t lose the pawn."
           : " doesn’t give the pawn a winning capture here.");
   }
   const step: DrillStep = {
@@ -444,7 +444,7 @@ function drill(
     title: "Your game · " + mover + " to move",
     decision: {
       kind: "move",
-      question: "Play as " + mover + ". Push a centre pawn that hits a " + owner + " piece.",
+      question: "Play as " + mover + ". Push a center pawn that hits a " + owner + " piece.",
       cue: "Look at the pawns on the c, d and e files. Which one can step forward and attack a piece?",
       miss: "Try a pawn on the c, d or e file.",
       answers: found.map((s) => s.move.san),
@@ -497,8 +497,8 @@ export function centralBreaks(moves: Move[], color: Color): Insight[] {
       concept: "central-break",
       ply,
       fen: m.before,
-      title: "Watch the centre",
-      question: "After " + m.san + ", which centre pawn can hit one of your pieces?",
+      title: "Watch the center",
+      question: "After " + m.san + ", which center pawn can hit one of your pieces?",
       answers: found.map((s) => s.move.to as Square),
       hint: step.decision.cue,
       why:

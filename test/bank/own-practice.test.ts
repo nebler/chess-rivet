@@ -14,7 +14,7 @@ const now = Date.parse("2026-12-10T12:00Z");
 const board = new Chess();
 const played = board.move("Nh3");
 const game = {
-  gameId: "rematch:example", provider: "rematch", externalId: "example", pgnHash: "fixture", pgn: board.pgn(),
+  gameId: "rematch:example", provider: "rematch", externalId: "example", pgnHash: "abc123", pgn: board.pgn(),
   playedAt: now / 1000, color: "white", result: "loss", termination: "resigned", rated: false,
   timeControl: "-", timeClass: null, myRating: 800, opponentRating: 800, opponent: "Test", opening: "", url: "",
 } as const;
@@ -192,5 +192,68 @@ it("does not offer an illegal or missing first move", async () => {
       expect((await progress(now, profile)).ownPractice?.waiting).toBe(0);
       expect((await drills.forMoment(now, profile, id)).assignment).toBeNull();
     }
+  } finally { await sql.close(); }
+});
+
+it("plans and grades scan-only boards through Daily, then shares the exact position with Coach", async () => {
+  const { sql, drills, review, progress } = await fixture();
+  try {
+    await review("first");
+    const { assignment } = await drills.next(now, "first");
+    expect(assignment).toMatchObject({ source: "own", context: { momentId: id } });
+    const input = { assignmentId: assignment!.id, attemptId: "daily", move: "e2e4", square: null };
+    expect(await drills.submit(input, () => now, pos => judgeMove(pos, input, {
+      defaultProfileFingerprint: "recorded", evaluate: async () => { throw Error("Stored solution"); },
+    }))).toMatchObject({ status: "graded", clean: true });
+    expect((await progress()).ownPractice?.retryAt).toBe(now + DAY);
+    async function recall(at: number, extra = {}) {
+      const lesson = "spot:left-hanging:abc123:0";
+      const r = { id: lesson, of: lesson, at, seconds: 2, plan: false, move: true, finish: null, hint: false,
+        revealed: false, mode: "recall", steps: [{ side: "own", kind: "move", first: "right", hint: false,
+          revealed: false, tries: 1 }], ...extra };
+      await sql.execute("INSERT INTO coach_attempts VALUES (?, ?, ?, 'recall')", lesson, at, JSON.stringify(r));
+    }
+    await recall(now + DAY, { pending: true });
+    expect((await progress(now + DAY)).ownPractice?.nextMomentId).toBe(id);
+    await recall(now + DAY + 1);
+    expect((await progress(now + DAY + 1)).ownPractice?.retryAt).toBe(now + 4 * DAY + 1);
+    await recall(now + 4 * DAY + 1);
+    expect((await progress(now + 4 * DAY + 1)).ownPractice?.retryAt).toBe(now + 11 * DAY + 1);
+    await recall(now + 11 * DAY + 1);
+    const fixed = await progress(now + 11 * DAY + 1);
+    expect(fixed.ownPractice?.fixed).toBe(1);
+    expect(fixed.practiceByTheme).toContainEqual({ theme: "hangingPiece", attempts: 3, clean: 3 });
+    expect((await drills.next(now + 30 * DAY, "first")).due).toBe(0);
+  } finally { await sql.close(); }
+});
+
+it("reports cold index progress but never returns partial queue counts", async () => {
+  const { sql, review } = await fixture();
+  try {
+    await review("first");
+    for (let i = 0; i < 4; i++) {
+      // Distinct games can have identical boards, and must be deduplicated.
+      const store = new BankStore(sql);
+      const gameId = "rematch:copy-" + i;
+      await store.importGame({ ...game, gameId, externalId: "copy-" + i }, "first", now);
+      await store.enqueueReview(gameId, "first");
+      const claim = await store.claimReviewSlice({ gameId, profileId: "first", now, leaseMs: 1000 });
+      const data = { ...claim!.review, totalSteps: 2, leaseUntil: 0 };
+      await store.checkpointReviewSlice({ ...data, nextCursor: 2, evaluations: [
+        { stepKey: "ply:0", fen: played.before, eval: { cp: 0, mate: false, pv: ["e2e4"] }, evaluatedAt: now },
+        { stepKey: "ply:1", fen: played.after, eval: { cp: 500, mate: false, pv: ["e7e5"] }, evaluatedAt: now },
+      ] });
+      await store.commitReviewMoments({ ...data, moments: [], now });
+    }
+    const { todayPlan } = await import("../../src/actors/bank/today.ts");
+    const disk: PracticeCache = { version: "fixture", async readCached() { return null; },
+      async storeCached(_, games) { saved.push(Object.keys(games).length); } };
+    const saved: number[] = [];
+    const plan = () => todayPlan(sql, sql, { playerId: "owner", profileId: "first", selection: "blitz", since: 0, now }, disk);
+    expect(await plan()).toEqual({ pending: true, checked: 3, total: 5 });
+    expect(await plan()).toMatchObject({ pending: false, ownPractice: { waiting: 1 } });
+    await plan();
+    // The first slice and the whole list. In between at most every two seconds, because the file holds every game.
+    expect(saved).toEqual([3, 5]);
   } finally { await sql.close(); }
 });

@@ -1,0 +1,11 @@
+.game-evidence { display:grid; gap:var(--space-2); font-size:var(--t-ui); color:var(--ink-2); line-height:1.45; }
+.game-evidence h2 { color:var(--ink); font-size:var(--t-head); line-height:1.16; letter-spacing:-.025em; }
+.game-evidence h3 { color:var(--ink); font-size:var(--t-body); }
+.evidence-window { display:flex; flex-wrap:wrap; gap:var(--space-2) var(--space-5); align-items:baseline; }
+.evidence-window > span { display:grid; flex:1; min-width:118px; }
+.evidence-window strong { font-size:var(--t-title); letter-spacing:-.035em; color:var(--ink); }
+.evidence-pair { display:grid; gap:var(--space-1); border-top:1px solid var(--hair); padding-top:var(--space-3); }
+.game-evidence a { color:var(--action-text); text-decoration:underline; text-underline-offset:3px; font-weight:var(--w-medium); }
+.progress-recent .game-evidence { margin-block:var(--space-4); max-width:var(--page-read); }
+
+.evidence-pair a { display:inline-flex; align-items:center; min-height:44px; }

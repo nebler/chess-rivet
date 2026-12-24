@@ -72,7 +72,7 @@ The Rivet Engine actor endpoint itself binds strictly to loopback (`127.0.0.1`) 
 | `PORT` | `3001` | HTTP server bind port (`0` for ephemeral). |
 | `RIVET_ENGINE_PORT` | `26420` | Loopback port for the embedded local Rivet Engine. |
 | `RIVET_ENDPOINT` | *(unset → starts embedded engine)* | Optional external Rivet Engine URL; when set, skips starting an embedded engine. |
-| `RIVETKIT_STORAGE_PATH` | *(Rivet default)* | Directory for persisted Rivet actor SQLite databases and engine state. |
+| `RIVETKIT_STORAGE_PATH` | `~/.local/share/chess-rivet/rivet` | Directory for persisted Rivet actor SQLite databases and engine state. Rivet's own default, `~/.rivetkit`, is shared with every other Rivet project, and one with a newer version makes the data unreadable here. |
 | `CHESS_POLL_INTERVAL_MS` | `300000` (5 min) | Chess.com archive polling interval in milliseconds. |
 | `CHESS_REVIEW_SLICE_SIZE` | `12` | Positions evaluated per resumable review slice. |
 | `CHESSCOM_BASE_URL` | `https://api.chess.com/pub` | Override Chess.com PubAPI base URL (useful in tests). |
@@ -223,7 +223,7 @@ curl --fail --location \
 export MAIA_WEIGHTS_DIR="$HOME/.local/share/chess-rivet/maia"
 ```
 
-Set `MAIA_WEIGHTS_DIR` in the server environment. If the directory contains multiple v1.0 models named `maia-<rating>.pb.gz`, the bot picks the available rating closest to its target. Set `MAIA_WEIGHTS_PATH` to use a single file regardless of rating. `LC0_PATH` defaults to `lc0` on `PATH`. `MAIA_BACKEND` defaults to `blas`.
+The server uses `~/.local/share/chess-rivet/maia` when it exists; set `MAIA_WEIGHTS_DIR` for another folder. If the directory contains multiple v1.0 models named `maia-<rating>.pb.gz`, the bot picks the available rating closest to its target. Set `MAIA_WEIGHTS_PATH` to use a single file regardless of rating. `LC0_PATH` defaults to `lc0` on `PATH`. `MAIA_BACKEND` defaults to `blas`.
 
 The tested setup used Homebrew lc0 0.32.1 and the official Maia v1.0 release. The Maia maintainers identify the release as GPL-3.0 and refer to upstream terms in their discussion of the weights. [Maia v1.0 release](https://github.com/CSSLab/maia-chess/releases/tag/v1.0) · [License discussion](https://github.com/CSSLab/maia-chess/issues/76)
 

@@ -4,7 +4,9 @@ import type { MoveGrade } from "../server/analysis/review-types.ts";
 
 // These are display words only. URLs, stored names and the rules that grade moves stay unchanged.
 export const vocab = {
+  today: "Today",
   games: "Games", // Your list of finished games.
+  wall: "Every game", // All your games on one wall, moved by one slider.
   mistakes: "Mistakes", // The page showing what went wrong in one game.
   mistake: "Mistake", // Counts include Mistake, Blunder and Missed win.
   turningPoint: "Turning point", // One of your mistakes that decided the game.
@@ -18,7 +20,7 @@ export const vocab = {
   waiting: "waiting", // Not yet solved without help.
   learning: "learning", // Solved without help at least once, still due for review.
   fixed: "fixed", // Solved without help and recalled after 1, 3 and 7 days.
-  coach: "Coach", // Guides and exercises for your goals.
+  coach: "Guides", // Guides and exercises for your goals.
   guide: "Guide", // A Coach unit teaching a plan or tactic.
   memoryCheck: "Memory check", // Try an idea again after at least a day to see what you remember.
   solved: "Solved without help", // You found the answer on your own.

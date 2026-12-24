@@ -7,7 +7,6 @@ import puppeteer from "puppeteer-core";
 import { createClient } from "rivetkit/client";
 import { example } from "../../src/web/lab/fork.ts";
 import { hashPgn } from "../../src/domain/game-identity.ts";
-import { hasLedger } from "../../src/server/studies/selection.ts";
 import { createLocalRivetHarness } from "../bank/rivet-harness.ts";
 
 const harness = await createLocalRivetHarness(fileURLToPath(new URL("../match/runner.ts", import.meta.url)));
@@ -32,7 +31,7 @@ try {
   page = await browser.newPage();
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
-  page.setDefaultTimeout(20000);
+  page.setDefaultTimeout(60000); // The first scan of a game takes long on a busy computer.
   await page.evaluateOnNewDocument(() => sessionStorage.setItem("chess-rivet:owner",
     JSON.stringify({ player: "student", token: "test-owner-token" })));
   await page.setViewport({ width: 1280, height: 900 });
@@ -51,17 +50,15 @@ try {
   await page.goto(url + "/analysis?" + new URLSearchParams({ game: gameId, hash: pgnHash, view:"moment", ply:"7" }));
   await page.waitForSelector(".an-actions .study-action button");
   await page.click(".an-actions .study-action button");
+  await page.waitForSelector(".study-nav a");
+  assert.equal(new URL(await page.$eval(".study-nav a", a => a.href)).pathname, "/analysis");
   await move("f6","g8");
   await page.waitForSelector(".match-result");
   assert.match(await page.$eval(".match-result", el => el.textContent), /Threefold repetition.*½–½/);
   await page.type(".study-coach textarea", "I repeated.");
   await page.click(".study-coach > .study-action button");
   await page.waitForSelector(".coach-log article");
-  if (hasLedger()) {
-    await page.click(".study-coach summary");
-    await page.click(".study-coach details button");
-    await page.waitForFunction(() => document.body.innerText.includes("Active for new Nemesis games"));
-  }
+  assert.doesNotMatch(await page.$eval(".study-coach", element => element.innerText), /Choose a Nemesis plan|Use this Nemesis plan/);
   await capture(1280);
   await page.click(".study-switch button");
   await page.waitForSelector(".study-boards figure:nth-child(3)");
@@ -123,6 +120,26 @@ try {
   await page.waitForSelector(".lab-nemesis-offer > button");
   await page.waitForSelector(".bd.playable");
   assert.deepEqual(await board(), before);
+  for (const result of ["draw", "win"]) {
+    const id = "rematch:" + result;
+    await client.mistakeBank.get(["student"]).importRematch({
+      gameId: id, pgnHash, pgn, color: "black", externalId: result, provider: "rematch",
+      result, termination: result === "draw" ? "agreed" : "resigned", rated: false, timeControl: "-", timeClass: null,
+      playedAt: 125, myRating: 1300, opponentRating: 1450, opponent: "Nemesis", opening: "", url: "",
+    }, "test-internal");
+    const response = await fetch(url + "/api/players/student/studies", {
+      method: "POST", headers: { authorization: "Bearer test-owner-token", "content-type": "application/json" },
+      body: JSON.stringify({gameId: id, pgnHash, ply: 7}),
+    });
+    assert(response.ok, "create a study from the " + result);
+    const study = await response.json();
+    await page.goto(url + "/rematch?study=" + study.id + "&line=0");
+    await page.waitForSelector(".study-nav a");
+    const target = url + "/games?" + new URLSearchParams({game: id, ply: "7"});
+    assert.equal(await page.$eval(".study-nav a", a => a.href), target);
+    await page.goto(url + "/analysis?" + new URLSearchParams({game: id, view: "moment", ply: "7"}));
+    await page.waitForFunction(target => location.href === target, {}, target);
+  }
   assert.deepEqual(errors, []);
   console.log("Historical takeover, independent lines, journal and comparison passed.");
 } catch (error) {

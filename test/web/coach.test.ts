@@ -154,7 +154,7 @@ it("replays every chapter, recorded step and changed-position demonstration", ()
 
 it("proves the forced escapes and finishes on the decision board", () => {
   for (const [guide, at, only] of [
-    ["back-rank", "Kxf3 a7 Ra1+", "Kh2"],
+    ["back-rank", "Kxf3 Rf7 Ra1+", "Kh2"],
     ["block", "f7+", "Rxf7"],
     ["clearance", "Qh8+", "Kf7"],
   ] as const) {

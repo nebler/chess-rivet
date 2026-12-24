@@ -12,11 +12,11 @@ it("keeps the static navigation in sync with the vocabulary", () => {
   const page = readFileSync(new URL("../../src/web/index.html", import.meta.url), "utf8");
   const links = [...page.matchAll(/<a href="([^"]+)">([^<]+)<\/a>/g)];
   const labels = Object.fromEntries(links.map(([, href, label]) => [href, label]));
-  expect(labels).toMatchObject({
-    "/games": vocab.games, "/review": vocab.review, "/drills?mode=coach": vocab.coach,
-    "/drills": vocab.practice, "/rematch": vocab.nemesis, "/analysis": vocab.lessons, "/progress": vocab.progress,
+  expect(labels).toEqual({
+    "/": vocab.today, "/games": vocab.games, "/drills": vocab.practice,
+    "/drills?mode=coach": vocab.coach, "/rematch": vocab.nemesis, "/progress": vocab.progress,
   });
-  expect(links.filter(([, , label]) => label === "Review").map(([, href]) => href)).toEqual(["/review"]);
+  expect(Object.values(labels)).toEqual(["Today", "Games", "Practice", "Guides", "Nemesis", "Progress"]);
 });
 
 it("uses the same words for themes in game lists and puzzle badges", () => {

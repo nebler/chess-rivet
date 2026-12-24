@@ -4,6 +4,7 @@
  *
  *   GET analysis/review/games            → ReviewIndex (every imported game + rating history)
  *   GET analysis/review/game?id=GAME_ID  → ReviewState (progress while running, then GameReviewResult)
+ *   GET analysis/review/wall             → WallIndex (every reviewed game, compact; src/server/analysis/wall.ts)
  *
  * This file is the contract between the server (src/server/analysis/review*.ts) and the
  * page (src/web/review/**). Add fields; do not rename or remove them.

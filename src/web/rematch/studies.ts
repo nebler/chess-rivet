@@ -1,3 +1,4 @@
+import { gameUrl } from "../games/routes.ts";
 import { resultLabel } from "../games/copy.ts";
 import { vocab } from "../vocab.ts";
 import { Chess } from "chess.js";
@@ -60,7 +61,7 @@ export function recentStudies(owner: Credentials) {
     try {
       const studies = await api<StudySummary[]>(owner, "");
       list.replaceChildren(...studies.map(s => link(`Move ${s.moveNumber} vs ${s.opponent} · ${s.original[0]}`, href(s.id, 0))));
-      if (!studies.length) list.append(el("p", "Open a loss in ", link(vocab.lessons, "/analysis"), " and choose Play from this position."));
+      if (!studies.length) list.append(el("p", "Open a loss in ", link(vocab.lessons, "/analysis"), " and choose Play Nemesis from here."));
     } catch (e) { list.replaceChildren(errorState(e, () => { details.open = false; details.open = true; })); }
   };
   return details;
@@ -139,7 +140,7 @@ export async function openStudy(owner: Credentials, mount: HTMLElement, id: stri
   const line = view.lines[slot];
   if (!line) throw Error("This line hasn’t been started yet.");
   const focus = focuses[slot]!;
-  const back = "/analysis?" + new URLSearchParams({ view: "moment", game: view.gameId, ply: String(view.ply), hash: view.pgnHash });
+  const back = view.result !== "loss" ? gameUrl(view.gameId, view.ply) : "/analysis?" + new URLSearchParams({ view: "moment", game: view.gameId, ply: String(view.ply), hash: view.pgnHash });
   const header = el("nav", link(`← Move ${view.moveNumber} vs ${view.opponent}`, back), link("Compare lines", "#compare"));
   header.className = "study-nav";
   const switcher = el("nav");
@@ -207,28 +208,9 @@ export async function openStudy(owner: Credentials, mount: HTMLElement, id: stri
     } finally { analyseButton.textContent = "Check this position"; }
   }, () => waitingForReply);
   const analyseButton = analyse.querySelector("button")!;
-  const plan = el("div");
-  const coach = el("section", el("h2", `Line ${letter(slot)} · ${focusName[focus]}`), el("p", counters[focus]), input, analyse, notes, inherit, plan);
+  const coach = el("section", el("h2", `Line ${letter(slot)} · ${focusName[focus]}`), el("p", counters[focus]), input, analyse, notes, inherit);
   coach.className = "study-coach";
   coach.id = "coach";
-  async function applyChoice(action: "choose" | "clear") {
-    const { selected, active } = await api<StudyView>(owner, branch + "/" + action, {});
-    view.selected = selected;
-    view.active = active;
-    displayChoice();
-  }
-  function displayChoice() {
-    if (view.selected) {
-      plan.replaceChildren(message(focusName[view.selected] + (view.active ? " · Active for new Nemesis games" : " · Saved choice")));
-      if (view.active && view.selected === focus) plan.append(action("Let Nemesis choose its plan", () => applyChoice("clear")));
-      return;
-    }
-    const choose = action("Use this Nemesis plan", () => applyChoice("choose"));
-    const details = el("details", el("summary", "Choose a Nemesis plan"),
-      el("p", "Choose one plan per study. It applies to future rematches. Your game history stays unchanged."), choose);
-    plan.replaceChildren(line?.moves.length ? details : message("Play a move to unlock this plan."));
-  }
-  displayChoice();
   const below = el("div", compare.section, coach);
   below.className = "study-tools";
   mount.replaceChildren(header, switcher, practice, below);
@@ -239,12 +221,10 @@ export async function openStudy(owner: Credentials, mount: HTMLElement, id: stri
     waitingForReply = match.botThinking;
     analyseButton.disabled = waitingForReply || analyseButton.hasAttribute("aria-busy");
     if (line.moves.length === match.history.length && line.status === match.status) return;
-    const first = !line.moves.length && match.history.length;
     line.moves = match.history.map(m => m.san);
     line.status = match.status;
     if (match.result) line.result = match.result;
     checkFork?.();
-    if (first) displayChoice();
     compare.draw();
   });
   // An analysis can finish before the initial history request returns.

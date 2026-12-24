@@ -90,7 +90,9 @@ export function film(d: MomentReplay, options: FilmOptions) {
   const played = suggested.length > 1 ? continuation(game[1]!, d.actual.slice(0, suggested.length - 1)) : [game[1]!];
   let depth = 0;
   // A drill asks for this threat elsewhere, so the replay names only what is in danger until asked.
-  let hidden = Boolean(danger && options.drillThreat?.slice(0, 4) === danger.from + danger.to);
+  // Even the guard arrow can point straight at the square a capture drill asks for.
+  const captureQuiz = !danger && !!options.drillThreat && options.drillThreat === engine[2]?.move?.lan;
+  let hidden = captureQuiz || Boolean(danger && options.drillThreat?.slice(0, 4) === danger.from + danger.to);
   const drill = hidden;
   function unhide() {
     if (!hidden) return;
@@ -180,7 +182,8 @@ export function film(d: MomentReplay, options: FilmOptions) {
     helped = true;
     unhide();
     show(mode, index, "instant");
-    focusBoard();
+    if (mode === "try") focusBoard();
+    else next.focus({ preventScroll: true });
   }, "control an-unveil");
   const finishHint = action("Hint", () => {
     const move = suggested[2]!.move!;
@@ -239,7 +242,11 @@ export function film(d: MomentReplay, options: FilmOptions) {
 
   /** While the drill's threat is hidden: ring what is in danger, with no route, square or move. */
   function veiled(frame: Frame, step: number): Frame {
-    if (!hidden || !danger || step > 1) return frame;
+    if (!hidden || step > 1) return frame;
+    if (!danger) return { ...frame, cue: {
+      text: step ? "What could they take now?" : "What does their last move attack? Find the piece that needs protection.",
+      tone: "played", targets: [],
+    } };
     const position = new Chess(frame.fen);
     const targets = danger.targets.filter(t => position.get(t.square)?.type === t.type && position.get(t.square)?.color === owner);
     const [a, b] = danger.targets;
@@ -359,7 +366,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
     nav.classList.toggle("is-trying", trying);
     el.classList.toggle("is-trying", trying);
     tail.hidden = trying;
-    unveil.hidden = !trying || !hidden;
+    unveil.hidden = !hidden || !(trying || (captureQuiz && reviewing && !step));
     hint.hidden = !trying || !d.best || hidden;
     hinted = false;
     hint.textContent = "Hint";
@@ -435,7 +442,10 @@ export function film(d: MomentReplay, options: FilmOptions) {
         const first = veiled(game[0]!, 0);
         point(first);
         say(hidden ? first.title : "Stop " + danger.san, "Play a move for " + side + ". Your score won’t change.");
-      } else say(side + " to move", "Try a move here. Your score won’t change.");
+      } else {
+        if (captureQuiz && !hidden) point(game[0]!);
+        say(side + " to move", captureQuiz && !hidden ? game[0]!.cue.text : "Try a move here. Your score won’t change.");
+      }
       stage.playable({ color: owner, onMove: move => void attempt(move) });
       focusBoard(lastFrom ?? d.played.from);
       return;
@@ -606,9 +616,9 @@ export function film(d: MomentReplay, options: FilmOptions) {
     const why = response && explainReply(new Chess(stage.fen), response, owner);
     if (why?.cue.targets.length) point({ fen: stage.fen, title: "", cue: why.cue });
     // Only the threat itself, played on the board, gives the drill away.
-    const threatPlayed = Boolean(response && danger && response.lan === danger.uci);
+    const threatPlayed = Boolean(response && response.lan === (danger?.uci ?? options.drillThreat));
     if (threatPlayed) unhide();
-    const stops = danger?.kind === "mate" ? "the checkmate" : "the fork";
+    const stops = danger?.kind === "mate" ? "the checkmate" : danger ? "the fork" : "the capture";
     const heading = verdict === "won" ? "You win by checkmate" : verdict === "lost" ? "Checkmate" : verdict === "draw" ? "The position is drawn"
       : !first ? plainMove(made, owner)
       : verdict === "matched" ? "Matches the engine"
@@ -665,7 +675,8 @@ export function film(d: MomentReplay, options: FilmOptions) {
           step < (mode === "game" ? game : engine).length) show(mode, step, "instant");
     },
     /** The page heading for this replay's threat: only its targets while a drill keeps it hidden. */
-    heading: () => solved?.heading ?? (mode === "game" && !index && !danger && engine[2]?.move?.captured && engine[2].move.to === d.played.to
+    heading: () => solved?.heading ?? (captureQuiz && hidden ? "Which piece is in danger?"
+      : mode === "game" && !index && !danger && engine[2]?.move?.captured && engine[2].move.to === d.played.to
       ? "Is " + d.played.to + " safe for your " + PIECE[game[1]!.move!.piece] + "?"
       : el.dataset.line === "better" && better
       ? "Why " + better.move!.san + " works better"

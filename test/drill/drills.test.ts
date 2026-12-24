@@ -234,7 +234,11 @@ it("serves a position with its game lead-in and lets it be practised again right
       drop: 0, candidateLine: [], bestLine: [], punishLine: [],
     }));
     const input = { assignmentId: assignment.id, attemptId: "practice", move: "g1f3", square: null };
+    expect(assignment.source === "own" && assignment.context).toMatchObject({ timeControl: "600", moveNumber: 4 });
+    expect(await store.assigned(input, () => 2)).toMatchObject({ pgn: board.pgn(), position: { fen } });
+    expect(await sql.execute("SELECT id FROM drill_attempts")).toEqual([]);
     expect(await store.submit(input, () => 2, judge)).toMatchObject({ status: "graded", clean: true });
+    expect(await store.assigned(input, () => 2)).toMatchObject({ consumed: true });
     // due_at only records when it was last practised.
     expect(await sql.execute("SELECT generation, due_at FROM drills")).toEqual([{ generation: 1, due_at: 2 }]);
     // Try again: a fresh assignment for the same position.

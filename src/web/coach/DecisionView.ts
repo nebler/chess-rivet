@@ -1,4 +1,4 @@
-import { Chess, type Square } from "chess.js";
+import { Chess, type Move, type Square } from "chess.js";
 import type { Stage } from "../analysis/shared/stage.ts";
 import { button, el } from "../games/dom.ts";
 import { moveText } from "./walk.ts";
@@ -19,6 +19,16 @@ import {
   type Decision,
   type Verdict,
 } from "./decision.ts";
+
+/** Slide only moves that actually connect two displayed positions. Jump cuts between
+ * diagrams must never invent a move. Stage handles drag, promotion and reduced motion. */
+export function showPosition(board: Stage, pos: Chess, last: Move | undefined = pos.history({ verbose: true }).at(-1)) {
+  board.playable(null);
+  if (last && last.before === board.fen && last.after === pos.fen()) {
+    board.clear();
+    void board.play(last);
+  } else board.set(pos.fen());
+}
 
 /** Paint prompt-format marks: "e2h5" an arrow, "h6" a ring, "!" for the opponent's idea. */
 export function paintMarks(board: Stage, b: Chess, marks: string[]) {
@@ -79,6 +89,12 @@ export function askOnBoard(o: {
   /** A sound alternative outside a technique exercise is feedback only. */
   alternative?: (v: Verdict) => string | undefined;
   restoreMarks?: () => void;
+  /** A lesson can illustrate its own idea before showing the move. */
+  idea?: () => string;
+  /** When several answers work, hint the same one as the upcoming demonstration. */
+  example?: string;
+  /** A lesson with its own mistake diagram handles the move and retry. */
+  previewMiss?: (v: Verdict, retry: () => void) => void;
   onSolve: (a: Attempt, v: Verdict) => void;
   onReveal: (a: Attempt) => void;
   /** The reader chose to play out the line after a wrong response. */
@@ -119,17 +135,19 @@ export function askOnBoard(o: {
       board.set(fen);
       o.restoreMarks?.();
       const m = new Chess(fen).move(v.label);
-      board.arrow(m.from, m.to, "threat");
-      board.ring(m.to, "threat");
+      paintMarks(board, pos, ["!" + m.from + m.to]);
     } else if (d.kind === "square") board.ring(v.key, "threat");
   }
   function take(v: Verdict | null) {
     if (!v || !open(attempt)) return;
+    resetHint();
     const alternative = !v.correct && d.kind === "move" && o.alternative?.(v);
     if (alternative) {
       board.clear();
       board.set(fen);
       o.restoreMarks?.();
+      const m = new Chess(fen).move(v.label);
+      board.arrow(m.from, m.to, "played");
       missed = undefined;
       offer(undefined);
       message.textContent = alternative;
@@ -143,13 +161,18 @@ export function askOnBoard(o: {
       o.onSolve(attempt, v);
       return;
     }
-    markMiss(v);
+    if (!o.previewMiss) markMiss(v);
     missed = v;
     offer(v);
     message.textContent = note(v);
     message.hidden = false;
     // The square keys stay in place, so keyboard focus stays on the square just tried.
     o.onMiss?.(attempt, v);
+    o.previewMiss?.(v, () => {
+      missed = undefined;
+      message.textContent = o.intro ?? intros[d.kind];
+      resume();
+    });
   }
   let choices: HTMLElement | null = null;
   if (d.kind === "choice") {
@@ -186,11 +209,62 @@ export function askOnBoard(o: {
     } else board.playable(null);
   }
   bind();
+  let level = 0;
+  function resetHint() {
+    level = 0;
+    hintButton.textContent = "Hint";
+  }
   const hintButton = button("Hint", () => {
+    if (!open(attempt)) return;
     attempt = hint(attempt);
-    message.textContent = d.cue;
+    // Reset selection too. Clearing destination dots alone leaves invisible legal targets.
+    board.playable(null);
+    board.clear();
+    o.restoreMarks?.();
+    bind();
+    level = (level + 1) % (d.kind === "choice" ? 2 : 3);
     message.hidden = false;
-    hintButton.textContent = "Repeat hint";
+    hintButton.textContent = "Hide hint";
+    if (!level) {
+      resetHint();
+      if (missed) markMiss(missed);
+      message.textContent = missed ? note(missed) : o.intro ?? intros[d.kind];
+      message.hidden = !message.textContent;
+    } else if (d.kind === "move") {
+      const m = new Chess(fen).move(o.example ?? d.answers[0]!);
+      board.rove(m.from);
+      if (level === 1) {
+        hintButton.textContent = "Show move";
+        if (o.idea) message.textContent = o.idea();
+        else {
+          board.ring(m.from, "good");
+          message.textContent = d.cue + " Start on " + m.from + ".";
+        }
+      } else {
+        paintMarks(board, pos, [m.from + m.to]);
+        message.textContent = "Play " + m.san + " · " + m.from + " → " + m.to + ".";
+      }
+    } else if (d.kind === "square") {
+      const target = d.answers[0]!;
+      if (level === 1) {
+        hintButton.textContent = "Show square";
+        for (const file of "abcdefgh") board.shade(file + target[1]);
+        message.textContent = d.cue + " Look along rank " + target[1] + ".";
+      } else {
+        board.ring(target, "good");
+        board.rove(target);
+        message.textContent = "Tap " + target + ".";
+      }
+    } else {
+      const named = (d.cue + " " + d.question).match(/[a-h][1-8]/g);
+      for (const square of new Set(named ?? pos.findPiece({ color: pos.turn(), type: "p" })))
+        board.ring(square, "good");
+      message.textContent = d.cue;
+    }
+    // Keep the board and help row together when a long cue expands on a phone.
+    const top = board.el.getBoundingClientRect().top;
+    const over = hintButton.getBoundingClientRect().bottom + 8 - innerHeight;
+    if (top < 0 || over > 0) window.scrollBy({ top: Math.min(top, Math.max(0, over)), behavior: "instant" });
     if (hintButton.matches(":focus-visible")) {
       const target =
         choices?.querySelector<HTMLButtonElement>("button:not(:disabled)") ??
@@ -209,7 +283,11 @@ export function askOnBoard(o: {
   function resume() {
     board.playable(null);
     board.set(fen);
-    if (missed) markMiss(missed);
+    if (missed) {
+      resetHint();
+      message.textContent = note(missed);
+      markMiss(missed);
+    } else o.restoreMarks?.();
     bind();
   }
   return {
@@ -250,9 +328,7 @@ export function branchOnBoard(o: {
     o.back.run();
   });
   function frame(pos: Chess, washLast = true) {
-    board.playable(null);
-    board.clear();
-    board.set(pos.fen());
+    showPosition(board, pos);
     const last = pos.history({ verbose: true }).at(-1);
     if (last && washLast) board.wash(last.from, last.to);
   }

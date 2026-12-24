@@ -3,10 +3,10 @@ import { foundations } from "./foundations.ts";
 import { transfer, twin, consequences } from "./transfer.ts";
 import { chapters, observations } from "./chapters.ts";
 import { promptAtStep, promptKey } from "./prompts.ts";
-import { askOnBoard, branchOnBoard, paintMarks } from "./DecisionView.ts";
+import { askOnBoard, branchOnBoard, showPosition, paintMarks } from "./DecisionView.ts";
 export { paintMarks };
 import { headline, type Attempt, type Branch, type Decision, type Verdict } from "./decision.ts";
-import { Chess, type Square } from "chess.js";
+import { Chess, type Move, type Square } from "chess.js";
 import { Stage } from "../analysis/shared/stage.ts";
 import { button, el } from "../games/dom.ts";
 import { walk, countRace, moveText } from "./walk.ts";
@@ -65,7 +65,7 @@ export function guideView(
   const chapter = chapters.find((c) => c.id === g.id)!;
   const title = el("h2", chapter.name);
   const meta = el("div");
-  const head = lessonHead(button("‹ Coach", back), title, meta, "cs-guide-head");
+  const head = lessonHead(button("‹ Guides", back), title, meta, "cs-guide-head");
   const white = new Chess(lesson.fen).turn() === "w";
   const legend = row(el("span", "● Your plan"), el("span", "◆ Their idea"), el("span", "□ Key square"));
   legend.className = "cs-key";
@@ -82,13 +82,12 @@ export function guideView(
     steps = walk(g, 0),
     index = 0;
   const name = (b: Chess) => (b.turn() === "w" ? "White" : "Black");
-  function draw(b: Chess, label: string) {
+  function draw(b: Chess, label: string, last?: Move) {
     routes.hidden = false;
-    board.playable(null);
-    board.set(b.fen());
+    showPosition(board, b, last);
     revealBoard(board.el);
     setMeta(meta, label);
-    board.el.setAttribute("aria-label", label + " · " + name(b) + " to move");
+    board.el.setAttribute("aria-label", label + " · " + (b.isGameOver() ? "Game over" : name(b) + " to move"));
   }
   const answered = new Set<string>();
   const recorded = chapter.game.split(" ").filter(Boolean);
@@ -234,6 +233,7 @@ export function guideView(
       board,
       fen: o.fen,
       decision: d,
+      ...(o.lessonMove ? { example: o.lessonMove } : {}),
       onSolve: (a, v) => explain(a, v),
       onReveal: (a) => explain(a),
       onBranch: (br) => {
@@ -259,7 +259,7 @@ export function guideView(
       if (d.kind === "move") {
         const m = shown.move(v?.label ?? o.lessonMove ?? d.answers[0]!);
         if (v && o.lessonMove && v.key !== o.lessonMove.replace(/[+#]+$/, "")) alternate = o.lessonMove;
-        board.set(shown.fen());
+        showPosition(board, shown);
         board.wash(m.from, m.to);
         const tone = mover === orientation ? "good" : "threat";
         if (m.piece === "n") board.knightArrow(m.from, m.to, tone);
@@ -285,7 +285,7 @@ export function guideView(
         side?.optional && !alternate
           ? [
               tools(
-                "Other defences",
+                "Other defenses",
                 button(side.label, () => whatIf(side, { label: "Back to the guide", run: () => explain(a, v) })),
               ),
             ]
@@ -369,6 +369,7 @@ export function guideView(
         (recordedHere ? "Game" : "Example") +
         " · " +
         (f.steps[0]?.san ?? "Start"),
+      f.steps.at(-1),
     );
     legend.hidden = false;
     const prompt = promptAtStep(g.id, steps, i);
@@ -610,7 +611,7 @@ export function guideView(
   function explore(b: Chess) {
     legend.hidden = true;
     const m = b.history({ verbose: true }).at(-1);
-    draw(b, "Try both sides · " + name(b) + " to move");
+    draw(b, "Try both sides · " + (b.isGameOver() ? "Game over" : name(b) + " to move"));
     const heading = el("h3", m ? m.san : "Play either line yourself");
     const text = el(
       "p",

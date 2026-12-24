@@ -107,6 +107,10 @@ export function open({ board, panel, meta }: Exercise) {
       const fork = findFork(example.fen, example.mistake, example.check, move.lan);
       if (!fork) {
         const jump = new Chess(move.after).moves({ verbose: true }).find(m => m.lan === check.lan);
+        const after = jump && new Chess(jump.after);
+        const hit = after?.board().flat().some(p => p && p.color === move.color && "rq".includes(p.type) &&
+          after.attackers(p.square, check.color).includes(check.to));
+        if (after && !hit) return `${move.san} saves the rook too. Here, practice another way: guard ${check.to} so you can take the knight.`;
         return jump?.san.includes("+")
           ? `After ${move.san}, the knight still escapes capture. Can you try another way to guard ${check.to}?`
           : `${move.san} changes the threat. Leave the old check available and guard ${check.to}.`;

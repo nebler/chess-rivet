@@ -1,5 +1,6 @@
 import type { RawAccess } from "rivetkit/db";
-import type { BlitzCandidate, BlitzProfile } from "../../puzzles/blitz.ts";
+import { leadInMoves } from "./drills.ts";
+import type { BlitzCandidate, BlitzProfile, BlitzPuzzle } from "../../puzzles/blitz.ts";
 import { eligible } from "../../puzzles/eligible-sql.ts";
 
 /** The actor's database is player-scoped. Only use the active review of each current PGN. */
@@ -49,4 +50,20 @@ export async function blitzProfile(sql: RawAccess, profileId: string): Promise<B
     .map(([theme, games]) => ({ theme, games: games.size, group }))
     .sort((a, b) => b.games - a.games || a.theme.localeCompare(b.theme));
   return { own, recurring: [...recurring("blitz"), ...recurring("rapid")] };
+}
+
+// Parse PGNs only for the selected boards. Never ship the rest of the game.
+export async function blitzContext(sql: RawAccess, round: BlitzPuzzle[], profileId: string) {
+  for (const item of round) {
+    if (item.source !== "own") continue;
+    const [row] = await sql.execute(`SELECT g.pgn, g.time_class, g.time_control, m.evidence_json FROM games g
+      JOIN moments m USING(game_id, pgn_hash) WHERE m.moment_id=? AND m.pgn_hash=? AND m.profile_id=?`,
+      item.momentId, item.pgnHash, profileId);
+    if (!row) continue;
+    item.timeClass = String(row.time_class);
+    item.timeControl = String(row.time_control);
+    item.leadIn = leadInMoves(String(row.pgn), item.fen, item.ply, 4);
+    item.line = JSON.parse(String(row.evidence_json)).bestLine;
+  }
+  return round;
 }

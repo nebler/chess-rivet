@@ -21,6 +21,8 @@ export interface RecallItem {
   game?: string;
   /** Pieces, side to move and castling: two items with the same placement are the same board. */
   placement?: string;
+  /** Shared practice schedule for this exact position. */
+  dueAt?: number | undefined;
 }
 export type RecallKind = "repeat" | "fresh";
 export type RecallOutcome = "remembered" | "missed" | "shown" | "unfinished";
@@ -101,20 +103,20 @@ export function recallQueue(items: RecallItem[], ledgers: Map<string, CoachLedge
     const latest = history.at(-1);
     let streak = 0;
     for (let n = history.length - 1; n >= 0 && recallOutcome(history[n]!) === "remembered"; n--) streak++;
-    const dueAt = since + Math.min(28 * DAY, interval(latest) * 2 ** Math.max(0, streak - 1));
+    const conceptDue = since + Math.min(28 * DAY, interval(latest) * 2 ** Math.max(0, streak - 1));
     const games = new Set(touched.map((i) => i.game).filter(Boolean));
     const retry = latest && recallOutcome(latest) !== "remembered"
-      ? touched.find((i) => i.id === latest.id) : undefined;
+      ? touched.find((i) => i.id === latest.id && i.dueAt !== Infinity) : undefined;
     const fresh = retry ? undefined : group.find(
       (i) =>
         i.game !== undefined &&
-        lastContact(ledgers.get(i.id)) === 0 &&
+        lastContact(ledgers.get(i.id)) === 0 && i.dueAt === undefined &&
         !games.has(i.game) &&
         !(i.placement && boards.has(i.placement)),
     );
     // Prefer the position that slipped last time, else the one left alone the longest.
     const repeat = touched
-      .filter((i) => answered(ledgers.get(i.id)))
+      .filter((i) => i.dueAt !== Infinity && answered(ledgers.get(i.id)))
       .sort((a, b) => {
         const missed = (i: RecallItem) => {
           const r = ledgers.get(i.id)?.lastRecall;
@@ -125,6 +127,8 @@ export function recallQueue(items: RecallItem[], ledgers: Map<string, CoachLedge
     const cue =
       retry ?? repeat ?? [...touched].sort((a, b) => lastContact(ledgers.get(b.id)) - lastContact(ledgers.get(a.id)))[0]!;
     if (!fresh && !repeat) continue;
+    const dueAt = (fresh ?? cue).dueAt ?? conceptDue;
+    if (!Number.isFinite(dueAt)) continue;
     plans.push({
       concept,
       cue: cue.id,
@@ -199,4 +203,16 @@ export function whenDue(dueAt: number, now: number) {
   if (hours < 20) return "in " + hours + (hours === 1 ? " hour" : " hours");
   const days = Math.round(left / DAY);
   return days <= 1 ? "tomorrow" : "in " + days + " days";
+}
+
+/** Only map tactics with a matching review definition. Other memory checks
+ * still count as Coach practice without manufacturing a tactical result. */
+export function recallTheme(id: string) {
+  const concept = id.split(":")[1];
+  switch (concept) {
+    case "free-piece": case "moved-into-attack": case "abandoned-guard": case "left-hanging": return "hangingPiece";
+    case "forking-check": return "fork";
+    case "mate-in-one": return "mateIn1";
+    default: return "coach";
+  }
 }

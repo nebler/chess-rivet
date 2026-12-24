@@ -246,18 +246,18 @@ export function judgeAim(fen: string, aim: Aim, g: Graded, all: Graded[] = grade
   const before = box(fen).length;
   const after = new Chess(g.move.after);
   const them = after.turn() === "w" ? "White" : "Black";
-  if (g.grade === "mate") return { ok: true, text: g.move.san + " is checkmate: the king is attacked and has no square." };
+  if (g.grade === "mate") return { ok: true, text: g.move.san + " is checkmate. The king is attacked and has no escape." };
   if (g.grade === "stalemate")
     return {
       ok: false,
-      text: g.move.san + " leaves " + them + " no legal move, and the king is not in check. That is stalemate: a draw.",
+      text: g.move.san + " leaves " + them + " no legal move, and the king is not in check. That is stalemate. The game is drawn.",
     };
   if (g.grade === "hangs")
     return { ok: false, text: g.move.san + " lets the king take your queen. Keep the queen away from it or guarded." };
   if (aim === "mate")
     return {
       ok: false,
-      text: g.move.san + " keeps the win, but the king still has " + word(after.moves().length, "legal move") + ". There is a mate now.",
+      text: g.move.san + " keeps the win, but the king still has " + word(after.moves().length, "legal move") + ". Try again for mate in one.",
     };
   if (aim === "shrink") {
     const best = tightest(all);
@@ -265,14 +265,14 @@ export function judgeAim(fen: string, aim: Aim, g: Graded, all: Graded[] = grade
       return {
         ok: false,
         text: g.move.san + " is safe, but the box is still " + word(g.box, "square") +
-          ". The queen cuts whole ranks and files; use her first, the king comes later.",
+          ". Use the queen first to cut off a row and a column.",
       };
     if (g.box <= best + SLACK && g.box < before)
       return { ok: true, text: g.move.san + " shrinks the box from " + before + " to " + word(g.box, "square") + "." };
     return {
       ok: false,
-      text: g.move.san + (g.box > before ? " lets the king out: its box grows to " : g.box === before ? " leaves the box at " : " shrinks the box only to ") +
-        word(g.box, "square") + ". The tightest queen move leaves " + word(best, "square") + ": cut a rank and a file at once.",
+      text: g.move.san + (g.box > before ? " lets the king out. Its box grows to " : g.box === before ? " leaves the box at " : " shrinks the box only to ") +
+        word(g.box, "square") + ". The tightest queen move leaves " + word(best, "square") + ". Cut off a row and a column together.",
     };
   }
   if (aim === "spare") {
@@ -324,10 +324,10 @@ export const stops: Stop[] = [
     short: "Box",
     fen: "8/8/8/4k3/8/8/8/1Q2K3 w - - 0 1",
     aim: "shrink",
-    question: "Move the queen so the king has fewer squares. No checks needed.",
-    cue: "The shaded squares are its box. Put the queen a knight’s jump from the king: it cuts a rank and a file at once.",
+    question: "Shrink the green box with your queen.",
+    cue: "Place the queen a knight’s move from the king. Count two squares one way and one across.",
     rounds: 2,
-    idea: "The queen draws lines the king cannot cross. Each move, make its box smaller without giving it a check to run from.",
+    idea: "The queen draws lines the king cannot cross. Make its box smaller each move. Checks often just chase it out.",
   },
   {
     id: "spare",
@@ -335,8 +335,8 @@ export const stops: Stop[] = [
     short: "Spare",
     fen: "7k/4Q3/8/8/8/8/8/K7 w - - 0 1",
     aim: "spare",
-    question: "The king is on the edge. Keep it boxed and leave it a legal move.",
-    cue: "Before you move, count the king’s squares after it. Zero squares and no check is stalemate, a draw.",
+    question: "Keep the king on the edge. Leave it one move.",
+    cue: "Keep g8 open. The queen has done her job, so move your king.",
     rounds: 1,
     idea: "Once the king is on the edge the queen has done her job. Squeezing further only risks stalemate.",
   },
@@ -346,7 +346,7 @@ export const stops: Stop[] = [
     short: "King",
     fen: "6k1/4Q3/8/8/8/2K5/8/8 w - - 0 1",
     aim: "king",
-    question: "Walk your king toward theirs. The queen keeps the box.",
+    question: "Move your king one step closer.",
     cue: "A queen cannot mate alone. Step your king closer each move, and check the box stays shut.",
     rounds: 3,
     idea: "The queen holds the fence while your king walks up. The king guards the mating square.",
@@ -357,10 +357,10 @@ export const stops: Stop[] = [
     short: "Mate",
     fen: "7k/4Q3/5K2/8/8/8/8/8 w - - 0 1",
     aim: "mate",
-    question: "Give checkmate. Not every queen move that takes squares is mate.",
-    cue: "Check the king along the edge, with your king covering the squares in front of it.",
+    question: "Give checkmate in one move.",
+    cue: "Your king guards g7. Check from there so the king can’t take your queen.",
     rounds: 1,
-    idea: "Mate on the edge: the queen checks along the edge rank or file, your king covers the squares off it.",
+    idea: "The queen checks diagonally and covers both exits. Your king guards the queen.",
   },
 ];
 
@@ -390,4 +390,15 @@ export function playable(fen: string) {
 /** Squares the queen could move to that would stalemate. Shown as the trap after an answer. */
 export function traps(fen: string): Square[] {
   return [...new Set(grade(fen).filter((g) => g.grade === "stalemate").map((g) => g.move.to as Square))];
+}
+
+/** In practice every hint must reduce the table distance. Prefer the familiar quiet
+ * squeeze or a king approach over checks when several wins take the same time. */
+export function coachMove(fen: string, moves = grade(fen)): Graded {
+  const best = moves.filter(g => g.grade === "mate" || g.grade === "best");
+  const distance = kingDistance(fen);
+  const score = (g: Graded) =>
+    (g.move.san.endsWith("+") ? 100 : 0) +
+    (g.move.piece === "k" && kingDistance(g.move.after) >= distance ? 64 : 0) + g.box;
+  return best.sort((a, b) => score(a) - score(b))[0]!;
 }

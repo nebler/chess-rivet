@@ -8,6 +8,7 @@ import puppeteer from "puppeteer-core";
 import { DrillStore } from "../../src/actors/bank/drills.ts";
 import { migrateBankSchema } from "../../src/actors/bank/schema.ts";
 import { playLine } from "../../src/domain/threats.ts";
+import { continuation } from "../../src/drill/continuation.ts";
 import { judgeMove } from "../../src/drill/judge.ts";
 import { createEngineService } from "../../src/engines/index.ts";
 import { startHttpServer } from "../../src/server/http.ts";
@@ -56,6 +57,12 @@ try {
     const store = new DrillStore(banks.get(profile));
     return {
       nextDrill: () => store.next(now(), profile),
+      // As in the bank actor: a try is judged, and the line played out, before anything is saved.
+      previewAttempt: async (input) => {
+        const source = await store.assigned(input, now);
+        return judgeMove({ ...source.position, pgn: source.pgn }, input, engine);
+      },
+      drillLine: (input) => continuation(engine, input.fen, input.move),
       submitAttempt: (input) => store.submit(input, now, (position) => judgeMove(position, input, engine)),
     };
   } } }, { ownerToken: token, port: 0, enableNemesisGit: false });
@@ -74,10 +81,10 @@ try {
     const placement = await page.evaluate(() => {
       const prompt = document.querySelector(".puzzle-instruction").getBoundingClientRect();
       const board = document.querySelector(".puzzle-board").getBoundingClientRect();
-      return { above: prompt.bottom < board.top, beside: prompt.left > board.right,
+      return { below: prompt.top >= board.bottom && prompt.bottom <= innerHeight, beside: prompt.left > board.right,
         fits: document.documentElement.scrollWidth <= innerWidth };
     });
-    assert(placement.fits && (width === 390 ? placement.above : placement.beside));
+    assert(placement.fits && (width === 390 ? placement.below : placement.beside));
     await page.screenshot({ path: join(output, `prompt-${width}.png`), fullPage: true });
 
     const pending = page.waitForResponse((response) => response.url().endsWith("/drills/attempts"));
@@ -86,6 +93,15 @@ try {
     const receipt = await (await pending).json();
     assert.equal(receipt.status, "graded");
     assert.equal(receipt.movePassed, passed);
+    // The played-out result comes first. The move comparison opens from it.
+    await page.waitForSelector(".line-footer .button-primary");
+    assert.equal(await page.$eval(".line-prompt h2", n => n.textContent), passed ? "Checkmate" : "Stalemate");
+    assert.match(await page.$eval(".line-prompt p", n => n.textContent), passed ? /Solved without help.*you played Qe6/ : /game ends after Qe6/);
+    if (passed) assert.deepEqual(await page.$$eval(".line-path button", nodes => nodes.map(n => n.textContent)), [san]);
+    else assert(await page.$$eval(".line-prompt > .line-actions button", nodes => nodes.some(n => n.textContent === "Try again")));
+    assert(await page.$eval(".line-footer .button-primary", n => n.getBoundingClientRect().bottom <= innerHeight));
+    await page.screenshot({ path: join(output, `result-${width}.png`), fullPage: true });
+    await page.evaluate(() => [...document.querySelectorAll(".line-footer button")].find(n => n.textContent === "Compare moves").click());
     await page.waitForSelector(".puzzle-review");
     const more = await page.$(".puzzle-notes summary");
     assert(more);

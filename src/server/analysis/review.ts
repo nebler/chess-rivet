@@ -9,6 +9,7 @@ import type { AnalysisRequest, AnalysisRoute } from "./index.ts";
 import { onlyMoveKey, openingOf, ratingOf, REVIEW_VERSION, reviewGame } from "./review-game.ts";
 import { ReviewQueue } from "./review-queue.ts";
 import { gameRatings, strength } from "./review-scoring.ts";
+import { wallIndex } from "./wall.ts";
 import type { GameReviewResult, ReviewIndex, ReviewIndexGame, ReviewState, ReviewWait } from "./review-types.ts";
 
 /**
@@ -63,12 +64,30 @@ function listed(game: GameRecord) {
   return [game.pgnHash, game.reviewRevision ?? "", game.reviewPhase ?? ""].join("|");
 }
 
+/**
+ * A finished review as the list holds it. The moves are 95% of its size and only an opened game needs
+ * them, so they stay in the file. A review that could not be saved keeps them.
+ */
+type HeldReview = Omit<GameReviewResult, "moves"> & Partial<Pick<GameReviewResult, "moves">>;
+type HeldState = Exclude<ReviewState, { state: "done" }> | { readonly state: "done"; readonly result: HeldReview };
+
+function withoutMoves({ moves: _, ...rest }: GameReviewResult): HeldReview {
+  return rest;
+}
+
+/** The whole review. Null when its file is gone or holds another review. */
+async function wholeReview(playerId: string, game: GameRecord, held: HeldReview): Promise<GameReviewResult | null> {
+  if (held.moves) return held as GameReviewResult;
+  const file = await readCached<GameReviewResult>(reviewKey(playerId, game, listedPart(held.summary.revision)));
+  return file?.moves && file.summary.revision === held.summary.revision ? file : null;
+}
+
 interface Entry {
   game: GameRecord;
   listed: string;
   /** Bumped when `listed` changes. Work that began before the change may no longer write here. */
   epoch: number;
-  state: ReviewState | null;
+  state: HeldState | null;
   /** The bank has no finished review. Ask again when the game is opened, not in a loop. */
   waiting?: ReviewWait;
   /** The check or review in flight, shared by the background pass and an opened game. */
@@ -99,7 +118,7 @@ async function load(request: AnalysisRequest, catalog: Catalog) {
   const existing = new Map(catalog.entries.map(entry => [entry.game.gameId, entry]));
   const entries: Entry[] = [];
   for (;;) {
-    const { games } = await bank.listGames({ offset: entries.length, limit: 500 });
+    const { games } = await bank.listGames({ offset: entries.length, limit: 500, pgn: false });
     const page = await Promise.all(games.map(async (game): Promise<Entry> => {
       const now = listed(game);
       let entry = existing.get(game.gameId);
@@ -123,7 +142,7 @@ async function load(request: AnalysisRequest, catalog: Catalog) {
       const epoch = entry.epoch;
       const result = revision ? await readCached<GameReviewResult>(reviewKey(request.playerId, game, revision)) : null;
       if (result?.summary?.revision && listedPart(result.summary.revision) === revision && entry.epoch === epoch && !entry.state) {
-        entry.state = { state: "done", result };
+        entry.state = { state: "done", result: withoutMoves(result) };
       }
       return entry;
     }));
@@ -151,15 +170,29 @@ function start(reader: BankReader, entry: Entry, priority: boolean): Promise<voi
   return work;
 }
 
+type Bank = ReturnType<BankReader["client"]["mistakeBank"]["getOrCreate"]>;
+
 async function build(reader: BankReader, entry: Entry, priority: boolean): Promise<void> {
   const epoch = entry.epoch;
   // A late answer for a revision the bank has left is dropped, not shown.
   const current = () => entry.epoch === epoch;
-  const set = (state: ReviewState | null) => { if (current()) entry.state = state; };
+  const set = (state: HeldState | null) => { if (current()) entry.state = state; };
   // A saved review stays on screen while it is compared with the bank's current one.
   const saved = entry.state?.state === "done" ? entry.state.result : null;
   if (!saved) set(waitingState());
   try {
+    // Usually nothing changed. Comparing the scores alone costs a few milliseconds. Building the game
+    // again costs about fifteen times that, and after a restart every saved game is compared.
+    if (saved?.version === REVIEW_VERSION && !entry.incomplete) {
+      const bank: Partial<Bank> = reader.client.mistakeBank.getOrCreate([reader.playerId]);
+      const revision = await bank.getReviewRevision?.({ gameId: entry.game.gameId });
+      if (!current()) return;
+      if (revision && revision === saved.summary?.revision) {
+        delete entry.waiting;
+        entry.checked = true;
+        return;
+      }
+    }
     const game = await loadAnalysisGame(reader, entry.game.gameId);
     if (!current()) return;
     if (!game) throw new Error("Game not found.");
@@ -213,9 +246,12 @@ async function build(reader: BankReader, entry: Entry, priority: boolean): Promi
     if (onlyMoves.size > known) await storeCached(onlyMovesKey(game), Object.fromEntries(onlyMoves));
     if (!current()) return;
     // A review with unknown tags is shown but not saved, so the tags are asked for again next time.
-    const result = unanswered ? review : await storeCached(reviewKey(reader.playerId, game, listedPart(sheet.summary.revision)), review);
+    if (!unanswered) await storeCached(reviewKey(reader.playerId, game, listedPart(sheet.summary.revision)), review);
+    if (!current()) return;
     entry.incomplete = unanswered;
-    set({ state: "done", result });
+    // A full disk saves nothing. Then the moves stay here.
+    const inFile = !unanswered && await wholeReview(reader.playerId, game, withoutMoves(review));
+    set({ state: "done", result: inFile ? withoutMoves(review) : review });
   } catch (error) {
     set({ state: "error", message: error instanceof Error ? error.message : "Review failed." });
   }
@@ -295,12 +331,17 @@ async function openGame(reader: BankReader, entry: Entry, retry: boolean): Promi
   }
   // An engine error waits for "Try again". A bank problem is cheap to ask about, so it is asked again.
   if (state?.state === "error" && !retry && !state.bank) return state;
+  // Somebody emptied the cache folder: review the game again.
+  if (state?.state === "done" && !await wholeReview(reader.playerId, entry.game, state.result) && entry.state === state) entry.state = null;
   // "Try again" asks for unknown tags now, whenever they were last asked for.
   if (retry) delete entry.refillAt;
   const work = start(reader, entry, true);
   // Reading the bank is quick. Answer with the result when little needs the engine.
   await Promise.race([work, new Promise(resolve => setTimeout(resolve, 1500))]);
-  return entry.state ?? waitingState(entry.waiting ?? "pending");
+  const now = entry.state;
+  if (now?.state !== "done") return now ?? waitingState(entry.waiting ?? "pending");
+  const result = await wholeReview(reader.playerId, entry.game, now.result);
+  return result ? { state: "done", result } : waitingState();
 }
 
 export const route: AnalysisRoute = async (request) => {
@@ -309,7 +350,7 @@ export const route: AnalysisRoute = async (request) => {
     await explore(request);
     return true;
   }
-  if (method !== "GET" || (sub !== "review/game" && sub !== "review/games")) return false;
+  if (method !== "GET" || !["review/game", "review/games", "review/wall"].includes(sub)) return false;
   const id = url.searchParams.get("id");
   if (sub === "review/game" && !id) {
     sendJson(400, { state: "error", message: "Missing game id." });
@@ -321,7 +362,10 @@ export const route: AnalysisRoute = async (request) => {
   await mkdir(new URL("review/", cacheDirectory), { recursive: true });
   catalog.loading ??= load(request, catalog).finally(() => { delete catalog.loading; });
   await catalog.loading;
-  if (sub === "review/games") {
+  if (sub === "review/wall") {
+    sendJson(200, await wallIndex(catalog.entries, (game, held) => wholeReview(playerId, game, held)));
+    catalog.warming ??= warm(reader, catalog).finally(() => { delete catalog.warming; });
+  } else if (sub === "review/games") {
     sendJson(200, reviewIndex(catalog.entries));
     catalog.warming ??= warm(reader, catalog).finally(() => { delete catalog.warming; });
   } else {

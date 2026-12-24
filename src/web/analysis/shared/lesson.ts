@@ -1,3 +1,4 @@
+import { captureExchange, passPosition } from "../../../domain/threats.ts";
 import { canTradeAttacker, profitableCapture, threatenedSquares } from "../../recapture.ts";
 import type { PracticeVerdict } from "../../analysisPractice.ts";
 import { Chess, type Color, type Move, type PieceSymbol, type Square } from "chess.js";
@@ -272,9 +273,23 @@ export function judgeAttempt(
  */
 export function explainReply(board: Chess, reply: Move, owner: Color): { text: string; cue: Cue } {
   const cue = immediate(board, reply, owner);
-  const plain = plainMove(reply, owner) + ".";
   const [first, second] = cue.targets;
-  if (!first || !second || cue.from !== reply.to) return { text: plain, cue };
+  if (!first || !second || cue.from !== reply.to) {
+    // Look one move ahead with the defender passing. Only describe a legal
+    // capture that wins the exchange on that square, never a guaranteed loss.
+    const pass = passPosition(board);
+    if (pass) {
+      const captures = pass.moves({ verbose: true }).filter(m => m.captured);
+      const best = captures.map(move => ({ move, gain: captureExchange(pass, move) }))
+        .filter(({ gain }) => gain > 0)
+        .sort((a, b) => Number(b.move.from === reply.to) - Number(a.move.from === reply.to) || b.gain - a.gain)[0]?.move;
+      if (best) {
+        const text = "Their " + PIECE[best.piece] + " on " + best.from + " threatens to take your " + PIECE[best.captured!] + " on " + best.to + ".";
+        return { text, cue: { text, tone: "threat", from: best.from, targets: [best.to] } };
+      }
+    }
+    return { text: cue.text || "What does their " + PIECE[reply.promotion ?? reply.piece] + " attack from " + reply.to + "?", cue };
+  }
   const a = board.get(first)!.type;
   const b = board.get(second)!.type;
   const pair = a === b ? "both your " + PIECE[a] + "s" : "your " + PIECE[a] + " and " + PIECE[b];

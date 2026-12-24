@@ -262,3 +262,10 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
   main .puzzle-modes a { padding-inline: 5px; }
   main .page-heading:has(.puzzle-modes) .board-tools button:first-child { font-size: 0; gap: 0; width: 40px; }
 }
+@media(max-width:760px) {
+  /* Keep Next puzzle in reach even when the replay spans several rows. */
+  .blitz:not([data-state="complete"]) .blitz-example-line { order:4; }
+  .blitz[data-state="playing"] .blitz-panel:has(.blitz-source:not(:empty)) { display:block; }
+  .blitz[data-state="playing"] .blitz-panel > :not(.blitz-source) { display:none; }
+  .blitz[data-state="playing"]:has(.blitz-source:not(:empty)) { grid-template-areas:"progress" "board" "panel"; grid-template-rows:60px auto auto; }
+}

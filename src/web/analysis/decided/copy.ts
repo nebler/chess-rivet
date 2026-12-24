@@ -1,5 +1,6 @@
 import { cause, vocab } from "../../vocab.ts";
 import { Chess } from "chess.js";
+import { captureExchange } from "../../../domain/threats.ts";
 import type { Cause, DecidedMoment, DecidedResult, Guess } from "../../../server/analysis/decided-analyse.ts";
 
 /** The words for "What decided it?": pure, so they can be tested without a page. */
@@ -155,6 +156,24 @@ export function rule(r: DecidedResult) {
   if (main === "outplayed") return "When nothing is attacked, improve your worst piece before you push pawns.";
   if (r.causes.includes("slip")) return "When you're ahead, look at their checks and captures before every move, and trade pieces.";
   return "Before every move, look at their checks, captures and threats first.";
+}
+
+const WORTH: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9 };
+
+/**
+ * Every guess the board supports. A threat you missed that takes a piece on the next move also
+ * leaves that piece hanging, so a player who says so is right.
+ */
+export function answers(r: DecidedResult): readonly Cause[] {
+  const m = r.decisive;
+  if (!m || !r.causes.includes("threat") || r.causes.includes("blunder") || m.threat?.at !== 0) return r.causes;
+  try {
+    const board = new Chess(m.fenBefore);
+    const took = board.move(m.san).captured;
+    const reply = board.moves({ verbose: true }).find(move => move.from === m.threat!.from && move.to === m.threat!.to);
+    const cost = reply?.captured && reply.captured !== "p" ? captureExchange(board, reply) / 100 - (took ? WORTH[took]! : 0) : 0;
+    return cost >= 2 ? [...r.causes, "blunder"] : r.causes;
+  } catch { return r.causes; }
 }
 
 const NOUN: Record<Exclude<Guess, "unsure">, string> = {

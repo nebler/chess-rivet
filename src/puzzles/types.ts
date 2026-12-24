@@ -12,6 +12,8 @@ export interface GameContext {
   origin?: import("../domain/study.ts").StudyOrigin;
   momentId?: string;
   opponent: string;
+  timeClass?: string;
+  timeControl?: string;
   moveNumber: number;
   playedSan: string;
   /** Game moves leading to the position (`start` is the position before the first one). */
@@ -27,6 +29,7 @@ export interface OwnAssignment {
   hints: Hints;
   needsSquare: boolean;
   clearAnswer?: boolean;
+  evaluation?: { cp: number; mate: number | null };
 }
 
 export interface CatalogAssignment {

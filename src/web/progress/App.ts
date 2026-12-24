@@ -1,6 +1,9 @@
+import { readTimeControl, saveTimeControl } from "../time-control.ts";
+import { evidencePanel } from "./evidence.ts";
 import { mistakeName, mistakeTheme, themeLabel, vocab } from "../vocab.ts";
 import type { PlayerProgress, ThemeRecurrence } from "../../progress/query.ts";
 import { practiceQueue, showQueue } from "../practice.ts";
+import { PATIENCE_MS } from "../games/api.ts";
 import { recentAnalysisPractice } from "../analysisPractice.ts";
 import { Stage } from "../analysis/shared/stage.ts";
 import { symbolFor, symbolNode } from "../symbols.ts";
@@ -30,6 +33,7 @@ function rate(count: number, games: number) {
 /** Theme names read as names: "Fork", "Mate in one". */
 function label(value: string) {
   if (value === "untagged") return "Uncategorized";
+  if (value === "coach") return "Other memory checks";
   return mistakeTheme(value);
 }
 
@@ -109,10 +113,9 @@ function method(key: string, open: OpenState, hint: string, ...items: string[]) 
   return details;
 }
 
-/** What one game is worth in the share, and that the counts carry no cause. Always visible, one line. */
-function caveat(n: number, small: boolean) {
-  const step = rateNumber.format(100 / n);
-  const note = meta(`${small ? "Small sample. " : ""}With ${plural(n, "game")} before and after, one game changes the rate by ${step} percentage ${step === "1" ? "point" : "points"}. Counts don’t show what caused a change.`);
+/** The counts carry no cause. Always visible, one line. */
+function caveat(small: boolean) {
+  const note = meta(`${small ? "Small sample. " : ""}Counts don’t show what caused a change.`);
   note.classList.add("practice-caveat");
   return note;
 }
@@ -122,7 +125,7 @@ function comparisonNodes(row: ThemeRecurrence, limit: number, group: string, ope
   const result = compare(row);
   const theme = themeLabel(row.theme);
   const date = new Date(row.startedAt).toLocaleDateString(undefined, { dateStyle: "medium" });
-  const start = `your first graded ${theme} puzzle on ${date}`;
+  const start = `graded ${theme} practice on ${date}`;
   if (result.kind === "waiting") {
     return [
       el("p", `${sentence(group)} checked so far: ${number.format(result.availableBefore)} before and ${number.format(result.availableAfter)} after ${start}.`),
@@ -133,7 +136,7 @@ function comparisonNodes(row: ThemeRecurrence, limit: number, group: string, ope
   const sides = plural(n, "game");
   const notes = method(key, open, `${sides} each side`,
     `${sentence(group)} Chess Sense checked, split at ${start}.`,
-    `Each game with this mistake counts once, even if it happened twice.`,
+    `Uses the practice date with the most games on both sides. Each game with this mistake counts once.`,
     `Uses the ${sides} nearest that date on each side, at most ${number.format(limit)} (your Latest games setting).`,
     "This shows a difference in counts, not its cause. Opponents and game conditions change too.");
   if (result.kind === "few") {
@@ -153,16 +156,18 @@ function comparisonNodes(row: ThemeRecurrence, limit: number, group: string, ope
   }
   const bars = el("div", bar("Before", result.before), bar("After", result.after));
   bars.className = "practice-bars";
-  const direction = result.direction === "same" ? "This mistake showed up in the same number of games before and after practice."
-    : `This mistake showed up in ${result.direction} games after practice.`;
-  const delta = result.direction === "same" ? ""
-    : ` The rate ${result.direction === "fewer" ? "fell" : "rose"} by ${rateNumber.format(result.points)} percentage ${result.points === 1 ? "point" : "points"}.`;
+  const gap = Math.abs(result.after - result.before);
+  // A game or two either way is luck. Only a gap that chance rarely makes gets a direction.
+  const direction = result.clear ? `This mistake showed up in ${result.direction} games after practice.` : "About the same so far.";
+  const delta = result.clear ? ` ${gap} ${result.direction} out of ${n}.`
+    : result.direction === "same" ? " It showed up in the same number of games before and after practice."
+    : ` ${plural(gap, `${result.direction} game`)} after practice is too close to tell.`;
   const verdict = el("p", el("strong", direction), delta);
   verdict.className = "practice-verdict";
   return [
     bars,
     verdict,
-    caveat(n, result.small),
+    caveat(result.small),
     notes,
   ];
 }
@@ -188,7 +193,7 @@ function summaryPanel(data: PlayerProgress, selection: string, open: OpenState) 
   const games = `${number.format(totals.gamesReviewed)} ${totals.gamesReviewed === 1 ? group.replace(/games$/, "game") : group}`;
   const focus = el("div");
   focus.className = "progress-focus";
-  const kicker = el("p", !top ? "Most frequent theme" : top.tied ? "Tied for most frequent theme" : top.count === 1 ? "Recorded theme" : "Most frequent theme");
+  const kicker = el("p", top?.tied ? "Tied for most common mistake" : top?.count === 1 ? "Seen once" : "Your most common mistake");
   kicker.className = "progress-kicker";
   if (top) {
     const name = el("h2", el("span", label(top.theme)));
@@ -351,7 +356,7 @@ function puzzleResults(data: PlayerProgress) {
     const share = shares[index];
     return [themeLabel(theme), `${number.format(clean)} of ${number.format(attempts)}`, share === undefined ? "—" : `${rateNumber.format(100 * share)}%`];
   });
-  const body = el("div", meta("All-time results from your games and the puzzle catalog. A puzzle can have several themes."),
+  const body = el("div", meta("All-time results from your games, memory checks and the puzzle catalog. A puzzle can have several themes."),
     meter(table(["Theme", "Without help", "Rate"], rows), 2, shares, "win"));
   body.className = "table-card";
   if (shares.includes(undefined)) body.append(meta("Rates appear after 5 attempts per theme."));
@@ -375,7 +380,11 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
   selection.className = "control";
   const filter = el("label", "Games ", selection);
   filter.className = "progress-selection";
-  selection.onchange = () => void load(true);
+  selection.value = readTimeControl(credentials.player);
+  selection.onchange = () => {
+    saveTimeControl(credentials.player, selection.value);
+    void load(true);
+  };
   let pending: AbortController | undefined;
   const windowSize = el("select", ...WINDOW_SIZES.map((size) => {
     const option = el("option", String(size));
@@ -417,7 +426,7 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
     const change = recentTrend(data, games);
     verdict.replaceChildren();
     if (change.kind === "compare") {
-      const words = change.direction === "same" ? "Same rate as" : `${change.direction === "fewer" ? "Fewer" : "More"} lessons per game than`;
+      const words = change.clear ? `${change.direction === "fewer" ? "Fewer" : "More"} lessons per game than` : "About the same as";
       verdict.append(el("strong", `${words} the previous ${number.format(change.games)} games`),
         ` · ${rate(change.previous * change.games, change.games)} per game then.`);
     } else if (change.kind === "needs-more") {
@@ -456,7 +465,7 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
     }
     const types = el("div", breakdown, ...notes);
     types.className = "table-card";
-    recentBody.replaceChildren(disclosure("types", open, "Types of lesson", `${plural(stats.moments, vocab.lesson.toLowerCase())}`, types));
+    recentBody.replaceChildren(...(data.evidence ? [evidencePanel(data.evidence, selection.value)] : []), disclosure("types", open, "Types of lesson", `${plural(stats.moments, vocab.lesson.toLowerCase())}`, types));
   }
 
   function renderMore(data: PlayerProgress, previous?: HTMLElement) {
@@ -479,8 +488,7 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
       }
     }
     if (data.practiceByTheme.length) {
-      const attempts = data.practiceByTheme.reduce((sum, row) => sum + row.attempts, 0);
-      more.append(disclosure("puzzles", open, "Puzzle results by theme", plural(attempts, "attempt"), puzzleResults(data)));
+      more.append(disclosure("puzzles", open, "Puzzle results by theme", plural(data.practiceByTheme.length, "theme"), puzzleResults(data)));
     }
     return more;
   }
@@ -499,13 +507,15 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
     try {
       const response = await fetch(`/api/players/${encodeURIComponent(credentials.player)}/progress?games=${games}&weeks=12&selection=${selection.value}`, {
         headers: { authorization: `Bearer ${credentials.token}` },
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(PATIENCE_MS)]),
       });
       if (!response.ok) throw new Error(response.status === 401 ? "Check your owner token." : "Could not load progress.");
       const data: PlayerProgress = await response.json();
       if (controller.signal.aborted) return;
       feedback.replaceChildren();
-      void showQueue(queue, credentials, data);
+      void showQueue(queue, credentials, data).then(result => {
+        if (result && data.practicePending && !controller.signal.aborted) void load(false);
+      });
       renderRecent(data);
       const hero = summaryPanel(data, selection.value, open);
       const more = renderMore(data, currentMore);

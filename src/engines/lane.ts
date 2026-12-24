@@ -16,7 +16,12 @@ import {
 export interface LaneConfig {
   readonly concurrency?: number | undefined;
   readonly maxQueue?: number | undefined;
+  /** Stop the lane's processes after this long without work. */
+  readonly idleMs?: number | undefined;
 }
+
+/** Each process holds about 160 MB, and a new one is ready in about 0.1 s. Longer than a long think. */
+const IDLE_MS = 5 * 60_000;
 
 export interface LaneStats {
   readonly lane: EngineLane;
@@ -71,6 +76,8 @@ export class EngineLanePool {
   readonly maxQueue: number;
   readonly #slots: WorkerSlot[];
   readonly #queue: QueuedRequest[] = [];
+  readonly #idleMs: number;
+  #idle: ReturnType<typeof setTimeout> | undefined;
   #closed = false;
 
   #isPaused(): boolean {
@@ -89,7 +96,7 @@ export class EngineLanePool {
     config: LaneConfig = {},
   ) {
     const concurrency = config.concurrency ?? 1;
-    const maxQueue = config.maxQueue ?? (lane === "judge" ? 8 : 16);
+    const maxQueue = config.maxQueue ?? (lane === "judge" ? 64 : 16);
 
     if (!Number.isInteger(concurrency) || concurrency < 1) {
       throw new RangeError(`Lane "${lane}" concurrency must be >= 1`);
@@ -100,14 +107,26 @@ export class EngineLanePool {
 
     this.lane = lane;
     this.maxQueue = maxQueue;
+    this.#idleMs = config.idleMs ?? IDLE_MS;
     this.#slots = Array.from({ length: concurrency }, () => ({
       worker: new UciWorker(workerOptions),
       busy: false,
     }));
   }
 
+  /** Give the memory back once nothing has been asked for a while. The next search starts a process again. */
+  #restLater(): void {
+    clearTimeout(this.#idle);
+    this.#idle = setTimeout(() => {
+      if (this.#slots.some((slot) => slot.busy)) return this.#restLater();
+      for (const slot of this.#slots) slot.worker.rest();
+    }, this.#idleMs);
+    this.#idle.unref();
+  }
+
   submit(req: WorkerEvalRequest): Promise<EngineEvaluation> {
     if (this.#closed) return Promise.reject(new EngineClosedError());
+    this.#restLater();
     if (req.signal?.aborted) {
       return Promise.reject(new EngineTimeoutError("Engine evaluation aborted"));
     }
@@ -159,6 +178,7 @@ export class EngineLanePool {
     deadlineAt: number,
   ): Promise<EngineProvenance> {
     if (this.#closed) throw new EngineClosedError();
+    this.#restLater();
     const existing = this.#slots
       .map((s) => s.worker.provenance)
       .find((p): p is EngineProvenance => p !== null);
@@ -174,6 +194,22 @@ export class EngineLanePool {
     } finally {
       this.#release(freeSlot);
     }
+  }
+
+  /** Have the first `count` processes running, so the next answer doesn't wait for one. */
+  async prepare(count: number, profile: EngineProfile, deadlineAt: number): Promise<void> {
+    if (this.#closed) return;
+    this.#restLater();
+    await Promise.all(this.#slots.slice(0, count).filter((slot) => !slot.busy && slot.worker.pid === null).map(async (slot) => {
+      slot.busy = true;
+      try {
+        await slot.worker.probeProvenance(profile, deadlineAt);
+      } catch {
+        // The next search starts the worker again and reports the reason.
+      } finally {
+        this.#release(slot);
+      }
+    }));
   }
 
   #dispatch(slot: WorkerSlot, req: WorkerEvalRequest): Promise<EngineEvaluation> {
@@ -241,6 +277,7 @@ export class EngineLanePool {
 
   async close(): Promise<void> {
     this.#closed = true;
+    clearTimeout(this.#idle);
     pausedBackgroundLanes.delete(this.#resume);
     while (this.#queue.length > 0) {
       const next = this.#queue.shift()!;

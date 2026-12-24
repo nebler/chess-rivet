@@ -28,7 +28,7 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", tex
   return el;
 }
 
-const day = (seconds: number) => new Date(seconds * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+const day = (seconds: number) => new Date(seconds * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", timeZone: "UTC" });
 
 /** One loss: the board at the decisive move, with the one arrow that explains it. */
 function mini(loss: StreakLoss, d: Decisive, story: Story | null | undefined, open: () => void) {

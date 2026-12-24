@@ -6,7 +6,7 @@ import { course } from "./course.ts";
 const between: Record<string, string[]> = {
   race: [
     "You entered the square. A diagonal route can still catch the pawn.",
-    "One step closer on both axes. Your target is b8, not the pawn’s current square.",
+    "One file and one row closer in a single step. Your target is b8, not the pawn’s current square.",
     "The pawn has two advances left. You also get one move immediately after it promotes.",
     "Keep closing the file gap. The king needs two more moves.",
     "White is one step away. You need to stand next to b8 before promotion.",
@@ -54,7 +54,7 @@ const between: Record<string, string[]> = {
     "A single push remains. White cannot check you with a queen yet.",
   ],
   "back-rank:1": [
-    "White advances. See whether your check still covers every exit.",
+    "White’s rook steps away from your king. See whether your check still covers every exit.",
     "Your rook checks, but your king no longer covers h2.",
   ],
   tempo: ["Your king attacks the rook on d3. The pawn on e3 still covers f4."],

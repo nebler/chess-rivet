@@ -6,7 +6,7 @@ import { moveUci } from "../drill/judge.ts";
 import type { LineStep } from "../domain/types.ts";
 import type { CatalogPuzzle } from "./match.ts";
 
-export type CatalogStatus = "ready" | "missing" | "error";
+export type CatalogStatus = "ready" | "missing" | "error" | "unused";
 export interface Catalog {
   status: CatalogStatus;
   puzzles: CatalogPuzzle[];

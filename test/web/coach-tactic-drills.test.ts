@@ -92,7 +92,7 @@ describe("playable tactic lessons", () => {
     expect(first.explain["Rxa5"]!.text).toMatch(/Nothing of Black’s can take back on a5/);
     const miss = play(fen, first, "Kf2");
     expect(miss.correct).toBe(false);
-    expect(miss.note).toMatch(/wins nothing in a short count.*It was your move in the game/);
+    expect(miss.note).toMatch(/wins nothing.*It was your move in the game/);
     expect(miss.note).not.toMatch(/Rxa5/);
   });
 
@@ -139,7 +139,7 @@ describe("playable tactic lessons", () => {
     const fen = "4k3/8/1b6/8/3N4/8/8/4K3 w - - 0 30";
     const { i } = lesson(fen, ["Kf2", "Bxd4+"], "left-hanging");
     const fix = i.drill!.next!["d4"]!.next!["Bxd4"]!;
-    expect(fix.decision.question).toBe("Back to your move. Keep the knight on d4.");
+    expect(fix.decision.question).toBe("Back to your move. Save the knight now on d4.");
     const safe = answers(fix);
     expect(safe).toContain("Nf5");
     expect(safe.every((s) => s.startsWith("N"))).toBe(true);

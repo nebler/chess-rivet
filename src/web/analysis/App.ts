@@ -1,3 +1,4 @@
+import { gameUrl, readPly } from "../games/routes.ts";
 import { vocab } from "../vocab.ts";
 import type { GameRecord } from "../../domain/types.ts";
 import { ownerJson, type Credentials, type GameReview } from "../games/api.ts";
@@ -22,6 +23,10 @@ export async function openAnalysis(mount: HTMLElement, credentials: Credentials)
     if (requested && !losses.length) {
       const review = await ownerJson<GameReview>(credentials, `review?${new URLSearchParams({ gameId: requested })}`);
       if (review.game.result === "loss") losses.push(review.game);
+      else {
+        location.replace(gameUrl(requested, readPly(new URLSearchParams(location.search).get("ply"))));
+        return;
+      }
     }
   } catch (error) {
     mount.replaceChildren(errorState(error, () => void openAnalysis(mount, credentials)));
@@ -192,8 +197,12 @@ export async function openAnalysis(mount: HTMLElement, credentials: Credentials)
       const review = await ownerJson<GameReview>(credentials, `review?${new URLSearchParams({ gameId })}`);
       if (mine !== token) return;
       const game = review.game;
-      if (game.result !== "loss" || game.gameId !== gameId) throw new Error("Choose a loss for this lesson.");
+      if (game.gameId !== gameId) throw new Error("Choose a loss for this lesson.");
       if (params.has("hash") && params.get("hash") !== game.pgnHash) throw new Error("This game has changed. Select it again to see the latest lesson.");
+      if (game.result !== "loss") {
+        location.replace(gameUrl(gameId, readPly(params.get("ply"))));
+        return;
+      }
       if (!losses.some(g => g.gameId === gameId)) {
         losses.push(game);
         addLoss(game);

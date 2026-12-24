@@ -1,4 +1,4 @@
-import { cleanAttempt, gamePractice, practiceHistory, positionKey, reviewAt, nextReview } from "./practice.ts";
+import { cleanAttempt, gamePractice, practiceHistory, positionKey, reviewAt, nextReview, practiceIndex, readyPositions, type PracticeCache } from "./practice.ts";
 import { isTrainableMoment } from "../../puzzles/eligibility.ts";
 import { checkAlternative } from "../../puzzles/alternatives.ts";
 import { eligible } from "../../puzzles/eligible-sql.ts";
@@ -35,6 +35,8 @@ export async function migrateDrills(sql: RawAccess) {
     id TEXT PRIMARY KEY, assignment_id TEXT NOT NULL, payload TEXT NOT NULL,
     receipt TEXT NOT NULL, committed_at INTEGER NOT NULL
   )`);
+  // practiceHistory looks attempts up by time, once for each missed position.
+  await sql.execute("CREATE INDEX IF NOT EXISTS drill_attempts_committed ON drill_attempts (committed_at)");
   // A later miss resets the recall streak, but the first clean solve still counts.
   if (!(await sql.execute("PRAGMA table_info(drills)")).some(column => column.name === "solved")) {
     await sql.execute("ALTER TABLE drills ADD COLUMN solved INTEGER NOT NULL DEFAULT 0");
@@ -117,43 +119,43 @@ export class DrillStore {
     return null;
   }
 
-  async next(now: number, profileId: string): Promise<DailyQueue> {
+  async next(now: number, profileId: string, bank: object = this.sql, playerId = "", cache?: PracticeCache): Promise<DailyQueue> {
     const day = utcDay(now);
-    const catalog = await readCatalog();
+    // Build the same complete index as Progress before opening a write transaction.
+    let index;
+    do { index = await practiceIndex(this.sql, bank, playerId, profileId, cache); } while (!index);
+    const positions = index.positions;
+    const personalOnly = positions.length >= 8 && readyPositions(positions, await practiceHistory(this.sql), now).length >= 8;
+    const catalog = personalOnly ? { status: "unused" as const, puzzles: [] } : await readCatalog();
     return this.sql.transaction(async (tx) => {
       await pruneAssignments(tx, now);
       // Existing banks published moments before drill rows existed.
       await tx.execute(`INSERT OR IGNORE INTO drills (moment_id, revision_id, due_at)
         SELECT moment_id, revision_id, ? FROM moments m WHERE profile_id = ? AND ${eligible}`, now, profileId);
-      const [summary] = await tx.execute(`SELECT COUNT(*) AS due ${current} WHERE m.profile_id = ?`, profileId);
+      const history = await practiceHistory(tx);
+      const ready = readyPositions(positions, history, now);
+      // Legacy banks can have published lessons without a reviews row.
+      const legacy = await tx.execute(`SELECT m.*, g.opening ${current} WHERE m.profile_id=?
+        AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.game_id=m.game_id AND r.profile_id=m.profile_id)
+        ORDER BY g.played_at DESC, m.drop_points DESC`, profileId);
+      const own: OwnEntry[] = ready.slice(0, 8).map(({ item: { momentId, revisionId, fen, focus } }) =>
+        ({ source: "own", momentId, revisionId, fen, focus }));
+      const seen = new Set(own.map(p => positionKey(p.fen)));
+      for (const row of legacy) {
+        const fen = String(row.fen);
+        if (own.length >= 8) break;
+        if (reviewAt(history(fen)) > now || seen.has(positionKey(fen))) continue;
+        seen.add(positionKey(fen));
+        own.push({ source: "own", momentId: String(row.moment_id), revisionId: String(row.revision_id), fen, focus: focusFor(row) });
+      }
       const [plan] = await tx.execute("SELECT catalog FROM puzzle_days WHERE profile_id=? AND day=?", profileId, day);
       const [count] = await tx.execute(`SELECT COUNT(*) AS total,
         COUNT(CASE WHEN source='own' THEN 1 END) AS personal FROM puzzle_daily_items
         WHERE profile_id=? AND day=?`, profileId, day);
       const offset = Number(count?.total ?? 0);
-      const addOwn = !Number(count?.personal) && Number(summary?.due) > 0;
-      const addCatalog = !plan || (plan.catalog !== "ready" && catalog.status === "ready");
+      const addOwn = !Number(count?.personal) && own.length > 0;
+      const addCatalog = !plan || (offset < 8 && plan.catalog !== "ready" && catalog.status === "ready");
       if (addOwn || addCatalog) {
-        const candidates = addOwn ? await tx.execute(`SELECT m.moment_id, m.revision_id, m.fen ${current}
-          WHERE m.profile_id = ? ORDER BY d.due_at, g.played_at DESC, d.moment_id, d.revision_id`, profileId) : [];
-        const personal: Row[] = [];
-        if (candidates.length) {
-          const history = await practiceHistory(tx);
-          const seen = new Set<string>();
-          for (const candidate of candidates) {
-            const fen = String(candidate.fen), key = positionKey(fen);
-            if (seen.has(key) || reviewAt(history(fen)) > now) continue;
-            seen.add(key);
-            const [row] = await tx.execute(`SELECT m.*, g.opening ${current}
-              WHERE m.moment_id=? AND m.revision_id=?`, candidate.moment_id!, candidate.revision_id!);
-            if (row) personal.push(row);
-            if (personal.length === 2) break;
-          }
-        }
-        const own: OwnEntry[] = personal.map((row) => ({
-          source: "own", momentId: String(row.moment_id), revisionId: String(row.revision_id),
-          fen: String(row.fen), focus: focusFor(row),
-        }));
         const recent = await tx.execute(`SELECT m.*, g.opening ${current} WHERE m.profile_id=?
           ORDER BY g.played_at DESC, m.moment_id LIMIT 4`, profileId);
         const openings = await tx.execute(`SELECT opening, COUNT(*) AS games FROM
@@ -163,7 +165,7 @@ export class DrillStore {
         const selectedCatalog = addCatalog ? catalog : {
           status: plan?.catalog === "ready" ? "ready" as const : catalog.status, puzzles: [],
         };
-        await saveDailySet(tx, profileId, day, selectedCatalog, own, recent.map(focusFor),
+        await saveDailySet(tx, profileId, day, selectedCatalog, addOwn ? own.slice(0, Math.max(0, 8 - offset)) : [], recent.map(focusFor),
           openings.map((row) => String(row.opening)), offset);
       }
       const items = await tx.execute(`SELECT * FROM puzzle_daily_items
@@ -176,8 +178,11 @@ export class DrillStore {
           assignment = catalogAssignment(String(item.assignment_id), JSON.parse(String(item.position)) as CatalogEntry,
             Number(item.cursor), Boolean(item.hinted));
         } else {
-          const { momentId, revisionId } = JSON.parse(String(item.position)) as OwnEntry;
-          assignment = await this.ownAssignment(tx, momentId, revisionId, now, profileId, String(item.id));
+          const { momentId, revisionId, fen } = JSON.parse(String(item.position)) as OwnEntry;
+          // Coach or direct practice can complete a scheduled board in another tab.
+          if (reviewAt(history(fen)) <= now) {
+            assignment = await this.resolveOwn(tx, now, profileId, momentId, revisionId, String(item.id));
+          }
           if (!assignment) {
             await tx.execute("UPDATE puzzle_daily_items SET retired=1 WHERE id=?", String(item.id));
             total--;
@@ -190,7 +195,7 @@ export class DrillStore {
       const completed = items.filter((item) => item.clean != null);
       const firstMiss = completed.toReversed().findIndex((item) => !item.clean);
       return {
-        day, due: Number(summary?.due ?? 0),
+        day, due: Math.max(ready.length, own.length),
         assignment, catalog: saved?.catalog === "ready" ? "ready" : catalog.status, total, completed: completed.length,
         clean: completed.filter((item) => item.clean).length, streak: firstMiss < 0 ? completed.length : firstMiss,
       };
@@ -206,17 +211,7 @@ export class DrillStore {
         WHERE moment_id=? AND profile_id=? AND ${eligible}`, now, momentId, profileId);
       const [row] = await tx.execute(`SELECT m.game_id, m.revision_id ${current}
         WHERE m.moment_id=? AND m.profile_id=?`, momentId, profileId);
-      let assignment = row
-        ? await this.ownAssignment(tx, momentId, String(row.revision_id), now, profileId) : null;
-      const gameId = /^(.*):ply:\d+$/.exec(momentId)?.[1];
-      if (!row && gameId) {
-        const moment = (await gamePractice(tx, gameId, profileId)).find(m => m.momentId === momentId && isTrainableMoment(m));
-        if (moment) {
-          await tx.execute("INSERT OR IGNORE INTO drills (moment_id, revision_id, due_at) VALUES (?, ?, ?)",
-            momentId, moment.revisionId, now);
-          assignment = await this.ownAssignment(tx, momentId, moment.revisionId, now, profileId, undefined, moment);
-        }
-      }
+      const assignment = await this.resolveOwn(tx, now, profileId, momentId, row ? String(row.revision_id) : undefined);
       return {
         day: utcDay(now), practice: { gameId: row ? String(row.game_id) : assignment?.context.origin.gameId ?? null },
         due: Number(Boolean(assignment)),
@@ -225,14 +220,29 @@ export class DrillStore {
     });
   }
 
+  private async resolveOwn(tx: RawAccess, now: number, profileId: string, momentId: string, revisionId?: string, dailyItemId?: string) {
+    if (revisionId) {
+      const lesson = await this.ownAssignment(tx, momentId, revisionId, now, profileId, dailyItemId);
+      if (lesson) return lesson;
+    }
+    const gameId = /^(.*):ply:\d+$/.exec(momentId)?.[1];
+    if (!gameId) return null;
+    const moment = (await gamePractice(tx, gameId, profileId)).find(m => m.momentId === momentId &&
+      (!revisionId || revisionId === m.revisionId) && isTrainableMoment(m));
+    if (!moment) return null;
+    await tx.execute("INSERT OR IGNORE INTO drills (moment_id, revision_id, due_at) VALUES (?, ?, ?)",
+      momentId, moment.revisionId, now);
+    return this.ownAssignment(tx, momentId, moment.revisionId, now, profileId, dailyItemId, moment);
+  }
+
   private async ownAssignment(tx: Sql, momentId: string, revisionId: string, now: number, profileId: string, dailyItemId?: string, extra?: MomentRecord) {
-    const [row] = extra ? await tx.execute(`SELECT d.generation, g.opponent, g.opening, g.pgn, r.profile_fingerprint,
+    const [row] = extra ? await tx.execute(`SELECT d.generation, g.opponent, g.time_class, g.time_control, g.opening, g.pgn, r.profile_fingerprint,
       g.game_id, g.pgn_hash, ? AS ply, ? AS move_number, ? AS played_san, ? AS fen, ? AS kind, ? AS evidence_json
       FROM games g JOIN reviews r USING(game_id, pgn_hash) JOIN drills d ON d.moment_id=? AND d.revision_id=?
       WHERE g.game_id=? AND g.pgn_hash=? AND r.profile_id=? AND r.review_committed_at IS NOT NULL`,
       extra.ply, extra.moveNumber, extra.playedSan, extra.fen, extra.kind, JSON.stringify(extra.evidence),
       momentId, revisionId, extra.gameId, extra.pgnHash, profileId)
-      : await tx.execute(`SELECT m.*, d.generation, g.opponent, g.opening, g.pgn, r.profile_fingerprint
+      : await tx.execute(`SELECT m.*, d.generation, g.opponent, g.time_class, g.time_control, g.opening, g.pgn, r.profile_fingerprint
       ${current} LEFT JOIN reviews r
         ON r.game_id=m.game_id AND r.pgn_hash=m.pgn_hash AND r.profile_id=m.profile_id
       WHERE d.moment_id=? AND d.revision_id=? AND m.profile_id=?`,
@@ -246,7 +256,7 @@ export class DrillStore {
       origin: { gameId: String(row.game_id), pgnHash: String(row.pgn_hash), ply: Number(row.ply) },
       momentId,
       opponent: String(row.opponent), moveNumber: Number(row.move_number),
-      playedSan: String(row.played_san),
+      playedSan: String(row.played_san), timeClass: String(row.time_class ?? ""), timeControl: String(row.time_control),
       leadIn: leadInMoves(String(row.pgn ?? ""), String(row.fen), Number(row.ply)),
     };
     const position: StoredDrillPosition = active ? drillPosition(active.position) : {
@@ -254,7 +264,7 @@ export class DrillStore {
       fingerprint: row.profile_fingerprint == null ? null : String(row.profile_fingerprint),
       ...(extra && { sourceGame: { gameId: extra.gameId, pgnHash: extra.pgnHash } }),
       evidence: JSON.parse(String(row.evidence_json)),
-      review: { themes: focusFor(row).themes, profileId },
+      review: { themes: extra ? momentFocus(extra.kind, extra, String(row.opening)).themes : focusFor(row).themes, profileId },
     };
     if (!active) {
       await tx.execute(`INSERT INTO drill_assignments
@@ -285,6 +295,7 @@ export class DrillStore {
     return {
       source: "own" as const, id, fen: position.fen, kind: position.kind, clearAnswer, hints, needsSquare: Boolean(threat),
       context,
+      evaluation: { cp: position.evidence.cpBefore, mate: position.evidence.mateBefore },
     };
   }
 
@@ -295,15 +306,12 @@ export class DrillStore {
       ? JSON.parse(String(row.receipt)) as AttemptReceipt : { status: "conflict" } as const;
   }
 
-  async submit(input: Submission | Deferral, now: () => number, judge: (position: DrillPosition) => Promise<Judgment>) {
-    if ("defer" in input) return this.deferOwn(input, now());
-    const prior = await this.receipt(input);
-    if (prior) return prior;
-    if (input.step !== undefined) return this.submitCatalog(input, now);
+  // Preview and commit resolve the same pinned revision. Preview never opens a write transaction.
+  async assigned(input: Pick<Submission, "assignmentId">, now: () => number) {
     const [assignment] = await this.sql.execute(
       "SELECT * FROM drill_assignments WHERE id=?", input.assignmentId);
-    if (!assignment || Number(assignment.expires_at) <= now()) return { status: "expired" } as const;
-    if (assignment.consumed_attempt) return await this.receipt(input) ?? { status: "consumed" } as const;
+    if (!assignment || Number(assignment.expires_at) <= now()) return null;
+    if (assignment.consumed_attempt) return { consumed: true } as const;
     const position = drillPosition(assignment.position);
     // Older assignments carry a pinned PGN. New ones resolve their exact moment
     // revision and expire if the source moved to a different PGN.
@@ -312,7 +320,19 @@ export class DrillStore {
       : position.pgn ?? (await this.sql.execute(`SELECT g.pgn FROM moments m
       JOIN games g ON g.game_id=m.game_id AND g.pgn_hash=m.pgn_hash
       WHERE m.moment_id=? AND m.revision_id=?`, assignment.moment_id!, assignment.revision_id!))[0]?.pgn;
-    if (typeof pgn !== "string") return await this.receipt(input) ?? { status: "expired" } as const;
+    if (typeof pgn !== "string") return null;
+    return { assignment, position, pgn };
+  }
+
+  async submit(input: Submission | Deferral, now: () => number, judge: (position: DrillPosition) => Promise<Judgment>) {
+    if ("defer" in input) return this.deferOwn(input, now());
+    const prior = await this.receipt(input);
+    if (prior) return prior;
+    if (input.step !== undefined) return this.submitCatalog(input, now);
+    const source = await this.assigned(input, now);
+    if (!source) return await this.receipt(input) ?? { status: "expired" } as const;
+    if ("consumed" in source) return await this.receipt(input) ?? { status: "consumed" } as const;
+    const { assignment, position, pgn } = source;
     const verdict = await judge({ ...position, pgn });
     if (verdict.status !== "graded") return await this.receipt(input) ?? verdict;
 
@@ -426,7 +446,7 @@ export class DrillStore {
 const fenKey = (fen: string) => fen.split(" ").slice(0, 4).join(" ");
 
 /** The last moves of the game before the puzzle position, so the player can see how it arose. */
-function leadInMoves(pgn: string, fen: string, ply: number, limit = 12): { start: string; moves: LineStep[] } | undefined {
+export function leadInMoves(pgn: string, fen: string, ply: number, limit = 12): { start: string; moves: LineStep[] } | undefined {
   if (!pgn) return undefined;
   try {
     const game = new Chess();

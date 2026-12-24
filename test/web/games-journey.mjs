@@ -1,4 +1,5 @@
-// Games -> game review (timeline) -> analysis lesson, at 375x667, 390x844 and 1280, light and dark.
+import { reviewFixture } from "./review-fixture.mjs";
+// Games -> game review -> analysis lesson, at 375x667, 390x844 and 1280, light and dark.
 // Run after a web build: node --import tsx test/web/games-journey.mjs [screenshot folder]
 // (CHESS_WEB_BUILD_DIR may point at a private build.)
 import assert from "node:assert/strict";
@@ -21,6 +22,8 @@ const moment = {revisionId:"r",pgnHash:"sample",profileId:"p",tags:[],patternKey
   fen:fen44,playedUci:parsed.moves[44].uci,playedSan:parsed.moves[44].san,bestUci:"h5h8",bestSan:"Qh8+",beforeWin:95,afterWin:8,drop:87,
   evidence:{bestLine:[st(fen44,"h5h8")],punishLine:[st(parsed.fens[45],"c8g4")],cpBefore:400,cpAfter:-500,mateBefore:null,mateAfter:null,classifierVersion:"s"}};
 const counts = { gamesReviewed: 1, moments: 1, byKind: {}, byMotif: {} };
+const record = {game,review:{phase:"completed"},moments:[moment],timeline:[]};
+const fixture = await reviewFixture([record]);
 const server=createServer(async(req,res)=>{
   const url = new URL(req.url,"http://localhost");
   if(await serveDrillWeb(url.pathname,res))return;
@@ -29,8 +32,10 @@ const server=createServer(async(req,res)=>{
   if(path==="/api/local-session")return json({player:"test",token:"test"});
   if(path.endsWith("/import-progress")||path.endsWith("/import")) return json({playerId:"test",gamesFound:1,gamesReviewed:1,gamesFailed:0,archivesFound:1,backfillPending:false,discoveryStatus:"complete",indexFailure:null,etaSeconds:0});
   if(path.endsWith("/progress")) return json({playerId:"test",totals:counts,lastGames:{limit:10,...counts},previous:counts,weekly:[]});
+  if(path.endsWith("/analysis/review/games"))return json(fixture.index);
+  if(path.endsWith("/analysis/review/game"))return json(fixture.game(url.searchParams.get("id")));
   if(path.endsWith("/games"))return json({games:[game]});
-  if(path.endsWith("/review"))return json({game,review:{phase:"completed"},moments:[moment],timeline:[]});
+  if(path.endsWith("/review"))return json(record);
   if(path.endsWith("/moment/scan"))return json({state:"done",moves,owner:"white",decisivePly:44});
   if(path.endsWith("/moment/at"))return json(buildReplay(parsed,Number(url.searchParams.get("ply")),{streak:{},source:"review",moves,replays}));
   res.writeHead(404).end("{}");
@@ -48,46 +53,29 @@ try{for(const [w,h] of vps) for (const scheme of ["light","dark"]) {
   const inView = (sel) => p.$eval(sel, n => { const r = n.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.width > 0; });
   const noSideScroll = async (label) => assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no sideways scroll on ${label} at ${tag}`);
 
-  // Games: the latest loss leads straight to its analysis lesson, with the full review beside it.
-  await p.goto(origin+"/games"); await p.waitForSelector(".latest-review .an-stage");
-  await p.evaluate(() => document.fonts.ready);
-  const analyze = ".latest-review .actions .latest-analyze";
-  assert.equal(await p.$eval(analyze, a => a.textContent), "Lesson · Move 23");
-  assert.equal(await p.$eval(analyze, a => a.getAttribute("href")), "/analysis?view=moment&game=review&ply=44&hash=sample");
-  assert(await p.$eval(analyze, a => a.classList.contains("button-primary")), "analysis is the main action");
-  assert.deepEqual(await p.$$eval(".latest-review .actions a", as => as.map(a => a.textContent)), ["Lesson · Move 23", "See mistakes"],
-    "two actions, no competing Coach link when the game has its own lesson");
-  if (phone) assert(await inView(analyze), `Analyze reachable without scrolling at ${tag}`);
+  await p.goto(origin+"/games");
+  await p.waitForSelector(".rv-entry");
+  assert(await inView(".rv-entry"), "most recent game is in view");
+  assert.equal(await p.$eval(".rv-trends", n => n.open), false);
   await noSideScroll("Games");
   await p.screenshot({path:`${out}/1-games-${tag}.png`});
 
-  // Game review: one gutter for back link, header and turning point; your side and both ratings named.
-  assert.match(await p.$eval(".latest-review .statement", n => n.textContent), /rook for their bishop/);
-  if (phone) await Promise.all([p.waitForNavigation(),p.tap(".latest-review .actions .review-link:not(.latest-analyze)")]);
-  else await p.goto(origin+"/timeline?gameId=review#ply-44"); await p.waitForSelector(".report-moment .an-stage");
-  await p.evaluate(() => document.fonts.ready);
-  assert.equal(await p.$eval("main > .page-heading h1", n => n.textContent), "Mistakes", "the page keeps its heading for screen readers");
-  assert(await p.$eval("main > .page-heading", n => n.getBoundingClientRect().height <= 1), "the generic heading takes no room");
-  const lefts = await p.evaluate(() => [".report-back", ".report-header h2", ".report-meta", ".report-moment"]
-    .map(sel => Math.round(document.querySelector(sel).getBoundingClientRect().left)));
-  assert(lefts.every(x => x === lefts[0]) && lefts[0] >= 16, `review header aligned to the page gutter at ${tag}: ${lefts}`);
-  assert.equal(await p.$eval(".report-meta", n => n.textContent), "Nov 14, 2023 · You played White · 1,490 vs 1,510");
-  const outcome = await p.$eval(".report-header", h => [h.querySelector("h2"), h.querySelector(".game-outcome")].map(n => n.getBoundingClientRect().toJSON()));
-  const middle = outcome[1].top + outcome[1].height / 2;
-  assert(middle > outcome[0].top && middle < outcome[0].bottom && outcome[1].left > outcome[0].left, `result sits beside the opponent at ${tag}`);
+  if (phone) await Promise.all([p.waitForNavigation(),p.tap(".rv-entry")]);
+  else await p.goto(origin+"/timeline?gameId=review#ply-44");
+  await p.waitForSelector(".rv-caption");
+  assert.equal(new URL(p.url()).searchParams.get("ply"), "44");
+  assert.equal(await p.$eval("main > .page-heading h1", n => n.textContent), "Games");
+  assert(await p.$eval("main > .page-heading", n => n.getBoundingClientRect().height <= 1));
+  assert.deepEqual(await p.$$eval(".rv-identity small", nodes => nodes.map(n => n.innerText.split(" ")[0])), ["1510","1490"]);
+  const analyze = '.rv-caption a[href^="/analysis"]';
+  assert.equal(await p.$eval(analyze, a => a.getAttribute("href")), "/analysis?view=moment&game=review&ply=44&hash=sample");
   await noSideScroll("the review");
-  await p.screenshot({path:`${out}/2-timeline-${tag}.png`});
-  await p.evaluate(() => scrollTo(0, 0));
-  await p.screenshot({path:`${out}/2-timeline-top-${tag}.png`});
+  await p.screenshot({path:`${out}/2-review-${tag}.png`});
 
-  // Analysis, entered from Games by keyboard: the lesson for that move, with the board and next step on screen.
-  if (phone) {
-    assert(await inView(".report-back"));
-    await Promise.all([p.waitForNavigation(),p.tap(".moment-analyze")]);
-  } else {
-  await p.goto(origin+"/games"); await p.waitForSelector(analyze);
-  await p.focus(analyze);
-  await Promise.all([p.waitForNavigation(), p.keyboard.press("Enter")]);
+  if (phone) await Promise.all([p.waitForNavigation(),p.tap(analyze)]);
+  else {
+    await p.focus(analyze);
+    await Promise.all([p.waitForNavigation(), p.keyboard.press("Enter")]);
   }
   await p.waitForSelector(".an-lesson"); await p.evaluate(() => document.fonts.ready);
   assert.match(await p.$eval(".an-head", n => n.innerText), /g4/);

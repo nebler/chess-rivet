@@ -1,8 +1,4 @@
 /* Win with king and queen. Scoped to .cs-kq so nothing leaks into other Coach lessons. */
-.cs-kq .an-mate-shade {
-  background: color-mix(in srgb, var(--good) 42%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--good) 60%, transparent);
-}
 .cs-kq-side {
   display: flex;
   flex-direction: column;
@@ -51,9 +47,6 @@
 .cs .cs-kq-path button[data-done="clean"] {
   background: var(--good-tint);
   border-color: var(--good);
-}
-.cs .cs-kq-path button[data-done="tried"] {
-  border-style: dashed;
 }
 .cs-kq-count {
   font-variant-numeric: tabular-nums;
@@ -108,6 +101,25 @@
   align-self: flex-start;
 }
 @media (max-width: 760px) {
-  .cs-kq .cs-panel .cs-actions { position: static; }
+  .cs .cs-kq .cs-panel { gap: 8px; }
+  .cs .cs-kq .cs-panel .cs-actions { position: static; padding: 4px 0; }
   .cs-kq .cs-panel .cs-actions::before { display: none; }
 }
+.cs-kq .cs-kq-key {
+  min-height: 1.5em;
+  flex-wrap: wrap;
+}
+.cs-kq .cs-panel { align-self: stretch; }
+.cs-kq .an-mate-shade {
+  background: color-mix(in srgb, var(--board-good) 32%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--board-good) 60%, transparent);
+}
+.cs .cs-kq-path button[data-done] b { color: var(--good); }
+.cs .cs-kq-path button[aria-current="step"] {
+  background: var(--ink);
+  color: var(--page);
+}
+.cs .cs-kq-path button[aria-current="step"] :is(b, span) { color: inherit; }
+.cs-kq .cs-kq-count { font-size: var(--t-small); }
+.cs-kq .cs-actions .button-primary { line-height: 1.25; }
+.cs .cs-kq-path button[aria-current="step"]:disabled { opacity: 1; cursor: default; }

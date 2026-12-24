@@ -150,6 +150,15 @@ describe("push now or prepare", () => {
     expect(play.decision.kind === "move" && [...play.decision.answers].sort()).toEqual(["a3", "a4"]);
   });
 
+  it("hints the pawn named in the plan even when a second passer can advance", () => {
+    const fen = "8/6b1/2p5/8/2p5/8/3K4/7k b - - 0 1";
+    const i = passerTiming(game(fen, "c3+"), "b")!;
+    expect(i.drill!.decision.question).toContain("c4 wants to go to c3");
+    const play = i.drill!.next!["0"]!;
+    expect(play.decision.kind === "move" && play.decision.answers).toEqual(["c3+", "c5"]);
+    expect(play.explain["c5"]!.marks).toEqual(["c6c5"]);
+  });
+
   it("guards the square first when the push would lose the pawn", () => {
     const fen = "8/8/8/8/2k5/1p6/8/2K5 b - - 0 1";
     const found = passerTiming(game(fen, "Kc3 Kb1 b2"), "b")!;

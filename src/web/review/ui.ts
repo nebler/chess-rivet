@@ -20,7 +20,7 @@ export const title = (value: string) => value.charAt(0).toUpperCase() + value.sl
 export const formatClass = (value: string | null) => title(value || "Practice");
 export const date = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", timeZone: "UTC" });
 export const accuracy = (value: number | null) => value === null ? "—" : Math.round(value * 10) / 10 + "%";
-export const reviewUrl = (game: ReviewIndexGame) => "/review?" + new URLSearchParams({ game: game.gameId });
+export const reviewUrl = (game: ReviewIndexGame) => "/games?" + new URLSearchParams({ game: game.gameId });
 
 export function delta(value: number | null) {
   const node = el("span", value === null ? "—" : value > 0 ? "+" + value : String(value));
@@ -36,10 +36,10 @@ export function marked(grade: MoveGrade): grade is keyof typeof marks {
 }
 
 export function ratingHelp(fit?: GameRatingFit) {
-  const details = el("details", el("summary", "How is this calculated?"),
+  const details = el("details", el("summary", "How game rating works"),
     el("p", fit
-      ? `Using opponent rating, time class and the accuracy gap, we averaged ${Math.round(fit.mae)} points of error across ${fit.n} player ratings tested one game at a time (R² ${fit.r2.toFixed(2)}, 90% within ±${fit.range}).`
-      : "Game ratings need at least 20 reviewed games with ratings for both players and some variation in those ratings."));
+      ? `A guess at how strong this one game looked. It starts from the opponent’s rating and moves with how accurately both of you played. Tested on ${fit.n} player ratings from these games, it was off by ${Math.round(fit.mae)} points on average, and 9 times out of 10 by less than ${fit.range}.`
+      : "Game ratings need at least 20 checked games with ratings for both players."));
   details.className = "rv-method";
   details.name = "review-help";
   return details;

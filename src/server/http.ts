@@ -8,7 +8,9 @@ import { Chess } from "chess.js";
 import { Studies, StudyError } from "./studies/index.ts";
 import type { Focus } from "../domain/study.ts";
 import { join } from "node:path";
-import { existsSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { newer, validUpdate, version, type TodayState } from "../web/today/record.ts";
 import type { Client } from "rivetkit";
 import {
   createMountableNemesisGitHandler,
@@ -39,6 +41,8 @@ const PLAYER_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export interface HttpServerOptions {
   readonly studyDir?: string;
   readonly engineReady?: () => Promise<boolean>;
+  /** Owner routes wait for this. False when the actors can't be reached for now. */
+  readonly whenReady?: () => Promise<boolean>;
   readonly defaultPlayerId?: string;
   readonly host?: string;
   readonly port?: number;
@@ -243,7 +247,7 @@ export function createBankHttpHandler(
     store: (key, value) => storeCached(key, value),
     stamp: engineStamp,
   });
-  const handler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+  const handler = async (req: IncomingMessage, res: ServerResponse, again = false): Promise<void> => {
     const method = req.method ?? "GET";
     try {
       let url: URL;
@@ -276,7 +280,7 @@ export function createBankHttpHandler(
         res.end();
         return;
       }
-      if (method === "GET" && await serveDrillWeb(path, res)) return;
+      if (method === "GET" && await serveDrillWeb(path === "/today" ? "/" : path, res)) return;
 
       if (method === "GET" && path === "/api/local-session") {
         if (options.localAutoLogin && expectedOwnerToken && isSameMachineRequest(req)) {
@@ -301,6 +305,11 @@ export function createBankHttpHandler(
           { "www-authenticate": 'Bearer realm="chess-rivet"' },
         );
         return;
+      }
+
+      // The actors may still be starting, or coming back after the computer slept.
+      if (options.whenReady && !await options.whenReady()) {
+        throw new HttpRequestError(503, "The server is starting again. Try again in a moment.");
       }
 
       if (method === "GET" && path === "/status") {
@@ -328,6 +337,31 @@ export function createBankHttpHandler(
         return;
       }
       const rest = playerMatch[2] ?? "";
+
+      if (rest === "today/state" && (method === "GET" || method === "POST")) {
+        const update: TodayState | undefined = method === "POST" ? await readBoundedJsonBody(req, maxBodyBytes) : undefined;
+        if (update && !validUpdate(update)) throw new HttpRequestError(400, "Invalid session checkpoint");
+        // Keep this small read/compare/rename synchronous within the HTTP process.
+        // Reads of a new player never create a file or open the study database.
+        const file = join(dir, "today-" + playerId + ".json");
+        const state: TodayState = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+        if (update) {
+          const key = update.book ? "book" : "selection";
+          const change = update[key]!;
+          if (newer(change, state[key])) {
+            Object.assign(state, update);
+            mkdirSync(dir, { recursive: true });
+            const tmp = file + "." + randomUUID();
+            writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
+            renameSync(tmp, file);
+          } else if (version(change) !== version(state[key])) {
+            sendJson(res, 409, state, { "cache-control": "no-store" });
+            return;
+          }
+        }
+        sendJson(res, 200, state, { "cache-control": "no-store" });
+        return;
+      }
 
       if (rest === "studies" || rest.startsWith("studies/")) {
         const input = method === "POST" ? await readBoundedJsonBody(req, maxBodyBytes) : {};
@@ -429,14 +463,26 @@ export function createBankHttpHandler(
         return;
       }
 
-      if (method === "POST" && rest === "drills/attempts") {
+      if (method === "POST" && rest === "drills/line") {
+        const { fen, move } = await readBoundedJsonBody(req, maxBodyBytes) ?? {};
+        try {
+          if (typeof fen !== "string" || fen.length > 128) throw Error();
+          const board = new Chess(fen);
+          if (move !== undefined && !board.moves({ verbose: true }).some(m => m.lan === move)) throw Error();
+        } catch { throw new HttpRequestError(400, "Invalid continuation"); }
+        const result = await client.mistakeBank.getOrCreate([playerId]).drillLine({ fen, ...(typeof move === "string" && { move }) });
+        sendJson(res, 200, result, { "cache-control": "no-store" });
+        return;
+      }
+
+      if (method === "POST" && (rest === "drills/attempts" || rest === "drills/preview")) {
         const input = await readBoundedJsonBody(req, maxBodyBytes);
         const { assignmentId, attemptId, move, square, hinted, defer, day } = input;
         if (typeof assignmentId !== "string" || !/^[\w-]{1,128}$/.test(assignmentId)) {
           throw new HttpRequestError(400, "Invalid drill submission");
         }
         if ("defer" in input) {
-          if (defer !== true || typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+          if (rest === "drills/preview" || defer !== true || typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) {
             throw new HttpRequestError(400, "Invalid drill deferral");
           }
           const result = await client.mistakeBank.getOrCreate([playerId]).submitAttempt({ assignmentId, day, defer });
@@ -450,6 +496,12 @@ export function createBankHttpHandler(
           (square !== null && (typeof square !== "string" || !/^[a-h][1-8]$/.test(square))) ||
           (hinted !== undefined && typeof hinted !== "boolean")) {
           throw new HttpRequestError(400, "Invalid drill submission");
+        }
+        if (rest === "drills/preview") {
+          if (step !== undefined) throw new HttpRequestError(400, "Invalid preview");
+          const result = await client.mistakeBank.getOrCreate([playerId]).previewAttempt({ assignmentId, attemptId, move, square });
+          sendJson(res, 200, result, { "cache-control": "no-store" });
+          return;
         }
         const result = await client.mistakeBank.getOrCreate([playerId]).submitAttempt({
           assignmentId, attemptId, move, square,
@@ -582,6 +634,21 @@ export function createBankHttpHandler(
         return;
       }
 
+      if (method === "GET" && rest === "today") {
+        const selection = url.searchParams.get("selection") ?? "blitz";
+        if (selection !== "blitz" && selection !== "rapid") throw new HttpRequestError(400, "Invalid time control");
+        const since = parseBoundedIntParam("since", url.searchParams.get("since"), 0, Number.MAX_SAFE_INTEGER) ?? 0;
+        const plan = await client.mistakeBank.getOrCreate([playerId]).getToday({ selection, since });
+        sendJson(res, 200, plan, { "cache-control": "no-store" });
+        return;
+      }
+
+      if (method === "GET" && rest === "practice/schedule") {
+        const schedule = await client.mistakeBank.getOrCreate([playerId]).practiceSchedule();
+        sendJson(res, 200, schedule, { "cache-control": "no-store" });
+        return;
+      }
+
       if (method === "GET" && rest === "progress") {
         const games = parseBoundedIntParam("games", url.searchParams.get("games"), 1, MAX_PROGRESS_GAMES);
         const weeks = parseBoundedIntParam("weeks", url.searchParams.get("weeks"), 1, MAX_PROGRESS_WEEKS);
@@ -616,6 +683,12 @@ export function createBankHttpHandler(
       if (err && typeof err === "object" && "code" in err && err.code === "game_not_found") {
         sendJson(res, 404, { error: "Game not found" });
         return;
+      }
+      // The computer woke up during this read and its answer got lost. Ask once more when the actors are back.
+      if (method === "GET" && !again && !res.headersSent && options.whenReady && options.engineReady &&
+          !await options.engineReady()) {
+        await delay(250); // It may still be exiting.
+        if (await options.whenReady()) return handler(req, res, true);
       }
       if (!res.destroyed) sendJson(res, 500, { error: "Internal server error" });
     }

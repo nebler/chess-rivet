@@ -52,7 +52,8 @@ export async function maiaPolicy(
     });
     proc.stdin.on("error", abort);
     output.on("line", (line) => {
-      if (line === "uciok") proc.stdin.write("setoption name VerboseMoveStats value true\nisready\n");
+      // lc0 flattens the policy by default; 1 keeps the model's own chances of each move.
+      if (line === "uciok") proc.stdin.write("setoption name VerboseMoveStats value true\nsetoption name PolicyTemperature value 1\nisready\n");
       if (line === "readyok") proc.stdin.write(`position ${position}\ngo nodes 1\n`);
       const match = /^info string ([a-h][1-8][a-h][1-8][qrbn]?)\s+.*\(P:\s*([\d.]+)%\)/.exec(line);
       if (match) policy.set(match[1]!, Number(match[2]) / 100);

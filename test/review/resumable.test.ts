@@ -5,6 +5,7 @@ import { createClient } from "rivetkit/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ChessComRawGame } from "../../src/import/chesscom.ts";
 import type { ChessRegistry } from "../../src/registry.ts";
+import { withBankReview } from "../../src/server/analysis/game-cache.ts";
 import {
   createLocalRivetHarness,
   waitUntil,
@@ -122,6 +123,7 @@ describe("Step 3: resumable review, crash/restart mid-review, and nemesis commit
     expect(midReview!.review?.cursor).toBe(8);
     expect(midReview!.evaluationCount).toBe(8);
     expect(midReview!.moments).toHaveLength(0);
+    expect(await crashBank.getReviewRevision({ gameId }), "an unfinished review has no revision").toBeNull();
 
     // Turn autoReview on right before killing so onWake resumes automatically after restart!
     await crashBank.configure({ autoReview: true, pollIntervalMs: 600_000 });
@@ -163,6 +165,10 @@ describe("Step 3: resumable review, crash/restart mid-review, and nemesis commit
     expect(completedReview!.review?.phase).toBe("completed");
     expect(completedReview!.review?.cursor).toBe(17);
     expect(completedReview!.evaluationCount).toBe(17);
+    // The short answer names the same review, down to the scores, as the game read in full.
+    const full = withBankReview((await resumedBank.getReview({ gameId, includeScan: true }))!);
+    expect(full.bankState).toBe("ready");
+    expect(await resumedBank.getReviewRevision({ gameId })).toBe(full.bank!.revision);
     expect(completedReview!.review?.nemesisCommitHash).toBeTruthy();
 
     // Exact same moments as the uninterrupted baseline run!

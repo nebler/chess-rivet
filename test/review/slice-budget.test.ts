@@ -257,7 +257,11 @@ describe("P0-2: slice deadline, cancellation signal, checkpoint-before-yield, co
             baselineCalls++;
             return { cp: 250, mate: false, pv: ["d2d4"] };
           }
-          if (req.searchMove === "e2e4" && !abort.signal.aborted) abort.abort();
+          // The baseline runs beside this search and is done by the time the review is stopped.
+          if (req.searchMove === "e2e4" && !abort.signal.aborted) {
+            await delay(1);
+            abort.abort();
+          }
           const move = req.searchMove ?? board.moves({ verbose: true })[0]!.lan;
           return {
             cp: req.searchMove ? -250 : Number(board.fen().split(" ")[5]) === 1 ? 250 : 0,
@@ -775,7 +779,8 @@ it("reads only the current scan window and caps conversion confirmation work", a
     const selections = reads.mock.calls.slice(2).map((call) => call[3]);
     expect(selections[0]).toHaveLength(23);
     expect(selections[1]).toBe("scan");
-    expect(selections.slice(2)).toHaveLength(6);
+    // Six candidates, each with the best move and the played move searched at once.
+    expect(selections.slice(2)).toHaveLength(12);
     expect(selections.slice(2).every((keys) => Array.isArray(keys) && keys.length === 1)).toBe(true);
     expect(conversionChecks).toBe(6);
   } finally {

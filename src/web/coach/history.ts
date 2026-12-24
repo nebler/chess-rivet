@@ -21,14 +21,15 @@ export async function history(
     if (games.length % 10 === 0) progress(games.length);
   }
   const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
-  const prefix = "sense:scan:v18:" + credentials.player + ":";
+  const version = 20;
+  const prefix = "sense:scan:v" + version + ":" + credentials.player + ":";
   try {
     // Free the space taken by older scan versions; their verdicts were not engine-checked.
     const stale = /^sense:scan:v(\d+):/;
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const key = localStorage.key(i);
       const v = key && stale.exec(key);
-      if (v && +v[1]! < 18) localStorage.removeItem(key!);
+      if (v && +v[1]! < version) localStorage.removeItem(key!);
     }
   } catch {
     /* Optional cache. */

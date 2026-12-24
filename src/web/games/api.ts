@@ -4,6 +4,9 @@ import type { GameInsight, GameRecord, MomentRecord, ReviewRecord, TimelineRecor
 // What the player reads. The server's own 503 text keeps the operator hint (restart the server).
 export const puzzleUnavailable = "Puzzles are unavailable right now.";
 
+/** After the computer slept, the server's first answer can take 25 seconds. A stopped server fails at once, so nobody waits for that. */
+export const PATIENCE_MS = 60_000;
+
 export type Credentials = { player: string; token: string };
 
 export type ImportProgress = Awaited<ReturnType<typeof import("../../progress/import.ts").getImportProgress>>;
@@ -24,7 +27,7 @@ export async function ownerJson<T>(credentials: Credentials, path: string, metho
     method,
     headers: { authorization: `Bearer ${credentials.token}` },
     cache: "no-store",
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.timeout(PATIENCE_MS),
   });
   if (response.status === 503 && path.startsWith("drills/")) throw new Error(puzzleUnavailable);
   if (response.status === 401) throw new Error("Check your owner token.");

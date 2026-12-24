@@ -63,3 +63,13 @@ it("filters outside the 300-point band and chooses a short matching attack over 
   ], { themes: ["fork"], side: "attack", opening: "Italian Game" }, new Map(), [], "today");
   expect(ranked.map(({ puzzle }) => puzzle.id)).toEqual(["short", "long", "wrong-motif", "wrong-intent"]);
 });
+
+it("keeps all eight personal positions ahead of catalog filler and never drops the seventh", () => {
+  const personal = Array.from({ length: 8 }, (_, i): OwnEntry => ({
+    source: "own", momentId: String(i), revisionId: "v", fen: "board" + i,
+    focus: momentFocus("missed-threat", {}, ""),
+  }));
+  const plan = (n: number) => buildDailySet([fixture], personal.slice(0,n), [], new Map(), [], "today", new Set(), new Set());
+  expect(plan(8)).toEqual(personal);
+  expect(plan(7).filter(item => item.source === "own")).toEqual(personal.slice(0, 7));
+});

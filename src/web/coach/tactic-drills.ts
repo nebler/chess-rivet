@@ -275,7 +275,7 @@ function refute(c: Count, them: string): Branch | null {
     setup: c.move.san,
     ask: "Play as " + them + ". What can you win now?",
     answers: c.firsts.map((m) => m.san),
-    explain: them + " comes out " + points(-c.net) + " ahead in a short count of captures.",
+    explain: them + " comes out " + points(-c.net) + " ahead after the captures.",
   };
 }
 
@@ -284,7 +284,7 @@ function warn(c: Count, them: string) {
   if (c.stalemate) return "That leaves " + them + " no legal move: stalemate, and the game is drawn.";
   if (c.mate.length) return "That allows mate in one. Check every forcing reply first.";
   const f = c.firsts[0];
-  if (!f) return "That loses material in a short count of captures.";
+  if (!f) return "That loses material to a capture.";
   if (c.move.captured && f.to === c.move.to)
     return "That takes the " + NAME[c.move.captured] + ", but " + them + " can take back on " + f.to + " and comes out ahead.";
   return "That leaves " + SIDE[c.move.color] + "’s " + NAME[f.captured!] + " on " + f.to + " to be won.";
@@ -373,9 +373,9 @@ export function keepText(c: Count, b: Chess, hit: Square | null, them: string) {
     const result = c.net === 0 ? "the trade is even" : "you gain " + points(c.net);
     return m.san + (m.captured ? " takes the " + NAME[m.captured] : " promotes") + ". " + them +
       " can " + (reply.to === m.to ? "take back with " : "answer with ") + reply.san +
-      ". In the short count, " + result + ".";
+      ". After the captures, " + result + ".";
   }
-  const tail = " Nothing is left for " + them + " to win in a short count of captures.";
+  const tail = " No capture wins " + them + " anything next.";
   if (hit && m.from === hit)
     return (
       m.san +

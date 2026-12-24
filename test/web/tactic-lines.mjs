@@ -12,10 +12,12 @@ const output = process.env.LINE_OUTPUT ?? ".data/tactic-lines";
 await mkdir(output, { recursive: true });
 const white = "4k3/5ppp/q7/8/8/8/4BPPP/4R1K1 w - - 0 1";
 const black = "5bk1/5ppp/8/8/8/8/3K1PPP/4Q3 b - - 0 1";
+const chain = "6k1/5ppp/8/8/4n3/8/6PP/3Q3K w - - 0 1";
 const examples = [
   ["double", white, ["e2b5","e8d8","b5a6"]],
   ["skewer", black, ["f8b4","d2c2","b4e1"]],
   ["miss", white, ["e1f1","a6e2"]],
+  ["chain", chain, ["h2h3","e4f2","h1g1","f2d1"]],
 ];
 function line(fen, moves) {
   const pos = new Chess(fen);
@@ -40,10 +42,10 @@ try {
       const page = await context.newPage();
       const errors = [], sent = [];
       const flipped = fen === black;
-      const best = line(fen, flipped ? examples[1][2] : examples[0][2]);
+      const best = line(fen, flipped ? examples[1][2] : fen === chain ? ["d1d8"] : examples[0][2]);
       const candidate = line(fen,sequence);
       const playedSan = flipped ? "Be7" : "Rf1";
-      const passed = name !== "miss";
+      const passed = name !== "miss" && name !== "chain";
       const assignment = {source:"own", id:name, fen, kind:"missed-tactic", needsSquare:false,
         context:{momentId:name, opponent:"Marin", moveNumber:21, playedSan},
         hints:{threat:"Try a check.",square:best[0].from,answer:best[0].san}};
@@ -57,11 +59,16 @@ try {
         const json = body => req.respond({status:200,contentType:"application/json",body:JSON.stringify(body)});
         if (path === "/api/local-session") return json({player:"fixture",token:"fixture"});
         if (path.endsWith("/next")) return json({day:"2026-12-12",total:3,completed:1,assignment});
-        if (path.endsWith("/attempts")) {
+        if (path.endsWith("/line")) {
+          const { fen } = JSON.parse(req.postData());
+          if (name === "chain") return json({ accepted: false, line: candidate });
+          return json({ line: line(fen, [flipped ? "c2b2" : "d8d7"]) });
+        }
+        if (path.endsWith("/attempts") || path.endsWith("/preview")) {
           const {move,attemptId} = JSON.parse(req.postData());
-          sent.push(move);
+          if (path.endsWith("/attempts")) sent.push(move);
           return json({status:"graded",movePassed:passed,clean:passed,attemptId,bestLine:best,
-            candidateLine:candidate,punishLine:flipped ? [] : line(fen, examples[2][2]),explanation:[]});
+            candidateLine:candidate,punishLine:flipped ? [] : name === "chain" ? candidate : line(fen, examples[2][2]),explanation:[]});
         }
         return req.continue();
       });
@@ -78,7 +85,7 @@ try {
         await click(".site-menu-toggle");
         await page.waitForSelector("#site-menu:popover-open #switch-account", {visible: true});
         assert.deepEqual(await page.$$eval("#site-menu .app-nav a", links => links.map(a => a.textContent)),
-          ["Games", "Review", "Coach", "Practice", "Nemesis", "Lessons", "Progress"]);
+          ["Today", "Games", "Practice", "Guides", "Nemesis", "Progress"]);
         await page.screenshot({path:join(output,"menu-390.png"),fullPage:true});
         await page.keyboard.press("Escape");
         await page.waitForSelector("#site-menu", {hidden:true});
@@ -98,6 +105,40 @@ try {
         assert.equal(await top(), initial);
       }
       await play(candidate[0]);
+      if (name === "chain") {
+        // The refutation takes three moves. Trying again is possible once the first has landed, and stops the rest.
+        const pieces = () => page.$$eval(".personal-board .an-stage-pieces .an-piece:not(.is-taken)", nodes => nodes.length);
+        const retry = ".line-prompt > .line-actions .button-primary";
+        await page.waitForSelector(retry);
+        assert.equal(await page.$eval(".line-prompt h2", n => n.textContent), "h3 allows Nf2+");
+        assert.match(await page.$eval(".line-prompt h2 + p", n => n.textContent), /Then Kg1 Nxd1\. You lose a queen\./);
+        assert.equal(await pieces(), 9, "the rest of the line is still to come");
+        await click(retry);
+        await wait(1600);
+        assert.equal(await pieces(), 9, "the old line doesn't play on");
+        assert(await page.$(".personal-board .an-stage.is-playable"));
+        await play(candidate[0]);
+        await page.waitForSelector(retry);
+        await page.waitForFunction(() => document.querySelectorAll(".personal-board .an-stage-pieces .an-piece:not(.is-taken)").length === 8);
+        assert.deepEqual(sent, ["h2h3"], "one graded attempt");
+        assert.deepEqual(errors, []);
+        await context.close();
+        continue;
+      }
+      if (passed) {
+        await page.waitForSelector(".personal-board .an-stage.is-playable");
+        assert.deepEqual(sent, []);
+        const prompt = await page.$eval(".line-prompt", n => n.textContent);
+        assert(prompt.includes(candidate[1].san));
+        assert(!prompt.includes(candidate[2].san));
+        await play(candidate[2]);
+        await page.waitForSelector(".line-path");
+        assert.equal(await page.$eval(".line-balance b", n => n.textContent), "+9");
+      } else {
+        await page.waitForFunction(() => document.querySelector(".line-prompt h2")?.textContent.includes("allows Qxe2"));
+        assert(await page.$(".an-arrows path.t-threat"));
+      }
+      await click(".line-footer > button");
       await page.waitForSelector(".puzzle-review");
       for (let i=0;i<candidate.length;i++) {
         if (i===1) await click(".puzzle-steps button:last-child");

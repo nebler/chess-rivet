@@ -1,3 +1,4 @@
+import { gameUrl } from "../../games/routes.ts";
 import { costliestNote, lessonLink, noMistakesFound, vocab, mistakeLabel } from "../../vocab.ts";
 import { rememberAnalysisPractice } from "../../analysisPractice.ts";
 import { takeTurn } from "../../rematch/studies.ts";
@@ -178,7 +179,10 @@ export const view: AnalysisView = {
       const index = ctx.losses.findIndex((g) => g.gameId === ctx.game.gameId);
       const next = ctx.losses[index + 1];
       const actions = node("div", "an-actions");
-      actions.append(takeTurn(ctx.credentials, { gameId: ctx.game.gameId, pgnHash: ctx.game.pgnHash, ply }, "Play from this position"));
+      actions.append(takeTurn(ctx.credentials, { gameId: ctx.game.gameId, pgnHash: ctx.game.pgnHash, ply }, "Play Nemesis from here"));
+      const review = node("a", "review-link", "Review this move");
+      review.href = gameUrl(ctx.game.gameId, ply);
+      actions.append(review);
       if (next) {
         const button = node("button", "control", `Next loss: ${next.opponent}`);
         button.type = "button";

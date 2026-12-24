@@ -4,6 +4,7 @@ import { statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { CONVERSION_WIN } from "../../domain/classify-conversion.ts";
 import { buildGameSheet, type GameSheet } from "../../domain/game-sheet.ts";
+import { reviewRevision, scoresHash } from "../../domain/review-revision.ts";
 import { MOVE_TOLERANCE } from "../../domain/threats.ts";
 import { resolvePinnedBinaryPath } from "../../engines/profile.ts";
 import type { AnalysisGame } from "./streak-game.ts";
@@ -15,6 +16,7 @@ const override = process.env.CHESS_RIVET_ANALYSIS_CACHE;
 const directory = override ? pathToFileURL(override.endsWith("/") ? override : override + "/")
   : new URL("../../../.data/analysis-cache/", import.meta.url);
 export const cacheDirectory = directory;
+export { listedPart, reviewRevision, scoresHash } from "../../domain/review-revision.ts";
 
 
 function engineIdentity() {
@@ -117,33 +119,6 @@ export async function loadAnalysisGame(request: BankReader, gameId: string): Pro
 }
 
 type BankReview = NonNullable<Awaited<ReturnType<ReturnType<AnalysisRequest["client"]["mistakeBank"]["getOrCreate"]>["getReview"]>>>;
-
-/**
- * The bank review a result was built from: the PGN, the profile and its fingerprint, and the fence.
- * This is the part the game list can report. It names a review, not the scores inside it.
- */
-export function reviewRevision(pgnHash: string, record: Pick<NonNullable<BankReview["review"]>, "profileId" | "profileFingerprint" | "fence">) {
-  return [pgnHash, record.profileId, record.profileFingerprint, record.fence].join(":");
-}
-
-/**
- * A hash of everything the sheet reads: every scanned position's score and line, and every lesson.
- * A review can be rescored without a new fence (a repaired scan, a restored database). The scores
- * then differ while `reviewRevision` does not, so the hash is the last part of every revision and
- * with it of every cache key: a result saved for the old scores is never read for the new ones.
- */
-export function scoresHash(scan: BankReview["scan"], moments: BankReview["moments"]) {
-  const positions = Object.entries(scan ?? {}).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-    .map(([key, { fen, eval: e }]) => [key, fen, e.cp, e.mate, e.mateIn ?? null, e.pv]);
-  const lessons = [...moments].sort((a, b) => a.ply - b.ply || (a.momentId < b.momentId ? -1 : 1))
-    .map(m => [m.ply, m.fen, m.playedUci, m.kind, m.beforeWin, m.afterWin, m.bestUci, m.evidence]);
-  return createHash("sha256").update(JSON.stringify([positions, lessons])).digest("hex").slice(0, 16);
-}
-
-/** The revision without its scores hash: what `reviewRevision` returned, and what the game list reports. */
-export function listedPart(revision: string) {
-  return revision.slice(0, revision.lastIndexOf(":"));
-}
 
 /**
  * Attach the bank's finished review of exactly this PGN. Every route reads the game through here.

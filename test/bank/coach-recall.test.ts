@@ -309,3 +309,16 @@ it("leaves room for new material after a month of successful repeats", () => {
   }
   expect(total).toBe(40);
 });
+
+it("respects a newer practice deadline and keeps fixed boards out of memory checks", () => {
+  const map = ledgers(test(A, t0));
+  const recent = { ...items[0]!, dueAt: t0 + 3 * DAY };
+  expect(nextRecall([recent], map, t0 + DAY)).toBeNull();
+  expect(nextRecall([recent], map, t0 + 3 * DAY)?.target).toBe(A);
+  expect(nextRecall([{ ...recent, dueAt: Infinity }], map, t0 + 30 * DAY)).toBeNull();
+});
+
+it("does not let a fixed board hide another due recall of the same theme", () => {
+  const pool = [{ ...items[0]!, dueAt: Infinity }, { ...items[1]!, dueAt: t0 + DAY }];
+  expect(nextRecall(pool, ledgers(test(A, t0), test(A2, t0 + 1)), t0 + DAY)?.target).toBe(A2);
+});

@@ -87,7 +87,7 @@ const topics: Record<string, string> = {
   "seventh-rank": "Rook on their second rank",
   "passer-timing": "Push now or prepare?",
   "stalemate-check": "Can you finish the win?",
-  "central-break": "Watch the centre",
+  "central-break": "Watch the center",
 };
 export const topic = (i: Insight) => topics[i.concept] ?? "Read the position";
 export type Spot = { game: Evidence; item: Occurrence };

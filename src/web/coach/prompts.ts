@@ -387,7 +387,7 @@ export const prompts: GuidePrompt[] = [
   {
     guide: "back-rank",
     at: "Kxf3",
-    then: "a7",
+    then: "Rf7",
     question: "Which square on the second rank has the black king stopped covering?",
     kind: "square",
     answers: ["h2"],
@@ -426,7 +426,7 @@ export const prompts: GuidePrompt[] = [
     guide: "race",
     at: "",
     then: "Kf5",
-    question: "Play a first king step that catches the pawn, even after it promotes.",
+    question: "Play a first king step that still catches the pawn, even if it promotes first.",
     kind: "move",
     answers: ["Kf4", "Kf5", "Kf6"],
     why: "Why can three different king moves work?",
@@ -531,13 +531,13 @@ export const prompts: GuidePrompt[] = [
     replies: { Kxf3: "The pawn is free, but leaving g3 opens an escape. Find a check first." },
   },
   {
-    guide: "back-rank", at: "Kxf3 a7 Ra1+", then: "Kh2",
+    guide: "back-rank", at: "Kxf3 Rf7 Ra1+", then: "Kh2",
     kind: "move", answers: ["Kh2"],
     question: "Play White. Can the king escape the same rook check now?",
     cue: "The black king moved one file farther from the edge.",
     why: "Which job did Black abandon?",
-    proof: "The king on f3 no longer covers h2. Taking one pawn cost Black the mating net, and White’s a-pawn is one push from promotion.",
-    marks: "f3g2 a7a8",
+    proof: "The king on f3 no longer covers h2. Taking one pawn cost Black the mating net, and White still has two extra pawns.",
+    marks: "f3g2",
   },
   {
     guide: "tempo", at: "", then: "Ke2",
@@ -547,7 +547,7 @@ export const prompts: GuidePrompt[] = [
     why: "How do you gain time without pushing a pawn?",
     proof: "From e2 the king attacks d3. If Black spends a turn saving the rook, your king has moved closer for free. The pawn on e3 still guards f4.",
     marks: "e2d3 e3f4",
-    replies: { e4: "That leaves f4 without its pawn guard. Look for an active king move.", g5: "That attacks the f6 rook too. Here practise making the king useful without moving a pawn." },
+    replies: { e4: "That leaves f4 without its pawn guard. Look for an active king move.", g5: "That attacks the f6 rook too. Here practice making the king useful without moving a pawn." },
   },
   {
     guide: "tempo", at: "Ke2 Rd7", then: "Rh6",

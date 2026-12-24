@@ -108,21 +108,22 @@ function captureGain(move: Move): number {
 
 function bestRecapture(board: Chess, square: Square): number {
   let best = 0;
-  for (const capture of board.moves({ verbose: true }).filter((move) => move.to === square && move.captured)) {
-    board.move(capture);
-    best = Math.max(best, captureGain(capture) - bestRecapture(board, square));
-    board.undo();
-  }
+  // Only pieces that attack the square can take on it. Asking for every legal move is about ten times slower.
+  const captures = board.attackers(square, board.turn())
+    .flatMap((from) => board.moves({ verbose: true, square: from }))
+    .filter((move) => move.to === square && move.captured);
+  for (const capture of captures) best = Math.max(best, exchange(capture));
   return best;
 }
 
-export function captureExchange(board: Chess, capture: Move): number {
-  board.move(capture);
-  try {
-    return captureGain(capture) - bestRecapture(board, capture.to);
-  } finally {
-    board.undo();
-  }
+/** The move already holds the board after it. Playing it again would first look for every legal move. */
+function exchange(capture: Move): number {
+  return captureGain(capture) - bestRecapture(new Chess(capture.after, { skipValidation: true }), capture.to);
+}
+
+/** What a capture wins once both sides have taken on that square. `capture` is one of `board`'s own moves. */
+export function captureExchange(_board: Chess, capture: Move): number {
+  return exchange(capture);
 }
 
 export function material(board: Chess, attacker: Color): number {

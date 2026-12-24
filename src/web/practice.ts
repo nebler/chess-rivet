@@ -95,7 +95,7 @@ export function practiceHeader(credentials: Credentials) {
   const queue = practiceQueue();
   const due = el("small");
   due.hidden = true;
-  document.querySelector(".page-heading")?.after(queue, due);
+  document.querySelector(".page-heading")?.after(queue);
   // Until the first answer arrives the row keeps its place, so the board below does not jump.
   queue.dataset.pending = "";
   let request = 0;
@@ -107,7 +107,9 @@ export function practiceHeader(credentials: Credentials) {
     if (request === id) {
       const at = data?.retryAt;
       due.hidden = !at;
-      due.textContent = at ? "Next review " + whenDue(at, Date.now()) : "";
+      due.textContent = at ? " · Next review " + whenDue(at, Date.now()) : "";
+      // In the row that already keeps its place, so the board below does not move.
+      queue.append(due);
     }
     return data;
   };

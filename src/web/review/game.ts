@@ -1,3 +1,6 @@
+import { gameNotes } from "../games/Report.ts";
+import { readStory } from "../games/story.ts";
+import { gameUrl, readPly, withList } from "../games/routes.ts";
 import { gradedMistakeLabel, mistakeCounter, vocab } from "../vocab.ts";
 import { Chess } from "chess.js";
 import type { Color, GameRecord } from "../../domain/types.ts";
@@ -13,6 +16,7 @@ import { namesBestMove, practiceAt } from "../practice.ts";
 import { resultLabel } from "../games/copy.ts";
 import { advantage } from "./graphs.ts";
 import { accuracy, block, gradeName, marked, ratingHelp, title } from "./ui.ts";
+import { why } from "./why.ts";
 
 type Move = Pick<ReviewedMove, "moveNumber" | "from" | "to" | "color" | "san" | "fenBefore" | "fenAfter">;
 type Player = { name: string; rating: number | null };
@@ -35,6 +39,7 @@ function replay(game: GameRecord) {
 function playerRow(player: Player, color: Color, owner: Color) {
   const square = el("i");
   square.dataset.color = color;
+  square.setAttribute("role", "img");
   square.setAttribute("aria-label", title(color));
   const label = el("b", player.name);
   label.title = player.name;
@@ -89,8 +94,9 @@ function guide() {
   }
   const details = el("details", el("summary", "Grades and controls"), block("help", grades,
     el("p", "Win chance is the engine’s estimate of how likely you are to win. Accuracy measures how well your moves kept that chance."),
-    el("p", "Green shows the best move, grey the move played and red the reply. Drag a piece or tap two squares to try another move."),
-    el("p", "Numbers on the graph rank your biggest mistakes. The mistake buttons include mistakes, blunders and missed wins, and skip inaccuracies."),
+    el("p", "The number by the board counts in pawns. Plus means White is ahead, minus means Black is. M3 means White can force mate in 3, -M3 means Black can."),
+    el("p", "Green shows the best move, grey the move played and red their best reply. Drag a piece or tap two squares to try another move."),
+    el("p", "The graph numbers your mistakes in game order. A square marks the biggest drop. The mistake buttons include mistakes, blunders and missed wins, and skip inaccuracies."),
     el("p", "Select a move on the graph or use ← and → to step, Home and End to jump, M for your next mistake and Shift + M for the previous one.")));
   details.className = "rv-guide";
   details.name = "review-help";
@@ -100,7 +106,7 @@ function guide() {
 function forcedReason(move: ReviewedMove) {
   return new Chess(move.fenBefore).moves().length === 1
     ? "No other move is legal."
-    : "Every other move drops the win chance by at least 25 points to 20% or less.";
+    : "Any other move drops this side’s win chance to 20% or less.";
 }
 
 function gradeTitle(move: ReviewedMove) {
@@ -130,8 +136,11 @@ function caption(move: Move | undefined, info: ReviewedMove | undefined, owner: 
   const sentence = note || forced || (info.grade === "book" ? "This move follows a known opening."
     : `Your win chance ${before === after ? "stayed at " + after : "went from " + before + " to " + after}.`);
 
-  const why = label?.split(" · ")[1];
-  const context = [title(info.color), why, note && `${vocab.winChance} ${before} → ${after}`].filter(Boolean).join(" · ");
+  const mine = info.color === owner;
+  const cause = label?.split(" · ")[1];
+  // Say whose move it was and whose chance the number is. A mistake by the opponent raises yours.
+  const context = [mine ? "Your move" : "Their move", cause,
+    note && `${mine ? vocab.winChance : "Your " + vocab.winChance.toLowerCase()} ${before} → ${after}`].filter(Boolean).join(" · ");
   line.append(block("swing", el("span", context), progress), el("p", sentence));
   return line;
 }
@@ -143,30 +152,40 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
   let report: GameReviewResult | undefined;
   let saved: GameReview | null = null;
   let chart: ReturnType<typeof advantage> | undefined;
+  let notes: ReturnType<typeof gameNotes> | undefined;
   let moments: readonly number[] = [];
-  let current = -1;
+  const params = new URLSearchParams(location.search);
+  const target = readPly(params.get("ply"));
+  const requested = target !== undefined && target < moves.length ? target : undefined;
+  const start = params.get("position") === "start" && requested === undefined;
+  let current = requested ?? -1;
   let navigated = false;
   let played = false;
   const revealed = new Set<number>();
+  // Worked out when a move is first shown, before any practice answer is filtered out of it.
+  const reasons = new Map<number, string | null>();
   let conceal = false;
   let visible: ReviewedMove | undefined;
 
   // The opponent's best reply can be the very next puzzle. Earlier variations
   // and neighbouring notes can name the same solution too. Filter once, before
   // creating any labels, arrows, autoplay timers or variation controls.
+  const protectedMoves = new Map<number, { best: string | null; threat?: string | undefined }>();
+  function hiddenAnswers() {
+    return [...protectedMoves].filter(([ply]) => !revealed.has(ply));
+  }
   function withoutAnswers(move: ReviewedMove): ReviewedMove {
-    const hidden = (saved?.practiceMoments ?? saved?.moments ?? []).filter(m =>
-      !revealed.has(m.ply) && !saved?.fixedPlies?.includes(m.ply) && isTrainableMoment(m));
+    const hidden = hiddenAnswers();
     if (!hidden.length) return move;
-    const leaks = (text: string) => hidden.some(m => namesBestMove(text, m.bestSan));
-    const beforePuzzle = hidden.some(m => m.ply === move.ply + 1);
+    const leaks = (text: string) => hidden.some(([, m]) => namesBestMove(text, m.best) || namesBestMove(text, m.threat));
+    const beforePuzzle = hidden.some(([ply]) => ply === move.ply + 1);
     // Keep a harmless prefix playable, especially after an explicit reveal.
     const safeLine = (line: readonly string[]) => {
       const stop = line.findIndex((san, i) => !(i === 0 && revealed.has(move.ply)) && leaks(san));
       return stop < 0 ? line : line.slice(0, stop);
     };
     const hideBest = !conceal && !revealed.has(move.ply) && move.best && leaks(move.best.san);
-    const hideReply = conceal || beforePuzzle || (move.reply && leaks(move.reply.san));
+    const hideReply = conceal || beforePuzzle || (move.reply && !revealed.has(move.ply) && leaks(move.reply.san));
     return {
       ...move,
       note: conceal || beforePuzzle || move.note && leaks(move.note) ? null : move.note,
@@ -179,7 +198,7 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
   let playback: number | undefined;
   let resume: (() => void) | undefined;
 
-  const back = link("← Back to Review", "/review");
+  const back = link("← Games", withList("/games", params));
   const opening = el("span", game.opening || vocab.review);
   opening.title = opening.textContent!;
   const top = block("top", back, opening, el("strong", resultLabel[game.result]));
@@ -211,22 +230,29 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
   });
   const labels = block("labels", el("div", "White"), el("div", "Black"));
   const moveTable = block("table", labels, list);
-  const toggle = button("Show move played", () => {
-    played = !played;
-    showBoard();
-    if (played && visible?.reply && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      // Leave the actual position and red arrow visible before previewing the reply.
-      playback = window.setTimeout(() => playLine(true), 1400);
-    }
-  });
-  toggle.classList.add("rv-toggle");
-  const play = button("", () => playLine());
+  const position = el("strong");
+  position.setAttribute("aria-live", "polite");
+  const before = button("Before", () => present(undefined, false));
+  const after = button("Played", () => present(undefined, true));
+  const switcher = block("tabs", before, after);
+  switcher.setAttribute("role", "group");
+  switcher.setAttribute("aria-label", "Board position");
+  const state = block("position", position, switcher);
+  const play = button("", () => playLine(played));
   play.classList.add("rv-play");
   const variation = block("variation");
   const alternative = block("matched");
   const previous = button("‹", () => step(-1));
   const next = button("›", () => step(1));
-  const explore = explorer(credentials, stage, ownerColor, meter, text, previous, next, () => {
+  const explore = explorer(credentials, stage, ownerColor, meter, text, previous, next, fen => {
+    // Replaying the game in Explore can reach the same unanswered exercise.
+    const placement = fen.split(" ", 4).join(" ");
+    const matches = (position?: string) => position?.split(" ", 4).join(" ") === placement;
+    return hiddenAnswers().some(([ply, answer]) => matches(moves[ply]?.fenBefore) ||
+      (!!answer.threat && matches(moves[ply]?.fenAfter)));
+  }, label => {
+    position.textContent = label;
+    switcher.hidden = true;
     navigated = true;
     clearTimeout(playback);
     resume = undefined;
@@ -234,6 +260,11 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
   }, () => {
     explore.stop();
     present(undefined, played);
+  });
+
+  const tryMove = uiButton("Explore", () => {
+    explore.open();
+    revealBoard();
   });
 
   function step(direction: number) {
@@ -251,7 +282,7 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
     control.setAttribute("aria-label", name);
     control.setAttribute("aria-keyshortcuts", key);
   }
-  body.replaceChildren(block("game", top, above.row, board, below.row, controls, block("side", text, graph, moveTable), help));
+  body.replaceChildren(block("game", top, above.row, state, board, controls, below.row, block("side", text, graph, moveTable), help));
 
   function revealBoard() {
     if (matchMedia("(max-width: 860px)").matches && board.getBoundingClientRect().top < 0) {
@@ -264,20 +295,20 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
     const target = direction > 0
       ? moments.find(ply => ply > current) ?? moments[0]!
       : moments.findLast(ply => ply < current) ?? moments.at(-1)!;
-    go(target);
+    go(target, false);
     revealBoard();
   }
 
-  function go(index: number) {
+  function go(index: number, actual = true) {
     navigated = true;
-    if (index < -1 || index >= moves.length || (current === index && !explore.active && !variation.childElementCount && stage.fen === moves[index]?.fenAfter)) return;
+    if (index < -1 || index >= moves.length || (actual && current === index && !explore.active && !variation.childElementCount && stage.fen === moves[index]?.fenAfter)) return;
     const old = moveButtons[current] ?? list;
     old.removeAttribute("aria-current");
     old.tabIndex = -1;
-    const reverse = current === index + 1 && !explore.active ? moves[current] : undefined;
+    const reverse = played && current === index + 1 && !explore.active ? moves[current] : undefined;
     explore.stop();
     current = index;
-    present(reverse, true);
+    present(reverse, actual);
   }
 
   function playLine(preview = false) {
@@ -311,6 +342,7 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
       }
       stage.clear();
       stage.step(steps[i]!);
+      position.textContent = "Engine line · " + label.textContent;
       explore.enable();
       explore.evaluate();
       const next = steps[i + 1];
@@ -334,13 +366,24 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
     variation.replaceChildren();
     const move = moves[current];
     const info = visible;
-    const compare = info?.best && !played && (marked(info.grade) || info.lesson || conceal || revealed.has(current));
+    const compare = !!move && !played;
+    switcher.hidden = !move;
+    before.setAttribute("aria-pressed", String(compare));
+    after.setAttribute("aria-pressed", String(!compare));
+    position.textContent = !move ? "Starting position" : compare
+      ? (move.color === ownerColor ? "Before your move" : "Before their move") + " · " + title(move.color) + " to play"
+      : "Played: " + moveNumberText(move.moveNumber, move.color) + move.san;
+    if (report || navigated) {
+      const route = withList(move ? gameUrl(game.gameId, current, played) : gameUrl(game.gameId) + "&position=start", params);
+      if (location.pathname + location.search !== route) history.replaceState(history.state, "", route);
+    }
+    chart?.show(current, compare);
     stage.clear();
-    if (compare && info.best) {
-      if (stage.fen === info.fenAfter) stage.step(new Chess(info.fenBefore).move(info.san), true);
-      else stage.set(info.fenBefore);
-      stage.arrow(info.from, info.to, "played", { thin: true });
-      if (!conceal) stage.arrow(info.best.from, info.best.to, "good");
+    if (compare) {
+      if (stage.fen === move.fenAfter) stage.step(new Chess(move.fenBefore).move(move.san), true);
+      else stage.set(move.fenBefore);
+      stage.arrow(move.from, move.to, "played", { thin: true });
+      if (!conceal && info?.best) stage.arrow(info.best.from, info.best.to, "good");
     } else {
       if (reverse) stage.step(new Chess(reverse.fenBefore).move(reverse.san), true);
       else if (move && stage.fen !== move.fenAfter) stage.step(new Chess(move.fenBefore).move(move.san));
@@ -349,8 +392,7 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
     }
     explore.enable();
     if (info) stage.badge(info.to, info.grade);
-    if (played && info?.reply) stage.arrow(info.reply.from, info.reply.to, "threat");
-    toggle.textContent = played ? "Compare moves" : "Show move played";
+    if (!conceal && played && info?.reply) stage.arrow(info.reply.from, info.reply.to, "threat");
     const suggestion = conceal ? null : played ? info?.reply : info?.best;
     alternative.hidden = !played || conceal || !info?.best;
     alternative.textContent = !alternative.hidden && info?.best ? "Best move · " + info.best.san : "";
@@ -360,18 +402,18 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
     const white = info ? (compare ? info.whiteBefore : info.whiteAfter) : report?.moves[0]?.whiteBefore;
     const score = compare ? report?.moves[current - 1]?.evalAfter : info?.evalAfter;
     if (white === undefined || !score) explore.evaluate();
-    else meter(ownerColor === "white" ? white : 100 - white, score);
+    else meter(ownerColor === "white" ? white : 100 - white, score.replace("M0", "#"));
   }
 
   function present(reverse?: Move, actual = false) {
     const raw = report?.moves[current];
     const exercise = raw?.color === ownerColor && saved
       ? practiceAt(saved.practiceMoments ?? saved.moments, raw.ply, raw.fenBefore, raw.uci) : undefined;
-    conceal = Boolean(exercise?.lesson && !saved?.fixedPlies?.includes(current) && !revealed.has(current));
-    const info = visible = raw && withoutAnswers(raw);
-    played = Boolean(actual && info?.best && (marked(info.grade) || info.lesson || exercise?.lesson));
+    conceal = !revealed.has(current) && protectedMoves.has(current);
+    if (raw && !reasons.has(raw.ply)) reasons.set(raw.ply, why(raw, ownerColor));
+    const info = visible = raw && withoutAnswers({ ...raw, note: reasons.get(raw.ply) ?? null });
+    played = actual || !moves[current];
     showBoard(reverse);
-    chart?.show(current);
     const summary = report?.summary;
     const rank = moments.indexOf(current);
     const savedMove = exercise?.moment;
@@ -386,20 +428,41 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
       if (note) note.append(note.textContent ? " " : "", result);
       else description.append(el("p", result));
     }
-    if (rank >= 0 || exercise?.moment) description.append(exercise?.action ?? el("small", "Couldn’t load practice positions."));
+    const drill = block("drill");
+    if (rank >= 0 || exercise?.moment || (!saved && raw?.lesson)) {
+      const action = exercise?.action ?? button("Retry loading practice positions", () => location.reload());
+      if (action instanceof HTMLAnchorElement) {
+        const url = new URL(action.href);
+        url.searchParams.set("game", game.gameId);
+        url.searchParams.set("ply", String(current));
+        if (played) url.searchParams.set("position", "played");
+        const next = moments.find(ply => ply > current) ?? moments[0];
+        if (next !== undefined && next !== current) url.searchParams.set("nextPly", String(next));
+        action.href = withList(url.pathname + url.search, params);
+      }
+      drill.append(action);
+    }
+    const actions = block("actions");
+    if (game.result === "loss" && saved && info?.color === ownerColor && (rank >= 0 || exercise?.moment)) {
+      const query = new URLSearchParams({ view: "moment", game: game.gameId, ply: String(current), hash: saved.game.pgnHash });
+      drill.append(link("Open lesson", "/analysis?" + query, "review-link"));
+    }
+    if (drill.childElementCount) description.append(drill);
     if (conceal && info?.best) {
-      description.append(uiButton("Show best move", () => {
+      actions.append(uiButton("Show best move", () => {
         revealed.add(current);
+        notes?.update(revealed);
         present();
         play.focus({ preventScroll: true });
       }, "quiet"));
     } else if (info?.best) {
-      const compare = marked(info.grade) || info.lesson || exercise?.lesson;
-      if (compare) description.append(alternative);
-      description.append(compare ? block("actions", play, toggle) : block("actions", play), variation);
+      if (played) description.append(alternative);
+      actions.append(play);
     } else if (info && raw?.best === null && !conceal) {
       description.append(block("matched", "Best move · " + info.san));
     }
+    if (!new Chess(stage.fen).isGameOver()) actions.append(tryMove);
+    if (actions.childElementCount) description.append(actions, variation);
     text.replaceChildren(description);
     previous.disabled = current === -1;
     next.disabled = current === moves.length - 1;
@@ -461,7 +524,7 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
   stage.el.onpointercancel = () => { touch = undefined; };
 
   // Keep the position if the owner started stepping while the review ran.
-  if ("pgn" in data) present();
+  if ("pgn" in data) present(undefined, params.get("position") === "played");
   let sample: { time: number; done: number } | undefined;
   return {
     graph,
@@ -493,10 +556,29 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
       below.update(result);
       help.lastElementChild!.before(ratingHelp(result.gameRatingFit));
       moments = result.summary.moves.map(m => m.ply);
+      if (saved) {
+        for (const m of saved.practiceMoments ?? saved.moments) {
+          const move = result.moves[m.ply];
+          if (move?.fenBefore !== m.fen || move.uci !== m.playedUci ||
+              saved.fixedPlies?.includes(m.ply) || !isTrainableMoment(m)) continue;
+          const story = readStory(m, ownerColor);
+          protectedMoves.set(m.ply, { best: m.bestSan, threat: story?.guarded ? story.reply?.san : undefined });
+        }
+        notes = gameNotes(saved, ply => { go(ply, false); board.scrollIntoView({ block: "center" }); });
+        notes.update(revealed);
+        body.append(notes.section);
+      } else {
+        // A missing or stale practice response must not expose the solution.
+        // Grades still identify the bank lessons and scan-only mistakes.
+        for (const move of result.moves) {
+          if (move.color !== ownerColor || (!move.lesson && !moments.includes(move.ply))) continue;
+          protectedMoves.set(move.ply, { best: move.best?.san ?? null, threat: move.reply?.san });
+        }
+      }
       labels.children[0]!.append(counts(result.white));
       labels.children[1]!.append(counts(result.black));
       chart = advantage(result, go, revealBoard);
-      graph.replaceChildren(block("legend", el("b", vocab.winChance), el("span", title(ownerColor) + " above"), chart.readout), chart.area);
+      graph.replaceChildren(block("legend", el("b", "Played game"), el("span", vocab.winChance), chart.readout), chart.area);
       result.moves.forEach((move, i) => {
         const step = moveButtons[i]!;
         step.tabIndex = -1;
@@ -505,8 +587,12 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
         step.setAttribute("aria-label", `${move.moveNumber} ${move.color} ${move.san}, ${step.title}`);
       });
       // Open on the move every page leads with: the primary lesson, else the biggest mistake.
-      if (!navigated) current = result.summary.primary ?? result.summary.biggest ?? 0;
-      if (!explore.active) present(undefined, navigated);
+      const legacy = /^#moment-(\d+)$/.exec(location.hash);
+      const oldMoment = legacy && saved ? (saved.practiceMoments ?? saved.moments)
+        .toSorted((a, b) => a.ply - b.ply)[Number(legacy[1]) - 1]?.ply : undefined;
+      if (!navigated) current = start ? -1 : requested ?? oldMoment ?? result.summary.primary ?? result.summary.biggest ?? 0;
+      if (!explore.active) present(undefined, navigated ? played : params.get("position") === "played");
+      else chart.show(current, !played);
     },
   };
 }

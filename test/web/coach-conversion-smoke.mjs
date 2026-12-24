@@ -133,13 +133,20 @@ async function run(label, viewport) {
   await play("Kd2", shrink.fen);
   await until("one of the fastest wins");
   assert.doesNotMatch(await text(), /first try missed/);
+  await press("Hint");
+  assert.equal((await p.$$(".cs-kq .an-knight-arrow")).length, 1, "idea draws the knight distance");
+  await press("Show move");
+  await until("b1 → d3");
+  assert.equal((await p.$$(".cs-kq .an-arrow.t-good")).length, 1, "second hint points to the move");
+  await press("Hide hint");
+  assert.equal(await shaded(), 35);
   await play("Qd3", shrink.fen);
-  await until("Correct · Qd3");
+  await until("Found with a hint · Qd3");
   assert.match(await text(), /shrinks the box from 35 to 16 squares/);
   await geometry("shrink-answer");
   let pos = defend(new Chess(shrink.fen).move("Qd3").after).after;
   await press("See Black’s reply");
-  await until("move 2 of 2");
+  await until("2/2");
   const tight = answers(pos, "shrink")[0].move.san;
   await play(tight, pos);
   await until("Correct · " + tight);
@@ -158,6 +165,8 @@ async function run(label, viewport) {
   });
   assert.equal(covered, false, label + ": wrong-try note hidden");
   await geometry("spare-trap");
+  assert.equal(await traps(), 3, "the attempted stalemate covers all exits");
+  await press("Try again");
   await play("Kb2", spare.fen);
   await until("Found on try 2 · Kb2");
   assert.ok((await traps()) >= 1, "the stalemate square stays marked");
@@ -169,6 +178,7 @@ async function run(label, viewport) {
   await until(king.question);
   await play("Qf6", king.fen);
   await until("cannot mate alone");
+  await press("Try again");
   pos = king.fen;
   for (let round = 0; round < king.rounds; round++) {
     const step = answers(pos, "king")[0].move.san;
@@ -177,7 +187,7 @@ async function run(label, viewport) {
     if (round + 1 < king.rounds) {
       pos = defend(new Chess(pos).move(step).after).after;
       await press("See Black’s reply");
-      await until("move " + (round + 2) + " of " + king.rounds);
+      await until((round + 2) + "/" + king.rounds);
     }
   }
   await geometry("king-answer");
@@ -187,6 +197,14 @@ async function run(label, viewport) {
   await until(mate.question);
   await play("Qh7", mate.fen);
   await until("take your queen");
+  assert.equal((await p.$$(".cs-kq .an-arrow.t-threat")).length, 1);
+  await press("See Kxh7");
+  await until("Only the kings remain");
+  await press("Try again");
+  await press("Hint");
+  await until("guards g7");
+  await press("Show move");
+  await until("e7 → g7");
   await play("Qg7", mate.fen);
   await until("is checkmate");
   await geometry("mate-answer");
@@ -197,10 +215,15 @@ async function run(label, viewport) {
   pos = GAME;
   const best = mateIn(GAME);
   await play("Kf6", pos);
-  await until("Stalemate. Taken back.");
+  await until("Stalemate · Draw");
   await geometry("practice-slip");
+  await press("Try again");
   await press("Hint");
-  await until("Hints are counted");
+  await until("Show move");
+  await press("Show move");
+  await press("Hide box");
+  assert.equal(await shaded(), 0);
+  assert.equal((await p.$$(".cs-kq .an-arrow.t-good")).length, 1, "box toggle preserves the hint");
   for (let i = 0; i < best; i++) {
     const g = grade(pos).find((x) => x.grade === "best" || x.grade === "mate");
     await play(g.move.san, pos);

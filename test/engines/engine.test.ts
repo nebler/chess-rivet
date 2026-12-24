@@ -623,3 +623,38 @@ it("reuses exact judge searches and separates history, forced moves and budgets"
   await engine.evaluate({ ...request, searchNodes: 2_000 });
   expect(engine.evaluationStats()).toEqual({ hits: 2, cached: 5, submitted: 5 });
 });
+
+it("joins an identical judge search that is running, and searches again if that one fails", async () => {
+  const engine = makeService();
+  const request = { fen: "startpos", searchNodes: 60_000 };
+  const ahead = engine.evaluateAhead(request);
+  const [spare, answer] = await Promise.all([ahead, engine.evaluate({ ...request, lane: "judge" })]);
+  expect(answer).toBe(spare);
+  expect(engine.evaluationStats()).toEqual({ hits: 1, cached: 1, submitted: 1 });
+  // A judge worker was started for the answer that follows, next to the spare one.
+  expect(engine.getWorkerPids()).toHaveLength(2);
+
+  const long = { fen: OPEN_GAME_FEN, searchNodes: 50_000_000 };
+  const cut = engine.evaluateAhead({ ...long, deadlineMs: 400 });
+  const joined = engine.evaluate({ ...long, lane: "judge", deadlineMs: 900 });
+  await expect(cut).rejects.toThrow("deadline");
+  await expect(joined).rejects.toThrow("deadline");
+  expect(engine.evaluationStats().submitted).toBe(3);
+  await engine.close();
+  await expect(engine.evaluateAhead(request)).rejects.toThrow();
+}, 30_000);
+
+it("stops idle processes, keeps the answers, and starts again for the next search", async () => {
+  const engine = makeService({ lanes: { judge: { concurrency: 2, idleMs: 300 } } });
+  const request = { fen: "startpos", lane: "judge" as const, searchNodes: 1_000 };
+  const first = await engine.evaluate(request);
+  const long = engine.evaluate({ ...request, searchNodes: 400_000 });
+  // A search that takes longer than the idle time is never cut off.
+  expect((await long).nodes).toBeGreaterThan(300_000);
+  expect(engine.getWorkerPids("judge")).toHaveLength(1);
+  await expect.poll(() => engine.getWorkerPids("judge"), { timeout: 3_000 }).toEqual([]);
+  expect(await engine.evaluate(request)).toBe(first);
+  expect(engine.getWorkerPids("judge")).toEqual([]);
+  expect((await engine.evaluate({ ...request, history: ["e2e4"] })).nodes).toBeGreaterThan(0);
+  expect(engine.stats().judge.restarts).toBe(0);
+}, 30_000);

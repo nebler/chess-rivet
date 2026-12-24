@@ -5,11 +5,10 @@ import type { BlitzPuzzle } from "../../puzzles/blitz.ts";
 import { playSound } from "../boardTools.ts";
 import { blitzTurn, moveSeconds } from "../../puzzles/blitz-clock.ts";
 import { reportUrl } from "../games/copy.ts";
-import { ownerJson, puzzleUnavailable, type Credentials } from "../games/api.ts";
-import { Stage, pieceImage, type MoveRef } from "../analysis/shared/stage.ts";
-import { PIECE, moveCaption } from "../moveCaption.ts";
-import { immediate } from "../analysis/shared/lesson.ts";
-import { forkExample } from "./combination.ts";
+import { ownerJson, PATIENCE_MS, puzzleUnavailable, type Credentials } from "../games/api.ts";
+import { Stage, wait, pieceImage, type MoveRef } from "../analysis/shared/stage.ts";
+import { PIECE } from "../moveCaption.ts";
+import { gameLabel, leadIn, markMove, nextStep, outcome, punish, resultCard } from "./line.ts";
 import { mateDiagram } from "./mate.ts";
 import { takeTurn } from "../rematch/studies.ts";
 import { errorState, loadingState } from "../ui/state.ts";
@@ -59,7 +58,7 @@ async function checkMove(credentials: Credentials, puzzle: BlitzPuzzle, candidat
   const response = await fetch(`/api/players/${encodeURIComponent(credentials.player)}/drills/blitz/check`, {
     method: "POST", headers: { authorization: `Bearer ${credentials.token}`, "content-type": "application/json" },
     body: JSON.stringify({ fen: puzzle.fen, solution: puzzle.solution, move: candidate.lan }),
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(PATIENCE_MS),
   });
   const verdict = await response.json();
   if (!response.ok || typeof verdict.accepted !== "boolean") throw Error();
@@ -70,37 +69,6 @@ interface Result {
   puzzle: BlitzPuzzle;
   played: Move | null;
   result: "correct" | "miss" | "timeout";
-}
-
-function showAnswer(stage: Stage, move: Move, solution: boolean) {
-  stage.clear();
-  stage.wash(move.from, move.to);
-  const board = new Chess(move.after);
-  const mate = mateDiagram(board);
-  const tone = solution ? "good" : "threat";
-  if (mate) {
-    stage.trace(move.from, move.to);
-    stage.check(mate.king);
-    for (const at of mate.checkers) stage.arrow(at, mate.king, tone, { stopShort: true });
-    for (const at of mate.marked) stage.ring(at, "played");
-    for (const at of mate.coveredRank) stage.tag(at, "×", "played");
-    if (!mate.backRank || !mate.coveredRank.length) return mate.text;
-    return `Back-rank mate. The ${mate.piece} covers ${mate.coveredRank.join(" and ")}. Pawns block the rest.`;
-  }
-  if (board.isCheck()) {
-    const king = board.board().flat().find(p => p?.color === board.turn() && p.type === "k");
-    if (king) stage.check(king.square);
-  }
-  const cue = immediate(board, move, move.color);
-  if (cue.from && cue.targets.length > 1) {
-    for (const to of cue.targets) {
-      if (board.get(cue.from)?.type === "n") stage.knightArrow(cue.from, to, tone);
-      else stage.arrow(cue.from, to, tone, { stopShort: true });
-    }
-    return cue.text;
-  }
-  stage.arrow(move.from, move.to, tone);
-  return moveCaption(move, move.color);
 }
 
 export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
@@ -133,7 +101,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   const example = new Chess("1k6/ppp5/8/8/8/8/5PP1/6KR w - - 0 1");
   const demo = example.move("Rh8#");
   preview.set(demo.after);
-  showAnswer(preview, demo, true);
+  markMove(preview, demo, demo.color);
   preview.el.setAttribute("aria-label", "Example only. The rook gives back-rank mate.");
   board.append(preview.el, node("span", "blitz-example", "Example · Back-rank mate"));
   const clock = node("div", "blitz-clock");
@@ -201,99 +169,82 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   const compare = node("div", "blitz-compare puzzle-actions puzzle-lines");
   compare.setAttribute("role", "group");
   compare.setAttribute("aria-label", "Compare moves");
-  const line = node("div", "blitz-example-line tactic-steps");
+  const line = node("div", "blitz-example-line line-result");
   line.setAttribute("role","group");
-  line.setAttribute("aria-label","Example line");
+  line.setAttribute("aria-label","Puzzle line");
   panel.insertBefore(compare, button);
   panel.insertBefore(line, button);
 
   function review(stage: Stage, { puzzle, played, result }: Result, reveal = false) {
-    const expected = new Chess(puzzle.fen).move(puzzle.solution);
     const correct = result === "correct";
-    const solution = correct && played ? played : expected;
-    const label = `Solution ${solution.san} from ${solution.from} to ${solution.to}`;
+    const solution = correct && played ? played : new Chess(puzzle.fen).move(puzzle.solution);
     const mine = node("button", "", "Your move");
     const best = node("button", "", "Show solution");
-    function display(own: boolean) {
+    async function display(own: boolean) {
+      const current = ++version;
+      const active = () => current === version && stage.el.isConnected;
       stage.playable(null);
       const shown = own && played ? played : solution;
-      if (stage.fen !== shown.after) {
-        stage.set(puzzle.fen);
-        void stage.play(shown);
-      }
-      const why = showAnswer(stage, shown, !own);
       line.replaceChildren();
-      const example = !own && forkExample(shown);
-      if (example) {
-        const { reply, take } = example;
-        const moves = [shown, reply, take];
-        const showStep = (at: number) => {
-          const keyboard = line.querySelector(":focus-visible") || stage.el.querySelector(":focus-visible");
-          stage.playable(null);
-          const step = moves[at]!;
-          title.textContent = at === 0 ? (correct ? "Correct · " : "Solution · ") + shown.san
-            : (at === 1 ? "One reply · " : "Capture · ") + step.san;
-          status.dataset.verdict = !at && correct ? "correct" : "solution";
-          if (stage.fen !== step.before) stage.set(step.before);
-          void stage.play(step);
-          stage.clear();
-          stage.wash(step.from, step.to);
-          if (!at) hint.textContent = showAnswer(stage, shown, true);
-          else if (at === 1) {
-            hint.textContent = "The king moved. Try the capture on the board, or reveal it below.";
-            stage.playable({ color: take.color, onMove: move => {
-              if (move.from === take.from && move.to === take.to) return showStep(2);
-              stage.set(reply.after);
-              stage.wash(reply.from, reply.to);
-              stage.ring(take.to, "good");
-              hint.textContent = `Look for the ${PIECE[take.captured!]} on ${take.to}. Your score stays the same.`;
-            }});
-            if (keyboard) focusBoard();
-          } else {
-            hint.textContent = `In this line your ${PIECE[take.piece]} takes the ${PIECE[take.captured!]} on ${take.to}.`;
-            if (take.piece === "n") stage.knightArrow(take.from, take.to, "good");
-            else stage.trace(take.from, take.to);
-          }
-          if (at !== 1) stage.el.setAttribute("aria-label", step.san + ". " + hint.textContent);
-          line.querySelector("button:last-child b")!.textContent = at === 2 ? take.san : "Reveal";
-          [...line.children].forEach((el, i) => {
-            el.setAttribute("aria-pressed", String(i === at));
-            el.classList.toggle("tactic-forward", i === at + 1);
-          });
-          if (keyboard && at === 2) line.querySelector<HTMLButtonElement>("button:last-child")?.focus();
-        };
-        ["Fork", "King moves", "Capture"].forEach((label, i) => {
-          const part = node("button", i === 1 ? "tactic-forward" : "");
-          part.append(node("span", "", label), node("b", "", i === 2 ? "Reveal" : moves[i]!.san));
-          part.setAttribute("aria-pressed", String(!i));
-          part.onclick = () => showStep(i);
-          line.append(part);
-        });
-      }
       mine.setAttribute("aria-pressed", String(own));
       best.setAttribute("aria-pressed", String(!own));
       if (!own) best.textContent = "Solution";
       status.dataset.verdict = correct ? "correct" : own ? "miss" : "solution";
-      title.textContent = correct ? "Correct · " + solution.san
-        : result === "timeout" ? "Time’s up · " + solution.san
-        : own ? "Missed with " + shown.san : "Solution · " + solution.san;
-      hint.textContent = why;
-      if (own && played && result === "miss" && expected.san.endsWith("#")) {
-        const after = new Chess(played.after);
-        const reason = after.isStalemate() ? "draws by stalemate"
-          : after.isCheck() ? "gives check, but they can escape" : "gives no check";
-        hint.textContent = `That move ${reason}.`;
+      const heading = correct ? "Correct" : result === "timeout" ? "Time’s up" : own ? "Miss" : "Solution";
+      title.textContent = heading + " · " + shown.san;
+      if (stage.fen !== shown.after) {
+        stage.set(puzzle.fen);
+        await stage.play(shown);
+        if (!active()) return;
       }
-      stage.el.setAttribute("aria-label", result === "miss" && played
-        ? `Your answer was ${played.san} from ${played.from} to ${played.to}.${own ? "" : " " + label}` : label);
+      hint.textContent = markMove(stage, shown, shown.color, own);
+      try {
+        if (own) {
+          const reason = await punish(stage, credentials, shown, [], active);
+          if (!reason || !active()) return;
+          title.textContent = reason.title;
+          hint.textContent = reason.text;
+        } else {
+          const moves = [shown];
+          let rest = puzzle.line?.[0]?.uci === shown.lan ? puzzle.line.slice(1) : [];
+          for (;;) {
+            const next = await nextStep(credentials, moves, rest);
+            if (!active() || !next.length) break;
+            const move = new Chess(stage.fen).move(next[0]!.uci);
+            await wait(255);
+            if (!active()) return;
+            stage.clear();
+            await stage.play(move, true, 205);
+            if (!active()) return;
+            title.textContent = (move.color === shown.color ? "Follow-up" : "Their reply") + " · " + move.san;
+            hint.textContent = markMove(stage, move, shown.color);
+            moves.push(move);
+            rest = next.slice(1);
+          }
+          if (!active()) return;
+          const payoff = outcome(moves);
+          // Nobody won anything on a miss or a timeout. Credit the move, not the player.
+          title.textContent = heading + " · " + (correct ? payoff.title
+            : payoff.title.replace(/^You (win|save)/, (_, verb) => shown.san + " " + verb + "s"));
+          hint.textContent = payoff.text;
+          resultCard(stage, moves, line);
+        }
+        stage.el.setAttribute("aria-label", title.textContent + ". " + hint.textContent);
+      } catch {
+        if (!active()) return;
+        hint.textContent = "Couldn’t load the reply. Your score is saved for this round.";
+        const again = node("button", "control", "Retry line");
+        again.onclick = () => void display(own);
+        line.replaceChildren(again);
+      }
     }
     compare.replaceChildren();
     if (result === "miss" && played) {
-      mine.onclick = () => display(true);
-      best.onclick = () => display(false);
+      mine.onclick = () => void display(true);
+      best.onclick = () => void display(false);
       compare.append(mine, best);
     }
-    display(!reveal && result === "miss" && Boolean(played));
+    return display(!reveal && result === "miss" && Boolean(played));
   }
 
   const retry = node("button", "control", "Retry untimed");
@@ -483,8 +434,8 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     inspect(first < 0 ? results.length - 1 : first);
   }
 
-  function start() {
-    ++version;
+  async function start() {
+    const current = ++version;
     tools.replaceChildren();
     line.replaceChildren();
     compare.replaceChildren();
@@ -505,7 +456,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     delete status.dataset.verdict;
     title.textContent = "Find the best move";
     hint.textContent = keyboard ? keys.textContent : "Play one move on the board.";
-    source.textContent = "";
+    source.textContent = puzzle.source === "own" ? gameLabel(puzzle) : "";
     const pawn = pieceImage(color, "p");
     pawn.className = "blitz-pawn";
     turn.replaceChildren(pawn, color === "w" ? "White to move" : "Black to move");
@@ -513,6 +464,12 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     button.hidden = true;
     root.dataset.state = "playing";
     board.replaceChildren(stage.el);
+    clock.classList.remove("urgent");
+    fill.style.transform = "scaleX(1)";
+    seconds.textContent = duration.toFixed(1);
+    root.scrollIntoView({ block: "nearest", behavior: "instant" });
+    await leadIn(stage, puzzle.leadIn, true);
+    if (current !== version || !stage.el.isConnected) return;
     stage.playable({ color, onMove: answer });
     if (keyboard) focusBoard();
     root.scrollIntoView({ block: "nearest", behavior: "instant" });
@@ -575,7 +532,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
         void check();
       } else finish(outcome.result);
 
-      function finish(result: "correct" | "miss" | "timeout") {
+      async function finish(result: "correct" | "miss" | "timeout") {
         const correct = result === "correct";
 
         button.onclick = start;
@@ -586,11 +543,13 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
         mark.className = result + " current";
         mark.textContent = correct ? "✓" : result === "timeout" ? "◷" : "×";
         root.dataset.state = result;
-        review(stage, item);
+        const playback = review(stage, item);
         source.textContent = sourceNote(puzzle);
         score.textContent = solved + " correct";
         index++;
         if (index === puzzles.length) {
+          await playback;
+          if (!stage.el.isConnected) return;
           best = Math.max(solved, best);
           const next = nextLevel(level, solved);
           let adjustment = "";

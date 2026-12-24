@@ -1,4 +1,7 @@
-import { ownerJson, type Credentials, type GameReview } from "../games/api.ts";
+import { ownerJson, type Credentials, type GameReview, type ImportProgress } from "../games/api.ts";
+import { practiceQueue, showQueue } from "../practice.ts";
+import type { PlayerProgress } from "../../progress/query.ts";
+import { importStatus } from "../games/Overview.ts";
 import { loadingState } from "../ui/state.ts";
 import type { ReviewIndex, ReviewState } from "../../server/analysis/review-types.ts";
 import { gameView } from "./game.ts";
@@ -6,7 +9,7 @@ import { historyView } from "./history.ts";
 import { block, failure } from "./ui.ts";
 import "./review.css";
 
-export function openReview(mount: HTMLElement, credentials: Credentials) {
+export function openReview(mount: HTMLElement, credentials: Credentials, initial?: ImportProgress) {
   const gameId = new URLSearchParams(location.search).get("game");
   mount.parentElement?.querySelector(".page-heading")?.classList.add("sr");
   const status = block("status", loadingState());
@@ -27,14 +30,44 @@ export function openReview(mount: HTMLElement, credentials: Credentials) {
   }
 
   if (!gameId) {
-    const update = historyView(body);
-    void poll(async () => {
-      const index = await ownerJson<ReviewIndex>(credentials, "analysis/review/games");
-      status.replaceChildren();
-      update(index);
-      // Stop when nothing can change by itself: a game the bank failed or never checked would keep this polling for ever.
-      return (index.waiting ?? index.total - index.reviewed) > 0;
-    }, 5000);
+    const banner = block("imports");
+    banner.classList.add("games-banner");
+    body.before(banner);
+    const queue = practiceQueue();
+    // Keep history available offline.
+    const progress = ownerJson<PlayerProgress>(credentials, "progress?games=1&weeks=1").catch(() => null);
+    const update = historyView(body, credentials.player);
+    let timer: number | undefined;
+    let busy = false;
+    let queued = false;
+    async function refresh() {
+      if (busy) { queued = true; return; }
+      clearTimeout(timer);
+      busy = true;
+      try {
+        const index = await ownerJson<ReviewIndex>(credentials, "analysis/review/games");
+        status.replaceChildren();
+        update(index);
+        // After the first list, or it shows under the header and is pushed below the games.
+        if (!queue.isConnected) {
+          body.after(queue);
+          void progress.then(data => showQueue(queue, credentials, data)).catch(() => {});
+        }
+        if ((index.waiting ?? index.total - index.reviewed) > 0 && body.isConnected) {
+          timer = window.setTimeout(refresh, 5000);
+        }
+      } catch (error) {
+        failure(status, error, refresh);
+      } finally {
+        busy = false;
+        if (queued) {
+          queued = false;
+          void refresh();
+        }
+      }
+    }
+    void refresh();
+    importStatus(banner, credentials, initial, refresh);
     return;
   }
 

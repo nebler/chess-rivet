@@ -114,7 +114,7 @@ export function open({ owner, board, panel, meta }: Exercise) {
       const position = step === 0 ? capture : last;
       const answer = step === 0 ? last : first;
       stage.set(position.before);
-      title.textContent = step === 0 ? "Which square cleared last?" : "Which square cleared first?";
+      title.textContent = step === 0 ? "Which square became empty last?" : "Which square became empty first?";
       cue.textContent = step === 0
         ? `Two pieces blocked the bishop on ${capture.from}. Tap the empty square the last blocker left.`
         : `The ${PIECE[position.piece]} is back on ${position.from}. Tap the square the other piece left.`;
@@ -125,7 +125,7 @@ export function open({ owner, board, panel, meta }: Exercise) {
         if (square !== answer.from) {
           stage.cue(square);
           cue.textContent = !step && square === first.from
-            ? `${square} cleared earlier. Find the last square to empty.`
+            ? `${square} became empty earlier. Find the one that came last.`
             : `Try another empty square on the ${capture.from} bishop’s diagonal.`;
           return;
         }

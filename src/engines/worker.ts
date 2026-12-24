@@ -613,6 +613,11 @@ export class UciWorker {
     }
   }
 
+  /** Stop the process between searches. Nothing is lost: every search starts from an empty table. */
+  rest(): void {
+    this.#discardProcess();
+  }
+
   async close(): Promise<void> {
     this.#closed = true;
     const proc = this.#proc;

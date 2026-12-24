@@ -1,23 +1,23 @@
+import { resumeSessionBar } from "./today/session.ts";
 import { vocab } from "./vocab.ts";
+// Pages share these rules, and their order settles ties (index.html links the first ones).
+// Keep the styles together; only the code is split.
 import "./welcome.css";
-import { forgetAnalysisPractice } from "./analysisPractice.ts";
+import "./board.css";
+import "./motion.css";
+import "./rematch/rematch.css";
+import "./puzzles/line.css";
+import "./rematch/studies.css";
+import "./puzzles/blitz.css";
+import "./puzzles/puzzles.css";
 import { boardTools } from "./boardTools.ts";
 import { moveSeconds } from "../puzzles/blitz-clock.ts";
-import { openGames } from "./games/Overview.ts";
-import { openGameReport } from "./games/Report.ts";
+import { canonicalRoute } from "./games/routes.ts";
 import { ownerJson, type Credentials, type ImportProgress } from "./games/api.ts";
-import { errorText } from "./games/dom.ts";
-import { rematchApp } from "./rematch/App.ts";
-import { openBlitz } from "./puzzles/Blitz.ts";
-import { practiceHeader } from "./practice.ts";
-import { puzzlesApp, reviewKey } from "./puzzles/App.ts";
-import { openStudy, recentStudies } from "./rematch/studies.ts";
-import { openNemesis, type ProfilePreview } from "./nemesis.ts";
+import { errorText, link } from "./games/dom.ts";
 import { mountThemeSwitch } from "./theme.ts";
 import { segmentedLinks } from "./ui/segmented.ts";
 import { errorState, loadingState } from "./ui/state.ts";
-import { BrowserHost } from "@effect/ui/html";
-import { Effect, Layer, SubscriptionRef } from "effect";
 
 const sessionKey = "chess-rivet:owner";
 
@@ -25,24 +25,27 @@ mountThemeSwitch(document.querySelector<HTMLFieldSetElement>("#theme-switch")!);
 
 const login = document.querySelector<HTMLFormElement>("#login")!;
 const mount = document.querySelector<HTMLElement>("#app")!;
+const url = canonicalRoute(new URL(location.href));
+if (url.href !== location.href) history.replaceState(history.state, "", url);
+const today = { title: vocab.today, action: "Open Today" };
 const routes = {
+  "/": today,
+  "/today": today,
   "/games": { title: vocab.games, action: "Import games" },
   "/drills": { title: vocab.practice, action: "Open practice" },
   "/rematch": { title: vocab.nemesis, action: "Open nemesis" },
   "/progress": { title: vocab.progress, action: "Open progress" },
-  "/nemesis": { title: "Nemesis profile", action: "Open nemesis" },
-  "/timeline": { title: vocab.mistakes, action: "See mistakes" },
-  "/review": { title: vocab.review, action: "Open review" },
   "/analysis": { title: vocab.lessons, action: "Open lessons" },
+  "/wall": { title: vocab.wall, action: "Open every game" },
 };
-const pathname = location.pathname.replace(/\/+$/, "");
+const pathname = location.pathname.replace(/\/+$/, "") || "/";
 const path = (Object.hasOwn(routes, pathname) ? pathname : "/games") as keyof typeof routes;
 const mode = path === "/drills" ? new URLSearchParams(location.search).get("mode") : null;
 const blitz = mode === "blitz";
 const lab = mode === "lab";
-const route = mode === "coach" ? { title: vocab.coach, action: "Open coach" } : blitz ? { title: `${vocab.practice} · Blitz`, action: "Open Blitz" }
+const route = mode === "coach" ? { title: vocab.coach, action: "Open guides" } : blitz ? { title: `${vocab.practice} · Blitz`, action: "Open Blitz" }
   : lab ? { title: "Lab", action: "Open Lab" } : routes[path];
-const nav = mode === "coach" ? "/drills?mode=coach" : path === "/timeline" ? "/games" : path === "/nemesis" ? "/rematch" : path;
+const nav = mode === "coach" || lab ? "/drills?mode=coach" : path === "/analysis" || path === "/wall" ? "/games" : path === "/today" ? "/" : path;
 document.querySelector(`.app-nav a[href="${nav}"]`)?.setAttribute("aria-current", "page");
 document.title = `${route.title} · Chess Sense`;
 document.querySelector("h1")!.textContent = path === "/games" ? "Bring your games" : route.title;
@@ -55,11 +58,11 @@ document.querySelector<HTMLElement>("#login-intro")!.hidden = path !== "/games";
 const switchAccount = document.querySelector<HTMLButtonElement>("#switch-account")!;
 /** Set by "Change account" so the local machine's automatic sign-in doesn't log straight back in. */
 const signedOutKey = "chess-rivet:signed-out";
-switchAccount.addEventListener("click", () => {
-  forgetAnalysisPractice();
+switchAccount.addEventListener("click", async () => {
+  await import("./analysisPractice.ts").then(({ forgetAnalysisPractice }) => forgetAnalysisPractice(), () => {});
   try {
     sessionStorage.removeItem(sessionKey);
-    sessionStorage.removeItem(reviewKey);
+    for (const key of Object.keys(sessionStorage)) if (key.startsWith("chess-rivet:daily-reviews:")) sessionStorage.removeItem(key);
     sessionStorage.setItem(signedOutKey, "1");
   } catch { /* Storage blocked: the form below still shows. */ }
   location.reload();
@@ -68,31 +71,33 @@ window.addEventListener("pageshow", (event) => {
   if (event.persisted) location.reload();
 });
 
-/** Nemesis: the practice game first, then what the nemesis has learned about you, on one page. */
-function openRematch(credentials: Credentials) {
-  const preview = Effect.runSync(SubscriptionRef.make<ProfilePreview>({ weakness: "", symbol: "mistake" }));
-  const query = new URLSearchParams(location.search);
-  const study = query.get("study");
-  if (study) {
-    document.querySelector("h1")!.textContent = "Take my turn";
-    void openStudy(credentials, mount, study, Number(query.get("line")), (game, matchId, update) => {
-      Layer.launch(BrowserHost.mount(rematchApp(credentials, preview, { matchId, update }), {}, game)).pipe(Effect.runFork);
-    }).catch(error => {
-      mount.replaceChildren(errorState(error), recentStudies(credentials));
-    });
-    return;
-  }
-  const game = document.createElement("div");
-  const profile = document.createElement("section");
-  profile.className = "nemesis-profile";
-  profile.id = "profile";
-  profile.setAttribute("aria-label", "Nemesis profile");
-  // A plan that fails to load says so here, above the game it belongs to; the game still works.
-  const notice = document.createElement("div");
-  mount.replaceChildren(notice, game, recentStudies(credentials), profile);
-  Layer.launch(BrowserHost.mount(rematchApp(credentials, preview), {}, game)).pipe(Effect.runFork);
-  openNemesis(credentials, profile, value => Effect.runFork(SubscriptionRef.set(preview, { ...value, ready: true })), notice);
+/** Back returns to the same place in a list. The browser gives up on that before a page has drawn its content. */
+function keepPlace() {
+  const key = "chess-rivet:place:";
+  window.addEventListener("pagehide", () => {
+    try { sessionStorage.setItem(key + location.href, String(Math.round(scrollY))); } catch { /* Storage blocked: start at the top. */ }
+  });
+  const [visit] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+  let top = 0;
+  try { if (visit?.type === "back_forward" || visit?.type === "reload") top = Number(sessionStorage.getItem(key + location.href)); } catch { /* As above. */ }
+  if (!top || location.hash) return;
+  const grown = new ResizeObserver(() => {
+    if (document.documentElement.scrollHeight - innerHeight < top) return;
+    stop();
+    scrollTo(0, top);
+  });
+  const stop = () => {
+    grown.disconnect();
+    clearTimeout(late);
+    for (const type of taken) removeEventListener(type, stop, true);
+  };
+  // The reader has started to do something else.
+  const taken = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+  for (const type of taken) addEventListener(type, stop, { capture: true, passive: true });
+  const late = setTimeout(stop, 6000);
+  grown.observe(document.body);
 }
+keepPlace();
 
 // Keep navigation in the same place across boards, reports and sign-in.
 function mountSiteMenu() {
@@ -129,53 +134,85 @@ function mountSiteMenu() {
 
 mountSiteMenu();
 
-function openApp(credentials: Credentials, initial?: ImportProgress) {
+type OpenPage = (credentials: Credentials, initial?: ImportProgress) => unknown;
+
+/** Each page brings its own code. The shell, sign-in and session bar don't wait for it, nor it for them. */
+async function loadPage(): Promise<OpenPage> {
+  if (path === "/" || path === "/today") {
+    const { mountToday } = await import("./today/index.ts");
+    return credentials => mountToday(mount, credentials);
+  }
+  if (lab) {
+    const { openLab } = await import("./lab/index.ts");
+    return credentials => openLab(mount, credentials, url.searchParams.get("lesson"));
+  }
+  if (mode === "coach") {
+    const { openCoach } = await import("./coach/App.ts");
+    return credentials => openCoach(mount, credentials);
+  }
+  if (path === "/wall") {
+    const { openWall } = await import("./wall/App.ts");
+    return credentials => openWall(mount, credentials);
+  }
+  if (path === "/rematch") {
+    const { openRematch } = await import("./rematch/open.ts");
+    return credentials => openRematch(mount, credentials);
+  }
+  if (path === "/progress") {
+    const { openProgress } = await import("./progress/App.ts");
+    return credentials => openProgress(mount, credentials);
+  }
+  if (path === "/games") {
+    const { openReview } = await import("./review/index.ts");
+    return (credentials, initial) => openReview(mount, credentials, initial);
+  }
+  if (path === "/analysis") {
+    const { openAnalysis } = await import("./analysis/App.ts");
+    return credentials => openAnalysis(mount, credentials);
+  }
+  if (blitz) {
+    const { openBlitz } = await import("./puzzles/Blitz.ts");
+    return credentials => openBlitz(mount, credentials);
+  }
+  const { openPuzzles } = await import("./puzzles/open.ts");
+  return credentials => openPuzzles(mount, credentials);
+}
+let page: Promise<OpenPage> | undefined;
+function startPage() {
+  if (!page) {
+    page = loadPage();
+    page.catch(() => {}); // openApp shows the error.
+  }
+  return page;
+}
+
+async function openApp(credentials: Credentials, initial?: ImportProgress) {
   login.hidden = true;
   document.querySelector("h1")!.textContent = route.title;
   switchAccount.hidden = false;
   try { sessionStorage.removeItem(signedOutKey); } catch { /* ignore */ }
-  if (mode === "coach") {
-    mount.replaceChildren(loadingState({ board: true }));
-    void import("./coach/App.ts").then(({openCoach}) => openCoach(mount,credentials))
-      .catch(error => { mount.replaceChildren(errorState(error)); });
+  const opening = startPage();
+  if (path !== "/" && path !== "/today") {
+    // Listen before mounting a restored match, which may answer immediately.
+    await resumeSessionBar(credentials);
   }
-  else if (path === "/games") void openGames(mount, credentials, initial);
-  else if (path === "/rematch") openRematch(credentials);
-  else if (path === "/progress" || path === "/analysis" || path === "/review") {
-    const section = route.title.toLowerCase();
-    mount.replaceChildren(loadingState({ board: path !== "/progress" }));
-    const load = path === "/progress"
-      ? import("./progress/App.ts").then(({ openProgress }) => openProgress(mount, credentials))
-      : path === "/review"
-      ? import("./review/index.ts").then(({ openReview }) => openReview(mount, credentials))
-      : import("./analysis/App.ts").then(({ openAnalysis }) => openAnalysis(mount, credentials));
-    void load.catch(error => { mount.replaceChildren(errorState(error)); });
-  }
-  else if (path === "/timeline") void openGameReport(mount, credentials);
-  else if (path === "/nemesis") void openNemesis(credentials, mount);
-  else {
+  if (mode === "coach" || lab) {
+    document.querySelector(".page-heading")!.append(link(lab ? "← Guides" : "Practice lab →",
+      lab ? "/drills?mode=coach" : "/drills?mode=lab", "review-link"));
+  } else if (path === "/drills") {
     const icons = {
       daily: '<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="2" y="4" width="16" height="14" rx="2"/><path d="M6 2v4m8-4v4M2 9h16M6 13l2 2 4-4"/></svg>',
       blitz: '<svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor"><path d="M12 0 3 11h6L8 20l9-12h-6z"/></svg>',
-      lab: '<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M6 2h8M8 2v6L3 16q-1 2 2 2h10q3 0 2-2l-5-8V2M6 12h8"/></svg>',
     };
     const modes = segmentedLinks("Practice mode", [
       { label: "Daily", href: "/drills", current: !blitz && !lab, icon: icons.daily },
       { label: `Blitz · ${moveSeconds(credentials.player)}s`, href: "/drills?mode=blitz", current: blitz, icon: icons.blitz },
-      { label: "Lab", href: "/drills?mode=lab", current: lab, icon: icons.lab },
     ]);
     modes.classList.add("puzzle-modes");
     document.querySelector(".page-heading")!.append(modes);
-    if (lab) {
-      mount.replaceChildren(loadingState({ board: true }));
-      void import("./lab/index.ts").then(({ openLab }) =>
-        openLab(mount, credentials, new URLSearchParams(location.search).get("lesson"))
-      ).catch(error => { mount.replaceChildren(errorState(error)); });
-      return;
-    }
-    if (blitz) void openBlitz(mount, credentials);
-    else Layer.launch(BrowserHost.mount(puzzlesApp(credentials, practiceHeader(credentials)), {}, mount)).pipe(Effect.runFork);
   }
+  mount.replaceChildren(loadingState({ board: !["/", "/today", "/wall", "/progress"].includes(path) }));
+  void opening.then(open => open(credentials, initial)).catch(error => { mount.replaceChildren(errorState(error)); });
   // Coach draws its own lessons and hides these tools, so they are never added there (no empty row to collapse).
   if ((path === "/drills" && mode !== "coach") || path === "/rematch" || path === "/analysis") {
     const heading = document.querySelector(".page-heading")!;
@@ -207,13 +244,13 @@ async function connect() {
   submit.disabled = true;
   try {
     let progress: ImportProgress | undefined;
-    if (path === "/games") {
+    if (path === "/games" && !url.searchParams.has("game")) {
       submit.textContent = "Starting import…";
       progress = await ownerJson<ImportProgress>(credentials, "import", "POST");
     }
     tokenInput.value = "";
     sessionStorage.setItem(sessionKey, JSON.stringify(credentials));
-    openApp(credentials, progress);
+    await openApp(credentials, progress);
     mount.focus({ preventScroll: true });
   } catch (error) {
     loginError.textContent = errorText(error);
@@ -227,7 +264,7 @@ playerInput.addEventListener("input", () => playerInput.setCustomValidity(""));
 
 let saved: string | null = null;
 try { saved = sessionStorage.getItem(sessionKey); } catch { /* The example works without storage. */ }
-if (!pathname) {
+function welcomePage() {
   login.hidden = true;
   document.querySelector<HTMLElement>(".page-heading")!.hidden = true;
   const welcome = document.querySelector<HTMLElement>("#welcome")!;
@@ -242,21 +279,28 @@ if (!pathname) {
   void import("./welcome.ts").then(({ mountExample }) => mountExample(welcome)).catch(() => {
     welcome.querySelector(".welcome-demo")!.textContent = "The sample couldn’t load. Refresh to try again.";
   });
-} else if (saved) {
+}
+function signedOutPage() {
+  if (path === "/" || path === "/today") welcomePage();
+  else login.hidden = false;
+}
+if (path === "/" && url.searchParams.has("sample")) welcomePage();
+else if (saved) {
   let credentials: Credentials | undefined;
   try { credentials = JSON.parse(saved) ?? undefined; }
   catch { sessionStorage.removeItem(sessionKey); }
   if (typeof credentials?.player === "string" && credentials.player &&
       typeof credentials?.token === "string" && credentials.token) {
-    openApp(credentials);
-  } else login.hidden = false;
+    void openApp(credentials);
+  } else signedOutPage();
 } else if (!signedOut()) {
   // The sign-in form starts hidden in index.html and appears only when it is needed, so the
   // page does not show the form (and its narrow column) for a moment before every first screen.
+  void startPage();
   void localSignIn().finally(() => {
-    if (switchAccount.hidden) login.hidden = false; // not signed in: openApp never ran
+    if (switchAccount.hidden) signedOutPage(); // not signed in: openApp never ran
   });
-} else login.hidden = false;
+} else signedOutPage();
 
 function signedOut() {
   try { return sessionStorage.getItem(signedOutKey) === "1"; } catch { return false; }
@@ -269,9 +313,10 @@ async function localSignIn() {
     if (!response.ok) return;
     const session = await response.json() as Partial<Credentials>;
     if (typeof session.player !== "string" || typeof session.token !== "string") return;
-    playerInput.value = session.player;
-    tokenInput.value = session.token;
-    await connect();
+    // Visiting Games is a read. Only the import controls start an import.
+    const credentials = { player: session.player, token: session.token };
+    sessionStorage.setItem(sessionKey, JSON.stringify(credentials));
+    await openApp(credentials);
   } catch {
     // Keep the login form.
   }

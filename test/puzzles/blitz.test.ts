@@ -5,6 +5,7 @@ import { migrateBankSchema } from "../../src/actors/bank/schema.ts";
 import { open } from "../drill/sqlite.ts";
 import { nextLevel } from "../../src/puzzles/blitz-level.ts";
 import { blitzRound, type BlitzPuzzle } from "../../src/puzzles/blitz.ts";
+import { asStep } from "../../src/puzzles/catalog.ts";
 import { blitzTurn } from "../../src/puzzles/blitz-clock.ts";
 
 const puzzle: BlitzPuzzle = { fen: "8/8/8/8/8/2k5/2q5/K7 b - - 0 1", solution: "c2b2", source: "starter" };
@@ -36,8 +37,11 @@ it("uses the position after the catalog trigger and skips duplicates and broken 
     try { return blitzRound([row, row, { ...row, fen: "broken" }]); }
     finally { random.mockRestore(); }
   })();
+  const board = new Chess();
+  const trigger = asStep(board.move("e4"));
   expect(round.filter(p => p.source === "lichess")).toEqual([
-    { fen: new Chess().move("e4").after, solution: "e7e5", source: "lichess", rating: 1000 },
+    { fen: trigger.fen, solution: "e7e5", source: "lichess", rating: 1000,
+      leadIn: { start: row.fen, moves: [trigger] }, line: [asStep(board.move("e5"))] },
   ]);
 });
 

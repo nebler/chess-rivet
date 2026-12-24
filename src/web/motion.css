@@ -46,3 +46,11 @@
   .m-press:active:not(:disabled) { scale: none; }
   .m-thinking i { animation: none; opacity: 0.7; }
 }
+
+/* On a phone the links go into the menu (main.ts mountSiteMenu). Never paint them in the header first:
+   the page below would jump up when they move. */
+@media (max-width: 760px) {
+  @supports selector(:popover-open) {
+    .band-inner > :is(.app-nav, .band-end) { display: none; }
+  }
+}

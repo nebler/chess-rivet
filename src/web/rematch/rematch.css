@@ -7,6 +7,11 @@
 .example-source { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: var(--t-ui); font-weight: var(--w-bold); }
 .example-source a { margin-block: -10px; }
 .example-caption { color: var(--ink-2); font-size: var(--t-body); text-wrap: pretty; }
+.example-caption button {
+  min-height: 44px; margin-block: -10px; color: var(--action); font-weight: var(--w-bold);
+  text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+}
+.example-caption p { margin-top: 8px; }
 .nemesis-profile .owner-frame { min-height: 0; }
 #app .nemesis-profile { margin-top: 0; border-top: 1px solid var(--hair); }
 #app .nemesis-profile summary { padding-block: 10px; }

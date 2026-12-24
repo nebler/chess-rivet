@@ -53,6 +53,18 @@ export function policyRank(seed: string, { uci, prior }: { uci: string; prior: n
   return (prior > 0 ? 0.35 + Math.sqrt(prior) * 0.3 : 0) + 0.3 * noise;
 }
 
+/**
+ * The move a player of this strength makes here, drawn with the model's own chances. Everything
+ * after it looks for a safe move that suits the owner; a safe move alone never blunders, and
+ * then there is nothing to punish.
+ */
+export function humanMove(seed: string, moves: readonly { uci: string; prior: number }[]): string | undefined {
+  const total = moves.reduce((sum, { prior }) => sum + prior, 0);
+  if (!(total > 0)) return undefined;
+  let left = total * createHash("sha256").update(seed).update("\0human").digest().readUInt32BE() / 2 ** 32;
+  return moves.find(({ prior }) => (left -= prior) < 0)?.uci ?? moves.findLast(({ prior }) => prior > 0)?.uci;
+}
+
 interface BotEvaluator {
   evaluate(request: EvaluateRequest): Promise<Pick<EngineVariation, "cp" | "pv"> & { variations?: readonly EngineVariation[] }>;
 }
@@ -98,8 +110,9 @@ export function makeMoveChooser(engine?: BotEvaluator) {
             throw new BotError("Stockfish returned no scored legal move");
           }
 
-          const likely = [...legal.values()]
-            .map((move) => ({ uci: move.lan, prior: policyPrior(policy, move) }))
+          const human = [...legal.values()].map((move) => ({ uci: move.lan, prior: policyPrior(policy, move) }));
+          const drawn = humanMove(input.seed, human);
+          const likely = human
             .filter(({ prior }) => prior > 0)
             .sort((a, b) => b.prior - a.prior || a.uci.localeCompare(b.uci))
             .slice(0, 5);
@@ -122,6 +135,7 @@ export function makeMoveChooser(engine?: BotEvaluator) {
             legal.has(uci) && uci !== bestUci && !likely.some((entry) => entry.uci === uci));
           if (proposed) likely.push({ uci: proposed, prior: policyPrior(policy, legal.get(proposed)!) });
           if (!likely.some(({ uci }) => uci === bestUci)) likely.push({ uci: bestUci, prior: 0 });
+          if (drawn && !likely.some(({ uci }) => uci === drawn)) likely.push(human.find(({ uci }) => uci === drawn)!);
 
           const scoreExploit = createExploitScorer(board, input.style, openingTargets);
           const ranked = likely.map((candidate) => ({
@@ -132,7 +146,7 @@ export function makeMoveChooser(engine?: BotEvaluator) {
           // Probe the front-runners first. Keep the strongest Stockfish move as an
           // anchor and the top policy move as a safe alternative when it qualifies.
           const neutral = ranked.reduce((above, next) => next.policy > above.policy ? next : above);
-          const frontRunners = new Set([bestUci, neutral.uci, ...ranked.slice(0, 2).map(({ uci }) => uci)]);
+          const frontRunners = new Set([bestUci, neutral.uci, drawn, ...ranked.slice(0, 2).map(({ uci }) => uci)]);
           const needsReply = input.style.targetPatterns.some(({ exploit }) => exploit === "missed-fork");
           const shortlist = needsReply ? ranked : ranked.filter(({ uci }) => frontRunners.has(uci));
 
@@ -152,6 +166,13 @@ export function makeMoveChooser(engine?: BotEvaluator) {
           });
           const bestCp = Math.max(...scored.map(({ safetyCp }) => safetyCp));
           const maxLoss = Math.max(35, Math.min(70, 70 - (input.targetElo - 1050) / 12));
+          // The human move is a mistake: play it, as that player would have.
+          const slip = scored.find(({ uci }) => uci === drawn);
+          if (slip && !withinSafetyMargin(slip.safetyCp, bestCp, maxLoss)) {
+            if (Date.now() >= deadline) throw new BotError("Bot deadline expired");
+            const { reason: _reason, planId: _planId, ...candidate } = slip;
+            return { uci: slip.uci, san: legal.get(slip.uci)!.san, source, candidates: [candidate] };
+          }
           let candidates = scored.filter(({ safetyCp }) => withinSafetyMargin(safetyCp, bestCp, maxLoss));
           // One point of exploit outweighs the full prior and seeded variation.
           const rank = (candidate: (typeof candidates)[number]) =>

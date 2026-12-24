@@ -167,13 +167,20 @@ async function confirmMove(
   before: Chess, after: Chess, move: Move, nodes: number, search: ReviewSearch,
   canConvert: boolean, exact?: Awaited<ReturnType<ExactConversionProbe>>,
 ): Promise<ConfirmedMove | null> {
-  const best = await search(before, nodes);
-  if (playLine(before, best.pv, 1).steps.length === 0) return null;
   const terminal = terminalScore(after);
+  // Both searches run at once. The second is wasted only when the played move turns out to be the best one.
+  // Both end before anything is decided, so a review that stops here has saved each finished search.
+  const [first, forced] = await Promise.allSettled([
+    search(before, nodes),
+    terminal ? { ...terminal, cp: -terminal.cp, mateIn: terminal.mate ? 1 : null, pv: [move.lan] }
+      : search(before, nodes, move.lan),
+  ]);
+  if (first.status === "rejected") throw first.reason;
+  const best = first.value;
+  if (playLine(before, best.pv, 1).steps.length === 0) return null;
   if (best.pv[0] === move.lan) return null;
-  const penalty = terminal
-    ? { ...terminal, cp: -terminal.cp, mateIn: terminal.mate ? 1 : null, pv: [move.lan] }
-    : await search(before, nodes, move.lan);
+  if (forced.status === "rejected") throw forced.reason;
+  const penalty = forced.value;
   if (penalty.pv[0] !== move.lan) return null;
 
   const beforeWin = scoreFor(best, before.turn(), before.turn());

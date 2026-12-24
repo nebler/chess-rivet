@@ -2,8 +2,8 @@ import { gradeName } from "./vocab.ts";
 import type { Destination } from "./boardTargets.ts"
 import { boardGrip, dragging, gripOffsetY, navigateBoard, type BoardGrip } from "./boardGrip.ts"
 import { attachMarks, buildArrow, pos } from "./marks.ts"
-import { Component, Mount } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import { Component, Mount } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import { Chess } from "chess.js"
 import { Effect, Queue, Schema, Stream } from "effect"
 import "./board.css"
@@ -541,7 +541,7 @@ export const Board = <M>(h: Html.H<M>, o: {
             .attr("aria-disabled", playable ? undefined : "true")
             // Pointer input goes through TrackPointer; this is for Enter and Space only.
             .on("click", (p) => (playable && !p.pointerType && !document.documentElement.hasAttribute("data-drawing") ? input.key(name) : undefined))
-          : h.div.attr("aria-label", label)
+          : h.div.attr("role", "img").attr("aria-label", label)
 
         return cell
           .key(name)

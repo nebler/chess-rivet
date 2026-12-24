@@ -408,6 +408,28 @@ it("asks for unknown tags again when the game is simply opened, without Try agai
   expect(back).toHaveBeenCalled();
 });
 
+it("reads the game again only when the bank's own revision differs from the saved one", async () => {
+  player = "revision-only";
+  onlyAlternatives();
+  Object.assign(bankState, { fence: 30, scan: firstScan });
+  const open = () => settled<ReviewState>("analysis/review/game?id=" + id, r => r.state === "running");
+  await open();
+  const revisions = vi.fn(async () => revisionAt(30, bankState.scan === firstScan ? "first" : "second"));
+  Object.assign(bank, { getReviewRevision: revisions });
+  try {
+    const reads = bankState.reads;
+    expect(await open()).toMatchObject({ state: "done", result: { summary: summaryAt(30, "first") } });
+    expect(revisions).toHaveBeenCalledTimes(1);
+    expect(bankState.reads, "the same revision needs no second look at the game").toBe(reads);
+    // Rescored under the same fence: the hash differs, so the review is built again.
+    Object.assign(bankState, { scan: secondScan });
+    expect(await open()).toMatchObject({ state: "done", result: { summary: summaryAt(30, "second") } });
+    expect(bankState.reads).toBeGreaterThan(reads);
+  } finally {
+    delete (bank as { getReviewRevision?: unknown }).getReviewRevision;
+  }
+});
+
 it("does not ask the only-move question again for a new bank revision", async () => {
   player = "memo";
   // Start without the answers earlier tests saved for this game.

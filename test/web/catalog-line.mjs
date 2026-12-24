@@ -75,7 +75,7 @@ try {
     await shot("miss");
     assert.match(await page.$eval(".puzzle-candidate", el => el.textContent), /bishop on b6/);
     assert.match(await page.$eval(".puzzle-candidate", el => el.textContent), /safe after the check/);
-    await click(".puzzle-steps button:last-child");
+    await page.waitForSelector('[data-square=b6] img[src$="bP.svg"]');
     await shot("punish");
     assert.match(await page.$eval(".puzzle-candidate", el => el.textContent), /bishop for a pawn/);
     assert(await page.$('[data-square=b6] img[src$="bP.svg"]'));

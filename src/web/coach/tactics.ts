@@ -92,10 +92,6 @@ function freeCaptures(b: Chess, min = 3, deep = true): Move[] {
   return out.sort((a, z) => VALUE[z.captured!] - VALUE[a.captured!]);
 }
 
-function mateInOne(b: Chess) {
-  return b.moves().some((s) => s.endsWith("#"));
-}
-
 function noPawnsOn(b: Chess, file: string) {
   for (let r = 1; r <= 8; r++) if (b.get(`${file}${r}` as Square)?.type === "p") return false;
   return true;
@@ -134,8 +130,9 @@ interface ForkLine {
 
 // A check after which, whatever the reply, the checking piece can take the same piece that is
 // either worth more than the checker or left without a recapture.
-function forkingCheck(b: Chess, check: Move): ForkLine | null {
-  play(b, check);
+// Inspect the position immediately after the check. The scan already has it on
+// the board, so there is no need to undo and replay each candidate check.
+function forkingCheck(check: Move, b = new Chess(check.after)): ForkLine | null {
   const prey = b
     .board()
     .flat()
@@ -147,10 +144,7 @@ function forkingCheck(b: Chess, check: Move): ForkLine | null {
         b.attackers(p.square, check.color).includes(check.to) &&
         (VALUE[p.type] > VALUE[check.piece] || !b.attackers(p.square, p.color).length),
     );
-  if (!prey) {
-    b.undo();
-    return null;
-  }
+  if (!prey) return null;
   let targets: Set<Square> | null = null;
   let first: { reply: Move; take: Move } | null = null;
   const replies = b.moves();
@@ -175,15 +169,10 @@ function forkingCheck(b: Chess, check: Move): ForkLine | null {
     if (!targets.size) break;
     first ??= { reply, take: hits.get([...keys][0]!)! };
   }
-  b.undo();
   if (!targets?.size || !first || !replies.length) return null;
   const target = [...targets][0]!;
   // Re-derive the worked line for the shared target.
-  play(b, check);
-  play(b, first.reply);
-  const take = b.moves({ verbose: true }).find((t) => t.from === check.to && t.to === target)!;
-  b.undo();
-  b.undo();
+  const take = new Chess(first.reply.after).moves({ verbose: true }).find((t) => t.from === check.to && t.to === target)!;
   return { check, target, reply: first.reply, take };
 }
 
@@ -251,25 +240,23 @@ export function candidates(moves: Move[], color: Color): Insight[] {
   const add = (i: Insight) => out.push({ item: i, stake });
   const opp = other(color);
   const Opp = SIDE[opp];
-  const board = new Chess(moves[0]!.before);
 
   for (const [ply, m] of moves.entries()) {
-    if (m.color !== color) {
-      play(board, m);
-      continue;
-    }
+    if (m.color !== color) continue;
+    // PGN parsing already recorded both positions. Avoid replaying every move for each side.
+    const before = new Chess(m.before);
     const next = moves[ply + 1];
     const decisive = m.san.endsWith("#");
     let taken = false;
 
     // A check that wins a more valuable piece can justify declining an immediate capture.
-    const playedFork = m.san.endsWith("+") && m.piece !== "k" ? forkingCheck(board, m) : null;
+    const playedFork = m.san.endsWith("+") && m.piece !== "k" ? forkingCheck(m) : null;
 
     // 1. Free piece: the opponent left something you could take with no recapture.
     // An ordinary recapture is only a trade, so it is never credited as found material. Not
     // taking back is still a real miss, worded as such.
     if (!decisive) {
-      const free = freeCaptures(board);
+      const free = freeCaptures(before);
       const best = free[0];
       const found = free.find((c) => c.lan === m.lan);
       const delayed = best && collectedLater(moves, ply, best);
@@ -356,26 +343,30 @@ export function candidates(moves: Move[], color: Color): Insight[] {
     }
 
     // 2. Forking check: a check that also wins a piece whatever the reply.
-    if (!taken && !decisive) {
+    // A material capture worth at least a piece is never graded as a missed fork.
+    if (!taken && !decisive && (playedFork || !m.captured || VALUE[m.captured] < 3)) {
       const lines: ForkLine[] = [];
-      for (const san of board.moves()) {
+      for (const san of before.moves()) {
         if (!san.endsWith("+") || san.startsWith("K")) continue;
-        const c = board.move(san);
-        board.undo();
-        const l = c.lan === m.lan ? playedFork : forkingCheck(board, c);
+        if (san === m.san) {
+          if (playedFork) lines.push(playedFork);
+          continue;
+        }
+        const c = before.move(san);
+        const l = forkingCheck(c, before);
+        before.undo();
         if (l) lines.push(l);
       }
       const found = lines.find((l) => l.check.lan === m.lan);
-      const playedBigger = m.captured && VALUE[m.captured] >= 3;
-      if (lines.length && (found || !playedBigger)) {
+      if (lines.length) {
         const l = found ?? lines[0]!;
         stake = VALUE[l.take.captured!];
         const pn = NAME[l.check.piece];
         const tn = NAME[l.take.captured!];
         const king = (() => {
-          play(board, l.check);
-          const k = kingSquare(board, opp);
-          board.undo();
+          play(before, l.check);
+          const k = kingSquare(before, opp);
+          before.undo();
           return k;
         })();
         const inGame = found && next && next.lan === l.reply.lan;
@@ -421,18 +412,12 @@ export function candidates(moves: Move[], color: Color): Insight[] {
       }
     }
 
-    const before = new Chess(m.before);
-    play(board, m);
+    const board = new Chess(m.after);
 
     // 3. Pieces the move left to be taken for free.
     if (!decisive && !taken) {
-      const loss = freeCaptures(board).filter((c) => {
-        if (m.captured && VALUE[m.captured] >= VALUE[c.captured!]) return false; // a trade
-        play(board, c);
-        const counter = mateInOne(board) || freeCaptures(board, VALUE[c.captured!], false).length > 0;
-        board.undo();
-        return !counter;
-      });
+      // freeCaptures already rules out mate and equal or better counter-captures.
+      const loss = freeCaptures(board).filter((c) => !m.captured || VALUE[m.captured] < VALUE[c.captured!]);
       for (const c of loss) {
         const s = c.to;
         const piece = NAME[c.captured!];
@@ -555,7 +540,7 @@ export function candidates(moves: Move[], color: Color): Insight[] {
           fen: m.before,
           outcome: "found",
           title: "Two rooks on one file",
-          question: `Where can the rook on ${m.from} move without capturing to connect both rooks on a file with no friendly pawns?`,
+          question: `Where can your rook on ${m.from} go so both rooks stand on one file and guard each other? No capture, and none of your pawns on that file.`,
           answers: unique([m.to, ...spots]),
           hint: "Find a file with your other rook and none of your own pawns on it.",
           why: `In the game you played ${m.san}. The rooks on ${m.to} and ${backed} now protect each other, and none of your pawns block the ${file}-file.`,
@@ -582,7 +567,7 @@ export function candidates(moves: Move[], color: Color): Insight[] {
           question: `Where can the rook on ${m.from} move sideways without capturing to reach a file with no pawns?`,
           answers: unique([m.to, ...spots]),
           hint: "Look for a file where neither side has a pawn.",
-          why: `In the game you played ${m.san}. No pawns stand on the ${file}-file, so nothing of either side's pawns blocks the rook along it.`,
+          why: `In the game you played ${m.san}. No pawns stand on the ${file}-file, so no pawn blocks the rook along it.`,
           habit: "Rooks need open lines. When a file empties of pawns, ask whether a rook can use it.",
           steps: [
             {
@@ -625,8 +610,8 @@ export function tactics(moves: Move[], color: Color): Insight[] {
 // Playable lessons. The reader finds the move on the board, sees what the opponent does, and then
 // has to keep the material. Every answer that passes the same short count is accepted.
 const FOLLOW = 4;
-const LESS = "Look for a direct material gain. This exercise only checks short exchanges.";
-const STILL = "That still leaves something to be won in a short count of captures. Try again.";
+const LESS = "Look for a move that wins material right away.";
+const STILL = "They can still win something with a capture. Try again.";
 
 function drillFor(i: Insight, moves: Move[], color: Color): DrillStep | undefined {
   if (i.concept === "free-piece" || i.concept === "forking-check") return gainDrill(i, moves, color);
@@ -646,7 +631,7 @@ function takeText(c: Count, owner: string) {
     const result = c.net === 0 ? "the trade is even" : "you come out " + c.net + (c.net === 1 ? " point" : " points") + " ahead";
     return m.san + " takes the " + NAME[m.captured!] + ". " + owner +
       (reply.to === m.to ? " can take back with " : " can answer with ") + reply.san +
-      ". In the short count, " + result + ".";
+      ". After the captures, " + result + ".";
   }
   return (
     m.san +
@@ -671,7 +656,7 @@ function gainDrill(i: Insight, moves: Move[], color: Color): DrillStep | undefin
   const forks = new Map<string, ForkLine>();
   for (const c of all) {
     if (!c.move.san.endsWith("+") || c.move.piece === "k") continue;
-    const l = forkingCheck(b, c.move);
+    const l = forkingCheck(c.move, c.after);
     if (l) forks.set(bare(c.move.san), l);
   }
   const line = new Chess(i.fen);
@@ -710,7 +695,7 @@ function gainDrill(i: Insight, moves: Move[], color: Color): DrillStep | undefin
     setup: [],
     source: "game",
     title: "Your game · " + me + " to move",
-    question: fork ? "Win material by force. Look at your checks first." : recapture ? "Take back what you can after their capture." : "Find a direct material gain in a short exchange.",
+    question: fork ? "Win material by force. Look at your checks first." : recapture ? "Take back what you can after their capture." : "Find a move that wins material right away.",
     cue: i.hint,
     miss: LESS,
     answers,
@@ -719,11 +704,11 @@ function gainDrill(i: Insight, moves: Move[], color: Color): DrillStep | undefin
     played: m.san,
     sound: (c) =>
       c.move.captured
-        ? "That takes the " + NAME[c.move.captured] + ". Look for a gain in the short exchange."
+        ? "That takes the " + NAME[c.move.captured] + ". Count what they take back, then look for more."
         : c.move.san.endsWith("+")
           ? "That gives check. Look for an immediate gain or a fork here."
           : bare(c.move.san) === bare(m.san)
-            ? "That keeps your material but wins nothing in a short count of captures."
+            ? "That keeps your material but wins nothing."
             : null,
     explain: (c) => {
       const more = follow.get(c);
@@ -742,7 +727,7 @@ function gainDrill(i: Insight, moves: Move[], color: Color): DrillStep | undefin
         };
       }
       if (c.move.captured || c.net >= 100) return { text: takeText(c, them) + own(c.move.san), marks: [c.move.to] };
-      return { text: c.move.san + " wins material in a short count of captures." + own(c.move.san), marks: [c.move.from + c.move.to] };
+      return { text: c.move.san + " wins material." + own(c.move.san), marks: [c.move.from + c.move.to] };
     },
   });
   const next: Record<string, DrillStep> = {};
@@ -785,7 +770,7 @@ function forkStep(i: Insight, moves: Move[], color: Color, l: ForkLine): DrillSt
       text:
         (c.move.captured || c.net >= 100
           ? takeText(c, them)
-          : c.move.san + " wins material in a short count of captures.") +
+          : c.move.san + " wins material.") +
         (later && bare(later.san) === bare(c.move.san) ? " You played it in the game." : ""),
       marks: [c.move.to],
     }),
@@ -816,7 +801,7 @@ function keepStep(i: Insight, moves: Move[], color: Color, cap: Count): DrillSte
     setup: [cap.move.san, reply.san],
     source: inGame ? "game" : "possible",
     title: inGame ? "Your game · after " + reply.san : "Possible line",
-    question: (inGame ? them + " answered " : "Suppose " + them + " answers ") + reply.san + (exchange(moves, i.ply, cap.move).lost.length ? ". Protect what you have left." : ". Keep the extra material."),
+    question: (inGame ? them + " answered " : "Suppose " + them + " answers ") + reply.san + (!inGame && cap.firsts[0] && cap.firsts[0].san !== reply.san ? " instead" : "") + (exchange(moves, i.ply, cap.move).lost.length ? ". Protect what you have left." : ". Keep the extra material."),
     cue: hit
       ? "Your " + NAME[hit.type] + " on " + hit.square + " can be won now. Move it, guard it, or take something first."
       : "You are in check. Find the answer that leaves nothing to be won.",
@@ -903,7 +888,7 @@ function lossDrill(i: Insight, moves: Move[], color: Color): DrillStep | undefin
     played: null,
     explain: (c) => ({
       text:
-        (c.move.captured || c.net >= 100 ? takeText(c, me) : c.move.san + " wins material in a short count of captures.") +
+        (c.move.captured || c.net >= 100 ? takeText(c, me) : c.move.san + " wins material.") +
         (reply
           ? bare(reply.san) === bare(c.move.san)
             ? " " + them + " played it in the game."
@@ -922,7 +907,7 @@ function lossDrill(i: Insight, moves: Move[], color: Color): DrillStep | undefin
       title: "Your game · " + me + " to move",
       question:
         i.concept === "left-hanging"
-          ? "Back to your move. Keep the " + piece + " on " + s + "."
+          ? "Back to your move. Save the " + piece + " now on " + s + "."
           : "Back to your move. Find a move that leaves nothing to be won.",
       cue:
         i.concept === "left-hanging"

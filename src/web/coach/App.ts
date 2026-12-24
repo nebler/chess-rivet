@@ -1,3 +1,4 @@
+import { showPosition } from "./DecisionView.ts";
 import { resultLabel } from "../games/copy.ts";
 import { vocab } from "../vocab.ts";
 import { choiceOrder } from "./decision.ts";
@@ -254,6 +255,13 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
       return false;
     }
   }
+  const scheduleByPosition = new Map<string, number>();
+  void ownerJson<Record<string, number | null>>(credentials, "practice/schedule")
+    .then(schedule => {
+      for (const [key, due] of Object.entries(schedule)) scheduleByPosition.set(key, due ?? Infinity);
+      if (scheduleByPosition.size) refreshProgress();
+    })
+    .catch(() => { /* Keep guide recall available while the practice bank is offline. */ });
   void ownerJson<unknown[]>(credentials, "coach")
     .then(async (rows) => {
       merge(rows);
@@ -586,7 +594,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
   function recallItems(): RecallItem[] {
     const spots = loaded
       ? groupSpots(sources, visits).flatMap((group) =>
-          group.map((s) => ({ id: s.item.id, concept: s.item.concept, game: s.game.gameId, placement: placement(s) })),
+          group.map((s) => ({ id: s.item.id, concept: s.item.concept, game: s.game.gameId, placement: placement(s), dueAt: scheduleByPosition.get(placement(s)) })),
         )
       : [];
     return [...course.map((l) => ({ id: l.id, concept: "set:" + l.id, placement: l.fen.split(" ").slice(0, 4).join(" ") })), ...spots];
@@ -917,6 +925,11 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
     window.scrollTo(0, y);
   }
   function home() {
+    const url = new URL(location.href);
+    if (url.searchParams.get("guide") === "conversion") {
+      url.searchParams.delete("guide");
+      window.history.replaceState(window.history.state, "", url);
+    }
     renderHome(false);
   }
   function renderHome(background: boolean) {
@@ -1030,7 +1043,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
     const seen = !practice && taught(l.id);
     const meta = box("cs-meta");
     const intro = lessonHead(
-      button("‹ Coach", home),
+      button("‹ Guides", home),
       el(
         "strong",
         extra
@@ -1061,8 +1074,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
     const moveStep = (n: number) => (n ? 2 : 1);
     let line = l.line.slice();
     function draw(b: Chess, label: string) {
-      board.playable(null);
-      board.set(b.fen());
+      showPosition(board, b);
       revealBoard(board.el);
       board.el.setAttribute(
         "aria-label",
@@ -1111,14 +1123,12 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
             Object.assign(stepAt(0, "choice"), { first: planned ? "right" : "wrong", tries: 1 });
             checkpoint();
             render(
-              tag(planned ? "Plan found" : "Another idea"),
+              tag(planned ? "Plan found" : "Better plan"),
               el("h2", l.plans[0]![0]),
-              el(
-                "p",
-                planned
-                  ? "Try the idea on the board. Then see what changes after their reply."
-                  : l.plans[n]![1],
-              ),
+              // The reason is about the plan they chose, not the one in the heading.
+              planned
+                ? el("p", "Try the idea on the board. Then see what changes after their reply.")
+                : el("p", el("strong", "You chose “" + l.plans[n]![0] + "”. "), l.plans[n]![1]),
               actions(action("Play the plan", () => tryMove(0))),
             );
           }),
@@ -1142,6 +1152,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
       };
       let level = 0;
       function showClue() {
+        board.playable(input);
         board.clear();
         if (level === 1) {
           board.ring(answer.from, "good");
@@ -1167,6 +1178,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
         level = (level + 1) % 3;
         if (level) showClue();
         else {
+          board.playable(input);
           board.clear();
           note.textContent = "Tap a piece and its destination, or drag.";
           clue.textContent = "Hint";
@@ -1298,7 +1310,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
       const b = position(n),
         m = b.move(line[n]![0]);
       draw(b, (n % 2 ? "Their reply" : "Your move") + " · " + m.san);
-      board.arrow(m.from, m.to, "good");
+      paintMarks(board, b, [(n % 2 ? "!" : "") + m.from + m.to]);
       const mark = line[n] === l.line[n] ? l.marks?.[n] : undefined;
       if (mark && !(n === 1 && follow[l.id] && !completed)) {
         board.ring(mark[1], "good");
@@ -1381,7 +1393,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
           : tag((practice ? "Practice · " : seenAtStart ? "First try after a guide · " : "First attempt · ") + score(result));
       const controls = actions(
         button("Try again", () => lesson(l)),
-        action(!extra && next ? "Next position" : "Back to Coach", () =>
+        action(!extra && next ? "Next position" : "Back to Guides", () =>
           !extra && next ? lesson(next) : home(),
         ),
       );
@@ -1447,5 +1459,8 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
     if (extra) tryMove(0);
     else plan();
   }
-  home();
+  if (new URLSearchParams(location.search).get("guide") === "conversion") {
+    active = true;
+    show(...conversionLesson({ back: home, onMate: rememberMate }));
+  } else home();
 }

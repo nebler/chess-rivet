@@ -1,4 +1,3 @@
-import { boardTools } from "../boardTools.ts";
 import type { Credentials } from "../games/api.ts";
 import { el, link } from "../games/dom.ts";
 import "./lab.css";
@@ -53,6 +52,8 @@ function crop(diagram: string) {
 export async function openLab(mount: HTMLElement, owner: Credentials, id: string | null) {
   const lesson = lessons.find(item => item.id === id);
   if (!lesson) {
+    // The page shell adds the drawing tools. There is no board to draw on here.
+    document.querySelector(".page-heading .board-tools")?.remove();
     const intro = el("header", el("h2", "Lab"), el("p", "Try five exercises on the board. Practice here won’t change your scores."));
     const choices = el("nav");
     choices.setAttribute("aria-label", "Exercises");
@@ -68,7 +69,6 @@ export async function openLab(mount: HTMLElement, owner: Credentials, id: string
   }
 
   document.title = `${lesson.name} · Lab · Chess Sense`;
-  document.querySelector(".page-heading")!.append(boardTools());
   const back = link("Back to Lab", list);
   const meta = el("span");
   const heading = el("header", back, el("h2", lesson.name), meta);

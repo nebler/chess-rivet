@@ -97,6 +97,21 @@ function computeDeadlineAt(
   return now + defaultTimeoutMs;
 }
 
+/** The shared result, or null if that search failed. The caller keeps its own deadline. */
+async function within(search: Promise<EngineEvaluation>, deadlineAt: number): Promise<EngineEvaluation | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      search.catch(() => null),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new EngineTimeoutError()), deadlineAt - Date.now());
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export class SupervisedEngineService implements EngineService {
   /** Pinned absolute realpath of the engine executable. */
   readonly binaryPath: string;
@@ -106,7 +121,11 @@ export class SupervisedEngineService implements EngineService {
   readonly #defaultTimeoutMs: number;
   readonly #lanes: Record<EngineLane, EngineLanePool>;
   readonly backgroundConcurrency: number;
+  readonly aheadConcurrency: number;
+  /** Works ahead of the player. Separate processes, so they never hold up a judge search. */
+  readonly #ahead: EngineLanePool;
   readonly #evaluationCache = new Map<string, EngineEvaluation>();
+  readonly #running = new Map<string, Promise<EngineEvaluation>>();
   #cacheHits = 0;
   #searches = 0;
   #closed = false;
@@ -139,6 +158,8 @@ export class SupervisedEngineService implements EngineService {
         { ...options.lanes?.background, concurrency: this.backgroundConcurrency },
       ),
     };
+    this.aheadConcurrency = availableParallelism() >= 8 ? 2 : 1;
+    this.#ahead = new EngineLanePool("judge", workerOptions, { concurrency: this.aheadConcurrency });
   }
 
   /**
@@ -221,9 +242,21 @@ export class SupervisedEngineService implements EngineService {
     return provenance;
   }
 
-  evaluate = async (request: EvaluateRequest): Promise<EngineEvaluation> => {
+  evaluate = (request: EvaluateRequest): Promise<EngineEvaluation> =>
+    this.#evaluate(request, this.#lanes[request.lane ?? "background"]);
+
+  evaluateAhead = (request: EvaluateRequest): Promise<EngineEvaluation> => {
+    // The player's answer follows, with two searches at once. Have their workers up by then.
+    if (!this.#closed) void this.#lanes.judge.prepare(2, this.defaultProfile, Date.now() + this.#defaultTimeoutMs);
+    return this.#evaluate({ ...request, lane: "judge" }, this.#ahead);
+  };
+
+  hasRoom = (): boolean =>
+    [this.#lanes.judge, this.#lanes.background, this.#ahead].reduce((busy, pool) => busy + pool.stats().busy, 0) < availableParallelism();
+
+  #evaluate = async (request: EvaluateRequest, pool: EngineLanePool): Promise<EngineEvaluation> => {
     if (this.#closed) throw new EngineClosedError();
-    const lane = request.lane ?? "background";
+    const lane = pool.lane;
     const profile = resolveEffectiveProfile(this.defaultProfile, request);
     const deadlineAt = computeDeadlineAt(request, this.#defaultTimeoutMs);
 
@@ -262,10 +295,21 @@ export class SupervisedEngineService implements EngineService {
         this.#evaluationCache.set(cacheKey, cached);
         return cached;
       }
+      // Two identical judge searches give one answer. If the first fails on its own
+      // deadline or crash, this request still gets its own search.
+      const running = retry && !request.signal ? this.#running.get(cacheKey) : undefined;
+      if (running) {
+        const shared = await within(running, deadlineAt);
+        if (shared) {
+          this.#cacheHits++;
+          return shared;
+        }
+        if (this.#closed) throw new EngineClosedError();
+      }
     }
 
     this.#searches++;
-    const result = await this.#lanes[lane].submit({
+    const search = pool.submit({
       fen: normalized ?? request.fen,
       history: request.history,
       searchMove: request.searchMove,
@@ -276,6 +320,14 @@ export class SupervisedEngineService implements EngineService {
       expectedProfileFingerprint: request.expectedProfileFingerprint,
       signal: request.signal,
     });
+    if (retry && cacheKey !== null) {
+      this.#running.set(cacheKey, search);
+      const done = () => {
+        if (this.#running.get(cacheKey) === search) this.#running.delete(cacheKey);
+      };
+      search.then(done, done);
+    }
+    const result = await search;
     this.#verifiedProvenance ??= result.provenance;
     if (cacheKey !== null && !this.#closed) {
       this.#evaluationCache.set(cacheKey, result);
@@ -302,13 +354,14 @@ export class SupervisedEngineService implements EngineService {
     return [
       ...this.#lanes.judge.workerPids(),
       ...this.#lanes.background.workerPids(),
+      ...this.#ahead.workerPids(),
     ];
   }
 
   async close(): Promise<void> {
     this.#closed = true;
     this.#evaluationCache.clear();
-    await Promise.all([this.#lanes.judge.close(), this.#lanes.background.close()]);
+    await Promise.all([this.#lanes.judge.close(), this.#lanes.background.close(), this.#ahead.close()]);
   }
 }
 

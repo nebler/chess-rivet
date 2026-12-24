@@ -30,11 +30,18 @@ export function moveUci(board: Chess, uci: string) {
   return move;
 }
 
+/** Play a line from `board` and take it back again. */
 function replay(board: Chess, pv: ReadonlyArray<string>) {
-  return pv.slice(0, 8).map((uci) => {
-    const { san, from, to, after } = moveUci(board, uci);
-    return { san, uci, from, to, fen: after };
-  });
+  let played = 0;
+  try {
+    return pv.slice(0, 8).map((uci) => {
+      const { san, from, to, after } = moveUci(board, uci);
+      played++;
+      return { san, uci, from, to, fen: after };
+    });
+  } finally {
+    while (played--) board.undo();
+  }
 }
 export async function judgeMove(
   position: DrillPosition, input: Submission, engine: EngineService, exactConversion?: ExactConversionProbe,
@@ -44,11 +51,12 @@ export async function judgeMove(
   const moves = source.history({ verbose: true });
   const start = moves[0]?.before ?? position.fen;
   const history = moves.slice(0, position.ply).map((move) => move.lan);
-  const board = new Chess(start);
-  for (const uci of history) moveUci(board, uci);
-  if (board.fen() !== position.fen || board.isGameOver()) return { status: "indeterminate" } as const;
+  // Step the loaded game back to the position. Its repetitions stay counted.
+  const root = source;
+  for (let ply = moves.length; ply > position.ply; ply--) root.undo();
+  if (root.fen() !== position.fen || root.isGameOver()) return { status: "indeterminate" } as const;
 
-  const root = copyPosition(board);
+  const board = copyPosition(root);
   let played;
   try {
     played = moveUci(board, input.move);
@@ -111,7 +119,7 @@ export async function judgeMove(
     // history, square grading and tablebase checks, and replay the legal line.
     const saved = position.evidence.bestLine;
     const original = moves[position.ply];
-    const punishLine = original ? replay(copyPosition(root),
+    const punishLine = original ? replay(root,
       [original.lan, ...position.evidence.punishLine.map(step => step.uci)]) : [];
     if (original?.lan === played.lan) {
       // Replaying the mistake cannot solve the exercise, even if a fresh
@@ -122,7 +130,7 @@ export async function judgeMove(
       bestLine = saved;
     } else if (!usesTablebase && position.fingerprint && position.fingerprint === engine.defaultProfileFingerprint
       && saved[0]?.uci === played.lan && (!thrownWin || position.evidence.conversion?.source === "engine")) {
-      bestLine = replay(copyPosition(root), saved.map(step => step.uci));
+      bestLine = replay(root, saved.map(step => step.uci));
       candidateLine = bestLine;
       movePassed = true;
     } else if (usesTablebase) {
@@ -131,7 +139,7 @@ export async function judgeMove(
       const verdict = exact ? keepsWin(CONVERSION_WIN, 0, exact) : null;
       if (verdict === null) return { status: "indeterminate" } as const;
       movePassed = verdict;
-      candidateLine = replay(copyPosition(root), [played.lan]);
+      candidateLine = replay(root, [played.lan]);
       bestLine = position.evidence.bestLine;
     } else {
       let result = await probe(CONFIRM_NODES);
@@ -144,9 +152,9 @@ export async function judgeMove(
       }
       movePassed = result.passed;
       drop = result.drop;
-      candidateLine = replay(copyPosition(root), result.candidate.pv);
+      candidateLine = replay(root, result.candidate.pv);
       bestLine = position.evidence.bestLine.length ? position.evidence.bestLine
-        : replay(copyPosition(root), result.best.pv);
+        : replay(root, result.best.pv);
     }
 
     const explanation = position.evidence.explanation?.length ? position.evidence.explanation

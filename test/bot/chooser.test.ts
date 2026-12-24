@@ -1,7 +1,7 @@
 import { Chess } from "chess.js";
 import { Effect } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
-import { chooseMove, makeMoveChooser, type BotInput } from "../../src/bot/index.ts";
+import { chooseMove, humanMove, makeMoveChooser, type BotInput } from "../../src/bot/index.ts";
 import { maiaWeights } from "../../src/engines/maia.ts";
 import type { EvaluateRequest } from "../../src/engines/service.ts";
 import { escapeMove, exposedKingFen, exposedKingHistory, matingMistake } from "./fixtures/mate-in-five.ts";
@@ -32,6 +32,17 @@ it("returns the same move and candidates for the same seed", async () => {
   const first = await Effect.runPromise(pick(input()));
   const second = await Effect.runPromise(pick(input()));
   expect(first).toEqual(second);
+});
+
+it("draws the human move with the model's own chances, mistakes included", () => {
+  const moves = [{ uci: "e2e4", prior: 0.7 }, { uci: "g2g4", prior: 0.2 }, { uci: "f2f3", prior: 0.1 }, { uci: "a2a3", prior: 0 }];
+  const drawn = Array.from({ length: 4000 }, (_, i) => humanMove("match:" + i, moves));
+  const share = (uci: string) => drawn.filter(move => move === uci).length / drawn.length;
+  expect(share("e2e4")).toBeCloseTo(0.7, 1);
+  expect(share("g2g4")).toBeCloseTo(0.2, 1);
+  expect(share("a2a3")).toBe(0);
+  expect(humanMove("match:1", moves)).toBe(humanMove("match:1", moves));
+  expect(humanMove("match:1", [])).toBeUndefined();
 });
 
 it("filters a queen sacrifice and prefers a safe missed-threat motif", async () => {

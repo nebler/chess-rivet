@@ -3,3 +3,4 @@ packages:
 allowBuilds:
   cbor-extract: true
   esbuild: true
+  protobufjs: set this to true or false

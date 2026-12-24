@@ -3,6 +3,7 @@ import { Chess } from "chess.js";
 import {
   answers,
   box,
+  coachMove,
   defend,
   grade,
   judgeAim,
@@ -91,6 +92,18 @@ describe("the king and queen table", () => {
       }
     }
   });
+  it("can follow the suggested moves to mate from every practice start and as Black", () => {
+    for (const start of [...starts, "4k2q/8/8/8/8/8/8/K7 b - - 0 1"]) {
+      let fen = start;
+      for (let remaining = mateIn(start)!; remaining > 0; remaining--) {
+        const g = coachMove(fen);
+        expect(g.mateIn).toBe(remaining - 1);
+        if (remaining === 1) expect(new Chess(g.move.after).isCheckmate()).toBe(true);
+        else fen = defend(g.move.after)!.after;
+      }
+    }
+  });
+
   it("grades the traps", () => {
     const g = new Map(grade("7k/4Q3/5K2/8/8/8/8/8 w - - 0 1").map((x) => [bare(x.move.san), x]));
     expect(g.get("Qf7")!.grade).toBe("stalemate");

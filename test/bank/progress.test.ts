@@ -467,6 +467,39 @@ it("preserves the import's work alarm when processWork waits for the schedule qu
   }
 });
 
+it("goes back to sleep after a timed check only when nobody uses the bank", async () => {
+  const sql = openDatabase();
+  const definition = createMistakeBankActor({
+    now: () => now,
+    profile: { profileId, profileVersion: "1" },
+    importer: { poll: async () => ({ indexStatus: "ok", indexError: null, rateLimited: false, retryAfterMs: null, months: [] }) } as never,
+  });
+  const pollArchives = definition.config.actions!.pollArchives;
+  let sleeps = 0;
+  const vars = { store: null, scanSlots: 1, scheduleQueue: Promise.resolve(), inFlightPoll: null, usedAt: 0 };
+  const schedule = { list: async () => [], at: async () => "1", cancel: async () => {} };
+  const ctx = { db: sql, key: ["owner"], schedule, vars, conns: new Map(), sleep: () => { sleeps++; } };
+  // The timer passes the generation it was set for; a page does not.
+  const check = async (timed: boolean) => {
+    const { pollGeneration } = await new BankStore(sql).ensureConfig({ account: "owner", pollIntervalMs: 1, profileId, autoReview: false, now });
+    await pollArchives(ctx as unknown as Parameters<typeof pollArchives>[0], timed ? { generation: pollGeneration } : { force: true });
+    return sleeps;
+  };
+  try {
+    await migrateBankSchema(sql);
+    expect(await check(false)).toBe(0);
+    ctx.conns.set("a", {});
+    expect(await check(true)).toBe(0);
+    ctx.conns.clear();
+    vars.usedAt = Date.now();
+    expect(await check(true)).toBe(0);
+    vars.usedAt = 0;
+    expect(await check(true)).toBe(1);
+  } finally {
+    await sql.close();
+  }
+});
+
 it("uses index order to claim the newest game and find the next review deadline", async () => {
   const sql = openDatabase();
   try {
@@ -567,4 +600,21 @@ it("keeps first and latest coach results per lesson even when retries arrive out
     expect(await results(ctx)).toEqual([first, retry]);
     expect(await results(ctx, { ...first, id: "counter" })).toHaveLength(3);
   } finally { await db.close(); }
+});
+
+it("uses a later graded session when the first one limits the Blitz baseline to three games", async () => {
+  const sql = openDatabase();
+  try {
+    await migrateBankSchema(sql);
+    const store = new BankStore(sql);
+    await recordResult(sql, "early", ["hangingPiece"], false, now - 7_000, profileId);
+    await recordResult(sql, "later", ["hangingPiece"], true, now, profileId);
+    for (let i = -10; i <= 10; i++) {
+      if (!i) continue;
+      const row = game(String(i), new Date(now + i * 1000).toISOString());
+      await commit(store, { ...row, provider: "chesscom", rated: true, timeClass: "blitz" }, profileId, []);
+    }
+    const progress = await getPlayerProgress(sql, { ...settings, selection: "blitz", games: 10 });
+    expect(progress.recurrence?.[0]).toMatchObject({ gamesPerSide: 10, startedAt: now });
+  } finally { await sql.close(); }
 });

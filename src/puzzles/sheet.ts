@@ -1,4 +1,4 @@
-import { Chess } from "chess.js";
+import { Chess, type Square } from "chess.js";
 import { isCounted, type GameSheet } from "../domain/game-sheet.ts";
 import { playLine } from "../domain/threats.ts";
 import type { MomentRecord } from "../domain/types.ts";
@@ -27,11 +27,20 @@ export function practiceFromSheet(sheet: GameSheet, lessons: readonly MomentReco
     if (!over && lesson && isTrainableMoment(lesson)) return [lesson];
     const bestLine = over ? [] : playLine(board, start.pv, queueOnly ? 1 : 6).steps;
     const best = bestLine[0];
+    const capturesLoosePiece = (position: Chess, uci: string | undefined) => {
+      if (!uci) return false;
+      const to = uci.slice(2, 4) as Square, victim = position.get(to);
+      return victim && "nbrq".includes(victim.type) && !position.isAttacked(to, victim.color);
+    };
+    const hangs = capturesLoosePiece(new Chess(end.fen), end.pv[0]);
+    const take = capturesLoosePiece(board, best?.uci);
     const kind = grade === "blunder" ? "blunder" : "mistake";
     return [{
       gameId, pgnHash, profileId, revisionId, momentId: gameId + ":ply:" + ply,
       ply, moveNumber, fen: start.fen, playedUci: move.uci, playedSan: san,
       beforeWin: before, afterWin: after, drop: move.loss, kind, tags: [], patternKey: kind,
+      ...(hangs || take ? { motif: ["hangingPiece"], side: hangs ? "defend" : "attack" }
+        : best?.san.endsWith("#") ? { motif: ["mateIn1"], side: "attack" } : {}),
       bestUci: best?.uci ?? null, bestSan: best?.san ?? null,
       evidence: {
         classifierVersion: over ? "game-over" : "game-sheet-v1",

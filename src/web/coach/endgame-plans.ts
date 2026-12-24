@@ -238,7 +238,7 @@ function checklistInsight(
       : "";
   const losing = pushes.find((r) => r.punish);
   const pushReason = pushes.length
-    ? "Each pawn push here can be won in a short count of captures. Pushing hands them material."
+    ? "Every pawn push here loses material to a capture."
     : "Every one of your pawns is blocked. None can move.";
   const choice: ChoiceDecision = {
     kind: "choice",
@@ -250,7 +250,7 @@ function checklistInsight(
         correct: threatened,
         reason: threatened
           ? "Yes. If you pass, " + threatText + ". Answer that first."
-          : "If you passed, they would win no material in a short count and have no mate in one.",
+          : "If you passed, no capture would win them material, and they have no mate in one.",
       },
       {
         label: "Push a pawn anyway to make something happen",
@@ -276,8 +276,8 @@ function checklistInsight(
       ? hit && mv.from === hit.square
         ? mv.san + " moves your " + NAME[hit.type] + " away from the attack."
         : d.mate.length && !hit
-          ? mv.san + " stops the mate in one and leaves nothing to be won in a short count of captures."
-          : mv.san + " leaves nothing to be won in a short count of captures."
+          ? mv.san + " stops the mate in one, and no capture wins them anything next."
+          : mv.san + " answers it. No capture wins them anything next."
       : active ? mv.san + " attacks the pawn on " + rookTarget(mv) + ". They can respond, so count this as pressure, not a pawn won."
       : mv.san +
         " brings the king to " +
@@ -287,7 +287,7 @@ function checklistInsight(
         (dist(mv.to, target) === 1 ? " step" : " steps") +
         (b.get(target)!.color === color ? " from your pawn on " : " from their pawn on ") +
         target +
-        ". In a short count of captures they win nothing next.";
+        ". No capture wins them anything next.";
     explain[ownKey(r)] = {
       text: text + gameNote(m, mv.san),
       marks: [mv.from + mv.to, ...(threatened ? [] : active ? [mv.to + rookTarget(mv)!] : [target])],
@@ -297,7 +297,7 @@ function checklistInsight(
     for (const r of all)
       if (r.sound && !answers.includes(r))
         notes[ownKey(r)] ??=
-          active ? "That keeps material in the short count. For this exercise, find a new rook attack on a pawn." : r.move.piece === "k"
+          active ? "That is safe. For this exercise, find a new rook attack on a pawn." : r.move.piece === "k"
             ? r.move.san + " keeps material but doesn’t bring the king closer to " + target + ". Try again."
             : r.move.san + " keeps material, but the king still stands on " + king + ". Find a king step toward the pawns.";
   const play: DrillStep = {
@@ -352,7 +352,7 @@ function checklistInsight(
     why: threatened
       ? "If you passed here, " + threatText + ". Check whether they can win material or mate. " +
         list(answers.slice(0, 3).map((r) => r.move.san)) + (answers.length > 3 ? " and others" : "") +
-        (answers.length === 1 ? " keeps" : " keep") + " material in a short count."
+        (answers.length === 1 ? " keeps" : " keep") + " your material safe for now."
       : active ? "When pawns are blocked, look for a rook attack that makes them defend. Compare it with a king step." : "No immediate loss or mate threatened, and no pawn could advance safely. Bring your king closer so it can help your pawns. " +
         "It does not by itself win the game.",
     habit:
@@ -502,7 +502,7 @@ function seventhInsight(
   const targetText = c.targets.length
     ? "From " + to + " the rook attacks the " + targetNames(c) + ". They have a turn to respond before you take."
     : c.guarded.length
-      ? "The target is guarded. Taking on " + list(c.guarded) + " wins nothing in a short count."
+      ? "The target is guarded. Taking on " + list(c.guarded) + " wins nothing: they take back."
       : c.hidden.length
         ? "The rook cannot see " + list(c.hidden) + " through the pieces in between."
         : "There is no target on that rank.";
@@ -554,7 +554,7 @@ function seventhInsight(
       ...(x.cut ? ["keeps the king on " + x.cut.king + " off the next rank"] : []),
     ];
     explain[bare(x.move.san)] = {
-      text: x.move.san + " " + list(reasons) + ". In a short count of captures they win nothing back." + gameNote(m, x.move.san),
+      text: x.move.san + " " + list(reasons) + ". No capture wins them anything back." + gameNote(m, x.move.san),
       marks: [x.move.from + x.move.to, ...x.targets.map((t) => "!" + t.square)],
     };
   }
@@ -676,7 +676,10 @@ export function passerTiming(moves: Move[], color: Color): Insight | null {
     if (!d || d.hits.length || d.mate.length || opportunity(b)) continue;
     const all = replies(b);
     const byKey = new Map(all.map((r) => [r.move.san, r]));
-    const { pawn, push: firstPush } = passers[0]!;
+    // Talk about the pawn that moved in the game when that push was safe, so the
+    // question and the game move are about the same pawn.
+    const { pawn, push: firstPush } =
+      passers.find((p) => p.pawn === m.from && !m.captured && byKey.get(m.san)?.sound) ?? passers[0]!;
     // A starting pawn can cross a defended square and land safely beyond it.
     const push = all.find((r) => r.sound && r.move.from === pawn && !r.move.captured)?.move ?? firstPush;
     const safe = byKey.get(push.san)!.sound;
@@ -685,6 +688,9 @@ export function passerTiming(moves: Move[], color: Color): Insight | null {
     if (safe)
       answers = all
         .filter((r) => r.sound && r.move.piece === "p" && !r.move.captured && passerSquares.has(r.move.from as Square))
+        // The plan just named this pawn and destination. Show that push first,
+        // while still accepting other safe passed-pawn advances.
+        .sort((a, b) => Number(b.move.san === push.san) - Number(a.move.san === push.san))
         .map((reply) => ({ reply }));
     else
       answers = all.flatMap((reply) => {
@@ -742,28 +748,28 @@ function timingInsight(
   const pushReply = pushReply0;
   const choice: ChoiceDecision = {
     kind: "choice",
-    question: "Your passed pawn on " + pawn + " wants to reach " + sq + ". Push now or prepare?",
-    cue: "Count who covers " + sq + ". Then ask what they could take after the push.",
+    question: "Your passed pawn on " + pawn + " wants to go to " + sq + ". Can they win it there next move?",
+    cue: "Count who can take on " + sq + ". Then count who can take back.",
     options: [
       {
-        label: "Push now: the pawn survives on " + sq,
+        label: "Push now: they can’t win it on " + sq + " next move",
         correct: safe,
         reason: safe
-          ? cover + " After " + push.san + " they win nothing in a short count of captures."
-          : cover + " After the push they come out ahead in a short count of captures.",
+          ? cover + " After " + push.san + " no capture wins them anything next move."
+          : cover + " After the push they can win material.",
       },
       {
-        label: "Prepare: add a guard to " + sq + " first",
+        label: "Prepare: " + sq + " needs another guard first",
         correct: !safe,
         reason: safe
-          ? "The push already survives the count. A preparing move only gives them time to bring a blocker."
+          ? cover + " It needs no more help to go there."
           : cover + " Add a guard first, then push.",
       },
       {
         label: "Wait and see what they do",
         correct: false,
         reason:
-          "No immediate loss or mate threatens. Look for a move that helps the pawn.",
+          "They have no threat you must stop. Use the time to help the pawn.",
       },
     ],
     ...(!safe && pushReply.punish ? { branches: { "0": refute(pushReply, them) } } : {}),
@@ -775,10 +781,10 @@ function timingInsight(
     explain[bare(mv.san)] = {
       text:
         (safe
-          ? mv.san + " moves the passed pawn and they win nothing back in a short count of captures."
-          : prepares(b, mv, sq, color, a.pushed!) + " If they made no new threat, " + a.next + " would then survive a short count.") +
+          ? mv.san + " advances the pawn from " + mv.from + ". No capture wins them anything next move."
+          : prepares(b, mv, sq, color, a.pushed!) + " If they do nothing about it, " + a.next + " is safe next.") +
         gameNote(m, mv.san),
-      marks: [mv.from + mv.to, sq],
+      marks: safe ? [mv.from + mv.to] : [mv.from + mv.to, sq],
     };
   }
   for (const r of all)
@@ -793,7 +799,7 @@ function timingInsight(
     verifyReply: true,
     decision: {
       kind: "move",
-      question: safe ? "Push a passed pawn that survives the count." : "Add a guard so the pawn can reach " + sq + " next.",
+      question: safe ? "Push a passed pawn to a square where they can’t win it." : "Add a guard so the pawn can reach " + sq + " next.",
       cue: safe
         ? "Which passed pawn can step forward and still not be won?"
         : "Bring the king or a rook so " + sq + " has more of your guards than their attackers.",
@@ -811,17 +817,17 @@ function timingInsight(
     fen: m.before,
     title: safe ? "The pawn can go" : "Prepare, then push",
     question: safe
-      ? "Where can your passed pawn step and survive a short count?"
+      ? "Where can your passed pawn go without being won next move?"
       : "Where can a piece go to guard " + sq + " before the push?",
     answers: [...new Set(answers.map((a) => a.reply.move.to as Square))],
     hint: choice.cue,
     why:
       cover +
       (safe
-        ? " The push keeps material, so there is no reason to wait."
-        : " Pushing now loses the pawn in a short count. Guard " + sq + " first, then push.") +
-      " This counts captures only; it does not prove the ending is won.",
-    habit: "With a passed pawn and no threat against you: count the next square. Safe means push; covered means guard it first.",
+        ? " So the pawn can go there now."
+        : " Pushing now loses material. Guard " + sq + " first, then push.") +
+      " This looks one move ahead. After each push, check again.",
+    habit: "Before you push a passed pawn, count who can take it on the next square. If they win it, add a guard first.",
     steps:
       outcome === "found"
         ? recorded(moves, ply, color, m.san + (safe ? " pushed while it was safe." : " prepared the push."))
@@ -844,8 +850,8 @@ function timingInsight(
 function speed(g: ReturnType<typeof tableGrade>[number] | undefined) {
   if (!g || g.mateIn === null) return "";
   return g.slower === 0
-    ? " With best defence it is mate in " + g.mateIn + ", the fastest."
-    : " It still wins, but slower: mate in " + g.mateIn + " with best defence, " + g.slower + (g.slower === 1 ? " move" : " moves") + " more than the fastest.";
+    ? " With best defense it is mate in " + g.mateIn + ", the fastest."
+    : " It still wins, but slower: mate in " + g.mateIn + " with best defense, " + g.slower + (g.slower === 1 ? " move" : " moves") + " more than the fastest.";
 }
 
 export function stalemateCheck(moves: Move[], color: Color): Insight | null {

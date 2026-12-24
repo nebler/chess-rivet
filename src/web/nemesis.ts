@@ -1,5 +1,5 @@
 import { themeFrame, withTheme } from "./theme.ts";
-import type { Credentials } from "./games/api.ts";
+import { PATIENCE_MS, type Credentials } from "./games/api.ts";
 import { watchEvents } from "./rematch/events.ts";
 import { errorState, loadingState } from "./ui/state.ts";
 
@@ -22,7 +22,7 @@ export function openNemesis(credentials: Credentials, mount: HTMLElement, onPrev
     const details = document.createElement("details");
     const summary = document.createElement("summary");
     summary.className = "profile-link";
-    summary.textContent = "Latest profile · Updates apply to future games.";
+    summary.textContent = "What Nemesis knows about you";
     details.open = location.hash === "#profile";
     window.addEventListener("hashchange", () => {
       if (location.hash === "#profile") details.open = true;
@@ -40,6 +40,7 @@ export function openNemesis(credentials: Credentials, mount: HTMLElement, onPrev
   frame.setAttribute("sandbox", "allow-same-origin allow-top-navigation-by-user-activation");
   let observer: ResizeObserver | undefined;
   let restoreSummary = false;
+  let jumpToProfile = location.hash === "#profile";
   frame.addEventListener("load", () => {
     themeFrame(frame);
     observer?.disconnect();
@@ -47,6 +48,10 @@ export function openNemesis(credentials: Credentials, mount: HTMLElement, onPrev
     if (!body) return;
     const fit = () => { frame.style.height = Math.ceil(body.getBoundingClientRect().height) + 2 + "px"; };
     fit();
+    if (jumpToProfile && location.hash === "#profile") {
+      jumpToProfile = false;
+      mount.closest("details[open]")?.scrollIntoView({ block: "start" });
+    }
     observer = new ResizeObserver(fit);
     observer.observe(body);
     if (restoreSummary && document.activeElement === frame) {
@@ -73,7 +78,7 @@ export function openNemesis(credentials: Credentials, mount: HTMLElement, onPrev
     try {
       const response = await fetch(base + "/views/nemesis", {
         headers: { authorization: `Bearer ${credentials.token}` },
-        signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(PATIENCE_MS)]),
         cache: "no-store",
       });
       if (!response.ok) throw new Error(response.status === 401 ? "Check your owner token." : "Could not load the view.");
@@ -100,6 +105,27 @@ export function openNemesis(credentials: Credentials, mount: HTMLElement, onPrev
           play.setAttribute("href", location.pathname + location.search + "#app");
           play.textContent = "Back to board";
         }
+        // A reply diagram can give away the square requested in Practice. Use
+        // the same disclosure as the profile's best moves, including for SVGs.
+        for (const caption of doc.querySelectorAll(".nem-example > .nem-caption")) {
+          const diagram = caption.previousElementSibling;
+          if (!diagram?.getAttribute("data-threat")) continue;
+          const answer = doc.createElement("details");
+          answer.className = "nem-answer nem-threat";
+          const toggle = doc.createElement("summary");
+          toggle.innerHTML = '<span class="nem-show">Show threat</span><span class="nem-hide">Hide threat</span>';
+          caption.replaceWith(answer);
+          answer.append(toggle, caption);
+          const image = diagram.querySelector(".board");
+          const label = image?.getAttribute("aria-label");
+          if (label) image!.setAttribute("aria-label", label.split(", arrow from ")[0]!);
+        }
+        const style = doc.createElement("style");
+        style.textContent = `
+          .nem-example:has(.nem-threat[open]) svg { color: var(--board-bad) }
+          .nem-example:has(.nem-threat:not([open])) .nem-target { box-shadow: none }
+        `;
+        doc.head.append(style);
         const previous = frame.contentDocument;
         restoreSummary = !!previous?.activeElement?.matches(".nem-extra > summary");
         if (previous?.querySelector(".nem-extra[open]")) doc.querySelector(".nem-extra")?.setAttribute("open", "");

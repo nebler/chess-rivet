@@ -1,6 +1,6 @@
 /* Keep the board and the next decision in the same viewport. */
 main:has(.puzzle-modes) { padding-bottom: 36px; }
-.puzzle-layout, .puzzle-finish.with-diagram {
+.puzzle-layout, .personal-board, .puzzle-finish.with-diagram {
   grid-template-columns: minmax(0, clamp(380px, 100dvh - 244px, 612px)) minmax(300px, min(41vw, 410px));
   column-gap: clamp(32px, 5vw, 80px);
 }
@@ -142,7 +142,7 @@ main:has(.puzzle-modes) { padding-bottom: 36px; }
   .puzzle-panel, .puzzle-explanation { margin-top: 10px; }
 }
 @media (max-width: 760px) {
-  .puzzle-layout, .puzzle-finish.with-diagram {
+  .puzzle-layout, .personal-board, .puzzle-finish.with-diagram {
     grid-template-columns: minmax(0, clamp(310px, 100dvh - 398px, 530px));
   }
   .puzzle-layout {
@@ -176,7 +176,7 @@ a.puzzle-retry { justify-content: center; }
   :is(.puzzle-board, .result-diagram) .bd-rank { left: 3%; top: 2%; }
   .blitz-board .an-coord.file { font-size: var(--t-small); padding: 0 .25cqw .15cqw 0; }
 }
-#app > .puzzle-layout { animation: none; }
+#app > .puzzle-layout, #app > .personal-board { animation: none; }
 .puzzle-origin { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .puzzle-instruction { grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .puzzle-steps .control.step-primary:not(:disabled) { color: var(--action-ink); background: var(--action); box-shadow: none; }
@@ -339,4 +339,12 @@ a.puzzle-retry { justify-content: center; }
   .result-options { width: 100%; }
   .result-options > button { flex: 1; }
   .result-description { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; width: 100%; }
+}
+.puzzle-eyebrow.puzzle-origin { display:flex; white-space:normal; flex-wrap:wrap; justify-content:start; }
+/* Keep the board under the same finger when the live line takes over. */
+@media(max-width:760px) {
+  .puzzle-layout:is(.puzzle-personal, .puzzle-loading) {
+    grid-template-areas:"board" "instruction" "explanation" "lines" "steps" "panel";
+  }
+  :is(.puzzle-personal, .puzzle-loading) .puzzle-instruction { margin:12px 0 0; }
 }

@@ -41,7 +41,7 @@ export function position(start: string, push: string) {
   }
   const [guard] = chess.attackers(pawn.from, color);
   const why = exit
-    ? `The pawn left ${exit.to} open. It’s the king’s only safe square.`
+    ? `The pawn move left ${exit.to} open. It’s the king’s only safe square.`
     : guard
       ? `The ${chess.get(guard)?.type === "n" ? "knight" : "pawn"} on ${guard} guards ${pawn.from}. The other exits are blocked.`
       : "The rook covers the back rank. The king’s own pawns block all three exits.";

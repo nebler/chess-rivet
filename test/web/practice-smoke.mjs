@@ -64,6 +64,18 @@ const bank = {
   getProgress: input => actions.getProgress(ctx, input),
   getReview: input => actions.getReview(ctx, input),
   nextDrill: ({ momentId }) => drills.forMoment(now, profileId, momentId),
+  previewAttempt: async input => {
+    const { position, pgn } = await drills.assigned(input, () => now);
+    return judgeMove({ ...position, pgn }, input, { defaultProfileFingerprint: "recorded" });
+  },
+  drillLine: ({ fen }) => {
+    const board = new Chess(fen);
+    const line = ["e5", "e6", "d3", "c6"].map(san => {
+      const m = board.move(san);
+      return { from: m.from, to: m.to, uci: m.lan, san: m.san, fen: m.after };
+    });
+    return { line, accepted: true };
+  },
   submitAttempt: input => drills.submit(input, () => now, position =>
     judgeMove(position, input, { defaultProfileFingerprint: "recorded" })),
 };
@@ -126,9 +138,9 @@ try {
     await noAnswer("Bxg4");
     await page.keyboard.press("ArrowLeft");
     await noAnswer("Bxg4");
-    await page.locator(".rv-toggle").click(); // Compare moves
+    await page.locator(".rv-position button:first-child").click(); // Compare moves
     await noAnswer("Bxg4");
-    await page.locator(".rv-toggle").click(); // Show move played
+    await page.locator(".rv-position button:last-child").click(); // Show move played
     await noAnswer("Bxg4");
     assert.equal(await page.$(".rv-board .an-arrow, .rv-play:not([hidden])"), null);
     if (theme === "light") {
@@ -143,11 +155,11 @@ try {
     await page.locator(".rv-caption button.quiet").click();
     await page.keyboard.press("ArrowLeft");
     assert.match(await page.$eval(".rv-caption", n => n.innerText), /Bxg4/);
-    await page.locator(".rv-toggle").click();
-    await page.locator(".rv-toggle").click();
+    await page.locator(".rv-position button:first-child").click();
+    await page.locator(".rv-position button:last-child").click();
     assert.match(await page.$eval(".rv-play", n => n.innerText), /Bxg4/);
     for (const [path, container] of [
-      ["/games", ".latest-review"], ["/timeline?gameId=new", ".report-moment"], ["/review?game=new", ".rv-caption"],
+      ["/games?game=new&ply=3", ".rv-caption"], ["/timeline?gameId=new#ply-3", ".rv-caption"], ["/review?game=new", ".rv-caption"],
       ["/analysis?view=moment", ".an-film-side"], ["/analysis?view=decided", ".an-film-side"], ["/analysis?view=streak", ".an-streak-side"],
     ]) {
       await page.goto(http.url + path);
@@ -179,7 +191,16 @@ try {
           assert(box.boardTop >= 0 && box.boardBottom <= box.linkTop && box.linkBottom <= height,
             path + " at " + w + " needs the board followed by Practice on screen " + JSON.stringify(box));
           assert(box.linkHeight >= 44, path + " at " + w + " needs a 44px Practice target " + JSON.stringify(box));
-          assert.deepEqual(box.between, [], path + " at " + w + " has text between the board and Practice");
+          if (container === ".rv-caption") {
+            const controls = await page.$eval(".rv-controls", c => c.getBoundingClientRect().toJSON());
+            assert(controls.top >= box.boardBottom && controls.top - box.boardBottom <= 10 && controls.bottom <= box.linkTop);
+            const next = await page.$eval(".rv-controls button:nth-child(2)", c => c.getBoundingClientRect().toJSON());
+            await page.touchscreen.tap(next.x + 22, next.y + 22);
+            await page.waitForSelector('.rv-controls button:nth-child(2):disabled');
+            assert.equal(await page.$eval(".rv-controls button:nth-child(2)", c => c.getBoundingClientRect().top), next.top);
+            await page.keyboard.press("m");
+            await page.waitForSelector(selector);
+          } else assert.deepEqual(box.between, [], path + " at " + w + " has text between the board and Practice");
           if (path.endsWith("moment") && await page.$(".an-inspect")) {
             // Asking who covers a square writes below Practice: the button stays where it was.
             await page.$eval(".an-inspect", square => square.click());
@@ -200,9 +221,9 @@ try {
         assert.doesNotMatch(await page.$eval(".rv-caption", n => n.textContent), /Qh4/);
         await page.keyboard.press("ArrowLeft");
         await noAnswer("Qh4");
-        await page.locator(".rv-toggle").click();
+        await page.locator(".rv-position button:first-child").click();
         await noAnswer("Qh4");
-        await page.locator(".rv-toggle").click();
+        await page.locator(".rv-position button:last-child").click();
         await noAnswer("Qh4");
         assert.equal(await page.$(".rv-board .an-arrow"), null);
         await page.keyboard.press("ArrowRight");
@@ -214,7 +235,7 @@ try {
         assert.equal(await page.$(".rv-caption a"), null, "opponent mistake");
         await page.keyboard.press("ArrowLeft");
         assert.doesNotMatch(await page.$eval(".rv-caption", n => n.innerText), /No puzzle/);
-        assert.equal(await page.$(".rv-caption a"), null, "unsaved owner mistake");
+        assert.equal(await page.$(".rv-caption a.button-primary"), null, "unsaved owner mistake");
         await page.keyboard.press("m");
       }
       const loaded = page.waitForResponse(r => r.url().includes("/drills/next?"));
@@ -234,7 +255,9 @@ try {
     await page.waitForSelector(".practice-queue a");
     assert.match(await page.$eval(".practice-queue", n => n.innerText), /2 waiting · 0 learning · 0 fixed/);
     if (width === 390 && theme === "dark") {
-      await page.click(".practice-queue a");
+      // The scheduler prioritises threats. Choose the mate fixture explicitly from Games.
+      await page.locator('.rv-entry[href="/games?game=new"]').click();
+      await page.locator('.rv-caption a.button-primary').click();
       await page.waitForSelector(".puzzle-board .board.playable");
       await page.waitForSelector(".practice-queue a");
       assert.match(await page.$eval("#app", n => n.innerText), /Find the best move/);
@@ -250,23 +273,24 @@ try {
       }
       const after = await solve();
       assert.deepEqual(after, { waiting: 1, learning: 1, fixed: 0, nextMomentId: "older:ply:3", retryAt: now + DAY });
-      const next = '.puzzle-review a[href^="/drills?moment="]';
+      const next = '.line-footer a[href^="/drills?moment="]';
       await page.waitForSelector(next);
       assert.equal(await page.$eval(next, a => new URL(a.href).searchParams.get("moment")), "older:ply:3");
-      assert(await page.$('.puzzle-review a[href="/timeline?gameId=new#ply-3"]'));
+      assert(await page.$('.line-footer a[href="/games?game=new&ply=3"]'));
+      assert.equal(await page.$eval(".line-footer", n => n.innerText.includes("Next mistake")), false, "only one mistake in this game");
       assert.match(await page.$eval(".practice-counts", n => n.innerText), /1 waiting · 1 learning · 0 fixed/);
       assert.match(await page.$eval("body", n => n.innerText), /Next review tomorrow/);
-      assert.equal(await page.$$eval(".puzzle-review .button-primary, .puzzle-review .puzzle-primary", n => n.length), 1);
+      assert.equal(await page.$$eval(".line-footer .button-primary, .line-footer .puzzle-primary", n => n.length), 1);
       assert.notEqual(await page.$eval(next, a => getComputedStyle(a).backgroundColor),
-        await page.$eval(".puzzle-review button.control", b => getComputedStyle(b).backgroundColor));
+        await page.$eval(".line-footer button.control", b => getComputedStyle(b).backgroundColor));
       await shot("graded");
-      await page.click(".puzzle-review .puzzle-actions button.control");
+      await page.click(".line-footer .line-actions button.control");
       await page.waitForSelector(".puzzle-board .board.playable");
       assert.deepEqual(await solve(), after, "retry does not count twice");
       await page.waitForSelector(next);
       await page.click(next);
       await page.waitForSelector(".puzzle-board .board.playable");
-      assert.match(await page.$eval(".puzzle-origin", n => n.textContent), /Rival older/);
+      assert.match(await page.$eval(".puzzle-eyebrow", n => n.textContent), /Rival older/);
       await page.goto(http.url + "/games");
       await page.waitForSelector(".practice-queue a");
       assert.match(await page.$eval(".practice-queue", n => n.innerText), /1 waiting · 1 learning · 0 fixed/);
@@ -275,8 +299,9 @@ try {
       await page.waitForSelector(".puzzle-board .board.playable");
       assert.match(await page.$eval("#app", n => n.innerText), /Find a better move/);
       assert.deepEqual(await solve(["c8", "g4"]), { waiting: 0, learning: 2, fixed: 0, nextMomentId: null, retryAt: now + DAY });
-      await Promise.all([page.waitForNavigation(), page.locator('.puzzle-review a[href="/timeline?gameId=older#ply-3"]').click()]);
-      await page.waitForSelector("#ply-3:focus");
+      await Promise.all([page.waitForNavigation(), page.locator('.line-footer a[href="/games?game=older&ply=3"]').click()]);
+      await page.waitForSelector(".rv-moves [aria-current]");
+      assert.equal(new URL(page.url()).searchParams.get("ply"), "3");
       await page.goto(http.url + "/games");
       await page.waitForSelector(".practice-queue span");
       assert.match(await page.$eval(".practice-queue", n => n.innerText), /0 waiting · 2 learning · 0 fixed/);

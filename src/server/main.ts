@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { availableParallelism, homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
@@ -15,8 +15,10 @@ import { stopChessEngineProcesses } from "../engines/processes.ts";
 import { createChessComImporter } from "../import/chesscom.ts";
 import { createChessRegistry, type ChessRegistry } from "../registry.ts";
 import { canonicalizePlayerId, startHttpServer } from "./http.ts";
+import { ENGINE_LOG_BYTES, engineOnPort, freeBytes, keepEngine } from "./keep-engine.ts";
 
 const execFileAsync = promisify(execFile);
+const CERTIFICATES = "/etc/ssl/cert.pem";
 
 function isAlive(pid: number): boolean {
   try {
@@ -152,7 +154,8 @@ export async function startProductionServer(
   const storagePath = process.env.RIVETKIT_STORAGE_PATH || undefined;
 
   const engine = createEngineService({
-    lanes: { judge: { concurrency: 2 } },
+    // A process only starts when an answer needs it, so one player still uses two.
+    lanes: { judge: { concurrency: Math.max(2, Math.min(4, availableParallelism())) } },
     ...(options.stockfishPath ? { binaryPath: options.stockfishPath } : {}),
   });
   const effectiveProfile = engine.defaultProfile;
@@ -195,23 +198,19 @@ export async function startProductionServer(
     },
   });
 
-  await registry.startAndWait();
-
-  const initialEnginePids = startLocalEngine
-    ? await findEmbeddedRivetEnginePids(process.pid, storagePath)
-    : [];
-
+  const engineHealth = async () => {
+    const response = await fetch(endpoint + "/health", { signal: AbortSignal.timeout(1500), redirect: "error" });
+    const health = await response.json() as { runtime?: string; status?: string };
+    return response.ok && health.runtime === "engine" && health.status === "ok";
+  };
   const client = createClient<ChessRegistry>({ endpoint });
-
-  // Ensure the default player's bank actor exists and its schedule is armed.
-  await client.mistakeBank.getOrCreate([defaultPlayer]).configure({
-    account: defaultPlayer,
-    pollIntervalMs,
-    profileId: effectiveProfile.id,
-    autoReview: true,
-  });
+  const booted = Promise.withResolvers<void>();
+  booted.promise.catch(() => {}); // Reported by the start below.
+  let keeper: Awaited<ReturnType<typeof keepEngine>> | undefined;
 
   // Mount owner API + read-only Nemesis Git smart-HTTP endpoint on the production server.
+  // It listens first: the engine needs seconds to start, and a page opened meanwhile waits for its data
+  // instead of finding nothing there.
   const http = await startHttpServer(client, {
     host: httpHost,
     port: httpPort,
@@ -219,21 +218,64 @@ export async function startProductionServer(
     ownerToken,
     localAutoLogin,
     enableNemesisGit: true,
+    whenReady: async () => {
+      await booted.promise;
+      return keeper ? keeper.ready() : true;
+    },
     ...(startLocalEngine && {
-      engineReady: async () => {
-        try {
-          const response = await fetch(endpoint + "/health", { signal: AbortSignal.timeout(1500), redirect: "error" });
-          const health = await response.json() as { runtime?: string; status?: string };
-          return response.ok && health.runtime === "engine" && health.status === "ok";
-        } catch { return false; }
-      },
+      // A busy computer answers late. Only a refused connection or a bad answer means the engine is gone.
+      engineReady: () => engineHealth().catch(error => error instanceof Error && error.name === "TimeoutError"),
     }),
   });
+
+  let initialEnginePids: number[] = [];
+  try {
+    if (startLocalEngine) {
+      const free = freeBytes(storagePath ?? homedir());
+      // RivetKit would wait a minute and then report something else.
+      if (free < ENGINE_LOG_BYTES) throw new Error(`Only ${(free / 1024 ** 3).toFixed(1)} GB is free on this disk. The Rivet engine needs 4 GB to start.`);
+    }
+    // The engine loads the trusted certificates at its start. Out of the Mac's keychain that takes longer than
+    // the rest of the start; the system's own file has them too. Certificates are still checked. Only the
+    // engine gets this: the app takes it back once the engine runs.
+    const fromFile = startLocalEngine && process.platform === "darwin" && !process.env.SSL_CERT_FILE && existsSync(CERTIFICATES);
+    if (fromFile) process.env.SSL_CERT_FILE = CERTIFICATES;
+    await registry.startAndWait().finally(() => { if (fromFile) delete process.env.SSL_CERT_FILE; });
+    if (startLocalEngine) {
+      initialEnginePids = await findEmbeddedRivetEnginePids(process.pid, storagePath);
+      if (!initialEnginePids.length) {
+        const leftover = await engineOnPort(enginePort);
+        if (leftover) initialEnginePids = [leftover];
+      }
+      const [pid] = initialEnginePids;
+      if (!pid) console.warn("chess-rivet: found no Rivet engine process, so it will not be started again after a sleep.");
+      else {
+        keeper = await keepEngine(pid, enginePort, () => engineHealth().catch(() => false)).catch((error) => {
+          console.warn("chess-rivet: the Rivet engine will not be started again after a sleep:", error);
+          return undefined;
+        });
+      }
+    }
+    // Ensure the default player's bank actor exists and its schedule is armed.
+    await client.mistakeBank.getOrCreate([defaultPlayer]).configure({
+      account: defaultPlayer,
+      pollIntervalMs,
+      profileId: effectiveProfile.id,
+      autoReview: true,
+    });
+    booted.resolve();
+  } catch (error) {
+    booted.reject(error);
+    keeper?.stop();
+    await http.close().catch(() => {});
+    throw error;
+  }
 
   let shutdownPromise: Promise<void> | null = null;
   const shutdown = (): Promise<void> => {
     if (shutdownPromise) return shutdownPromise;
     shutdownPromise = (async () => {
+      keeper?.stop();
       const currentEnginePids = startLocalEngine
         ? [
             ...initialEnginePids,
@@ -304,6 +346,16 @@ const isEntrypoint =
   import.meta.url === pathToFileURL(process.argv[1]).href;
 
 if (isEntrypoint) {
+  // Rivet's default folder (~/.rivetkit) is shared by every Rivet project on the computer. A project with
+  // a newer Rivet rewrites the records there, and this app can't read them any more.
+  if (!process.env.RIVETKIT_STORAGE_PATH && !process.env.RIVET_ENDPOINT) {
+    process.env.CHESS_STUDY_DIR ??= join(".data", "studies");
+    process.env.RIVETKIT_STORAGE_PATH = join(homedir(), ".local/share/chess-rivet/rivet");
+    mkdirSync(process.env.RIVETKIT_STORAGE_PATH, { recursive: true });
+  }
+  // Without the human-move models Nemesis quietly plays a limited Stockfish instead.
+  const models = join(homedir(), ".local/share/chess-rivet/maia");
+  if (!process.env.MAIA_WEIGHTS_PATH && existsSync(models)) process.env.MAIA_WEIGHTS_DIR ??= models;
   void startProductionServer().catch((err) => {
     console.error("chess-rivet server failed:", err);
     process.exit(1);

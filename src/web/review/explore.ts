@@ -9,7 +9,8 @@ import { positionSearch } from "./search.ts";
 import "./explore.css";
 
 export function explorer(credentials: Credentials, stage: Stage, owner: Color, meter: BoardFrame["evaluate"],
-    text: HTMLElement, previous: HTMLButtonElement, next: HTMLButtonElement, start: () => void, back: () => void) {
+    text: HTMLElement, previous: HTMLButtonElement, next: HTMLButtonElement,
+    protectedPosition: (fen: string) => boolean, start: (label: string) => void, back: () => void) {
   const search = positionSearch(credentials);
   let moves: Move[] = [];
   let cursor = 0;
@@ -30,7 +31,7 @@ export function explorer(credentials: Credentials, stage: Stage, owner: Color, m
     // At the start of the game or on a preview line there is no saved evalAfter.
     meter("pending");
     search.analyse(stage.fen, result => {
-      if (result) meter(owner === "white" ? result.white : 100 - result.white, result.eval);
+      if (result) meter(owner === "white" ? result.white : 100 - result.white, result.eval.replace("M0", "#"));
       else meter(null);
     });
   }
@@ -38,7 +39,6 @@ export function explorer(credentials: Credentials, stage: Stage, owner: Color, m
   function play(move: MoveRef | string, continuation: readonly string[] = []) {
     const chess = new Chess(stage.fen);
     const step = chess.move(move);
-    if (!moves.length) start();
     // A suggested line plays its first move immediately. Step through the
     // rest with the same buttons, or branch again from any breadcrumb.
     moves.splice(cursor, moves.length - cursor, step, ...continuation.map(san => chess.move(san)));
@@ -66,6 +66,7 @@ export function explorer(credentials: Credentials, stage: Stage, owner: Color, m
     const board = new Chess(stage.fen);
     turn.textContent = board.turn() === "w" ? "White to move" : "Black to move";
     if (board.isGameOver()) turn.textContent = board.isCheckmate() ? "Checkmate" : "Draw";
+    start("Explore · " + turn.textContent);
     if (!text.contains(panel)) text.replaceChildren(panel);
     previous.disabled = !cursor;
     next.disabled = cursor === moves.length;
@@ -77,6 +78,12 @@ export function explorer(credentials: Credentials, stage: Stage, owner: Color, m
     current.setAttribute("aria-current", "step");
     trail.replaceChildren(...crumbs);
     trail.scrollLeft = current.offsetLeft + current.offsetWidth / 2 - trail.clientWidth / 2;
+    if ((!cursor || protectedPosition(stage.fen)) && !board.isGameOver()) {
+      // Let the player choose an alternative without showing a protected answer.
+      lines.replaceChildren(el("p", cursor ? "This position is one of your puzzles, so the best move stays hidden." : "Drag a piece or tap two squares to try a move."));
+      evaluate();
+      return;
+    }
     meter("pending");
     lines.replaceChildren(el("p", "Checking position…"));
     search.analyse(stage.fen, result => {
@@ -85,17 +92,21 @@ export function explorer(credentials: Credentials, stage: Stage, owner: Color, m
         lines.replaceChildren(el("p", "Engine unavailable."), button("Try again", show));
         return;
       }
-      meter(owner === "white" ? result.white : 100 - result.white, result.eval);
+      meter(owner === "white" ? result.white : 100 - result.white, result.eval.replace("M0", "#"));
       const best = result.lines[0];
       if (!best) {
         lines.replaceChildren(el("p", board.isCheckmate() ? "Checkmate" : board.isStalemate() ? "Stalemate" : "Draw"));
         return;
       }
       stage.arrow(best.uci.slice(0, 2), best.uci.slice(2, 4), "good");
+      turn.textContent = `Best moves for ${board.turn() === "w" ? "White" : "Black"}`;
       lines.replaceChildren(...result.lines.map(line => {
-        const row = button("", () => play(line.san, line.pv.slice(1)));
+        const preview = new Chess(stage.fen);
+        const stop = line.pv.findIndex(san => protectedPosition(preview.move(san).after));
+        const continuation = line.pv.slice(1, stop < 0 ? undefined : stop + 1);
+        const row = button("", () => play(line.san, continuation));
         row.title = "Play " + line.san;
-        row.append(el("strong", line.eval), el("b", line.san), el("span", line.pv.slice(1).join("  ")));
+        row.append(el("strong", line.eval), el("b", line.san), el("span", continuation.join("  ")));
         return row;
       }));
     });
@@ -103,10 +114,16 @@ export function explorer(credentials: Credentials, stage: Stage, owner: Color, m
 
   return {
     enable, evaluate,
-    get active() { return !!moves.length; },
+    open() {
+      stage.clear();
+      show();
+      exit.focus({ preventScroll: true });
+    },
+    get active() { return text.contains(panel); },
     step(direction: number) { seek(cursor + direction); },
     stop() {
       search.cancel();
+      panel.remove();
       moves = [];
       cursor = 0;
     },

@@ -251,7 +251,7 @@ export function advantage(review: GameReviewResult, go: (index: number) => void,
     for (const move of moves) {
       if (move.color !== ownerColor || !["inaccuracy", "mistake", "blunder", "missed-win"].includes(move.grade)) continue;
       const { ply } = move;
-      const rank = review.keyMoments.indexOf(ply);
+      const rank = review.summary.moves.findIndex(m => m.ply === ply);
       const dot = el("i");
       dot.className = "rv-dot";
       dot.dataset.grade = move.grade;
@@ -260,7 +260,9 @@ export function advantage(review: GameReviewResult, go: (index: number) => void,
         dot.textContent = String(rank + 1);
         dot.classList.add("ranked");
       }
-      dot.title = (rank >= 0 ? `Biggest mistakes · #${rank + 1} · ` : "") + `${moveNumberText(move.moveNumber, move.color)} ${move.san} · ${gradeName(move.grade)}`;
+      const biggest = review.summary.biggest === ply;
+      dot.classList.toggle("biggest", biggest);
+      dot.title = (biggest ? "Biggest drop · " : "") + (rank >= 0 ? `Mistake ${rank + 1} · ` : "") + `${moveNumberText(move.moveNumber, move.color)} ${move.san} · ${gradeName(move.grade)}`;
       position(dot, x(move.ply), y(move.whiteAfter));
       if (rank >= 0) dot.style.left = `clamp(12px, ${dot.style.left}, 100% - 12px)`;
       area.append(dot);
@@ -273,10 +275,18 @@ export function advantage(review: GameReviewResult, go: (index: number) => void,
     if (!area.clientHeight) return;
     const placed: { x: number; y: number }[] = [];
     for (const dot of ranked) {
+      dot.hidden = false;
       const px = dot.offsetLeft, py = parseFloat(dot.style.top) * area.clientHeight / 100;
       const lanes = [12, area.clientHeight / 2, area.clientHeight - 12];
       const lane = lanes.sort((a, b) => Math.abs(py - a) - Math.abs(py - b))
-        .find(level => !placed.some(p => Math.abs(p.x - px) < 26 && Math.abs(p.y - level) < 24))!;
+        .find(level => !placed.some(p => Math.abs(p.x - px) < 26 && Math.abs(p.y - level) < 24));
+      if (lane === undefined) {
+        // Dense endgames can run out of lanes. Keep the point and its tooltip.
+        dot.classList.add("compact");
+        dot.style.setProperty("--shift", "0px");
+        continue;
+      }
+      dot.classList.remove("compact");
       dot.style.setProperty("--shift", (lane - py) + "px");
       placed.push({ x: px, y: lane });
     }
@@ -297,15 +307,23 @@ export function advantage(review: GameReviewResult, go: (index: number) => void,
     return ply === undefined ? nearest(event, area, moves.length) - 1 : Number(ply);
   };
   const readout = el("strong");
-  readout.title = "Evaluation after the move, from White’s side";
+  readout.title = "Your win chance · evaluation from White’s side";
+  // The graph plots the owner's win chance, so that number comes first.
+  const score = (move?: (typeof moves)[number]) => move ? ` · ${ownerChance(move.whiteAfter)}% · ${move.evalAfter.replace(/^-?M0$/, "Checkmate")}` : "";
   const preview = el("i");
   preview.className = "rv-preview";
   preview.hidden = true;
   area.append(preview);
   let current = -1;
+  let beforeMove: number | undefined;
   function describe(index: number) {
+    if (index === current && beforeMove !== undefined) {
+      const move = moves[beforeMove]!;
+      readout.textContent = "Before " + moveNumberText(move.moveNumber, move.color) + move.san + score(moves[index]);
+      return;
+    }
     const m = moves[index];
-    readout.textContent = m ? `After ${moveNumberText(m.moveNumber, m.color)} ${m.san} · ${m.evalAfter}` : "Start";
+    readout.textContent = m ? `After ${moveNumberText(m.moveNumber, m.color)} ${m.san}${score(m)}` : "Start";
   }
   area.addEventListener("pointermove", event => {
     if (event.pointerType !== "mouse" || event.buttons) return;
@@ -326,11 +344,13 @@ export function advantage(review: GameReviewResult, go: (index: number) => void,
   }, reveal);
   return {
     area, readout,
-    show(index: number) {
+    show(selected: number, before = false) {
+      const index = before ? selected - 1 : selected;
       current = index;
+      beforeMove = before ? selected : undefined;
       preview.hidden = true;
       describe(index);
-      for (const dot of ranked) dot.classList.toggle("current", Number(dot.dataset.ply) === index);
+      for (const dot of ranked) dot.classList.toggle("current", Number(dot.dataset.ply) === selected);
       cursor.style.left = x(index) / 10 + "%";
       const move = moves[index];
       area.setAttribute("aria-valuenow", String(index + 1));

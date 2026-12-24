@@ -8,7 +8,7 @@ import { Stage } from "../shared/stage.ts";
 import { boardFrame } from "../../ui/board-frame.ts";
 import type { AnalysisView } from "../types.ts";
 import { costliestMove, noMistakesFound, noTurningPoint } from "../../vocab.ts";
-import { GUESSES, clockText, guessLabel, rule, tally, verdict } from "./copy.ts";
+import { GUESSES, answers, clockText, guessLabel, rule, tally, verdict } from "./copy.ts";
 import "./decided.css";
 
 /**
@@ -184,14 +184,14 @@ export const view: AnalysisView = {
         clock.append(node("b", "", clockText(m.clockLeft)), " on your clock");
         facts.append(clock);
       }
-      if (first) writeStore(key + ":v3:causes", game, gradable(r, first) ? r.causes : null);
+      if (first) writeStore(key + ":v3:causes", game, gradable(r, first) ? answers(r) : null);
       const score = tally(readStore<Guess>(key), readStore<readonly Cause[]>(key + ":v3:causes"));
       if (score) facts.append(node("span", "", score));
       if (story && guess !== "unsure") {
         facts.prepend(node("span", "", !gradable(r, guess)
           ? guess === "clock" && m?.clockLeft == null ? "No clock data. Ungraded." : "Ungraded. No confirmed answer."
           : guess === "clock" ? r.clock.lostOnTime && r.causes.includes("clock") ? "You ran out of time." : r.causes.includes("clock") ? "You had under 10% of your starting time left." : "No sign of time trouble on this move."
-          : r.causes.includes(guess) ? "Your guess matched." : `The moves point to “${guessLabel(r.causes.find(c => c !== "move")!)}”.`));
+          : answers(r).includes(guess) ? "Your guess matched." : `Not quite. The moves point to “${guessLabel(r.causes.find(c => c !== "move")!)}”.`));
       }
 
       const lead = node("div", "an-decided-lead");

@@ -1,7 +1,7 @@
 import { vocab } from "../vocab.ts";
 import { legalTargets } from "../boardTargets.ts";
-import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { Chess, type Square } from "chess.js";
 import { Effect, Queue, Schema, Stream, SubscriptionRef } from "effect";
 import type { ProfilePreview } from "../nemesis.ts";
@@ -13,12 +13,13 @@ import { plainPlan, planHit } from "./plan.ts";
 import { watchMatch } from "./events.ts";
 import { planSymbol } from "../symbols.ts";
 import { SymbolMount } from "../symbolMount.ts";
-import { withTheme } from "../theme.ts";
+import { PATIENCE_MS } from "../games/api.ts";
+import { gameUrl } from "../games/routes.ts";
 import "../motion.css";
 import "./rematch.css";
 
 type Credentials = { player: string; token: string };
-type Operation = "start" | "restore" | "move" | "resign" | "get" | "review" | "open";
+type Operation = "start" | "restore" | "move" | "resign" | "get" | "review";
 type Drag = { from: string };
 /** A move shown before the server confirms it. `slide` is off for a piece the user dropped in place. */
 type Optimistic = { fen: string; uci: string; san: string; slide: boolean };
@@ -28,12 +29,11 @@ const Example = Schema.NullOr(Schema.Struct({
 }));
 const Message = UiSchema.TaggedEnum({
   Start: { color: Schema.String }, Resign: {}, ConfirmResign: {}, Cancel: {},
-  Board: { event: Schema.Unknown }, Promote: { piece: Schema.String },
+  ToggleThreat: {}, Board: { event: Schema.Unknown }, Promote: { piece: Schema.String },
   Reply: { operation: Schema.String, value: Schema.Unknown, error: Schema.String, revision: Schema.Number },
   Profile: { weakness: Schema.String, symbol: Schema.String, counter: Schema.String, example: Example, ready: Schema.Boolean },
   Live: { value: Schema.Unknown, revision: Schema.Number },
   Disconnected: { revision: Schema.Number }, RetryReview: {}, RetryRestore: {},
-  Open: { path: Schema.String }, Close: {},
 });
 
 class Request extends Command.Service<Request>()("rematch/Request", {
@@ -46,15 +46,15 @@ const Model = Schema.Struct({
   busy: Schema.Boolean, error: Schema.String, syncError: Schema.String,
   selected: Schema.NullOr(Schema.String), promotion: Schema.NullOr(Schema.String),
   confirming: Schema.Boolean, reviewed: Schema.Boolean, reviewChecks: Schema.Number, weakness: Schema.String, focusSymbol: Schema.String,
-  counter: Schema.String, example: Example, planReady: Schema.Boolean,
+  counter: Schema.String, example: Example, showThreat: Schema.Boolean, planReady: Schema.Boolean,
   polling: Schema.Boolean, restoreId: Schema.NullOr(Schema.String),
-  document: Schema.String, opening: Schema.Boolean, reconcile: Schema.Boolean, revision: Schema.Number,
+  reconcile: Schema.Boolean, revision: Schema.Number,
 });
 const clearInput = { selected: null, promotion: null, drag: null, confirming: false };
 const initial = {
   ...clearInput, match: null, optimistic: null, busy: false, error: "", syncError: "",
-  counter: "", example: null, planReady: false,
-  reviewed: false, reviewChecks: 0, polling: false, restoreId: null, weakness: "", focusSymbol: "mistake", document: "", opening: false, reconcile: false, revision: 0,
+  counter: "", example: null, showThreat: false, planReady: false,
+  reviewed: false, reviewChecks: 0, polling: false, restoreId: null, weakness: "", focusSymbol: "mistake", reconcile: false, revision: 0,
 };
 const request = (operation: Operation, path: string, body: unknown = null, delay = false, revision = 0) =>
   Request.make({ operation, path, body, delay, revision });
@@ -112,11 +112,10 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
   const restore = (id: string) => request("restore", `/matches/${encodeURIComponent(id)}`);
   const layer = Request.toLayer(({ operation, path, body, delay, revision }) => Effect.promise(async (signal) => {
     try {
-      const isView = operation === "open";
       const response = await fetch(base + path, {
         method: body === null ? "GET" : "POST",
         headers: { authorization: `Bearer ${credentials.token}`, "content-type": "application/json" },
-        signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(PATIENCE_MS)]),
         ...(body === null ? {} : { body: JSON.stringify(body) }),
       });
       if (operation === "review" && response.status === 404) {
@@ -127,12 +126,12 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
         return Message.Reply({ operation, revision, value: null, error: "" });
       }
       if (!response.ok) {
-        const reply = isView ? null : await response.json().catch(() => null);
+        const reply = await response.json().catch(() => null);
         throw new Error(response.status === 401 ? "Check your owner token."
           : reply?.error ?? "Request failed. Try again.");
       }
-      const value = isView ? await response.text() : await response.json();
-      if (study && !isView && value?.study) study.update(value);
+      const value = await response.json();
+      if (study && value?.study) study.update(value);
       if (operation === "start") sessionStorage.setItem(savedMatchKey, (value as MatchState).matchId);
       return Message.Reply({ operation, revision, value, error: "" });
     } catch (error) {
@@ -159,7 +158,12 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
       ...value, counter: value.counter ?? "", example: value.example ?? null, ready: value.ready ?? false,
     }))));
   let lastEvidence: { key: string; hit: ReturnType<typeof planHit> } | undefined;
-  const soundReply = (match: MatchState, previous: MatchState | null) => {
+  const onSnapshot = (match: MatchState, previous: MatchState | null) => {
+    if (previous?.matchId === match.matchId && previous.status === "ongoing" && match.status !== "ongoing") {
+      window.dispatchEvent(study
+        ? new CustomEvent("today:study-finished", { detail: { matchId: match.matchId } })
+        : new CustomEvent("today:finished", { detail: { gameId: "rematch:" + match.matchId } }));
+    }
     const reply = match.history.at(-1);
     if (reply?.by === "bot" && (!previous || previous.matchId !== match.matchId || previous.history.length < match.history.length)) moveSound(reply.san);
   };
@@ -175,7 +179,10 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
     },
     update: {
       Profile: ($, { weakness, symbol, counter, example, ready }) => $.model.match ? $.model
-        : $.evolve({ weakness, focusSymbol: symbol, counter, example, planReady: ready }),
+        : $.evolve({ weakness, focusSymbol: symbol, counter, example, planReady: ready,
+          showThreat: $.model.showThreat && example?.href === $.model.example?.href &&
+            example?.fen === $.model.example?.fen && example?.arrow === $.model.example?.arrow }),
+      ToggleThreat: ($) => $.evolve({ showThreat: !$.model.showThreat }),
       Start: ($, { color }) => $.model.busy || $.model.restoreId || ($.model.match as MatchState | null)?.status === "ongoing"
         ? $.model
         : $.evolve({ ...initial, busy: true, revision: $.model.revision + 1, weakness: $.model.weakness,
@@ -223,7 +230,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
         const match = value as MatchState;
         if ($.model.busy || revision !== $.model.revision || !current || !following(current) ||
           match.matchId !== current.matchId || olderSnapshot(match, current)) return $.model;
-        soundReply(match, current);
+        onSnapshot(match, current);
         const next = $.evolve({ ...(match.fen !== current.fen || match.status !== current.status ? clearInput : {}),
           match, syncError: "", reconcile: false });
         return readyForReview(match) ? next.run(refresh(match, revision)) : next;
@@ -240,12 +247,8 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
       },
       RetryRestore: ($) => $.model.restoreId && !$.model.busy
         ? $.evolve({ busy: true, error: "" }).run(restore($.model.restoreId)) : $.model,
-      Open: ($, { path }) => $.model.opening ? $.model
-        : $.evolve({ opening: true, error: "", document: "" }).run(request("open", path)),
-      Close: ($) => $.evolve({ document: "" }),
       Reply: ($, { operation, value, error, revision }) => {
         const current = $.model.match as MatchState | null;
-        if (operation === "open") return $.evolve({ opening: false, document: value ? withTheme(value as string) : "", error });
         if (operation === "restore") {
           if (error || !value) return $.evolve({ busy: false, restoreId: error ? $.model.restoreId : null, error });
         }
@@ -264,7 +267,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
           if (error) return $.evolve({ syncError: "Connection interrupted. Retrying…" }).run(refresh(current, $.model.revision));
           const match = value as MatchState;
           if (olderSnapshot(match, current)) return $.evolve({}).run(refresh(current, revision));
-          soundReply(match, current);
+          onSnapshot(match, current);
           const next = $.evolve({ ...(match.fen !== current.fen || match.status !== current.status ? clearInput : {}),
             match, syncError: "", reconcile: false });
           return following(match) || readyForReview(match) ? next.run(refresh(match, revision)) : next;
@@ -274,7 +277,10 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
           return current ? next.run(request("get", matchPath(current), null, false, $.model.revision)) : next;
         }
         const match = value as MatchState;
-        if (operation !== "restore") soundReply(match, current);
+        if (!study && (operation === "start" || operation === "restore") && match.status === "ongoing") {
+          window.dispatchEvent(new CustomEvent("today:started", { detail: { matchId: match.matchId } }));
+        }
+        if (operation !== "restore") onSnapshot(match, current);
         const next = $.evolve({ match, optimistic: null, busy: false, error: "", syncError: "", reconcile: false, restoreId: null });
         return readyForReview(match) ? next.run(refresh(match, $.model.revision)) : next;
       },
@@ -284,8 +290,6 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
       const optimistic = model.optimistic as Optimistic | null;
       const button = (label: string, message: typeof Message.Type, disabled = false) =>
         h.button.attr("disabled", disabled ? "" : undefined).on("click", () => message).children(label);
-      const viewLink = (path: string, label: string) => h.a.attr("href", base + path)
-        .on("click", () => Message.Open({ path }), { preventDefault: true }).children(label);
       const error = model.error ? h.p.attr("role", "alert").children(model.error) : null;
       const history = match?.history ?? [];
       const last = optimistic ?? history.at(-1);
@@ -347,7 +351,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
             h.div.class("match-status").children(
               h.h2.attr("role", "status").class("status").children(h.span.class("breath").attr("aria-hidden", "true"), statusText),
               match ? h.p.class("drill-meta").children(`You play ${match.ownerColor}`)
-                : !model.restoreId && !study ? h.p.class("context").children(example ? `${vocab.nemesisPlan} · New games start from the opening.` : "Nemesis learns from your games.") : null,
+                : !model.restoreId && !study ? h.p.class("context").children(`A new practice game. Nemesis ${example ? "aims at your weak spots" : "learns from your games"}.`) : null,
               finished ? h.p.class("match-result").children(reason, h.strong.children(match.result === "1/2-1/2" ? "½–½" : (match.result ?? "").replace("-", "–"))) : null,
             ),
             !match && !model.restoreId ? study ? h.p.children("This line is no longer available.") : choices : null,
@@ -376,7 +380,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
             ...(model.selected ? { targets: legalTargets(chess, model.selected) } : {}),
             previousFen: optimistic ? match?.fen : undefined,
             lastMove: last ? { from: last.uci.slice(0, 2), to: last.uci.slice(2, 4) } : null,
-            arrows: hit ? [hit.arrow] : example?.arrow ? [
+            arrows: hit ? [hit.arrow] : example?.arrow && model.showThreat ? [
               { from: example.arrow.slice(0, 2), to: example.arrow.slice(2, 4), tone: "bad" },
             ] : [], ...(hit ? { arrowReveal: evidenceKey } : {}), badge: null, slide: optimistic ? optimistic.slide : history.at(-1)?.by === "bot",
             verdict: finished && won ? "good" : null,
@@ -386,7 +390,10 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
               pointer: (event) => Message.Board({ event }),
               key: (square) => Message.Board({ event: { _tag: "Tap", square } }),
             } : null,
-          }), match ? seat("you") : example ? h.p.class("example-caption").children(
+          }), match ? seat("you") : example?.arrow ? h.div.class("example-caption").children(
+            button(model.showThreat ? "Hide threat" : "Show threat", Message.ToggleThreat()),
+            model.showThreat ? h.p.attr("role", "status").children(example.caption) : null,
+          ) : example ? h.p.class("example-caption").children(
             example.caption || `You played ${example.flipped ? "Black" : "White"} in this game.`) : null),
           h.div.class("rematch-details").children(
             match ? h.div.class("rematch-moves").children(
@@ -426,22 +433,14 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
               ? h.p.attr("role", "alert").class("drill-meta").children("We couldn’t save this game.")
               : finished && following(match) ? h.p.attr("role", "status").class("drill-meta import-status").children(
                 match.importStatus?.state === "retrying" ? "Game saved. Trying the import again…" : "Saving this game…")
-              : finished && !study && history.length > 0 ? model.reviewed ? viewLink("/views/timeline" + query(match), "See mistakes")
+              : finished && !study && history.length > 0 ? model.reviewed ? h.a.attr("href", gameUrl("rematch:" + match.matchId)).children("Review game")
               : model.reviewChecks >= reviewLimit ? h.div.children(
                 h.p.class("drill-meta").children("Checking this game is taking longer than usual."),
                 button("Check again", Message.RetryReview()),
               ) : h.p.class("drill-meta").children("Checking the game for mistakes…") : null,
             study ? h.p.class("profile-link").children(h.a.attr("href", "#coach").children("Open saved line"), " · Practice only") : null,
-            model.opening ? h.p.attr("role", "status").children("Opening view…") : null,
           ),
         ),
-        model.document ? h.dialog.class("rematch-document")
-          .attr("aria-label", "Match details")
-          .on("cancel", () => Message.Close(), { preventDefault: true })
-          .onMount(OpenDialog()).children(
-            button("Close view", Message.Close()),
-            h.iframe.class("owner-frame").attr("title", "Match details").attr("sandbox", "").attr("srcdoc", model.document).children(),
-          ) : null,
       );
     },
   }).pipe(Component.provide(layer));

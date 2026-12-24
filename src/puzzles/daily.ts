@@ -4,7 +4,7 @@ import type { LineStep } from "../domain/types.ts";
 import type { Catalog } from "./catalog.ts";
 import { positionKey, preparePuzzle } from "./catalog.ts";
 import type { Focus, ThemeResults } from "./match.ts";
-import { rankPuzzles } from "./match.ts";
+import { rankPuzzles, targetRating } from "./match.ts";
 import type { CatalogAssignment, Hints } from "./types.ts";
 
 type Sql = Pick<RawAccess, "execute">;
@@ -45,22 +45,66 @@ export async function recordResult(
   }
 }
 
+// Rank the strongest possible tier first. Every matching-intent puzzle
+// sharing a theme outranks every other row, irrespective of its opening.
+// Fall back lazily if the tier runs out (including malformed/seen boards).
+type Pool = Catalog["puzzles"];
+const pools = new WeakMap<Pool, Map<string, Pool>>();
+function matching(catalog: Pool, focus: Focus, results: ThemeResults) {
+  let index = pools.get(catalog);
+  if (!index) {
+    index = new Map();
+    for (const row of catalog) {
+      const side = row.themes.includes("defensiveMove") ? "defend" : "attack";
+      for (const theme of [...row.themes, "*"]) {
+        const key = side + ":" + theme + ":" + Math.floor(row.rating / 100);
+        if (!index.has(key)) index.set(key, []);
+        index.get(key)!.push(row);
+      }
+    }
+    pools.set(catalog, index);
+  }
+  const themes = focus.themes.filter(t => t !== "defensiveMove");
+  const pool = new Set<Pool[number]>();
+  for (const side of focus.side ? [focus.side] : ["attack", "defend"]) {
+    for (const theme of themes.length ? themes : ["*"]) {
+      const targets = theme === "*" ? [950, ...[...results.keys()].map(t => targetRating(t, results))]
+        : [targetRating(theme, results)];
+      const low = Math.floor((Math.min(...targets) - 300) / 100);
+      const high = Math.floor((Math.max(...targets) + 300) / 100);
+      for (let bucket = low; bucket <= high; bucket++) {
+        for (const row of index.get(side + ":" + theme + ":" + bucket) ?? []) pool.add(row);
+      }
+    }
+  }
+  return [...pool];
+}
+
+function* candidates(catalog: Pool, source: Focus, results: ThemeResults, openings: readonly string[], seed: string, unavailable: Set<string>) {
+  for (const broad of [false, true]) {
+    const pool = broad ? catalog : matching(catalog, source, results);
+    yield* rankPuzzles(pool.filter(p => !unavailable.has(p.id)), source, results, openings, seed);
+  }
+}
+
 export function buildDailySet(
   catalog: Catalog["puzzles"], own: OwnEntry[], focus: Focus[], results: ThemeResults,
   openings: readonly string[], seed: string, usedIds: Set<string>, usedPositions: Set<string>,
 ): DailyEntry[] {
+  if (own.length >= 8 || !catalog.length) return own.slice(0, 8);
   const sources = [...own.map((item) => item.focus), ...focus].slice(0, 4);
   if (!sources.length) sources.push({ themes: ["advantage", "hangingPiece", "mateIn1"], side: null });
   const unavailable = new Set(usedIds);
-  const available = catalog.filter((puzzle) => !unavailable.has(puzzle.id));
-  const ranked = sources.map((source) => rankPuzzles(available, source, results, openings, seed));
+  const ranked = sources.map(source => candidates(catalog, source, results, openings, seed, unavailable));
   const seen = new Set(usedPositions);
   for (const item of own) seen.add(positionKey(item.fen));
   const selected: DailyEntry[] = [];
   for (let index = 0; index < 6; index++) {
     if (own[index]) selected.push(own[index]!);
-    const candidates = ranked[index % ranked.length]!;
-    for (const { puzzle, theme } of candidates) {
+    if (index >= 8 - own.length) continue;
+    const list = ranked[index % ranked.length]!;
+    for (let next = list.next(); !next.done; next = list.next()) {
+      const { puzzle, theme } = next.value;
       if (unavailable.has(puzzle.id)) continue;
       unavailable.add(puzzle.id);
       try {
@@ -76,7 +120,7 @@ export function buildDailySet(
       }
     }
   }
-  return selected;
+  return [...selected, ...own.slice(6, 8)];
 }
 
 export async function saveDailySet(

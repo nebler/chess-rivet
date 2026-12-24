@@ -68,6 +68,8 @@ const server = createServer(async (req, res) => {
   const json = body => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
   if (url.pathname === "/api/local-session") return json({ player: "fixture", token: "fixture" });
   if (url.pathname === "/api/players/fixture/games") return json({ games: [] });
+  // Progress opens on the player's saved time control. This one trains rapid.
+  if (url.pathname === "/api/players/fixture/today/state") return json({ selection: { writer: "fixture", sequence: 1, base: "", value: "rapid" } });
   if (url.pathname === "/api/players/fixture/progress") {
     const fixture = fixtures[url.searchParams.get("selection")];
     return json(fixture(Number(url.searchParams.get("games"))));
@@ -81,7 +83,8 @@ const browser = await puppeteer.launch({ executablePath: chrome, headless: true 
 try {
   for (const width of [390, 1280]) {
     const phone = width === 390;
-    const page = await browser.newPage();
+    // A page of its own: the group picked at one width must not carry over to the other.
+    const page = await (await browser.createBrowserContext()).newPage();
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.setViewport({ width, height: phone ? 844 : 900, isMobile: phone, hasTouch: phone });
@@ -119,14 +122,14 @@ try {
 
     // The answer panel: top theme, real-game counts, one action that practices that theme.
     const hero = await text(".progress-hero");
-    assert.match(hero, /Most frequent theme/);
+    assert.match(hero, /Your most common mistake/);
     assert.match(hero, /Fork/);
     assert.match(hero, /375 of 750 lessons in 1,000 rated rapid games/);
     assert.match(hero, /In real games after practice/);
-    assert.match(hero, /8 of 20.*3 of 20.*This mistake showed up in fewer games after practice\..*fell by 25 percentage points.*What counts 20 games each side/);
-    // One plain caveat: what a single game is worth, and no cause.
+    assert.match(hero, /8 of 20.*3 of 20.*This mistake showed up in fewer games after practice\. 5 fewer out of 20\..*What counts 20 games each side/);
+    // One plain caveat: no cause.
     assert.equal(await text(".progress-hero .practice-caveat"),
-      "With 20 games before and after, one game changes the rate by 5 percentage points. Counts don’t show what caused a change.");
+      "Counts don’t show what caused a change.");
     assert.doesNotMatch(hero, /small sample/i);
     assert.deepEqual(await page.$$eval(".progress-hero a", links => links.map(a => [a.textContent, a.getAttribute("href")])),
       [["Practice this theme", "/drills?moment=m-fork"]]);
@@ -138,7 +141,7 @@ try {
     await page.focus('[data-section="method-top"] > summary');
     await page.keyboard.press("Enter");
     const method = await text('[data-section="method-top"]');
-    assert.match(method, /Rated rapid games Chess Sense checked, split at your first graded Fork puzzle on/);
+    assert.match(method, /Rated rapid games Chess Sense checked, split at graded Fork practice on/);
     assert.match(method, /Each game with this mistake counts once/);
     assert.match(method, /20 games nearest that date on each side, at most 30/);
     assert.match(method, /not its cause/);

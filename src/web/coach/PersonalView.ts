@@ -1,3 +1,4 @@
+import { gameUrl } from "../games/routes.ts";
 import { resultLabel } from "../games/copy.ts";
 import { vocab } from "../vocab.ts";
 import { Chess, type Square } from "chess.js";
@@ -19,7 +20,7 @@ import { paintMarks, actions, lessonHead, setMeta, revealBoard } from "./GuideVi
 import { topic, another, groupSpots, type Spot } from "./personal.ts";
 import { whyLine } from "./goals.ts";
 import type { Evidence } from "./scan.ts";
-import { askOnBoard, branchOnBoard } from "./DecisionView.ts";
+import { askOnBoard, branchOnBoard, showPosition } from "./DecisionView.ts";
 import {
   headline,
   stepOf,
@@ -310,12 +311,13 @@ export function personalLesson(
   onMate?: ConversionOptions["onMate"],
 ) {
   const { item, game } = spot;
+  const review = link("Review this move", gameUrl(game.gameId, item.ply));
   const b = new Chess(item.fen);
   const side = b.turn() === "w" ? "White" : "Black";
   const board = new Stage(side === "White" ? "white" : "black", { coords: true });
   const meta = box("cs-meta");
   const head = lessonHead(
-    button("‹ Coach", home),
+    button("‹ Guides", home),
     el("h2", test ? "Read the board" : topic(item)),
     meta,
     "cs-guide-head",
@@ -390,8 +392,7 @@ export function personalLesson(
     });
   }
   function set(pos: Chess, label: string) {
-    board.playable(null);
-    board.set(pos.fen());
+    showPosition(board, pos);
     revealBoard(board.el);
     setMeta(meta, label);
     board.el.setAttribute("aria-label", label + " · " + side + " at bottom");
@@ -536,13 +537,14 @@ export function personalLesson(
       const m = pos.move(answer);
       shown = m.san;
       played = m.lan;
-      board.set(pos.fen());
+      showPosition(board, pos);
       board.wash(m.from, m.to);
       drawMove(m, "good");
     } else board.set(pos.fen());
     const explained = node.explain[key];
     if (explained) paintMarks(board, pos, explained.marks);
-    const label = (v ? "Your try · " : "Example · ") + shown + " · " + name(pos) + " to move";
+    const label = (v ? "Your try · " : "Example · ") + shown + " · " +
+      (pos.isCheckmate() ? "Checkmate" : pos.isDraw() ? "Draw" : name(pos) + " to move");
     setMeta(meta, label);
     board.el.setAttribute("aria-label", label + " · " + side + " at bottom");
     const heading = v
@@ -571,12 +573,12 @@ export function personalLesson(
     if (!next) {
       const other = another(currentGroup(), spot, attempts);
       // Outside the action row, which is pinned on phones.
-      const leave = other ? button("Try another game", () => go(other)) : button("Back to Coach", home);
+      const leave = other ? button("Try another game", () => go(other)) : button("Back to Guides", home);
       leave.classList.add("quiet");
-      panel.append(leave, ...winLink(), box("cs-rule", el("strong", "Before your next move"), el("p", item.habit)));
+      panel.append(leave, ...winLink(), box("cs-rule", el("strong", "Before your next move"), el("p", item.habit)), review);
     }
     if (node.verifyReply && played) {
-      const status = el("small", "Checking beyond the immediate threat…");
+      const status = el("small", "Checking a few moves deeper…");
       panel.querySelector(".cs-actions")!.before(status);
       const original = first && node.setup.length === 1 && node.setup[0] === item.played
         ? checkMove(item.fen, new Chess(item.fen).move(item.played).lan)
@@ -593,9 +595,9 @@ export function personalLesson(
           if (result?.harmful) panel.querySelector("h3")!.textContent = shown + " hits a piece but is risky";
           return;
         }
-        status.textContent = result?.text ?? "Only the immediate exchanges were checked.";
+        status.textContent = result?.text ?? "The engine didn’t answer. Only their next capture was checked.";
         if (result?.harmful) {
-          panel.querySelector("h3")!.textContent = shown + " works only in the short count";
+          panel.querySelector("h3")!.textContent = shown + " looks safe, but it isn’t best";
           status.textContent = (result.reply ? name(pos) + " can answer " + result.reply + ". " : "") +
             "Stockfish prefers " + result.better + " over " + shown + ".";
         }
@@ -699,7 +701,7 @@ export function personalLesson(
     const next = final
       ? other
         ? primary("Try another game", () => go(other))
-        : primary("Back to Coach", home)
+        : primary("Back to Guides", home)
       : primary(i === 0 ? "Show the line" : "Next move", () => step(i + 1));
     const back = button("Back", () => step(i - 1));
     const title =
@@ -756,10 +758,7 @@ export function personalLesson(
     panel.append(controls);
     if (final) panel.append(...winLink(), box("cs-rule", el("strong", "Before your next move"), el("p", item.habit)));
     if (final) {
-      panel.append(
-        sync,
-        link("See mistakes", "/timeline?gameId=" + encodeURIComponent(game.gameId) + "#ply-" + item.ply),
-      );
+      panel.append(sync, review);
     }
   }
   if (test) ask();

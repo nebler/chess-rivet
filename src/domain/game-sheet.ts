@@ -199,11 +199,14 @@ export function buildGameSheet(input: SheetInput): GameSheet | null {
     // just that move instead of materializing a verbose list for every ply.
     if (uci && history[i]?.lan === uci) continue;
     const at = new Chess(position.fen);
-    if ((i === fens.length - 1 ? game : at).isGameOver()) continue;
-    if (!uci) return null;
-    try {
-      if (at.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), ...(uci[4] && { promotion: uci[4] }) }).lan !== uci) return null;
-    } catch { return null; }
+    // Try the move first. A legal one settles it, and asking whether the game is over costs far more.
+    if (uci) {
+      try {
+        if (at.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), ...(uci[4] && { promotion: uci[4] }) }).lan === uci) continue;
+        at.undo();
+      } catch { /* Not legal here. Only a finished game may do without a move. */ }
+    }
+    if (!(i === fens.length - 1 ? game : at).isGameOver()) return null;
   }
 
   const chosen = new Map(lessons.map(m => [m.ply, m]));

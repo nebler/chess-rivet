@@ -5,6 +5,9 @@ import { recallDelay } from "../../domain/recall.ts";
 import type { MomentRecord } from "../../domain/types.ts";
 import { isTrainableMoment } from "../../puzzles/eligibility.ts";
 import { practiceFromSheet } from "../../puzzles/sheet.ts";
+import { opportunities, type Chance, type Warm } from "../../progress/evidence.ts";
+import { momentFocus, type Focus } from "../../puzzles/match.ts";
+import { coachRecalls } from "./recalls.ts";
 import { BankStore } from "./store.ts";
 
 export function practicePositions(input: SheetInput & { gameId: string; pgnHash: string; profileId: string }, queueOnly = false) {
@@ -16,18 +19,49 @@ export function practicePositions(input: SheetInput & { gameId: string; pgnHash:
 }
 
 /** Resolve one committed, current game. No assignments or extra searches on read. */
-export async function gamePractice(sql: RawAccess, gameId: string, profileId: string, queueOnly = false) {
+async function source(sql: RawAccess, gameId: string, profileId: string) {
   const store = new BankStore(sql);
   const [game] = await sql.execute(`SELECT g.color, g.pgn_hash, g.pgn FROM games g JOIN reviews r USING(game_id, pgn_hash)
     WHERE g.game_id=? AND r.profile_id=? AND r.review_committed_at IS NOT NULL AND r.game_played_at IS NOT NULL`, gameId, profileId);
-  if (!game) return [];
+  if (!game) return null;
   const pgnHash = String(game.pgn_hash), color = game.color as SheetInput["color"], pgn = String(game.pgn);
   const moments = await store.getMomentsForReview(gameId, pgnHash, profileId);
   const scan = Object.fromEntries(await store.getEvaluations(gameId, pgnHash, profileId, "scan"));
-  return practicePositions({ gameId, pgnHash, color, pgn, profileId, moments, scan, revision: pgnHash + ":" + profileId }, queueOnly);
+  return { gameId, pgnHash, color, pgn, profileId, moments, scan, revision: pgnHash + ":" + profileId };
 }
 
-type Item = Pick<MomentRecord, "momentId" | "fen" | "drop">;
+export async function gamePractice(sql: RawAccess, gameId: string, profileId: string, queueOnly = false) {
+  const input = await source(sql, gameId, profileId);
+  return input ? practicePositions(input, queueOnly) : [];
+}
+
+type Item = Pick<MomentRecord, "momentId" | "revisionId" | "gameId" | "fen" | "drop" | "ply" | "moveNumber" | "playedSan"> & {
+  focus: Focus; primary: boolean; counted: boolean; safety: boolean;
+};
+type Projection = { scanned: boolean; items: Item[]; chances: Chance[]; hanging: number; warm: Warm[] };
+
+async function project(sql: RawAccess, gameId: string, profileId: string): Promise<Projection> {
+  const input = await source(sql, gameId, profileId);
+  const empty = { scanned: false, items: [], chances: [], hanging: 0, warm: [] };
+  if (!input) return empty;
+  let sheet;
+  try { sheet = input.scan["ply:0"] ? buildGameSheet(input) : null; } catch { return empty; }
+  const positions = sheet ? practiceFromSheet(sheet, input.moments, input, true) : input.moments;
+  const warm: Warm[] = [];
+  const hangs = new Set<number>();
+  const chances = sheet ? opportunities(sheet, warm, hangs) : [];
+  for (const m of input.moments) if (m.side === "defend" && m.motif?.includes("hangingPiece")) hangs.add(m.ply);
+  const items = positions.filter(isTrainableMoment).map(m => {
+    const { momentId, revisionId, fen, ply, moveNumber, playedSan } = m;
+    const move = sheet?.moves[ply];
+    const focus = momentFocus(m.kind, m, "");
+    if (hangs.has(ply) && !focus.themes.includes("hangingPiece")) focus.themes = [...focus.themes, "hangingPiece"];
+    return { momentId, revisionId, gameId, fen, ply, moveNumber, playedSan, focus,
+      primary: sheet?.summary.primary === ply, counted: !sheet || sheet.summary.ranked.includes(ply),
+      drop: move?.loss ?? m.drop, safety: m.kind === "missed-threat" || focus.themes.includes("hangingPiece") };
+  }).sort((a, b) => b.drop - a.drop || a.ply - b.ply);
+  return { scanned: !!sheet, items, chances, hanging: hangs.size, warm };
+}
 type Status = { at: number; streak: number; solved: boolean };
 export const positionKey = (fen: string) => fen.split(" ").slice(0, 4).join(" ");
 
@@ -76,23 +110,33 @@ export async function practiceHistory(sql: RawAccess) {
     if (!latest) history.set(key, { at: Number(row.due_at), streak, solved });
     else if (solved) latest.solved = true;
   }
-  return (fen: string) => history.get(positionKey(fen));
+  for (const r of await coachRecalls(sql)) {
+    if (!r.fen) continue;
+    const key = positionKey(r.fen), prev = history.get(key);
+    // Drill commits already fold all earlier recalls into their streak.
+    if (!prev || r.at > prev.at) history.set(key, nextReview(prev, r.clean, r.at));
+  }
+  return Object.assign((fen: string) => history.get(positionKey(fen)), { entries: history });
 }
 
 // Share in-flight projections across simultaneous page loads. Only changed games
 // need a replay. Do this before opening the progress transaction, never inside it.
-type Snapshot = Record<string, Item[]>;
+type Snapshot = Record<string, Projection>;
 // Bump only for changes to grades, practice positions or eligibility. Story copy
 // and analysis presentation are independent of this per-game projection.
-export const PRACTICE_VERSION = "practice-v1";
+export const PRACTICE_VERSION = "practice-v5";
 export interface PracticeCache {
   version: string;
   readCached(key: string): Promise<Snapshot | null>;
   storeCached(key: string, value: Snapshot): Promise<unknown>;
 }
-const cache = new WeakMap<object, Map<string, Promise<Item[]>>>();
-export async function practiceIndex(sql: RawAccess, bank: object, playerId: string, profileId: string, disk?: PracticeCache) {
-  const games = await sql.execute(`SELECT g.game_id, g.pgn_hash, g.color, r.profile_fingerprint, r.fence, r.review_committed_at
+const cache = new WeakMap<object, Map<string, Promise<Projection>>>();
+/** When a bank last wrote its file, and whether it knows more by now. */
+const saves = new WeakMap<object, { at: number; behind: boolean }>();
+const SAVE_EVERY_MS = 2000;
+export async function practiceIndex(sql: RawAccess, bank: object, playerId: string, profileId: string, disk?: PracticeCache,
+  progress?: (checked: number, total: number) => void) {
+  const games = await sql.execute(`SELECT g.game_id, g.pgn_hash, g.color, g.opponent, g.played_at, g.result, g.time_class, g.rated, g.provider, g.imported_at, r.profile_fingerprint, r.fence, r.review_committed_at
     FROM games g JOIN reviews r USING(game_id, pgn_hash)
     WHERE r.profile_id=? AND r.review_committed_at IS NOT NULL ORDER BY g.played_at DESC, g.game_id DESC`, profileId);
   // Persist only the immutable positions, never the owner's attempts or the
@@ -102,19 +146,23 @@ export async function practiceIndex(sql: RawAccess, bank: object, playerId: stri
   const saved = disk && cold ? await disk.readCached(file) : null;
   // Bound the first render and each follow-up. Read every cached game even
   // when the budget runs out, so an import never discards older results.
-  let remaining = disk ? (cold ? 3 : 10) : Infinity;
+  // Every call walks the whole list, so a long history takes at most about fifty calls.
+  let remaining = disk ? (cold ? 3 : Math.max(10, Math.ceil(games.length / 50))) : Infinity;
   let pending = false;
-  const known = cache.get(bank) ?? new Map<string, Promise<Item[]>>();
+  const known = cache.get(bank) ?? new Map<string, Promise<Projection>>();
   cache.set(bank, known);
   const current: Snapshot = {};
-  let changed = false;
+  const save = saves.get(bank) ?? { at: 0, behind: false };
+  saves.set(bank, save);
   const unique = new Map<string, Item>();
+  const reviewed = [];
+  const priority = new Set<string>();
   for (const game of games) {
     const key = JSON.stringify([disk?.version, game.game_id, game.pgn_hash, game.color, profileId,
       game.profile_fingerprint, game.fence, game.review_committed_at]);
     let work = known.get(key);
     const entries = saved?.[key];
-    if (!work && Array.isArray(entries) && entries.every(item => typeof item?.fen === "string" &&
+    if (!work && Array.isArray(entries?.items) && entries.items.every(item => typeof item?.fen === "string" &&
       typeof item.momentId === "string" && Number.isFinite(item.drop))) {
       work = Promise.resolve(entries);
       known.set(key, work);
@@ -122,42 +170,59 @@ export async function practiceIndex(sql: RawAccess, bank: object, playerId: stri
     if (!work) {
       if (!remaining) { pending = true; continue; }
       remaining--;
-      changed = true;
-      work = gamePractice(sql, String(game.game_id), profileId, true).then(positions =>
-        positions.filter(isTrainableMoment).map(({ momentId, fen, drop }) => ({ momentId, fen, drop }))
-          .sort((a, b) => b.drop - a.drop || a.momentId.localeCompare(b.momentId)));
+      save.behind = true;
+      work = project(sql, String(game.game_id), profileId);
       known.set(key, work);
       void work.catch(() => known.delete(key));
     }
     current[key] = await work;
-    for (const item of current[key]) {
+    const data = current[key];
+    reviewed.push({ ...data, gameId: String(game.game_id), at: Number(game.played_at), imported: Number(game.imported_at),
+      opponent: String(game.opponent), loss: game.result === "loss", time: game.rated && game.provider === "chesscom" ? String(game.time_class) : null });
+    for (const item of data.items) {
+      if (item.safety && game.result === "loss" && reviewed.length <= 30) priority.add(item.momentId);
       const board = positionKey(item.fen);
       if (!unique.has(board)) unique.set(board, item);
     }
   }
   for (const key of known.keys()) if (!current[key]) {
     known.delete(key);
-    changed = true;
+    save.behind = true;
   }
-  if (disk && (changed || saved && Object.keys(saved).length !== games.length)) await disk.storeCached(file, current);
+  if (saved && Object.keys(saved).length !== games.length) save.behind = true;
+  // The file holds every game. While a long history is still being read, write it every two seconds
+  // and not after each slice, or 10,000 games would be written a thousand times over.
+  if (disk && save.behind && (!pending || Date.now() - save.at >= SAVE_EVERY_MS)) {
+    Object.assign(save, { at: Date.now(), behind: false });
+    await disk.storeCached(file, current);
+  }
+  if (pending) progress?.(reviewed.length, games.length);
   // Never publish partial totals or skip an older due review.
-  return pending ? null : [...unique.values()];
+  return pending ? null : { reviewed, positions: [...unique.values()].sort((a,b) =>
+    Number(priority.has(b.momentId)) - Number(priority.has(a.momentId))) };
+}
+
+export type PracticeIndex = NonNullable<Awaited<ReturnType<typeof practiceIndex>>>;
+export function readyPositions(positions: Item[], history: Awaited<ReturnType<typeof practiceHistory>>, now: number) {
+  return positions.map(item => ({ item, due: reviewAt(history(item.fen)) }))
+    .filter(row => row.due <= now)
+    .sort((a,b) => (a.due || Infinity) - (b.due || Infinity));
 }
 
 export async function practiceQueue(sql: RawAccess, positions: Item[], now: number) {
   const history = await practiceHistory(sql);
   let waiting = 0, learning = 0, fixed = 0;
-  let next: string | null = null, retry: string | null = null, oldest = Infinity, retryAt = Infinity;
+  let retryAt = Infinity;
   for (const position of positions) {
     const state = history(position.fen);
     if (isFixed(state)) { fixed++; continue; }
     if (state?.solved) learning++;
     else waiting++;
-    if (!state) { next ??= position.momentId; continue; }
+    if (!state) continue;
     const at = reviewAt(state);
     if (at > now) retryAt = Math.min(retryAt, at);
-    else if (at < oldest) { oldest = at; retry = position.momentId; }
   }
-  return { waiting, learning, fixed, nextMomentId: retry ?? next, ...(Number.isFinite(retryAt) && { retryAt }) };
+  const nextMomentId = readyPositions(positions, history, now)[0]?.item.momentId ?? null;
+  return { waiting, learning, fixed, nextMomentId, ...(Number.isFinite(retryAt) && { retryAt }) };
 }
 

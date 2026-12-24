@@ -159,11 +159,21 @@ describe("a failed defense", () => {
     expect(board.moves({ square: "f6" })).not.toContain("Nxd7");
   });
 
-  it("describes an ordinary reply in plain words", () => {
+  it("points at the knight threatened after Rd2 Bf6", () => {
+    const board = new Chess("r4rk1/pb2ppbR/1p4p1/2p3N1/1n6/2NRP1P1/PPP1BPP1/2K5 w - - 0 15");
+    board.move("Rd2");
+    const reply = board.move("Bf6");
+    const why = explainReply(board, reply, "w");
+    expect(why.text).toBe("Their bishop on f6 threatens to take your knight on g5.");
+    expect(why.cue).toMatchObject({ tone: "threat", from: "f6", targets: ["g5"] });
+    expect(board.fen()).toBe(reply.after);
+  });
+
+  it("asks the player to look for an attack when none is verified", () => {
     const board = new Chess(forkFen);
     board.move("h2h1q");
     const reply = board.move("Ke2");
-    expect(explainReply(board, reply, "b").text).toBe("Their king moves to e2.");
+    expect(explainReply(board, reply, "b").text).toBe("What does their king attack from e2?");
   });
 });
 

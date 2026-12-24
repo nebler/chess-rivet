@@ -1,9 +1,12 @@
+import { todayPlan } from "./today.ts";
 import { kingPracticeSource } from "./king-practice.ts";
-import { blitzProfile } from "./blitz.ts";
+import { continuation } from "../../drill/continuation.ts";
+import { SearchAhead } from "../../drill/ahead.ts";
+import { blitzContext, blitzProfile } from "./blitz.ts";
 import { checkAlternative } from "../../puzzles/alternatives.ts";
 import { blitzRound } from "../../puzzles/blitz.ts";
 import { readCatalog } from "../../puzzles/catalog.ts";
-import { isFixed, practiceHistory, practicePositions, type PracticeCache } from "./practice.ts";
+import { isFixed, practiceHistory, practicePositions, reviewAt, type PracticeCache } from "./practice.ts";
 import { DrillStore } from "./drills.ts";
 import { judgeMove, type Submission } from "../../drill/judge.ts";
 import { actor, UserError, type ActorSchedule } from "rivetkit";
@@ -33,6 +36,7 @@ import {
   getPlayerProgress, type ProgressSelection,
 } from "../../progress/query.ts";
 import { getImportProgress } from "../../progress/import.ts";
+import { reviewRevision, scoresHash } from "../../domain/review-revision.ts";
 import { migrateBankSchema } from "./schema.ts";
 import { coachResult, extendsResult, modeOf, type CoachResult } from "../../domain/coach.ts";
 import {
@@ -174,6 +178,8 @@ interface BankVars {
   store: BankStore | null;
   readonly scanSlots: number;
   scheduleQueue: Promise<void>;
+  /** When the last request of a page or another actor was answered. */
+  usedAt?: number;
   inFlightPoll: {
     configGeneration: number;
     promise: Promise<PollArchivesOutcome>;
@@ -267,6 +273,7 @@ async function callNemesisActor(
 
 export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
   const importer = deps.importer ?? createChessComImporter();
+  const ahead = new SearchAhead(deps.engine);
   const reviewRunner = deps.reviewRunner ?? (deps.engine ? createResumableReviewRunner() : undefined);
   const scanSlots = deps.reviewRunner ? 1 : Math.max(1, Math.min(2, deps.engine?.backgroundConcurrency ?? 1));
   const scheduledBatch = scanSlots > 1 ? { maxSlices: 6 } : {};
@@ -411,6 +418,10 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
     onSleep: async (c) => {
       await deps.onSleep?.({ playerId: playerIdOf(c.key) });
     },
+    onBeforeActionResponse: (c, _name, _args, output) => {
+      if (c.conns.size) (c.vars as BankVars).usedAt = Date.now();
+      return output;
+    },
     actions: {
       importRematch: async (c, game: import("../../domain/types.ts").ImportedGame, token: string) => {
         if (!deps.nemesisAuthToken || token !== deps.nemesisAuthToken) {
@@ -432,14 +443,37 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
       nextBlitzRound: async (c, level: number) => {
         const cfg = await ensurePlayerConfig(c);
         const [history, catalog] = await Promise.all([blitzProfile(c.db, cfg.profileId), readCatalog()]);
-        return blitzRound(catalog.puzzles, history, level);
+        return blitzContext(c.db, blitzRound(catalog.puzzles, history, level), cfg.profileId);
+      },
+
+      drillLine: async (_c, input: { fen: string; move?: string }) => {
+        if (!deps.engine) return null;
+        return continuation(deps.engine, input.fen, input.move);
+      },
+
+      previewAttempt: async (c, input: Submission) => {
+        const source = await new DrillStore(c.db).assigned(input, now);
+        if (!source || "consumed" in source) return { status: "expired" } as const;
+        if (!deps.engine) return { status: "indeterminate" } as const;
+        ahead.drop(input.assignmentId);
+        const verdict = await judgeMove({ ...source.position, pgn: source.pgn }, input, deps.engine, deps.exactConversion);
+        if (verdict.status === "graded" && verdict.movePassed) ahead.follow(verdict.candidateLine);
+        return verdict;
       },
 
       nextDrill: async (c, input?: { momentId?: string }) => {
         const drills = new DrillStore(c.db);
-        if (input?.momentId === undefined) return drills.next(now(), profile.profileId);
         const cfg = await ensurePlayerConfig(c);
-        return drills.forMoment(now(), cfg.profileId, input.momentId);
+        const queue = input?.momentId === undefined
+          ? await drills.next(now(), cfg.profileId, storeOf(c), playerIdOf(c.key), deps.practiceCache)
+          : await drills.forMoment(now(), cfg.profileId, input.momentId);
+        const assignment = queue.assignment;
+        if (assignment?.source === "own" && deps.engine?.evaluateAhead) {
+          // Start on the likely answers while the player looks at the board. Never fail the board over it.
+          const source = await drills.assigned({ assignmentId: assignment.id }, now).catch(() => null);
+          if (source && !("consumed" in source)) ahead.add(playerIdOf(c.key), assignment.id, { ...source.position, pgn: source.pgn });
+        }
+        return queue;
       },
 
       submitAttempt: async (c, input: Submission | Deferral) => {
@@ -468,6 +502,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
           }
           return verdict;
         });
+        ahead.drop(input.assignmentId);
         if (result.status === "graded") {
           await serializeSchedule(c, () => reconcileDrills(c));
         }
@@ -802,7 +837,11 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         const promise = runPoll();
         c.vars.inFlightPoll = { configGeneration: currentCfg.configGeneration, promise };
         try {
-          return await promise;
+          const outcome = await promise;
+          // A closed Mac wakes for some 45 seconds every quarter of an hour, just for this. Still being awake when
+          // it sleeps again costs 17 seconds at the next request, so an actor nobody uses goes back to sleep at once.
+          if (input?.generation !== undefined && !outcome.enqueuedReviews && !c.conns.size && Date.now() - (c.vars.usedAt ?? 0) > sleepTimeoutMs) c.sleep();
+          return outcome;
         } finally {
           if (c.vars.inFlightPoll?.promise === promise) {
             c.vars.inFlightPoll = null;
@@ -810,7 +849,8 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         }
       },
 
-      listGames: async (c, opts?: { limit?: number; offset?: number; selection?: GameSelection }) => {
+      // `pgn: false` leaves the moves out (""), three quarters of a long list, for callers that only need the rows.
+      listGames: async (c, opts?: { limit?: number; offset?: number; selection?: GameSelection; pgn?: boolean }) => {
         const cfg = await ensurePlayerConfig(c);
         const store = storeOf(c);
         // The list describes the same review getReview returns: the configured profile's.
@@ -823,7 +863,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         return {
           playerId: playerIdOf(c.key),
           count: games.length,
-          games,
+          games: opts?.pgn === false ? games.map(game => ({ ...game, pgn: "" })) : games,
         };
       },
 
@@ -855,6 +895,16 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
             UNION SELECT lesson, mode, MAX(completed_at) FROM coach_attempts GROUP BY lesson, mode
           ) ORDER BY completed_at`);
         return rows.map(row => JSON.parse(String(row.result)) as CoachResult);
+      },
+
+      practiceSchedule: async (c) => {
+        const history = await practiceHistory(c.db);
+        return Object.fromEntries([...history.entries].map(([key, state]) => [key, isFixed(state) ? null : reviewAt(state)]));
+      },
+
+      getToday: async (c, opts: { selection: "blitz" | "rapid"; since: number }) => {
+        const cfg = await ensurePlayerConfig(c);
+        return todayPlan(c.db, storeOf(c), { ...opts, playerId: playerIdOf(c.key), profileId: cfg.profileId, now: now() }, deps.practiceCache);
       },
 
       getKingPractice: async (c) => {
@@ -946,6 +996,21 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
           evaluationCount,
           timeline,
         };
+      },
+
+      /** The revision `withBankReview` gives this review, without reading the game again. Null while it is not finished. */
+      getReviewRevision: async (c, input: { gameId: string }): Promise<string | null> => {
+        const { profileId } = await ensurePlayerConfig(c);
+        const store = storeOf(c);
+        const review = await store.getReviewForGame(input.gameId, profileId);
+        if (!review || (review.phase !== "completed" && review.phase !== "nemesis_pending")) return null;
+        const game = await store.getGame(input.gameId, profileId);
+        if (game?.pgnHash !== review.pgnHash) return null;
+        const [moments, scan] = await Promise.all([
+          store.getMomentsForReview(review.gameId, review.pgnHash, review.profileId),
+          store.getEvaluations(review.gameId, review.pgnHash, review.profileId, "scan"),
+        ]);
+        return reviewRevision(review.pgnHash, review) + ":" + scoresHash(Object.fromEntries(scan), moments);
       },
 
       getTimeline: async (c, opts?: { gameId?: string; limit?: number }) => {

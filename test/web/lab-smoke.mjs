@@ -15,6 +15,7 @@ const chooser = "/drills?mode=lab";
 const mocks = {
   "/api/local-session": { player: "fixture", token: "fixture" },
   "/api/players/fixture/games": { games: [] },
+  "/api/players/fixture/today/state": {},
   "/api/players/fixture/king-practice": {
     lesson: null, later: [], reviewed: 0,
     before: { chances: 0, converted: 0 }, after: { chances: 0, converted: 0 },
@@ -114,9 +115,9 @@ async function pin({ pick, move, button, panel, shot, page, phone }) {
 async function diagonal({ pick, move, button, panel, shot }) {
   await button("Watch the moves");
   await panel("Watch the diagonal");
-  await panel("Which square cleared last?");
+  await panel("Which square became empty last?");
   await pick("f3"); // Earlier blocker first, then correct the order.
-  await panel("f3 cleared earlier");
+  await panel("f3 became empty earlier");
   await pick("d5");
   await pick("f3");
   await panel("Both blockers are back");
@@ -130,7 +131,7 @@ async function diagonal({ pick, move, button, panel, shot }) {
   await move("b7g2");
   await panel("opened the line to g2");
   await button("Retry");
-  await panel("Which square cleared last?");
+  await panel("Which square became empty last?");
 }
 
 async function nemesis({ button, move, panel, shot }) {
@@ -226,12 +227,14 @@ async function run(browser, phone) {
   try {
     await page.goto(`http://127.0.0.1:${server.address().port}${chooser}`);
     await page.waitForSelector(".lab-chooser");
+    assert.equal((await page.$$(".board-tools")).length, 0, "No drawing tools without a board");
     await shot("chooser");
     for (const [lesson, exercise] of Object.entries({ mate, pin, diagonal, nemesis, king })) {
       await follow(`.lab-chooser a[href="${chooser}&lesson=${lesson}"]`);
       await page.waitForSelector(".lab-panel h2", { visible: true });
       await page.waitForSelector(".an-stage", { visible: true });
       assert.equal((await page.$$(".an-stage")).length, 1);
+      assert.equal((await page.$$(".board-tools")).length, 1, "One row of drawing tools");
       await shot(lesson);
       await exercise({ page, phone, shot, button, panel, pick, move });
       await follow(`.lab-exercise a[href="${chooser}"]`);
