@@ -64,7 +64,7 @@ try {
   const reply = await first.json();
   assert.equal(reply.status, "continue");
   assert.equal(reply.assignment.lastMove.san, "b6");
-  await page.waitForFunction(() => document.querySelector(".puzzle-panel").textContent.includes("Opponent played b6."));
+  await page.waitForFunction(() => document.querySelector(".puzzle-panel").textContent.includes("They played b6."));
   assert(await page.$(`${cell("b6")} img[src$="/bP.svg"]`), "Expected the opponent pawn on b6");
   await page.screenshot({ path: join(output, "reply-390.png"), fullPage: true });
 
@@ -72,15 +72,12 @@ try {
   const receipt = await last.json();
   assert.equal(receipt.status, "puzzle-complete");
   assert.equal(receipt.clean, true);
-  await page.waitForSelector(".puzzle-review");
-  await button("See exchange").click();
-  await button("Recapture").click();
-  await button("See their reply").click();
-  await page.waitForSelector(".puzzle-review .puzzle-primary");
+  await page.waitForSelector(".line-footer .button-primary");
+  assert.match(await page.$eval(".line-prompt h2", (node) => node.textContent), /^You win/, "it ends with what was won, also without an engine");
   assert(await noOverflow());
-  await button("Finish daily set").click();
-  await page.waitForFunction(() => document.querySelector(".puzzle-finish h2")?.textContent === "Daily set complete");
-  assert.deepEqual(await page.$$eval(".puzzle-totals dd", (nodes) => nodes.map((node) => node.textContent)), ["1", "1", "1"]);
+  await button("See today’s result").click();
+  await page.waitForFunction(() => document.querySelector(".puzzle-finish h2")?.textContent === "Done for today");
+  assert.equal(await page.$eval(".puzzle-score", (node) => node.textContent), "You solved 1 of 1 without help.");
   await page.screenshot({ path: join(output, "finish-390.png"), fullPage: true });
   await page.reload();
   await page.waitForSelector(".puzzle-completed button");
@@ -92,9 +89,7 @@ try {
   });
   await page.screenshot({ path: join(output, "finish-1280.png"), fullPage: true });
   await page.click(".puzzle-completed button");
-  await page.waitForSelector(".puzzle-review");
-  assert.equal(await page.$(".puzzle-lines"), null, "Catalog solutions do not have a game line");
-  await button("Back to results").click();
+  await button("Back to today’s result").click();
   await page.waitForSelector(".puzzle-completed");
   const retried = await fetch(api + "/attempts", {
     method: "POST",

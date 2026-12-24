@@ -80,7 +80,6 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
 .blitz-compare:empty { display: none; }
 .blitz-retry { display: flex; flex-wrap: wrap; gap: 8px; }
 .blitz-compare { width: 100%; }
-.blitz-compare.puzzle-lines:empty { display: none; }
 .blitz-board .an-ring.t-played { --tone: var(--board-ink); }
 .blitz[data-state="complete"] { grid-template-areas: "board progress" "board panel"; grid-template-rows: auto 1fr; gap: 20px 56px; }
 .blitz[data-state="complete"] .blitz-panel { align-content: start; gap: 12px; }
@@ -143,13 +142,6 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
     grid-template-areas: "progress" "board" "panel"; grid-template-rows: 60px auto auto;
   }
 }
-/* Compare on the same two tabs as Daily. */
-.blitz .blitz-compare.puzzle-lines button { border-radius: var(--r) var(--r) 0 0; color: var(--ink); }
-.blitz .blitz-compare.puzzle-lines button[aria-pressed=true] {
-  background: color-mix(in srgb, var(--action) 22%, var(--page));
-  box-shadow: inset 0 -3px var(--action-text);
-}
-.blitz-compare button:focus-visible { z-index: 1; }
 .blitz-panel > .button-primary { width:100%; padding-inline: 12px; }
 .blitz[data-state="complete"]:has(.blitz-practice) .button-primary {
   background:transparent; color:var(--ink); box-shadow: inset 0 0 0 1px var(--rule);
@@ -198,6 +190,8 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
 .blitz:not([data-state]) .blitz-progress { display: none; }
 .blitz[data-state]:not([data-state="complete"]) .blitz-panel > .drill-meta { display:none; }
 .blitz .blitz-source { order: 5; }
+/* The answer comes after another try. */
+.blitz .blitz-compare { order: 3; }
 
 .blitz:not([data-state]) :is(.an-arrow, .an-ring) { transition: none; }
 

@@ -77,7 +77,8 @@ export async function judgeMove(
     const request: EngineEvalRequest = {
       fen: start, history: reply ? [...history, played.lan] : history,
       lane: "judge", deadlineMs: remaining, requestKey: `${input.attemptId}:${suffix}`,
-      searchMove, searchNodes: nodes, expectedProfileFingerprint: position.fingerprint ?? undefined,
+      // Both sides of the comparison are searched now, so an engine updated since the review can still grade.
+      searchMove, searchNodes: nodes,
     };
     return engine.evaluate(request);
   };
@@ -115,8 +116,8 @@ export async function judgeMove(
     let drop = 0;
     let candidateLine;
     let bestLine;
-    // A verified, current review already searched this exact move. Preserve
-    // history, square grading and tablebase checks, and replay the legal line.
+    // The review already searched this exact move, and it is the answer the app shows. It passes with
+    // any engine version. Preserve square grading and tablebase checks, and replay the legal line.
     const saved = position.evidence.bestLine;
     const original = moves[position.ply];
     const punishLine = original ? replay(root,
@@ -128,8 +129,7 @@ export async function judgeMove(
       drop = Math.max(0, winPercentOfCp(position.evidence.cpBefore) - winPercentOfCp(position.evidence.cpAfter));
       candidateLine = punishLine;
       bestLine = saved;
-    } else if (!usesTablebase && position.fingerprint && position.fingerprint === engine.defaultProfileFingerprint
-      && saved[0]?.uci === played.lan && (!thrownWin || position.evidence.conversion?.source === "engine")) {
+    } else if (!usesTablebase && saved[0]?.uci === played.lan && (!thrownWin || position.evidence.conversion?.source === "engine")) {
       bestLine = replay(root, saved.map(step => step.uci));
       candidateLine = bestLine;
       movePassed = true;
@@ -145,10 +145,9 @@ export async function judgeMove(
       let result = await probe(CONFIRM_NODES);
       if (result.borderline || result.inverted || result.best.mate !== result.candidate.mate || result.newMate) {
         const confirmed = await probe(RECHECK_NODES);
-        if (confirmed.inverted || confirmed.passed !== result.passed || confirmed.newMate !== result.newMate) {
-          return { status: "indeterminate" } as const;
-        }
-        result = confirmed;
+        // Two searches that disagree put the move right at the limit. The player gets the benefit of the
+        // doubt, unless the deeper search found a mate against them.
+        result = { ...confirmed, passed: confirmed.passed || result.passed && !confirmed.newMate };
       }
       movePassed = result.passed;
       drop = result.drop;
@@ -177,4 +176,6 @@ export type Judgment = Exclude<JudgeResult, { status: "graded" }> |
 export type Receipt = Extract<Judgment, { status: "graded" }> & {
   attemptId: string;
   clean?: boolean;
+  /** When the position comes back. Null once it has been solved often enough. */
+  dueAt?: number | null;
 };

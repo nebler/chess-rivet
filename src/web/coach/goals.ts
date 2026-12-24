@@ -2,7 +2,8 @@ import type { Occurrence } from "./insight.ts";
 
 /**
  * The player's stated goals, as a ~500 blitz London player. Each goal owns the ideas found in their
- * games, the set positions of one course topic and the guided studies that teach it.
+ * games, the set positions of one course topic and the guided studies that teach it. In the order they
+ * win games at this level: loose pieces decide most of them, endgame plans few.
  */
 export interface Goal {
   id: "london" | "convert" | "endgame" | "finish";
@@ -16,22 +17,12 @@ export interface Goal {
 }
 export const goals: readonly Goal[] = [
   {
-    id: "london",
-    name: "London wing pawns",
-    note: "When to push, and what can hit back",
-    concepts: ["supported-entry", "central-break"],
-    topic: 0,
-    studies: ["rook-lift", "push", "pause"],
-  },
-  {
     id: "convert",
-    name: "Convert your attacks",
+    name: "Keep your pieces",
     note: "Take what’s free, keep what you have",
     concepts: [
       "free-piece",
       "forking-check",
-      "doubled-rooks",
-      "rook-open-file",
       "moved-into-attack",
       "abandoned-guard",
       "left-hanging",
@@ -40,8 +31,16 @@ export const goals: readonly Goal[] = [
     studies: ["tempo", "clearance"],
   },
   {
+    id: "finish",
+    name: "Finish the win",
+    note: "Find mate and avoid stalemate",
+    concepts: ["stalemate-check", "mate-in-one"],
+    topic: 1,
+    studies: ["back-rank", "block"],
+  },
+  {
     id: "endgame",
-    name: "Active endgames",
+    name: "Endgames",
     note: "When to move the king or push a pawn",
     concepts: [
       "opposition",
@@ -57,12 +56,12 @@ export const goals: readonly Goal[] = [
     studies: ["entry", "race"],
   },
   {
-    id: "finish",
-    name: "Finish the win",
-    note: "Find mate and avoid stalemate",
-    concepts: ["stalemate-check", "mate-in-one"],
-    topic: 1,
-    studies: ["back-rank", "block"],
+    id: "london",
+    name: "London wing pawns",
+    note: "When to push, and what can hit back",
+    concepts: ["supported-entry", "central-break"],
+    topic: 0,
+    studies: ["rook-lift", "push", "pause"],
   },
 ];
 /** Pawn breaks, rook lifts and opposition come after hanging pieces, forks and simple mates. */
@@ -82,12 +81,14 @@ export function evidenceOf(item: Pick<Occurrence, "outcome" | "concept" | "check
 }
 type Spotlike = { item: Pick<Occurrence, "id" | "outcome" | "concept" | "check">; game: { timeClass: string | null } };
 /**
- * Ranks a position for the next lesson. Unseen first; a confirmed miss beats any example; a goal
- * breaks ties between equal evidence, so an example on a goal never outranks a proven miss.
+ * Ranks a position for the next lesson. Unseen first; a confirmed miss beats any example. A piece left
+ * for free comes before an endgame plan even while the engine still has to check it.
  */
+const goalWeight: Record<Goal["id"], number> = { convert: 14, finish: 8, endgame: 2, london: 0 };
 export function spotRank(s: Spotlike, seen: boolean) {
   const weight = { confirmed: 12, missed: 8, found: 3, example: 2 }[evidenceOf(s.item)];
-  return (seen ? 0 : 40) + weight + (goalOf(s.item.concept) ? 6 : 0) + (s.game.timeClass === "blitz" ? 2 : 0);
+  const goal = goalOf(s.item.concept);
+  return (seen ? 0 : 40) + weight + (goal ? goalWeight[goal.id] : 0) + (s.game.timeClass === "blitz" ? 2 : 0);
 }
 /** Counts per goal, in words a player can check against their games. */
 export function tally(spots: Spotlike[]) {
@@ -102,7 +103,7 @@ const plural = (n: number, one: string, many = one + "s") => n + " " + (n === 1 
 /** One line of evidence. Never calls an example a miss. */
 export function evidenceLine(t: ReturnType<typeof tally>) {
   const parts: string[] = [];
-  if (t.confirmed) parts.push(plural(t.confirmed, "confirmed miss", "confirmed misses"));
+  if (t.confirmed) parts.push(plural(t.confirmed, "mistake"));
   if (t.missed) parts.push(plural(t.missed, "missed chance"));
   if (t.found) parts.push(plural(t.found, "chance found", "chances found"));
   parts.push(plural(t.total, "position"));
@@ -114,7 +115,7 @@ export function whyLine(spots: Spotlike[]) {
   const goal = spots[0] && goalOf(spots[0].item.concept);
   const aim = goal ? " · Goal: " + goal.name : "";
   if (t.confirmed)
-    return "Why this next · " + plural(t.confirmed, "confirmed miss", "confirmed misses") + " in your games" +
+    return "Why this next · " + plural(t.confirmed, "mistake") + " in your games" +
       (t.blitz ? ", " + t.blitz + " in blitz" : "") + aim;
   if (t.missed) return "Why this next · " + plural(t.missed, "missed chance") + " in your games" + aim;
   if (t.found) return "Why this next · a real chance from " + plural(t.found, "game") + aim;

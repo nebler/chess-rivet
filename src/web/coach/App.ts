@@ -206,6 +206,8 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
   let sources: Evidence[] = [];
   // Scanned games before engine verdicts. `sources` is the settled view the shelf shows.
   let raw: Evidence[] = [];
+  // Imported games that could not be read: the player has games, so nothing asks them to import.
+  let unread = 0;
   const cachedChecks = loadChecks(credentials.player);
   let checks: Awaited<typeof cachedChecks> = new Map();
   let engine: EngineState = "checking";
@@ -282,8 +284,8 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
   void history(
     credentials,
     (n) => {
-      evidence.textContent = "Checked " + n + " games…";
-      scanned = "Looking for examples · " + n + " games checked";
+      evidence.textContent = "Looked through " + n + " games…";
+      scanned = "Looking for examples · " + n + " games so far";
       if (!loaded) {
         const status = leadSlot.querySelector(".cs-lead-head > p");
         if (status && leadSlot.querySelector(".is-busy")) status.textContent = scanned;
@@ -300,6 +302,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
     .then(async ({ games, skipped }) => {
       checks = await cachedChecks;
       raw = games;
+      unread = skipped;
       resettle();
       loaded = true;
       refreshShelf();
@@ -320,10 +323,10 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
       });
       const blitz = games.filter((g) => g.rated && g.timeClass === "blitz");
       const count = (r: string) => games.filter((g) => g.result === r).length;
-      historyTitle.textContent = "Your game history · " + gamesLabel(games.length) + " checked";
+      historyTitle.textContent = "Your game history · " + gamesLabel(games.length);
       evidence.replaceChildren(
         tag("Your game history"),
-        el("h3", gamesLabel(games.length) + " checked"),
+        el("h3", gamesLabel(games.length) + " looked through"),
         el("p", count("win") + " won · " + count("draw") + " drawn · " + count("loss") + " lost"),
       );
       if (skipped) evidence.append(el("p", skipped + " incomplete or unreadable records skipped."));
@@ -514,13 +517,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
     const studied = course.filter((l) => first.has(l.id) && taught(l.id)).length;
     const mine = personalRecord(visits);
     const panel = box("cs-record");
-    if (!rows.length && !mine && !studied) {
-      panel.append(
-        box("cs-kicker", "First tries"),
-        el("p", "Nothing scored yet. Your first answer to a position you haven’t studied is the score; retries are practice."),
-      );
-      return panel;
-    }
+    if (!rows.length && !mine && !studied) return panel;
     panel.append(box("cs-kicker", "First tries on new positions"));
     if (rows.length) {
       const later = rows.filter((r) => r.finish !== null);
@@ -690,8 +687,8 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
   }
   // One lead and one action: a new idea from their games, else the next set position.
   function leadView() {
-    const next = course.find((l) => !records.has(l.id));
-    const focus = course.find((l) => records.has(l.id) && score(records.get(l.id)!) !== vocab.solved);
+    const next = bySkill.find((l) => !records.has(l.id));
+    const focus = bySkill.find((l) => records.has(l.id) && score(records.get(l.id)!) !== vocab.solved);
     const track = (l: Lesson) => tracks.find((t) => t.topics.includes(l.topic))!.name;
     let view: HTMLElement | null = null;
     if (!loaded && !failed)
@@ -750,7 +747,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
         primary: ["Open the guide", () => learn(guides.find((g) => g.id === c.id)!), "study"],
       });
     }
-    if (loaded && !sources.length && !view.querySelector(".is-busy")) {
+    if (loaded && !sources.length && !unread && !view.querySelector(".is-busy")) {
       const invite = link("Import games to practice your own positions", "/games");
       invite.className = "quiet";
       view.querySelector(".cs-lead-actions")!.append(invite);
@@ -764,6 +761,8 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
     }
     return view;
   }
+  /** Set positions in the order of the goals: pieces and mates before pawn breaks. */
+  const bySkill = goals.flatMap((g) => course.filter((l) => l.topic === g.topic));
   const tracks = goals.map((g) => ({ goal: g.id, name: g.name, note: g.note, topics: [g.topic], studies: g.studies }));
   let laterOpen = false;
   /** Goal tracks, the lead's goal first, then by what the games prove. */
@@ -865,7 +864,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
               scored.length +
               " without help · ✓ without help · ◐ with help" +
               (scored.length < played.length ? " · ○ after a guide" : "")
-          : lessons.length + " positions · not started",
+          : "",
       ),
     );
     const shelf = box("cs-shelf");
@@ -911,7 +910,8 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
         show(...conversionLesson({ back: home, onMate: rememberMate }));
       }));
     }
-    const article = el("article", open, games, pips, shelf);
+    // Until one is played the numbers say nothing "Next" does not.
+    const article = el("article", open, games, ...(played.length ? [pips] : []), shelf);
     article.className = "cs-theme-track cs-goal";
     article.dataset.goal = t.goal;
     return article;
@@ -936,8 +936,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
       "cs-lessons",
       box(
         "cs-ledger",
-        el("h2", "Your goals"),
-        el("p", "The featured guide’s goal comes first, then the goals with the most confirmed misses."),
+        el("h2", "What to work on"),
       ),
     );
     const revisit = [...recall].filter(([, r]) => due(r.at)).sort((a, b) => a[1].at - b[1].at)[0];
@@ -1377,7 +1376,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
         at: recallAt || Date.now(),
       };
       if (!extra && !completed) void save(result);
-      const next = course.find((item) => !records.has(item.id));
+      const next = bySkill.find((item) => !records.has(item.id));
       const text = el("p", extra ? "Check every escape square before chasing material." : l.plans[0]![1]);
       const summary = extra
         ? tag("Extra practice")

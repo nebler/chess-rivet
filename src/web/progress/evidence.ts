@@ -1,42 +1,56 @@
 import type { PlayerProgress } from "../../progress/query.ts";
 import { el, link } from "../games/dom.ts";
 import { gameUrl } from "../games/routes.ts";
+import { hangingTrend } from "./summary.ts";
 import "./evidence.css";
 
-const format = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
-const done = { save: "you saved it", take: "you took it", mate: "you found it" };
-const tasks = { save: "Save a loose piece", take: "Take a loose piece", mate: "Mate in one" };
-export function evidencePanel(data: NonNullable<PlayerProgress["evidence"]>, selection: string, compact = false) {
-  const panel = el("section", el("h2", "Hanging pieces per game"), el("p", "Rated " + selection + " · Your pieces · Fully checked games"));
+const format = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+const FEW = 5;
+const done = { save: "saved it", take: "took it", mate: "found it" };
+const tasks = { save: "Save a piece without a guard", take: "Take a piece without a guard", mate: "Checkmate in one" };
+const verdicts = {
+  fewer: "You leave fewer pieces hanging than before.",
+  more: "You left more pieces hanging lately.",
+  same: "About the same. A gap this small can be luck.",
+};
+
+/** Pieces left hanging, now against before, and the same chance met again after practice. */
+export function evidencePanel(data: NonNullable<PlayerProgress["evidence"]>, selection: string, imported = 0) {
+  const panel = el("section", el("h3", "Pieces left hanging"));
   panel.className = "game-evidence";
-  for (const { latest, prior, size } of data.windows) {
-    const row = el("div");
-    row.className = "evidence-window";
-    for (const [label, group] of [["Last", latest], ["Previous", prior]] as const) {
-      const rate = group.games ? format.format(group.count / group.games) : "—";
-      row.append(el("span", group.games ? label + " " + group.games : label + " group", el("strong", rate),
-        el("span", group.count + (group.count === 1 ? " piece in " : " pieces in ") + group.games + (group.games === 1 ? " game" : " games"))));
-    }
-    panel.append(row);
-    if (prior.games < size) panel.append(el("p", "Small sample. This comparison needs " + 2 * size + " fully checked games."));
-  }
-  for (const example of compact ? data.examples.slice(0, 1) : data.examples) {
+  const trend = hangingTrend(data.windows);
+  const rows: Array<[string, number]> = trend.kind === "compare"
+    ? [[`Last ${trend.games} games`, trend.latest / trend.games], [`${trend.games} before`, trend.prior / trend.games]]
+    // A rate out of a game or two says nothing yet, and can contradict the mistakes listed below it.
+    : trend.games >= FEW ? [[`Last ${trend.games} games`, trend.count / trend.games]] : [];
+  const most = Math.max(1, ...rows.map(([, rate]) => rate));
+  const bars = el("div", ...rows.map(([name, rate]) => {
+    const bar = el("i");
+    bar.style.setProperty("--share", String(rate / most));
+    return el("p", el("span", name), bar, el("strong", format.format(rate)), el("small", "per game"));
+  }));
+  bars.className = "evidence-bars";
+  if (rows.length) panel.append(bars);
+  const all = 2 * data.windows[0]!.size;
+  panel.append(el("p", trend.kind === "compare" ? verdicts[trend.direction]
+    // Enough were played. They only have to be looked at.
+    : imported >= all ? `You’ll see if this goes down once ${all} games are checked.`
+    : `Play ${trend.needed} more rated ${selection} ${trend.needed === 1 ? "game" : "games"} to see if this goes down.`));
+  for (const example of data.examples) {
     const { original, later, opportunities, handled } = example;
     const board = (p: typeof original, label: string) => {
-      const a = link(label + " · " + p.moveNumber + (p.ply % 2 ? "…" : ".") + p.san, gameUrl(p.gameId, p.ply, true));
+      const a = link(label + " · Move " + p.moveNumber, gameUrl(p.gameId, p.ply, true));
       a.title = "vs " + p.opponent + " · " + new Date(p.at * 1000).toLocaleDateString();
       return a;
     };
-    const pair = el("div", el("h3", tasks[later.task]), el("p", board(original, "Missed before"), " → ",
-      board(later, later.handled ? "Got it later" : "Missed later")),
-      el("p", (opportunities < 10 ? "Small sample. " : "") + "Since you practiced, " + done[later.task] + " " + handled + " of " + opportunities + " times."));
+    const pair = el("div", el("h4", tasks[later.task]),
+      el("p", `Since you practiced, you ${done[later.task]} ${handled} of ${opportunities} ${opportunities === 1 ? "time" : "times"}.`),
+      el("p", board(original, "Missed before"), " → ", board(later, later.handled ? "Got it later" : "Missed later")));
     pair.className = "evidence-pair";
     panel.append(pair);
   }
-  if (!data.examples.length) panel.append(el("p", "No matching before-and-after positions yet."));
-  if (compact) panel.append(link("See progress", "/progress", "review-link"));
-  else panel.append(el("details", el("summary", "What counts"),
-    el("p", "The rate counts defensive hanging-piece lessons and mistakes that allow an immediate engine capture of an undefended knight, bishop, rook or queen. A move counts once."),
-    el("p", "Examples pair a miss before the first graded practice of a theme with a later chance in the same time control. The scan checks direct escapes, captures of loose pieces and mate in one. It can miss alternatives. A change here doesn’t prove practice caused it.")));
+  panel.append(el("details", el("summary", "What counts"),
+    el("p", "Your knights, bishops, rooks and queens that had no guard and could be taken at once, after a move that was a mistake. Rated " + selection + " games only."),
+    el("p", "Practice may not be the only reason a number changes: opponents change too.")));
   return panel;
 }

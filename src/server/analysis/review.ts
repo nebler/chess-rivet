@@ -94,6 +94,9 @@ interface Entry {
   work?: Promise<void>;
   /** Shown, but some only-move tags are unknown because the engine did not answer. Not saved; asked again. */
   incomplete?: boolean;
+  /** The grades just arrived from the bank and only the tags are still being asked for. Nothing to wait for. */
+  graded?: boolean;
+  onGraded?: () => void;
   /** Earliest time an opened game asks for the unknown tags again without "Try again". */
   refillAt?: number;
   /**
@@ -110,6 +113,8 @@ interface Catalog {
   entries: Entry[];
   loading?: Promise<Entry[]>;
   warming?: Promise<void>;
+  /** Games in the background pass that have their grades and wait for their tags. */
+  tagging?: Set<Promise<void>>;
 }
 const catalogs = new Map<string, Catalog>();
 
@@ -133,6 +138,7 @@ async function load(request: AnalysisRequest, catalog: Catalog) {
         delete entry.waiting;
         delete entry.work;
         delete entry.incomplete;
+        delete entry.graded;
         delete entry.refillAt;
         delete entry.checked;
       } else entry = { game, listed: now, epoch: 0, state: null };
@@ -224,9 +230,16 @@ async function build(reader: BankReader, entry: Entry, priority: boolean): Promi
     // The only-move tag is optional. When the engine cannot answer, the tag is unknown and Review carries on.
     let unanswered = false;
     const { answers: onlyMoves, saved: known } = await knownOnlyMoves(game);
+    // The bank has every grade already. Show them now: the tags take thirty searches, a minute or more on a
+    // busy computer, and a new player would watch a second progress bar for games that were already checked.
+    if (!saved) {
+      set({ state: "done", result: await reviewGame(game, sheet, { onlyMoves: new Map(onlyMoves) }) });
+      if (current()) entry.graded = entry.incomplete = true;
+      entry.onGraded?.();
+    }
     const review = await queue.run(entry, priority, wait => reviewGame(game, sheet, {
       onlyMoves,
-      progress: (done, total) => { if (!refill) set({ state: "running", done, total }); },
+      progress: (done, total) => { if (saved && !refill) set({ state: "running", done, total }); },
       alternative: async (fen, best) => {
         if (unanswered) return null;
         await wait();
@@ -254,6 +267,8 @@ async function build(reader: BankReader, entry: Entry, priority: boolean): Promi
     set({ state: "done", result: inFile ? withoutMoves(review) : review });
   } catch (error) {
     set({ state: "error", message: error instanceof Error ? error.message : "Review failed." });
+  } finally {
+    if (current()) delete entry.graded;
   }
 }
 
@@ -266,7 +281,14 @@ async function warm(reader: BankReader, catalog: Catalog) {
     if (!next) return;
     // Once per revision: an entry left without a state must not be retried forever.
     tried.add(next.game.gameId + "|" + next.listed);
-    await start(reader, next, false);
+    // Grade the next game as soon as this one has its grades. A long history doesn't all go into memory at once.
+    const tagging = catalog.tagging ??= new Set();
+    const graded = new Promise<void>(resolve => { next.onGraded = resolve; });
+    const work: Promise<void> = start(reader, next, false).finally(() => { tagging.delete(work); });
+    tagging.add(work);
+    await Promise.race([work, graded]);
+    delete next.onGraded;
+    if (tagging.size >= 200) await Promise.race(tagging);
   }
 }
 
@@ -329,6 +351,10 @@ async function openGame(reader: BankReader, entry: Entry, retry: boolean): Promi
     queue.promote(entry);
     return state;
   }
+  if (state?.state === "done" && state.result.moves && entry.graded) {
+    queue.promote(entry);
+    return { state: "done", result: state.result as GameReviewResult };
+  }
   // An engine error waits for "Try again". A bank problem is cheap to ask about, so it is asked again.
   if (state?.state === "error" && !retry && !state.bank) return state;
   // Somebody emptied the cache folder: review the game again.
@@ -366,8 +392,13 @@ export const route: AnalysisRoute = async (request) => {
     sendJson(200, await wallIndex(catalog.entries, (game, held) => wholeReview(playerId, game, held)));
     catalog.warming ??= warm(reader, catalog).finally(() => { delete catalog.warming; });
   } else if (sub === "review/games") {
-    sendJson(200, reviewIndex(catalog.entries));
     catalog.warming ??= warm(reader, catalog).finally(() => { delete catalog.warming; });
+    // Games the bank finished while nobody looked need only milliseconds each. Without this short wait the
+    // list opens with "Not checked" on games whose mistakes the other pages already show.
+    if (catalog.entries.some(entry => !entry.state && listedRevision(entry.game))) {
+      await Promise.race([catalog.warming, new Promise(resolve => setTimeout(resolve, 600))]);
+    }
+    sendJson(200, reviewIndex(catalog.entries));
   } else {
     const entry = catalog.entries.find(e => e.game.gameId === id);
     if (!entry) sendJson(404, { state: "error", message: "Game not found." });

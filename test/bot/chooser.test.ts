@@ -43,6 +43,13 @@ it("draws the human move with the model's own chances, mistakes included", () =>
   expect(share("a2a3")).toBe(0);
   expect(humanMove("match:1", moves)).toBe(humanMove("match:1", moves));
   expect(humanMove("match:1", [])).toBeUndefined();
+  // Below the weakest model the same moves are spread wider, without the ones nobody plays.
+  const weak = [...moves.slice(0, 3), { uci: "h2h4", prior: 0.005 }];
+  const spread = Array.from({ length: 4000 }, (_, i) => humanMove("match:" + i, weak, 350));
+  const first = spread.filter(move => move === "e2e4").length / spread.length;
+  expect(first).toBeGreaterThan(0.5);
+  expect(first).toBeLessThan(0.63);
+  expect(spread).not.toContain("h2h4");
 });
 
 it("filters a queen sacrifice and prefers a safe missed-threat motif", async () => {

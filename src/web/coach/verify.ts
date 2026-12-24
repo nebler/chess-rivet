@@ -11,7 +11,7 @@ import { topic } from "./personal.ts";
 // plans make no material claim and are never re-graded here.
 const GAIN = new Set(["free-piece", "forking-check"]);
 const LOSS = new Set(["moved-into-attack", "abandoned-guard", "left-hanging"]);
-const FOUND = new Set(["free-piece", "forking-check", "doubled-rooks", "rook-open-file"]);
+const FOUND = new Set(["free-piece", "forking-check", "doubled-rooks", "rook-open-file", "create-passed-pawn", "seventh-rank"]);
 
 const claims = new WeakMap<Occurrence, TacticClaim | null>();
 /** The engine-testable statement behind a generated tactic, or null when it makes none. */

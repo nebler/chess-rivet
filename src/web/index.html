@@ -40,9 +40,9 @@
       <div class="welcome-copy">
         <p class="welcome-kicker">Chess Sense &nbsp; / &nbsp; Practice</p>
         <h1 id="welcome-title">See the move <br>you <em>missed.</em></h1>
-        <p class="welcome-lede">See the mistakes from your games. Try a better move and practice it against a real reply.</p>
-        <a class="welcome-link" href="/games">Open my games <span aria-hidden="true">→</span></a>
-        <p class="welcome-help">Bring your Chess.com games or try the example here.</p>
+        <p class="welcome-lede">We check your Chess.com games, show you your mistakes on the board, and bring them back until you get them right.</p>
+        <a class="welcome-link" href="/games">Bring in my games <span aria-hidden="true">→</span></a>
+        <p class="welcome-help">Or try the example here first.</p>
       </div>
       <section class="welcome-demo" aria-label="Interactive example">
         <div class="demo-meta"><span>Try a position &nbsp; / &nbsp; Move 20</span><button type="button" class="demo-reset" disabled>↺ Reset</button></div>
@@ -52,11 +52,12 @@
       </section>
     </section>
     <form id="login" class="access-form" hidden>
-      <p id="login-intro" hidden>We’ll look through your Chess.com history and find a position to practice.</p>
+      <p id="login-intro" hidden>We check your games for mistakes, newest first. The first one is ready in a minute or two.</p>
       <label>Chess.com username <input name="player" required pattern="[a-zA-Z0-9._\-]{1,64}" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
       <label>Owner token <input name="token" type="password" required autocomplete="off"></label>
-      <details class="token-help"><summary>Where do I find my token?</summary>
-        <p>Use the token from your Rivet host. On a local installation it’s usually in <code>~/.local/share/chess-rivet/owner-token</code>. Keep it private. Never enter your Chess.com password here.</p>
+      <details class="token-help"><summary>What is this?</summary>
+        <p>The key to this copy of Chess Sense. Whoever set it up can give it to you. It is not your Chess.com password. Never enter that here.</p>
+        <p>You set it up yourself? The key is in <code>~/.local/share/chess-rivet/owner-token</code>.</p>
       </details>
       <button type="submit">Import games</button>
       <a href="/?sample" class="demo-link">Try a sample position first →</a>

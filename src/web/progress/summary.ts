@@ -2,7 +2,7 @@ import type { PlayerProgress, ProgressCounts, ThemeRecurrence } from "../../prog
 
 /** Each side of a before/after comparison needs this many reviewed games. */
 export const MIN_GAMES_PER_SIDE = 5;
-/** Below this many games per side the comparison carries a small-sample warning. */
+/** Below this many games per side the comparison names no direction and carries a small-sample warning. */
 export const SMALL_SAMPLE = 10;
 
 export type TopTheme = {
@@ -46,42 +46,30 @@ export function compare(row: ThemeRecurrence): Comparison {
   return {
     kind: "compare", n, before: row.beforeAffected, after: row.afterAffected,
     direction: change === 0 ? "same" : change < 0 ? "fewer" : "more",
-    clear: beyondChance(change, 2 * n * share * (1 - share)), small: n < SMALL_SAMPLE,
+    // Somebody who looks every day would sooner or later see a change in five games that is only luck.
+    clear: n >= SMALL_SAMPLE && beyondChance(change, 2 * n * share * (1 - share)), small: n < SMALL_SAMPLE,
   };
 }
 
-export type RecentTrend =
-  | { kind: "none" }
-  | { kind: "needs-more"; needed: number; games: number }
-  | { kind: "compare"; games: number; latest: number; previous: number; direction: "fewer" | "more" | "same"; clear: boolean };
+type Windows = NonNullable<PlayerProgress["evidence"]>["windows"];
+export type HangingTrend =
+  | { kind: "wait"; games: number; count: number; needed: number }
+  | { kind: "compare"; games: number; latest: number; prior: number; direction: "fewer" | "more" | "same" };
 
 /**
- * Latest window against the window before it. The server only sends `previous` when the selection
- * asks for it; it only counts as a comparison when it holds exactly as many games as the latest window.
+ * Pieces left hanging in the latest games against as many games before them: the largest window that
+ * both sides fill. Lessons can't answer this, because a game saves at most two of them.
  */
-export function recentTrend(data: Pick<PlayerProgress, "lastGames" | "previous" | "totals">, games: number): RecentTrend {
-  const latest = data.lastGames;
-  if (!latest.gamesReviewed) return { kind: "none" };
-  const previous = data.previous;
-  if (previous && previous.gamesReviewed === games && latest.gamesReviewed === games) {
-    const a = latest.moments / games;
-    const b = previous.moments / games;
-    return { kind: "compare", games, latest: a, previous: b, direction: a === b ? "same" : a < b ? "fewer" : "more",
-      clear: beyondChance(latest.moments - previous.moments, latest.moments + previous.moments) };
+export function hangingTrend(windows: Windows): HangingTrend {
+  const full = windows.filter(w => w.latest.games === w.size && w.prior.games === w.size).at(-1);
+  if (!full) {
+    const smallest = windows[0]!;
+    const { games, count } = smallest.latest;
+    return { kind: "wait", games, count, needed: 2 * smallest.size - games - smallest.prior.games };
   }
-  const needed = games * 2 - data.totals.gamesReviewed;
-  return needed > 0 ? { kind: "needs-more", needed, games } : { kind: "none" };
-}
-
-/** Window sizes offered by the "Latest games" select. */
-export const WINDOW_SIZES = [10, 30, 50, 100, 500] as const;
-
-/**
- * The largest smaller window that can be compared with the one before it, given how many games are reviewed.
- * Undefined when none fits, so the page can say how far away a comparison is instead of suggesting one.
- */
-export function comparableWindow(reviewed: number, games: number, sizes: readonly number[] = WINDOW_SIZES): number | undefined {
-  return sizes.filter(size => size < games && size * 2 <= reviewed).at(-1);
+  const { size: games, latest: { count: latest }, prior: { count: prior } } = full;
+  return { kind: "compare", games, latest, prior,
+    direction: !beyondChance(latest - prior, latest + prior) ? "same" : latest < prior ? "fewer" : "more" };
 }
 
 /** What the games in a group are called. Only Chess.com groups are rated; Nemesis practice never is. */

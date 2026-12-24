@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { comparableWindow, compare, defaultPracticeTheme, groupGames, heroComparisonTheme, recentTrend, topTheme } from "../../src/web/progress/summary.ts";
+import { compare, defaultPracticeTheme, groupGames, hangingTrend, heroComparisonTheme, topTheme } from "../../src/web/progress/summary.ts";
 
 const counts = (gamesReviewed: number, moments: number, byMotif: Record<string, number> = {}) =>
   ({ gamesReviewed, moments, byKind: {}, byMotif });
@@ -31,6 +31,7 @@ describe("compare", () => {
     expect(compare(row(20, 8, 3))).toEqual({ kind: "compare", n: 20, before: 8, after: 3, direction: "fewer", clear: true, small: false });
     expect(compare(row(10, 3, 3))).toMatchObject({ direction: "same", clear: false, small: false });
     expect(compare(row(5, 0, 1))).toMatchObject({ direction: "more", clear: false, small: true });
+    expect(compare(row(5, 4, 0))).toMatchObject({ direction: "fewer", clear: false, small: true });
   });
   it("does not call one game in thirty a change", () => {
     expect(compare(row(30, 21, 20))).toMatchObject({ direction: "fewer", clear: false });
@@ -40,35 +41,22 @@ describe("compare", () => {
   });
 });
 
-describe("recentTrend", () => {
-  const data = (latest: number, previous?: [number, number], total = 60) => ({
-    lastGames: { ...counts(latest, latest / 2), limit: 30 },
-    ...(previous && { previous: counts(...previous) }),
-    totals: counts(total, 0),
+describe("hangingTrend", () => {
+  const side = (games: number, count: number) => ({ games, count });
+  const ten = (latest: [number, number], prior: [number, number]) => ({ size: 10, latest: side(...latest), prior: side(...prior) });
+  it("compares two full windows, the largest that both sides fill", () => {
+    const thirty = { size: 30, latest: side(30, 20), prior: side(30, 45) };
+    expect(hangingTrend([ten([10, 6], [10, 7]), thirty])).toEqual({ kind: "compare", games: 30, latest: 20, prior: 45, direction: "fewer" });
+    expect(hangingTrend([ten([10, 25], [10, 9]), { ...thirty, prior: side(12, 9) }])).toEqual(
+      { kind: "compare", games: 10, latest: 25, prior: 9, direction: "more" });
   });
-  it("compares equal windows only", () => {
-    expect(recentTrend(data(30, [30, 30]), 30)).toEqual({ kind: "compare", games: 30, latest: 0.5, previous: 1, direction: "fewer", clear: true });
-    expect(recentTrend({ ...data(30, [30, 46]), lastGames: { ...counts(30, 48), limit: 30 } }, 30)).toMatchObject({ direction: "more", clear: false });
-    expect(recentTrend({ ...data(30, [30, 80]), lastGames: { ...counts(30, 48), limit: 30 } }, 30)).toMatchObject({ direction: "fewer", clear: true });
-    expect(recentTrend(data(30, [30, 15]), 30)).toMatchObject({ direction: "same" });
-    expect(recentTrend(data(30, [20, 5], 50), 30)).toEqual({ kind: "needs-more", needed: 10, games: 30 });
+  it("does not call a gap chance often makes a change", () => {
+    expect(hangingTrend([ten([10, 12], [10, 14])])).toMatchObject({ direction: "same" });
+    expect(hangingTrend([ten([10, 0], [10, 0])])).toMatchObject({ direction: "same" });
   });
-  it("says nothing without reviews or when the server sends no prior window", () => {
-    expect(recentTrend(data(0), 30)).toEqual({ kind: "none" });
-    expect(recentTrend(data(30, undefined, 90), 30)).toEqual({ kind: "none" });
-  });
-});
-
-describe("comparableWindow", () => {
-  it("suggests the largest smaller window with two full windows of reviews", () => {
-    expect(comparableWindow(40, 500)).toBe(10);
-    expect(comparableWindow(120, 500)).toBe(50);
-    expect(comparableWindow(999, 500)).toBe(100);
-  });
-  it("suggests nothing when no smaller window fits", () => {
-    expect(comparableWindow(12, 100)).toBeUndefined();
-    expect(comparableWindow(19, 30)).toBeUndefined();
-    expect(comparableWindow(1000, 10)).toBeUndefined();
+  it("says how many games are missing instead of comparing uneven groups", () => {
+    expect(hangingTrend([ten([6, 8], [0, 0])])).toEqual({ kind: "wait", games: 6, count: 8, needed: 14 });
+    expect(hangingTrend([ten([10, 12], [9, 14])])).toMatchObject({ kind: "wait", needed: 1 });
   });
 });
 

@@ -11,6 +11,15 @@ export type Credentials = { player: string; token: string };
 
 export type ImportProgress = Awaited<ReturnType<typeof import("../../progress/import.ts").getImportProgress>>;
 
+export const sessionKey = "chess-rivet:owner";
+
+/** Start the import under another name and stay signed in as that player. */
+export async function switchPlayer(credentials: Credentials) {
+  await ownerJson(credentials, "import", "POST");
+  sessionStorage.setItem(sessionKey, JSON.stringify(credentials));
+  location.reload();
+}
+
 export interface GameReview {
   summary?: GameSummary | null;
   game: GameRecord;

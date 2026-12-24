@@ -4,6 +4,7 @@ import puppeteer from "puppeteer-core";
 import { Chess } from "chess.js";
 import { serveDrillWeb } from "../../src/web/serve.ts";
 import { course } from "../../src/web/coach/course.ts";
+import { goals } from "../../src/web/coach/goals.ts";
 const rows = new Map();
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
@@ -506,8 +507,10 @@ try {
     assert.ok([...rows.values()].every((r) => r.mode === "study" && !r.plan && !r.move && !r.steps));
     const studied = new Set([...rows.values()].map((r) => r.id));
     await tap(".cs-course > summary");
-    await tap('[data-lesson="' + course[0].id + '"]');
-    for (const l of course) {
+    // "Next" follows the goals: pieces and mates before pawn breaks.
+    const order = goals.flatMap((g) => course.filter((l) => l.topic === g.topic));
+    await tap('[data-lesson="' + order[0].id + '"]');
+    for (const l of order) {
       console.log(width, l.id);
       await p.waitForSelector(".cs-choices");
       anchor = null;

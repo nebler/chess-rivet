@@ -38,12 +38,25 @@ export function mountExample(root: HTMLElement) {
     board.ring("f6", "good");
     restoreFocus = document.activeElement === reset;
     reset.disabled = true;
-    show("Which check traps the king?", "You’re White. Try either move to see Black’s reply.",
+    show("Which check traps the king?", "You’re White. Move the queen or the pawn to give check.",
       button("Queen to h7", () => void play(false)), button("Pawn to f7", () => void play(true)));
+    listen();
+  }
+  /** The board plays too, not only the buttons. */
+  function listen() {
+    board.playable({ color: "w", onMove({ from, to }) {
+      if (from === "h5" && to === "h7" || from === "f6" && to === "f7") { void play(from === "f6"); return; }
+      caption.textContent = "That isn’t the check we’re after. Try the queen to h7 or the pawn to f7.";
+      board.set(position);
+      board.ring("h5", "good");
+      board.ring("f6", "good");
+      listen();
+    } });
   }
   async function play(pawn: boolean) {
     const run = ++version;
     const game = new Chess(position);
+    board.playable(null);
     board.set(position);
     reset.disabled = false;
     const first = game.move(pawn ? "f7+" : "Qh7+");

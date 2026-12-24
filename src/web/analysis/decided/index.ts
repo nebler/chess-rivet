@@ -1,8 +1,8 @@
 import { Chess } from "chess.js";
 import type { Cause, DecidedResult, Guess } from "../../../server/analysis/decided-analyse.ts";
 import { isTrainableMoment } from "../../../puzzles/eligibility.ts";
-import { practiceHeadline, practiceLink, practiceNote } from "../../practice.ts";
-import { loadDetail, loading, recoveryNote, reviewFilm } from "../moment/index.ts";
+import { practiceAt, practiceHeadline, practiceLink, practiceNote } from "../../practice.ts";
+import { loadDetail, loading, reasonFor, recoveryNote, reviewFilm } from "../moment/index.ts";
 import { scanDelay } from "../shared/scan.ts";
 import { Stage } from "../shared/stage.ts";
 import { boardFrame } from "../../ui/board-frame.ts";
@@ -173,7 +173,7 @@ export const view: AnalysisView = {
       // A practice drill asks for this threat elsewhere: until the replay shows it, name no attacker or move.
       const drill = story && (ctx.review.practiceMoments ?? ctx.review.moments).find(m => m.ply === story.ply);
       const drillThreat = drill?.kind === "missed-threat" && isTrainableMoment(drill) ? drill.evidence.threat?.uci : undefined;
-      const headline = drill ? practiceHeadline(bold, drill.bestSan, drill.playedSan) : bold;
+      let headline = drill ? practiceHeadline(bold, drill.bestSan, drill.playedSan) : bold;
       const head = node("h2", "an-head", drillThreat ? "They had a threat ready on this move." : headline);
       const sub = node("p", "an-sub", grey);
 
@@ -242,6 +242,9 @@ export const view: AnalysisView = {
         if (!alive || !slot.isConnected) return;
         playing?.stop();
         // The heading follows the board: concealed while the drill hides the threat, a defense once one is explained.
+        // The film's reason and habit are the review's, so a mistake has one story on every page.
+        const reason = detail.before - detail.after >= 8 ? reasonFor(detail, practiceAt(ctx.review.practiceMoments ?? ctx.review.moments, detail.ply, detail.fenBefore, detail.played.uci).lesson) : null;
+        if (story && reason) headline = reason.text;
         const refresh = () => { head.textContent = film.solved() ?? (drillThreat && film.concealed() ? film.heading()! : headline); };
         const film = reviewFilm(ctx, detail, {
           lead, onHeading: refresh,
@@ -249,8 +252,7 @@ export const view: AnalysisView = {
         playing = film;
         refresh();
         slot.replaceChildren(playing.el);
-        // One rule per moment: the film's own, so the page never gives two different rules.
-        if (!story) ruleLine.lastChild!.textContent = detail.finding.rule;
+        if (reason?.habit || !story) ruleLine.lastChild!.textContent = reason?.habit ?? detail.finding.rule;
         root.append(ruleLine, actions);
       } catch {
         if (alive && slot.isConnected) {

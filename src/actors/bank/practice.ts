@@ -3,19 +3,19 @@ import type { RawAccess } from "rivetkit/db";
 import { buildGameSheet, type SheetInput } from "../../domain/game-sheet.ts";
 import { recallDelay } from "../../domain/recall.ts";
 import type { MomentRecord } from "../../domain/types.ts";
-import { isTrainableMoment } from "../../puzzles/eligibility.ts";
+import { hasPoint, isTrainableMoment } from "../../puzzles/eligibility.ts";
 import { practiceFromSheet } from "../../puzzles/sheet.ts";
 import { opportunities, type Chance, type Warm } from "../../progress/evidence.ts";
 import { momentFocus, type Focus } from "../../puzzles/match.ts";
 import { coachRecalls } from "./recalls.ts";
 import { BankStore } from "./store.ts";
 
-export function practicePositions(input: SheetInput & { gameId: string; pgnHash: string; profileId: string }, queueOnly = false) {
+export function practicePositions(input: SheetInput & { gameId: string; pgnHash: string; profileId: string }) {
   if (!input.scan["ply:0"]) return input.moments;
   // One unreadable PGN must not prevent practice on every other game.
   let sheet;
   try { sheet = buildGameSheet(input); } catch { return []; }
-  return sheet ? practiceFromSheet(sheet, input.moments, input, queueOnly) : input.moments;
+  return sheet ? practiceFromSheet(sheet, input.moments, input) : input.moments;
 }
 
 /** Resolve one committed, current game. No assignments or extra searches on read. */
@@ -30,13 +30,15 @@ async function source(sql: RawAccess, gameId: string, profileId: string) {
   return { gameId, pgnHash, color, pgn, profileId, moments, scan, revision: pgnHash + ":" + profileId };
 }
 
-export async function gamePractice(sql: RawAccess, gameId: string, profileId: string, queueOnly = false) {
+export async function gamePractice(sql: RawAccess, gameId: string, profileId: string) {
   const input = await source(sql, gameId, profileId);
-  return input ? practicePositions(input, queueOnly) : [];
+  return input ? practicePositions(input) : [];
 }
 
 type Item = Pick<MomentRecord, "momentId" | "revisionId" | "gameId" | "fen" | "drop" | "ply" | "moveNumber" | "playedSan"> & {
-  focus: Focus; primary: boolean; counted: boolean; safety: boolean;
+  focus: Focus; primary: boolean; counted: boolean;
+  /** The board can show why the move was wrong. */
+  clear: boolean;
 };
 type Projection = { scanned: boolean; items: Item[]; chances: Chance[]; hanging: number; warm: Warm[] };
 
@@ -46,7 +48,7 @@ async function project(sql: RawAccess, gameId: string, profileId: string): Promi
   if (!input) return empty;
   let sheet;
   try { sheet = input.scan["ply:0"] ? buildGameSheet(input) : null; } catch { return empty; }
-  const positions = sheet ? practiceFromSheet(sheet, input.moments, input, true) : input.moments;
+  const positions = sheet ? practiceFromSheet(sheet, input.moments, input) : input.moments;
   const warm: Warm[] = [];
   const hangs = new Set<number>();
   const chances = sheet ? opportunities(sheet, warm, hangs) : [];
@@ -57,24 +59,35 @@ async function project(sql: RawAccess, gameId: string, profileId: string): Promi
     const focus = momentFocus(m.kind, m, "");
     if (hangs.has(ply) && !focus.themes.includes("hangingPiece")) focus.themes = [...focus.themes, "hangingPiece"];
     return { momentId, revisionId, gameId, fen, ply, moveNumber, playedSan, focus,
-      primary: sheet?.summary.primary === ply, counted: !sheet || sheet.summary.ranked.includes(ply),
-      drop: move?.loss ?? m.drop, safety: m.kind === "missed-threat" || focus.themes.includes("hangingPiece") };
+      primary: sheet?.summary.primary === ply, counted: !sheet || sheet.summary.ranked.includes(ply), clear: hasPoint(m),
+      drop: move?.loss ?? m.drop };
   }).sort((a, b) => b.drop - a.drop || a.ply - b.ply);
   return { scanned: !!sheet, items, chances, hanging: hangs.size, warm };
 }
 type Status = { at: number; streak: number; solved: boolean };
 export const positionKey = (fen: string) => fen.split(" ").slice(0, 4).join(" ");
 
-// First solve, then three successful recalls. A miss or hint resets the sequence.
+// A miss or a hint brings the board back the next day. A solve rests three days, the next one a week,
+// and the third keeps it away. Step 1 is only found in older rows, which still get their check a day later.
 const intervals = [recallDelay.missed, recallDelay.missed, recallDelay.repeat, recallDelay.fresh];
 export const isFixed = (state?: Status) => !!state && state.streak >= intervals.length;
 export function reviewAt(state?: Status) {
   return state ? state.at + (intervals[state.streak] ?? Infinity) : 0;
 }
+const HOUR = 3_600_000;
+/** "Tomorrow" is a day, not 24 hours: a miss from nine in the evening is there at breakfast, but never
+ * twice in one sitting. The bank runs where the player lives, so its own calendar decides. */
+export function isReady(state: Status | undefined, now: number) {
+  const due = reviewAt(state);
+  if (!state || due <= now) return true;
+  if (due === Infinity) return false;
+  return now >= Math.max(new Date(due).setHours(0, 0, 0, 0), state.at + 6 * HOUR);
+}
 export function nextReview(state: Status | undefined, clean: boolean, at: number): Status {
   if (!clean) return { at, streak: 0, solved: state?.solved ?? false };
-  if (state?.streak && at < reviewAt(state)) return state;
-  return { at, streak: (state?.streak ?? 0) + 1, solved: true };
+  if (state?.streak && !isReady(state, at)) return state;
+  // Asking again a day after a solve took the time that new mistakes need.
+  return { at, streak: Math.max(2, (state?.streak ?? 0) + 1), solved: true };
 }
 
 // Modern receipts record clean directly. Older ones record each part of the answer.
@@ -124,7 +137,7 @@ export async function practiceHistory(sql: RawAccess) {
 type Snapshot = Record<string, Projection>;
 // Bump only for changes to grades, practice positions or eligibility. Story copy
 // and analysis presentation are independent of this per-game projection.
-export const PRACTICE_VERSION = "practice-v5";
+export const PRACTICE_VERSION = "practice-v6";
 export interface PracticeCache {
   version: string;
   readCached(key: string): Promise<Snapshot | null>;
@@ -134,6 +147,8 @@ const cache = new WeakMap<object, Map<string, Promise<Projection>>>();
 /** When a bank last wrote its file, and whether it knows more by now. */
 const saves = new WeakMap<object, { at: number; behind: boolean }>();
 const SAVE_EVERY_MS = 2000;
+/** What a player gets wrong now. Untried mistakes from older games stay in reserve and are not counted as waiting. */
+const RECENT_GAMES = 20;
 export async function practiceIndex(sql: RawAccess, bank: object, playerId: string, profileId: string, disk?: PracticeCache,
   progress?: (checked: number, total: number) => void) {
   const games = await sql.execute(`SELECT g.game_id, g.pgn_hash, g.color, g.opponent, g.played_at, g.result, g.time_class, g.rated, g.provider, g.imported_at, r.profile_fingerprint, r.fence, r.review_committed_at
@@ -154,9 +169,9 @@ export async function practiceIndex(sql: RawAccess, bank: object, playerId: stri
   const current: Snapshot = {};
   const save = saves.get(bank) ?? { at: 0, behind: false };
   saves.set(bank, save);
-  const unique = new Map<string, Item>();
+  const unique = new Map<string, { item: Item; rank: number }>();
   const reviewed = [];
-  const priority = new Set<string>();
+  const recent = new Set<string>();
   for (const game of games) {
     const key = JSON.stringify([disk?.version, game.game_id, game.pgn_hash, game.color, profileId,
       game.profile_fingerprint, game.fence, game.review_committed_at]);
@@ -178,11 +193,14 @@ export async function practiceIndex(sql: RawAccess, bank: object, playerId: stri
     current[key] = await work;
     const data = current[key];
     reviewed.push({ ...data, gameId: String(game.game_id), at: Number(game.played_at), imported: Number(game.imported_at),
-      opponent: String(game.opponent), loss: game.result === "loss", time: game.rated && game.provider === "chesscom" ? String(game.time_class) : null });
+      opponent: String(game.opponent), loss: game.result === "loss",
+      time: game.provider === "rematch" ? "rematch" : game.rated && game.provider === "chesscom" ? String(game.time_class) : null });
+    let rank = 0;
     for (const item of data.items) {
-      if (item.safety && game.result === "loss" && reviewed.length <= 30) priority.add(item.momentId);
       const board = positionKey(item.fen);
-      if (!unique.has(board)) unique.set(board, item);
+      if (!unique.has(board)) unique.set(board, { item, rank });
+      if (item.clear) rank++;
+      if (reviewed.length <= RECENT_GAMES) recent.add(board);
     }
   }
   for (const key of known.keys()) if (!current[key]) {
@@ -198,31 +216,48 @@ export async function practiceIndex(sql: RawAccess, bank: object, playerId: stri
   }
   if (pending) progress?.(reviewed.length, games.length);
   // Never publish partial totals or skip an older due review.
-  return pending ? null : { reviewed, positions: [...unique.values()].sort((a,b) =>
-    Number(priority.has(b.momentId)) - Number(priority.has(a.momentId))) };
+  return pending ? null : { reviewed, recent, positions: [...unique.values()].sort((a,b) =>
+    // First what the board can explain. A mistake that only costs a number teaches a beginner little.
+    // Then the costliest one of each game, newest game first, before the second one of any game: that is
+    // what the player gets wrong now, and in the same proportions.
+    Number(b.item.clear) - Number(a.item.clear) || a.rank - b.rank).map(entry => entry.item) };
 }
 
 export type PracticeIndex = NonNullable<Awaited<ReturnType<typeof practiceIndex>>>;
+/** Every so many boards something other than what comes back. */
+const CHANGE_EVERY = 4;
+/** More misses than fit in one day. New mistakes would only bury them deeper. */
+const FULL = 8;
+/** The order of practice: yesterday's misses first, because they were promised, then the older solves to
+ * check. New mistakes come in between, or a player who plays every day would only ever see the first ones.
+ * On a bad week the solved ones take that place: they still get their check, and one board that goes well. */
 export function readyPositions(positions: Item[], history: Awaited<ReturnType<typeof practiceHistory>>, now: number) {
-  return positions.map(item => ({ item, due: reviewAt(history(item.fen)) }))
-    .filter(row => row.due <= now)
-    .sort((a,b) => (a.due || Infinity) - (b.due || Infinity));
+  const ready = positions.map(item => ({ item, state: history(item.fen) }))
+    .filter(({ state }) => isReady(state, now)).map(({ item, state }) => ({ item, due: reviewAt(state), solved: !!state?.streak }));
+  const fresh = ready.filter(r => !r.due), back = ready.filter(r => r.due).sort((a,b) => a.due - b.due);
+  const missed = back.filter(r => !r.solved), checks = back.filter(r => r.solved);
+  const buried = missed.length > FULL;
+  const queue = buried ? missed : [...missed, ...checks], between = buried ? [...checks, ...fresh] : fresh;
+  for (let at = CHANGE_EVERY - 1; at < queue.length && between.length; at += CHANGE_EVERY) queue.splice(at, 0, between.shift()!);
+  return queue.concat(between);
 }
 
-export async function practiceQueue(sql: RawAccess, positions: Item[], now: number) {
-  const history = await practiceHistory(sql);
+export function practiceQueue({ positions, recent }: Pick<PracticeIndex, "positions" | "recent">,
+  history: Awaited<ReturnType<typeof practiceHistory>>, now: number) {
   let waiting = 0, learning = 0, fixed = 0;
   let retryAt = Infinity;
+  // Count only what practice will really get to: recent mistakes, and those the board can explain if there are any.
+  const untried = positions.filter(p => !history(p.fen) && recent.has(positionKey(p.fen)));
+  waiting += untried.filter(p => p.clear).length || untried.length;
   for (const position of positions) {
     const state = history(position.fen);
-    if (isFixed(state)) { fixed++; continue; }
-    if (state?.solved) learning++;
-    else waiting++;
     if (!state) continue;
+    if (isFixed(state)) { fixed++; continue; }
+    if (state.solved) learning++;
+    else waiting++;
     const at = reviewAt(state);
-    if (at > now) retryAt = Math.min(retryAt, at);
+    if (!isReady(state, now)) retryAt = Math.min(retryAt, at);
   }
   const nextMomentId = readyPositions(positions, history, now)[0]?.item.momentId ?? null;
   return { waiting, learning, fixed, nextMomentId, ...(Number.isFinite(retryAt) && { retryAt }) };
 }
-

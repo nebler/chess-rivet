@@ -1,35 +1,21 @@
 import { readTimeControl, saveTimeControl } from "../time-control.ts";
 import { evidencePanel } from "./evidence.ts";
-import { mistakeName, mistakeTheme, themeLabel, vocab } from "../vocab.ts";
+import { mistakeTheme, themeLabel, vocab } from "../vocab.ts";
 import type { PlayerProgress, ThemeRecurrence } from "../../progress/query.ts";
 import { practiceQueue, showQueue } from "../practice.ts";
 import { PATIENCE_MS } from "../games/api.ts";
 import { recentAnalysisPractice } from "../analysisPractice.ts";
 import { Stage } from "../analysis/shared/stage.ts";
 import { symbolFor, symbolNode } from "../symbols.ts";
-import { comparableWindow, compare, defaultPracticeTheme, groupGames, heroComparisonTheme, recentTrend, topTheme, WINDOW_SIZES } from "./summary.ts";
+import { compare, defaultPracticeTheme, groupGames, heroComparisonTheme, MIN_GAMES_PER_SIDE, topTheme } from "./summary.ts";
 import { errorState, loadingState } from "../ui/state.ts";
 import "./progress.css";
 
 type Credentials = { player: string; token: string };
-// Progress aggregates all saved lessons, including those on uncounted moves.
-type Counts = PlayerProgress["totals"];
-type Motif = keyof Counts["byMotif"];
-
+/** The most games on one side of a comparison. */
+const GAMES = 30;
 const number = new Intl.NumberFormat();
 const rateNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
-const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
-const kindLabels = {
-  "missed-threat": mistakeName["missed-threat"], "missed-tactic": mistakeName["missed-tactic"],
-  "thrown-win": mistakeName["thrown-win"], blunder: mistakeName.blunder,
-};
-
-function rate(count: number, games: number) {
-  if (!games) return "—";
-  const average = count / games;
-  return average > 0 && average < 0.01 ? `<${rateNumber.format(0.01)}` : rateNumber.format(average);
-}
-
 /** Theme names read as names: "Fork", "Mate in one". */
 function label(value: string) {
   if (value === "untagged") return "Uncategorized";
@@ -128,8 +114,9 @@ function comparisonNodes(row: ThemeRecurrence, limit: number, group: string, ope
   const start = `graded ${theme} practice on ${date}`;
   if (result.kind === "waiting") {
     return [
-      el("p", `${sentence(group)} checked so far: ${number.format(result.availableBefore)} before and ${number.format(result.availableAfter)} after ${start}.`),
-      meta("A comparison needs at least 5 games on each side."),
+      el("p", result.availableAfter < MIN_GAMES_PER_SIDE
+        ? `Play ${plural(MIN_GAMES_PER_SIDE - result.availableAfter, `more ${group.replace(/games$/, "game")}`)} and this shows if it happens less since you practiced.`
+        : `Only ${plural(result.availableBefore, "game")} from before you practiced ${theme}. A comparison needs ${MIN_GAMES_PER_SIDE}.`),
     ];
   }
   const n = result.n;
@@ -137,7 +124,7 @@ function comparisonNodes(row: ThemeRecurrence, limit: number, group: string, ope
   const notes = method(key, open, `${sides} each side`,
     `${sentence(group)} Chess Sense checked, split at ${start}.`,
     `Uses the practice date with the most games on both sides. Each game with this mistake counts once.`,
-    `Uses the ${sides} nearest that date on each side, at most ${number.format(limit)} (your Latest games setting).`,
+    `Uses the ${sides} nearest that date on each side, at most ${number.format(limit)}.`,
     "This shows a difference in counts, not its cause. Opponents and game conditions change too.");
   if (result.kind === "few") {
     return [
@@ -172,7 +159,40 @@ function comparisonNodes(row: ThemeRecurrence, limit: number, group: string, ope
   ];
 }
 
-/** Lead panel: what you miss most, the one thing to do about it, then whether it shows up less after practice. */
+/** Are you getting better: the rating as it was, and the pieces you leave hanging, each against your own earlier games. */
+function answerPanel(data: PlayerProgress, selection: string) {
+  const ratings = data.ratings ?? [];
+  // Nemesis practice has neither.
+  if (!data.evidence && !(data.practicePending && data.ratings) || !data.totals.gamesReviewed && !ratings.length) return null;
+  const section = el("section", el("h2", "Are you getting better?"));
+  section.className = "progress-answer";
+  const rating = el("section", el("h3", `${sentence(selection)} rating`));
+  rating.className = "progress-rating";
+  if (ratings.length) {
+    const now = ratings.at(-1)!, change = now - ratings[0]!, games = ratings.length - 1;
+    const line = el("p", el("strong", number.format(now)));
+    if (games) line.append(` ${change > 0 ? "up " + number.format(change) : change < 0 ? "down " + number.format(-change) : "the same"} over ${games === 1 ? "one game" : `${number.format(games)} games`}`);
+    rating.append(line);
+    if (ratings.length > 2) rating.append(ratingLine(ratings));
+  } else rating.append(el("p", `No rated ${selection} games yet.`));
+  section.append(rating, data.evidence ? evidencePanel(data.evidence, selection, ratings.length) : loadingState({ label: "Counting the pieces you left hanging" }));
+  return section;
+}
+
+/** The shape of the rating, without axes: the figures stand beside it. */
+function ratingLine(ratings: readonly number[]) {
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), line = document.createElementNS(ns, "polyline");
+  const low = Math.min(...ratings), span = Math.max(40, Math.max(...ratings) - low);
+  svg.setAttribute("viewBox", "0 0 100 40");
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `Rating from ${ratings[0]} to ${ratings.at(-1)}, between ${low} and ${Math.max(...ratings)}`);
+  line.setAttribute("points", ratings.map((r, i) => `${(100 * i / (ratings.length - 1)).toFixed(1)},${(38 - 36 * (r - low) / span).toFixed(1)}`).join(" "));
+  svg.append(line);
+  return svg;
+}
+
+/** What you miss most, the one thing to do about it, then whether it shows up less after practice. */
 function summaryPanel(data: PlayerProgress, selection: string, open: OpenState) {
   const hero = el("section");
   hero.className = "progress-hero hero";
@@ -202,18 +222,18 @@ function summaryPanel(data: PlayerProgress, selection: string, open: OpenState) 
     const tile = el("span", mark);
     tile.className = "progress-mark";
     tile.setAttribute("aria-hidden", "true");
-    const counts = el("p", `${number.format(top.count)} of ${plural(top.moments, vocab.lesson.toLowerCase())} in ${games}`);
+    const counts = el("p", `${number.format(top.count)} of ${plural(top.moments, vocab.mistake.toLowerCase())} saved from ${games}`);
     counts.className = "progress-intro";
     focus.append(tile, kicker, name, counts);
   } else {
     const name = el("h2", "No theme recorded yet");
     name.id = "progress-hero-title";
-    const counts = el("p", `${plural(totals.moments, vocab.lesson.toLowerCase())} in ${games}, none with a named theme.`);
+    const counts = el("p", `${plural(totals.moments, vocab.mistake.toLowerCase())} saved from ${games}, none with a named theme.`);
     counts.className = "progress-intro";
     focus.append(kicker, name, counts);
   }
   const target = top && data.practiceTargets?.[top.theme];
-  const action = target ? puzzleLink(vocab.practiceThis + " theme", target) : puzzleLink("Open practice");
+  const action = target ? puzzleLink(vocab.practiceThis + " mistake", target) : puzzleLink("Open practice");
   action.className = "button-primary progress-action";
   focus.append(action);
   hero.append(focus);
@@ -222,7 +242,7 @@ function summaryPanel(data: PlayerProgress, selection: string, open: OpenState) 
     const effect = el("div");
     effect.className = "progress-effect";
     const row = data.recurrence.find(r => r.theme === top.theme);
-    effect.append(el("h3", "In real games after practice"));
+    effect.append(el("h3", "In your games after practice"));
     if (row) effect.append(...comparisonNodes(row, data.lastGames.limit, group, open, "method-top"));
     else effect.append(el("p", `No graded ${themeLabel(top.theme)} puzzles yet. After your first one, later ${group} are compared with earlier ones.`));
     hero.append(effect);
@@ -232,94 +252,6 @@ function summaryPanel(data: PlayerProgress, selection: string, open: OpenState) 
     hero.append(note);
   }
   return hero;
-}
-
-function trend(data: PlayerProgress, previous?: HTMLElement) {
-  const section = el("div");
-  section.className = "trend-card";
-  if (!data.weekly.some(week => week.gamesReviewed)) {
-    section.append(el("p", "No games checked from the last 12 weeks."));
-    return section;
-  }
-  const motifs = new Set(data.weekly.flatMap((week) => Object.keys(week.byMotif) as Motif[]));
-  const select = el("select", ...[["", "All lessons"], ...[...motifs].sort().map((motif) => [motif, label(motif)])]
-    .map(([value, name]) => {
-      const option = el("option", name!);
-      option.value = value!;
-      return option;
-    }));
-  select.setAttribute("aria-label", "Theme for weekly averages");
-  const selected = previous?.querySelector("select")?.value;
-  const wasOpen = previous?.querySelector("details")?.open ?? false;
-  if (selected && motifs.has(selected as Motif)) select.value = selected;
-  const caption = meta("Average lessons per game. Solid marks mean none. Dashes mean no games checked.");
-  // Keep the scale fixed when filtering to a subset of the same moments.
-  const peak = Math.max(...data.weekly.map(week => week.moments / Math.max(1, week.gamesReviewed)));
-  const axisMax = peak === 0 ? 1 : [0.04, 0.1, 0.2, 0.4, 1, 2].find(limit => limit >= peak) ?? Math.ceil(peak);
-  const chart = el("div");
-  function draw() {
-    const key = select.value as Motif | "";
-    const byWeek = new Map(data.weekly.map((week) => [week.weekStart, week]));
-    const monday = new Date();
-    monday.setUTCHours(0, 0, 0, 0);
-    monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7 - 77);
-    const weeks = Array.from({ length: 12 }, () => {
-      const stats = byWeek.get(monday.toISOString().slice(0, 10));
-      const date = shortDate.format(monday);
-      monday.setUTCDate(monday.getUTCDate() + 7);
-      return { date, games: stats?.gamesReviewed ?? 0, count: key ? stats?.byMotif[key] ?? 0 : stats?.moments ?? 0 };
-    });
-    const axis = el("div", ...[4, 3, 2, 1, 0].map((tick) => el("span", number.format(axisMax * tick / 4))));
-    axis.className = "trend-axis";
-    const columns = el("div", ...weeks.map(({ date, games, count }) => {
-      const bar = el("span");
-      bar.title = games
-        ? `${date} · ${plural(count, vocab.lesson.toLowerCase())} · ${plural(games, "game")} · ${rate(count, games)} per game`
-        : `${date} · No games checked`;
-      if (!games) bar.className = "trend-no-games";
-      else if (!count) bar.className = "trend-zero";
-      else bar.style.setProperty("--bar", `${100 * Math.min(1, count / games / axisMax)}%`);
-      return bar;
-    }));
-    columns.className = "trend-bars";
-    const dates = el("div", ...weeks.map(({ date }) => el("span", date)));
-    dates.className = "trend-dates";
-    const samples = el("div", ...weeks.map(({ games }) => el("span", games ? number.format(games) : "–")));
-    samples.className = "trend-samples";
-    const plot = el("div", axis, columns, el("span", "Games"), samples, dates);
-    plot.className = "trend-plot";
-    if (weeks.some(({ games }) => games >= 100)) plot.classList.add("trend-large-samples");
-    plot.setAttribute("aria-hidden", "true");
-    const current = weeks.at(-1)!;
-    columns.lastElementChild?.classList.add("trend-current");
-    const currentSummary = el("p", el("strong", "Week to date"), el("span",
-      current.games
-        ? `${plural(current.games, "game")} · ${plural(current.count, vocab.lesson.toLowerCase())} · ${rate(current.count, current.games)} per game`
-        : "No games checked"));
-    currentSummary.className = "trend-current-summary";
-    const target = key && data.practiceTargets?.[key];
-    if (target) {
-      const practice = puzzleLink(vocab.practiceThis + " theme", target);
-      practice.setAttribute("aria-label", `${vocab.practiceThis} theme · ${label(key)}`);
-      currentSummary.append(practice);
-    }
-    const details = el("details", el("summary", "Weekly counts and rates"), table(
-      ["Week of", "Games checked", "Lessons", "Per game"],
-      weeks.map(({ date, games, count }, index) => [index === weeks.length - 1 ? `${date} (Week to date)` : date,
-        games ? number.format(games) : "No games",
-        games ? number.format(count) : "—", rate(count, games)]),
-    ));
-    details.open = chart.querySelector("details")?.open ?? wasOpen;
-    chart.replaceChildren(plot, currentSummary, details);
-  }
-  select.addEventListener("change", draw);
-  draw();
-  const selectLabel = el("label", el("span", "Theme"), select);
-  selectLabel.className = "progress-filter";
-  section.append(caption);
-  if (motifs.size) section.append(selectLabel);
-  section.append(chart);
-  return section;
 }
 
 /**
@@ -342,7 +274,7 @@ function afterPractice(rows: ThemeRecurrence[], limit: number, data: PlayerProgr
     const row = rows[themes.selectedIndex]!;
     body.replaceChildren(...comparisonNodes(row, limit, group, open, "method-all"));
     const target = data.practiceTargets?.[row.theme];
-    if (target) body.append(puzzleLink(vocab.practiceThis + " theme", target));
+    if (target) body.append(puzzleLink(vocab.practiceThis + " mistake", target));
   }
   themes.onchange = draw;
   draw();
@@ -364,7 +296,6 @@ function puzzleResults(data: PlayerProgress) {
 }
 
 export async function openProgress(mount: HTMLElement, credentials: Credentials) {
-  let games = 30;
   // Session-only pointer to a recent Analysis defense; it does not depend on the filters below.
   const analysis = recentAnalysisPractice(credentials.player, fen => {
     const board = new Stage(fen.split(" ")[1] === "b" ? "black" : "white");
@@ -386,106 +317,22 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
     void load(true);
   };
   let pending: AbortController | undefined;
-  const windowSize = el("select", ...WINDOW_SIZES.map((size) => {
-    const option = el("option", String(size));
-    option.value = String(size);
-    return option;
-  }));
-  windowSize.value = String(games);
-  windowSize.setAttribute("aria-label", "Recent games to count");
-  const windowLabel = el("label", el("span", "Latest"), windowSize, el("span", "games"));
-  windowLabel.className = "progress-filter";
-  const recentHead = el("div", el("h2", "Recent games"), windowLabel);
-  recentHead.className = "progress-recent-head";
-  const summary = el("p");
-  summary.className = "progress-summary";
-  summary.setAttribute("role", "status");
-  const verdict = el("p");
-  verdict.className = "progress-verdict";
-  const feedback = el("div");
-  const recentBody = el("div");
-  // The recent section stays mounted across window changes so the select keeps focus.
-  const recent = el("section", recentHead, feedback, summary, verdict, recentBody);
-  recent.className = "progress-recent";
-  recent.setAttribute("aria-label", "Recent games");
   const content = el("div");
   content.className = "progress-page";
   const queue = practiceQueue();
-  mount.replaceChildren(...analysis ? [analysis] : [], queue, filter, content);
+  mount.replaceChildren(...analysis ? [analysis] : [], filter, content, queue);
   const open: OpenState = new Map();
-  let currentHero: HTMLElement | undefined;
-  let currentMore: HTMLElement | undefined;
-  let displayedGames = games;
-  windowSize.addEventListener("change", () => { games = Number(windowSize.value); void load(false); });
-
-  function renderRecent(data: PlayerProgress) {
-    const stats = data.lastGames;
-    const totals = data.totals;
-    recent.hidden = !stats.gamesReviewed;
-    summary.textContent = `${plural(stats.gamesReviewed, "game")} · ${plural(stats.moments, vocab.lesson.toLowerCase())} · ${rate(stats.moments, stats.gamesReviewed)} per game`;
-    const change = recentTrend(data, games);
-    verdict.replaceChildren();
-    if (change.kind === "compare") {
-      const words = change.clear ? `${change.direction === "fewer" ? "Fewer" : "More"} lessons per game than` : "About the same as";
-      verdict.append(el("strong", `${words} the previous ${number.format(change.games)} games`),
-        ` · ${rate(change.previous * change.games, change.games)} per game then.`);
-    } else if (change.kind === "needs-more") {
-      const smaller = comparableWindow(totals.gamesReviewed, games);
-      const smallest = WINDOW_SIZES[0];
-      if (smaller) {
-        const switcher = el("button", `Compare the latest ${number.format(smaller)}`);
-        switcher.type = "button";
-        switcher.className = "progress-window-switch";
-        switcher.addEventListener("click", () => {
-          games = smaller;
-          windowSize.value = String(smaller);
-          windowSize.focus({ preventScroll: true });
-          void load(false);
-        });
-        verdict.append(`${plural(totals.gamesReviewed, "game")}: not enough for two windows of ${number.format(games)}. `, switcher);
-      } else if (games > smallest && totals.gamesReviewed < smallest * 2) {
-        verdict.append(`Comparisons start at ${number.format(smallest * 2)} games: the latest ${number.format(smallest)} against the ${number.format(smallest)} before them. ${number.format(totals.gamesReviewed)} so far.`);
-      } else {
-        verdict.append(`${plural(change.needed, "more game")} needed to compare with the previous ${number.format(change.games)} games.`);
-      }
-    }
-    const previous = change.kind === "compare" ? data.previous : undefined;
-    const kinds: Array<[string, string]> = Object.entries(kindLabels);
-    // Older reviews stored a single undifferentiated "mistake" kind.
-    if (stats.byKind.mistake !== undefined || previous?.byKind.mistake !== undefined) kinds.push(["mistake", "Other (older games)"]);
-    const count = (counts: Counts, kind: string) => counts.byKind[kind as keyof Counts["byKind"]] ?? 0;
-    const rows = kinds.map(([kind, name]) => [name, number.format(count(stats, kind)), rate(count(stats, kind), stats.gamesReviewed),
-      ...(previous ? [rate(count(previous, kind), previous.gamesReviewed)] : [])]);
-    const breakdown = meter(table(["Type", "Count", "Per game", ...(previous ? ["Before"] : [])], rows), 1,
-      kinds.map(([kind]) => count(stats, kind) / Math.max(1, stats.moments)));
-    const notes: Node[] = [];
-    if (previous) notes.push(meta(`“Before” is the rate in the previous ${number.format(games)} games.`));
-    if (totals.gamesReviewed > stats.gamesReviewed) {
-      notes.push(meta(`All ${number.format(totals.gamesReviewed)} games averaged ${rate(totals.moments, totals.gamesReviewed)} lessons per game.`));
-    }
-    const types = el("div", breakdown, ...notes);
-    types.className = "table-card";
-    recentBody.replaceChildren(...(data.evidence ? [evidencePanel(data.evidence, selection.value)] : []), disclosure("types", open, "Types of lesson", `${plural(stats.moments, vocab.lesson.toLowerCase())}`, types));
-  }
-
-  function renderMore(data: PlayerProgress, previous?: HTMLElement) {
+  function renderMore(data: PlayerProgress, previous?: string) {
     const more = el("div");
     more.className = "progress-more";
-    if (data.totals.gamesReviewed) {
-      const weeks = data.weekly.filter(week => week.gamesReviewed);
-      const group = groupGames(selection.value);
-      const chart = trend(data, previous?.querySelector<HTMLElement>(".trend-card") ?? undefined);
-      more.append(disclosure("weekly", open, "Lessons by week", weeks.length ? "Last 12 weeks" : "No games checked in 12 weeks", chart));
-      const rows = data.recurrence ?? [];
-      // The hero shows the leading theme's comparison; a list holding only that theme would repeat it.
-      const shown = heroComparisonTheme(data);
-      if (rows.some(row => row.theme !== shown)) {
-        const prior = previous?.querySelector<HTMLSelectElement>(".practice-effect select")?.value;
-        const others = rows.filter(row => row.theme !== shown).length;
-        more.append(disclosure("practice", open, "Before and after practice",
-          shown ? `${plural(others, "more theme")}` : plural(rows.length, "practiced theme"),
-          afterPractice(rows, data.lastGames.limit, data, group, open, shown, prior)));
-      }
+    const rows = data.recurrence ?? [];
+    // The hero shows the leading theme's comparison; a list holding only that theme would repeat it.
+    const shown = heroComparisonTheme(data);
+    if (data.totals.gamesReviewed && rows.some(row => row.theme !== shown)) {
+      const others = rows.filter(row => row.theme !== shown).length;
+      more.append(disclosure("practice", open, "Before and after practice",
+        shown ? `${plural(others, "more theme")}` : plural(rows.length, "practiced theme"),
+        afterPractice(rows, data.lastGames.limit, data, groupGames(selection.value), open, shown, previous)));
     }
     if (data.practiceByTheme.length) {
       more.append(disclosure("puzzles", open, "Puzzle results by theme", plural(data.practiceByTheme.length, "theme"), puzzleResults(data)));
@@ -497,50 +344,28 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
     pending?.abort();
     const controller = new AbortController();
     pending = controller;
-    if (first) {
-      currentHero = undefined;
-      currentMore = undefined;
-      content.replaceChildren(loadingState());
-    } else {
-      feedback.replaceChildren(loadingState());
-    }
+    if (first) content.replaceChildren(loadingState());
     try {
-      const response = await fetch(`/api/players/${encodeURIComponent(credentials.player)}/progress?games=${games}&weeks=12&selection=${selection.value}`, {
+      const response = await fetch(`/api/players/${encodeURIComponent(credentials.player)}/progress?games=${GAMES}&weeks=1&selection=${selection.value}`, {
         headers: { authorization: `Bearer ${credentials.token}` },
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(PATIENCE_MS)]),
       });
       if (!response.ok) throw new Error(response.status === 401 ? "Check your owner token." : "Could not load progress.");
       const data: PlayerProgress = await response.json();
       if (controller.signal.aborted) return;
-      feedback.replaceChildren();
       void showQueue(queue, credentials, data).then(result => {
         if (result && data.practicePending && !controller.signal.aborted) void load(false);
       });
-      renderRecent(data);
-      const hero = summaryPanel(data, selection.value, open);
-      const more = renderMore(data, currentMore);
-      if (first || !currentHero || !currentMore) content.replaceChildren(hero, recent, more);
-      else {
-        currentHero.replaceWith(hero);
-        currentMore.replaceWith(more);
-      }
-      displayedGames = games;
-      currentHero = hero;
-      currentMore = more;
+      const theme = content.querySelector<HTMLSelectElement>(".practice-effect select")?.value;
+      const answer = answerPanel(data, selection.value);
+      content.replaceChildren(...answer ? [answer] : [], summaryPanel(data, selection.value, open), renderMore(data, theme));
     } catch (error) {
-      if (controller.signal.aborted) return;
-      const requestedGames = games;
-      if (!first) {
-        games = displayedGames;
-        windowSize.value = String(games);
-      }
-      const target = first ? content : feedback;
-      target.replaceChildren(errorState(error, () => {
-        games = requestedGames;
-        windowSize.value = String(games);
-        (first ? selection : windowSize).focus({ preventScroll: true });
-        void load(first);
-      }, first ? undefined : `Retry ${requestedGames} games`));
+      // A page that already shows an answer keeps it; only the first load has nothing to show.
+      if (controller.signal.aborted || !first) return;
+      content.replaceChildren(errorState(error, () => {
+        selection.focus({ preventScroll: true });
+        void load(true);
+      }));
     }
   }
   await load(true);

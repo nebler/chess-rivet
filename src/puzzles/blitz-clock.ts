@@ -1,7 +1,8 @@
 import { Chess } from "chess.js";
 import type { BlitzPuzzle } from "./blitz.ts";
 
-export const MOVE_MS = 5000;
+// Long enough to look at every check and capture once. The player can make it shorter.
+export const MOVE_MS = 15_000;
 
 export function moveSeconds(player: string) {
   try {

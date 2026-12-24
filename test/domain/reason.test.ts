@@ -1,34 +1,34 @@
 import { expect, it } from "vitest";
-import { costOf, missedBy } from "../../src/domain/reason.ts";
+import { costOf, habit, look, missedBy } from "../../src/domain/reason.ts";
 
 it("says the piece was moved to where it could be taken, and what it got", () => {
   const fen = "r1bqnrk1/ppp1ppb1/2n3pp/4P3/5B2/3B1N2/PPP2PPP/RN1Q1RK1 b - - 3 10";
   expect(costOf(fen, "Nxe5", ["Bxe5", "Qd5", "Bc3", "Bg4", "Re1", "Bxf3"], "your"))
-    .toMatchObject({ kind: "moved-into", target: "e5", by: "f4", text: "Bxe5 takes your knight. You only got a pawn." });
+    .toMatchObject({ kind: "moved-into", target: "e5", by: "f4", text: "You took a pawn, but their bishop takes your knight." });
 });
 
 it("says the piece was already under attack", () => {
   const fen = "r1b1kbnr/pppp1ppp/2n5/4P3/5B1q/8/PPP1PPPP/RN1QKBNR w KQkq - 3 4";
   expect(costOf(fen, "Nf3", ["Qxf4", "e3", "Qb4+", "Nbd2"], "your"))
-    .toMatchObject({ kind: "ignored", text: "Your bishop on f4 was already under attack. Qxf4 takes it." });
+    .toMatchObject({ kind: "ignored", text: "Your bishop on f4 was already under attack. Their queen takes it." });
 });
 
 it("says the move left something without its guard", () => {
   const guarded = "3rk3/8/8/3N4/8/2N5/8/4K3 w - - 0 1";
   expect(costOf(guarded, "Na4", ["Rxd5"], "your"))
-    .toMatchObject({ kind: "guard-left", target: "d5", text: "Your knight was guarding the knight on d5. Now Rxd5 takes it." });
+    .toMatchObject({ kind: "guard-left", target: "d5", text: "Your knight was guarding the knight on d5. Now their rook takes it." });
 });
 
 it("names a fork and the piece it wins", () => {
   const fen = "r2qkbnr/ppp1pppp/8/3p1b2/1n1P1B2/4PN2/PPP2PPP/RN1QKB1R w KQkq - 1 5";
   expect(costOf(fen, "c3", ["Nc2+", "Kd2", "Nxa1", "Qa4+", "c6", "Bd3"], "your"))
-    .toMatchObject({ kind: "fork", text: "Nc2+ attacks your king and rook at once. Then Nxa1 takes the rook." });
+    .toMatchObject({ kind: "fork", text: "Their knight goes to c2 and attacks your king and rook at once. Then it takes the rook." });
 });
 
 it("does not call a queen trade a lost queen", () => {
   const fen = "r3r1k1/1R1b1pbp/p4np1/q1pPp3/P3P3/2NBBPP1/2P1N2P/Q5K1 b - - 0 19";
   expect(costOf(fen, "Bxa4", ["Qxa4", "Qxa4", "Nxa4", "Bf8", "Nxc5", "Rec8"], "your"))
-    .toMatchObject({ text: "Qxa4 takes your bishop. You only got a pawn." });
+    .toMatchObject({ text: "You took a pawn, but their queen takes your bishop." });
 });
 
 it("does not call a knight for a pawn a win", () => {
@@ -44,7 +44,54 @@ it("does not count a line that stops before the piece is won back", () => {
 
 it("names the free piece that was missed, and stays silent without proof", () => {
   const fen = "rnbq1b1r/ppp1pQpp/8/2kB4/3p4/P7/3B1PPP/RN2K1NR b KQ - 0 13";
-  expect(missedBy(fen, "c6", ["Qxd5"], ["Be4"], "you")).toMatchObject({ kind: "taken", target: "d5", text: "You missed Qxd5, which takes their bishop." });
+  expect(missedBy(fen, "c6", ["Qxd5"], ["Be4"], "you")).toMatchObject({ kind: "taken", target: "d5", text: "You could take their bishop on d5 with your queen." });
   expect(missedBy("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1", "e3", ["e4", "Ke7"], ["Ke7"], "you")).toBeNull();
   expect(costOf("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1", "e3", ["Ke7"], "your")).toBeNull();
+});
+
+it("names the queen, not the pawn that is taken with check on the way", () => {
+  // 20...Qb5 21.Nxd6+ and 22.Nxb5.
+  const fen = "r2b3r/pp1n1k2/3p1n1p/2qNpN2/8/4B2P/P1P2PP1/R2QR1K1 b - - 3 20";
+  expect(costOf(fen, "Qb5", ["Nxd6+", "Kg7", "Nxb5", "Ba5", "Re2", "h5"], "your"))
+    .toMatchObject({ kind: "fork", target: "b5", at: 2, text: "Their knight takes a pawn and attacks your king and queen at once. Then it takes the queen." });
+});
+
+it("names the queen that falls at once, even if the line wins something back later", () => {
+  const fen = "r3r1k1/ppp1q1pp/2B2p2/bQ6/3P4/2P1n1PP/PP6/RN2R1K1 b - - 1 19";
+  const cost = costOf(fen, "Nc2", ["Rxe7", "Rxe7", "Bxb7", "Re1+", "Kf2", "Nxa1"], "your")!;
+  expect(cost).toMatchObject({ kind: "line-opened", target: "e7", text: "Moving your knight opened the way to your queen on e7. Their rook takes it. You only get a rook for it." });
+  expect(habit(cost)).toBe("Before you move a piece, check what stands behind it.");
+});
+
+it("says when an attacked piece cannot get away", () => {
+  const fen = "r1bqkb1r/pppppppp/2n2n2/4P3/3P4/8/PPP2PPP/RNBQKBNR b KQkq - 0 3";
+  expect(costOf(fen, "Ne4", ["f3", "e6", "fxe4", "Qh4+", "Ke2", "d6"], "your"))
+    .toMatchObject({ kind: "attack", trapped: true, text: "Their pawn goes to f3 and attacks your knight, which has no safe square. Then it takes the knight." });
+});
+
+it("names a threatened checkmate and a lost right to castle when no piece falls", () => {
+  const mate = costOf("4rrk1/ppp2ppp/8/8/8/2B5/PP3PPP/3Q2K1 b - - 0 1", "a6", ["Qg4", "g6"], "your")!;
+  expect(mate).toMatchObject({ kind: "mate-threat", mate: { to: "g7" }, text: "Their queen goes to g4 and threatens checkmate on g7." });
+  const fen = "rn1qkbnr/ppp2ppp/3p4/4p3/4P3/5b1P/PPPP1PP1/RNBQKB1R w KQkq - 0 5";
+  expect(costOf(fen, "a3", ["Qh4", "g3"], "your")).toBeNull();
+  const open = "rnbqkbnr/pppp1ppp/8/4p3/4P1P1/5P2/PPPP3P/RNBQKBNR b KQkq - 0 2";
+  expect(costOf(open.replace(" b ", " w "), "Nh3", ["Qh4+", "Nf2"], "your")).toBeNull();
+  expect(costOf("rnbqkbnr/pppp1ppp/8/4p3/4PP2/8/PPPP2PP/RNBQKBNR w KQkq - 0 3", "a3", ["Qh4+", "Ke2"], "your"))
+    .toMatchObject({ kind: "castling", text: "Their queen checks your king. Once it moves, you can no longer castle." });
+});
+
+it("does not say you missed a piece you took another way", () => {
+  // 28...Kxe7 took the queen too; ...Bxe7 was only the better way to take it.
+  expect(missedBy("4k3/4Q3/3b4/8/8/8/8/4K3 b - - 0 1", "Kxe7", ["Bxe7"], ["Kd2"], "you")).toBeNull();
+});
+
+it("says a piece already stood under attack when the line only takes it a move later", () => {
+  const cost = costOf("r1b1k1nr/pp4pp/2p1p3/b7/Q3P2q/2P3P1/PP5P/RNB1KB1R b KQkq - 0 12", "Qg4", ["Be2", "Qg6", "Qxa5", "Nf6", "Nd2", "Nxe4"], "your")!;
+  expect(cost).toMatchObject({ kind: "ignored", target: "a5", text: "Your bishop on a5 was already under attack. Their queen takes it." });
+  expect(habit(cost)).toBe("Before you move, check which of your pieces is under attack.");
+});
+
+it("chooses the advice by what the move was", () => {
+  expect(look("Nxe4", false)).toBe("Before you take, look for a move that attacks something.");
+  expect(look("a5", true)).toBe("Before a quiet move, look for something you can take.");
 });

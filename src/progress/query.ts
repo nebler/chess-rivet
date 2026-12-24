@@ -1,14 +1,16 @@
 import { coachRecalls } from "../actors/bank/recalls.ts";
 import { evidence } from "./evidence.ts";
 import type { RawAccess } from "rivetkit/db";
-import { cleanAttempt, practiceIndex, practiceQueue, type PracticeCache, type PracticeIndex } from "../actors/bank/practice.ts";
-import { eligible } from "../puzzles/eligible-sql.ts";
+import { cleanAttempt, practiceHistory, practiceIndex, practiceQueue, readyPositions, type PracticeCache, type PracticeIndex } from "../actors/bank/practice.ts";
 import { MOMENT_MOTIFS, type MomentKind, type MomentMotif, type TimeClass } from "../domain/types.ts";
 
 export const DEFAULT_PROGRESS_GAMES = 30;
 export const MAX_PROGRESS_GAMES = 500;
 export const DEFAULT_PROGRESS_WEEKS = 12;
 export const MAX_PROGRESS_WEEKS = 104;
+
+/** How far back the rating line on Progress goes. */
+const RATING_GAMES = 30;
 
 export interface ProgressCounts {
   gamesReviewed: number;
@@ -32,10 +34,12 @@ export interface ThemeRecurrence {
 export interface PlayerProgress {
   recurrence?: ThemeRecurrence[];
   evidence?: ReturnType<typeof evidence>;
+  /** Your rating after each of the latest rated games of this kind, oldest first. */
+  ratings?: number[];
   previous?: ProgressCounts;
   practiceTargets?: Record<string, string>;
   practicePending?: boolean;
-  ownPractice?: Awaited<ReturnType<typeof practiceQueue>>;
+  ownPractice?: ReturnType<typeof practiceQueue>;
   playerId: string;
   profileId: string;
   totals: ProgressCounts;
@@ -110,17 +114,15 @@ export async function getPlayerProgress(
       profileId, selection, selection, selection, games, selection ? games : 0, games, nowSeconds, weeks, nowSeconds, profileId,
     );
 
-    const ownPractice = positions && await practiceQueue(tx, positions.positions, now);
-    const targets = selection ? await tx.execute(
-      `WITH ranked AS (
-        SELECT tag.value AS theme, m.moment_id,
-          row_number() OVER (PARTITION BY tag.value ORDER BY g.played_at DESC, m.drop_points DESC, m.moment_id) AS rank
-        FROM games g JOIN reviews r USING (game_id, pgn_hash)
-        JOIN moments m USING (game_id, pgn_hash, profile_id), json_each(m.motif) tag
-        WHERE r.profile_id = ? AND r.review_committed_at IS NOT NULL AND ${filter} AND ${eligible}
-      ) SELECT theme, moment_id FROM ranked WHERE rank = 1`,
-      profileId, selection, selection, selection,
-    ) : [];
+    const history = positions && await practiceHistory(tx);
+    const ownPractice = positions && practiceQueue(positions, history!, now);
+    // The next board of each theme that practice would give now. Never one that was just solved.
+    const times = new Map(positions?.reviewed.map(g => [g.gameId, g.time]));
+    const targets = new Map<string, string>();
+    if (selection && positions) for (const { item } of readyPositions(positions.positions, history!, now)) {
+      if (times.get(item.gameId) !== selection) continue;
+      for (const theme of item.focus.themes) if (!targets.has(theme)) targets.set(theme, item.momentId);
+    }
     const previous = emptyCounts();
     const totals = emptyCounts();
     const lastGames = { ...emptyCounts(), limit: games };
@@ -192,7 +194,7 @@ export async function getPlayerProgress(
     // classifier. They cannot meaningfully be reported as zero recurrence.
     const trained = practice.filter(row => row.dates.length > 0 && MOMENT_MOTIFS.some(name => name === row.theme));
     const rated = selection && selection !== "rematch";
-    const history = rated && trained.length ? await tx.execute(
+    const played = rated && trained.length ? await tx.execute(
       `SELECT g.played_at, json_group_array(DISTINCT tag.value) FILTER (WHERE tag.value IS NOT NULL) AS themes
        FROM games g JOIN reviews r USING (game_id, pgn_hash)
        LEFT JOIN moments m USING (game_id, pgn_hash, profile_id)
@@ -201,7 +203,7 @@ export async function getPlayerProgress(
        GROUP BY g.game_id, g.pgn_hash ORDER BY g.played_at, g.game_id`,
       profileId, selection, selection, selection,
     ) : [];
-    const reviewed = history.map(row => ({ at: Number(row.played_at), themes: JSON.parse(String(row.themes)) as string[] }));
+    const reviewed = played.map(row => ({ at: Number(row.played_at), themes: JSON.parse(String(row.themes)) as string[] }));
     const recurrence = rated ? trained.map(row => {
       const theme = String(row.theme);
       let startedAt = Math.min(...row.dates);
@@ -225,12 +227,18 @@ export async function getPlayerProgress(
       };
     }).sort((a, b) => b.gamesPerSide - a.gamesPerSide || b.startedAt - a.startedAt) : undefined;
 
+    const ratings = rated ? await tx.execute(
+      `SELECT g.my_rating AS rating FROM games g WHERE ${filter} AND g.my_rating > 0
+       ORDER BY g.played_at DESC, g.game_id DESC LIMIT ?`, selection, selection, selection, RATING_GAMES,
+    ) : [];
+
     return {
+      ...(rated && { ratings: ratings.map(row => Number(row.rating)).reverse() }),
       ...(ownPractice ? { ownPractice } : { practicePending: true }),
       ...(recurrence && { recurrence }),
       ...(rated && positions && { evidence: evidence(positions.reviewed.filter(g => g.scanned && g.time === selection),
         trained.map(r => ({ theme: r.theme, startedAt: Math.min(...r.dates) })), games) }),
-      ...(selection && { previous, practiceTargets: Object.fromEntries(targets.map(row => [String(row.theme), String(row.moment_id)])) }),
+      ...(selection && { previous, practiceTargets: Object.fromEntries(targets) }),
       playerId, profileId, totals, lastGames, weekly: [...byWeek.values()],
       practiceByTheme: practice.map((row) => ({
         theme: String(row.theme), attempts: Number(row.attempts), clean: Number(row.clean),

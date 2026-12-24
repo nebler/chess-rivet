@@ -1,5 +1,6 @@
 import type { Credentials } from "../games/api.ts";
-import { newer, validBook, validUpdate, version, type Checkpoint, type RecordBook, type TodayState } from "./record.ts";
+import { phase, skipRetired, stale } from "./clock.ts";
+import { finish, newer, validBook, validUpdate, version, type Checkpoint, type RecordBook, type TodayState } from "./record.ts";
 
 const writer = crypto.randomUUID();
 let sequence = 0;
@@ -89,7 +90,12 @@ export async function loadBook(credentials: Credentials): Promise<RecordBook> {
   const store = storeFor(credentials.player) ?? createStore(credentials);
   stores.set(credentials.player.toLowerCase(), store);
   await store.ready;
-  return structuredClone(store.state.book?.value ?? { days: [], scores: {} });
+  const book: RecordBook = structuredClone(store.state.book?.value ?? { days: [], scores: {} });
+  if (book.session) skipRetired(book.session);
+  // An old session ended when it was left, not now: today is still open.
+  if (book.session && stale(book.session)) finish(book, book.session.started);
+  if (book.session && !phase(book.session)) finish(book);
+  return book;
 }
 export function saveBook(player: string, book: RecordBook) {
   storeFor(player)?.save("book", book);

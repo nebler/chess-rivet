@@ -19,7 +19,7 @@ it("persists per-player sessions, warm-up history and filters without accepting 
         headers: { authorization: "Bearer " + token, "content-type": "application/json" },
         ...(data !== undefined && { method: "POST", body: JSON.stringify(data) }),
       });
-    const session = begin(schedule({ warm: true, queue: true, loss: true, guide: false }), 100);
+    const session = begin(schedule({ warm: true, queue: true, loss: true }), 100);
     session.paused = true;
     const book = { writer: "phone", sequence: 2, base: "", value: { days: [1], scores: { 1: "2.5" }, session } };
     expect((await request("one", { book }, "invalid")).status).toBe(401);

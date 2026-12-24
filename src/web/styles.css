@@ -79,13 +79,11 @@ button, [role="button"], summary { user-select: none; -webkit-user-select: none;
 @media (hover: hover) and (pointer: fine) { #switch-account:hover { color: var(--band-ink); } }
 
 .site-menu-toggle {
-  margin-left: auto; min-height: 44px; padding: 0 0 0 12px; font: var(--w-medium) var(--t-ui) var(--font);
+  display: inline-flex; align-items: center; gap: 10px;
+  margin-left: auto; min-height: 44px; padding: 0 0 0 12px; font: var(--w-bold) var(--t-ui) var(--font);
   cursor: pointer; color: var(--band-ink); background: transparent; border: 0;
 }
-.site-menu-toggle::after {
-  content: ""; display: inline-block; vertical-align: 3px; margin-inline: 10px 3px; width: 7px; height: 7px;
-  border-bottom: 1.5px solid; border-right: 1.5px solid; transform: rotate(45deg);
-}
+.site-menu-toggle svg { width: 18px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
 #site-menu {
   position: fixed; inset: calc(50px + env(safe-area-inset-top, 0px)) 10px auto auto; margin: 0;
   max-height: calc(100dvh - 70px - env(safe-area-inset-top, 0px)); overflow: auto; width: min(300px, 94vw); padding: 6px 16px;
@@ -97,8 +95,6 @@ button, [role="button"], summary { user-select: none; -webkit-user-select: none;
 #site-menu .app-nav a[aria-current]::after { left: auto; right: 4px; bottom: 18px; width: 8px; height: 8px; border-radius: 50%; }
 #site-menu .band-end { justify-content: space-between; border-top: 1px solid var(--band-rule); flex-wrap: wrap; }
 #site-menu .theme-swatch { width: 44px; }
-
-.site-menu-toggle:has(+ :popover-open)::after { transform: translateY(3px) rotate(225deg); }
 
 /* Keep the native radio group for keyboard and screen-reader access. */
 .theme-switch { display: flex; margin: 0; padding: 0; border: 0; min-width: 0; color: var(--band-ink); }
@@ -145,6 +141,7 @@ main { max-width: calc(var(--page-wide) + 2 * var(--gutter)); margin: 0 auto; pa
 #app a { text-underline-offset: .22em; text-decoration-thickness: 1px; }
 
 .context, .drill-meta { color: var(--ink-3); font-size: var(--t-ui); }
+.checking-note { margin-block: 12px; }
 .why { font-size: var(--t-body); line-height: 1.65; max-width: 48ch; }
 
 /* A ledger: a full rule, a heading on the left, a note on the right. */
@@ -208,13 +205,13 @@ select option { background: var(--page); color: var(--ink); }
 /* === Sign in === */
 .access-form { max-width: 440px; display: grid; gap: 18px; padding: 0; }
 .access-form label { display: grid; gap: 6px; font-weight: var(--w-bold); font-size: var(--t-ui); }
-.access-form input {
+.access-form input, .import-name input {
   display: block; width: 100%; min-height: var(--control-h); padding: 0 14px;
   background: var(--page); color: var(--ink);
   border: 0; border-radius: var(--r); box-shadow: inset 0 0 0 1px var(--ink-3);
   font: var(--w-regular) var(--t-body) var(--font);
 }
-.access-form input:focus { outline: none; box-shadow: inset 0 0 0 2px var(--ink); }
+.access-form input:focus, .import-name input:focus { outline: none; box-shadow: inset 0 0 0 2px var(--ink); }
 .access-form button { width: 100%; margin-top: 6px; }
 .access-form button:disabled { opacity: .6; cursor: wait; }
 #login-intro { color: var(--ink-2); font-size: var(--t-body); }

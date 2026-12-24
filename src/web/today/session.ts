@@ -1,9 +1,9 @@
-import { advance, day, names, phase, speed, tick, type Session } from "./clock.ts";
+import { advance, day, names, phase, redistribute, speed, tick, type Session } from "./clock.ts";
 import { el, link } from "../games/dom.ts";
 import { uiButton } from "../ui/button.ts";
 import type { Credentials } from "../games/api.ts";
 import { loadBook, saveBook } from "./sync.ts";
-import type { RecordBook } from "./record.ts";
+import { finish, type RecordBook } from "./record.ts";
 import "./session.css";
 
 export function markPractice(book: RecordBook) {
@@ -27,7 +27,7 @@ export function sessionBar(player: string, book: RecordBook, onChange?: () => vo
     paint();
     save();
   }, "quiet");
-  const skip = uiButton("Skip", () => next(), "quiet");
+  const skip = uiButton("Next step", () => next(), "quiet");
   const bar = el("section", name, clock, total, pause, skip);
   bar.className = "today-bar";
   bar.setAttribute("aria-label", "Session controls");
@@ -35,10 +35,11 @@ export function sessionBar(player: string, book: RecordBook, onChange?: () => vo
   main.before(bar);
   const other = !onChange;
   // The clock belongs to the step's own page. Looking something up elsewhere costs no time and never throws you out.
-  const away = other && !(location.pathname === "/rematch" ? ["play", "loss"] : location.pathname === "/drills" ? ["guide"] : [])
-    .includes(phase(s)!);
+  const away = other && !(location.pathname === "/rematch" && ["play", "loss"].includes(phase(s)!));
   // The game or replay on this page is over: its last position stays until the player moves on.
   let ended = false;
+  // The time of this step is up. The board on screen stays until the player is done with it.
+  let over = false;
   let last = performance.now(), saved = 0;
   function paint() {
     const step = phase(s);
@@ -55,11 +56,21 @@ export function sessionBar(player: string, book: RecordBook, onChange?: () => vo
         uiButton(step === "loss" ? "Next" : "Wrap up", next, "primary"));
       return;
     }
+    if (!other && !s.left) {
+      if (over) return;
+      over = true;
+      const note = el("em", "Time’s up. Finish this one.");
+      bar.replaceChildren(name, note, uiButton("Next step", next, "quiet"));
+      save();
+      return;
+    }
+    if (over) bar.replaceChildren(name, clock, total, pause, skip);
+    over = false;
     clock.textContent = clockText(s.left);
     clock.setAttribute("aria-label", clock.textContent + " left in " + names[step]);
     const remaining = s.blocks.slice(s.index + 1).reduce((n,b) => n + b.duration, s.left);
     total.textContent = clockText(remaining) + " left today";
-    skip.textContent = step === "wrap" ? "Finish" : "Skip";
+    skip.textContent = s.index < s.blocks.length - 1 ? "Next step" : "End session";
     pause.textContent = s.paused ? "Resume" : "Pause";
     main.inert = s.paused;
     bar.dataset.paused = String(s.paused);
@@ -68,36 +79,48 @@ export function sessionBar(player: string, book: RecordBook, onChange?: () => vo
   function next() {
     if (!phase(s)) return;
     if (phase(s) === "warm" && speed(s)) book.scores[day(s.started)] = speed(s)!;
+    // A loss that was solved quickly leaves its time to the game.
+    if (phase(s) === "loss" && s.lessonDone) redistribute(s);
     advance(s);
     last = performance.now();
     main.inert = false;
     if (!phase(s)) {
-      book.since = s.started;
-      delete book.session;
+      finish(book);
       stop();
     }
     save();
     if (onChange) { paint(); onChange(); }
-    else { stop(); location.assign("/today"); }
+    else { stop(); location.assign(phase(s) === "play" ? "/rematch" : "/today"); }
   }
-  function end() { ended = true; paint(); save(); }
+  /** Another game started from the result screen, so there is one to finish again. */
+  function again() {
+    if (!ended) return;
+    ended = false;
+    last = performance.now();
+    bar.replaceChildren(name, clock, total, pause, skip);
+    paint();
+  }
+  function end() {
+    ended = true;
+    paint();
+    save();
+    // On a phone the last tap was under the board, and the result stands above it.
+    scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }
   function update() {
     if (away || ended) return;
     const now = performance.now();
-    // A slow engine should neither consume thinking time nor lose a
+    // A gap means the phone or laptop slept. A slow engine should neither consume thinking time nor lose a
     // submitted move when the block ends while grading.
-    if (!document.hidden && !main.querySelector('.today-prompt[aria-busy], #app.today > .ui-state[data-state="loading"]')) tick(s, now - last);
+    if (!document.hidden && !main.querySelector('.today-prompt[aria-busy], #app.today > .ui-state[data-state="loading"]')) tick(s, Math.min(1000, now - last));
     last = now;
     if (!s.left && !s.paused && phase(s)) {
-      // Do not navigate away from an unfinished live game or resign for the player.
-      if (other || phase(s) === "play" && s.matchId || phase(s) === "loss" && s.study) {
-        if (clock.textContent !== "0:00") { paint(); save(); }
-        skip.textContent = phase(s) === "play" ? "Wrap up" : "Next";
-        clock.textContent = "0:00";
-        total.textContent = phase(s) === "guide" ? "Finish when you’re ready" : "Finish your game";
-        return;
-      }
-      next();
+      // The clock never takes a board away: not a live game, and not a puzzle in the middle of a thought.
+      if (!other) { paint(); return; }
+      if (clock.textContent !== "0:00") { paint(); save(); }
+      skip.textContent = phase(s) === "play" ? "Wrap up" : "Next step";
+      clock.textContent = "0:00";
+      total.textContent = "Finish your game";
       return;
     }
     paint();
@@ -108,7 +131,7 @@ export function sessionBar(player: string, book: RecordBook, onChange?: () => vo
   function conflict() {
     stop();
     main.inert = true;
-    bar.replaceChildren(el("strong", "Session changed on another device"), uiButton("Reload", () => location.reload()));
+    bar.replaceChildren(el("strong", "You went on in another window"), uiButton("Go on here", () => location.reload()));
     main.before(bar);
   }
   window.addEventListener("today:conflict", conflict);
@@ -122,7 +145,7 @@ export function sessionBar(player: string, book: RecordBook, onChange?: () => vo
   window.addEventListener("pagehide", save);
   document.addEventListener("visibilitychange", visible);
   paint();
-  return { next, save, stop, end };
+  return { next, save, stop, end, again };
 }
 
 export async function resumeSessionBar(credentials: Credentials) {
@@ -130,6 +153,10 @@ export async function resumeSessionBar(credentials: Credentials) {
   const book = await loadBook(credentials);
   const s = book.session;
   if (!s || !phase(s)) return;
+  // On another phone or computer this page doesn't know the game yet.
+  if (location.pathname === "/rematch" && phase(s) === "play" && s.matchId) {
+    try { sessionStorage.setItem("chess-rivet:rematch:" + player, s.matchId); } catch { /* Browser storage disabled. */ }
+  }
   const bar = sessionBar(player, book);
   if (location.pathname !== "/rematch") return;
   if (phase(s) === "loss" && /^\?study=[\w-]+&line=[012]$/.test(location.search)) {
@@ -139,12 +166,17 @@ export async function resumeSessionBar(credentials: Credentials) {
   window.addEventListener("today:started", e => {
     if (phase(s) !== "play") return;
     s.matchId = (e as CustomEvent<{ matchId: string }>).detail.matchId;
+    bar.again();
     bar.save();
   });
+  // Reloaded on the result screen. The way on is still there.
+  if (phase(s) === "play" && s.finishedGame && s.finishedGame === "rematch:" + s.matchId) bar.end();
   window.addEventListener("today:finished", e => {
     if (phase(s) !== "play") return;
     markPractice(book);
-    s.finishedGame = (e as CustomEvent<{ gameId: string }>).detail.gameId;
+    const { gameId, played } = (e as CustomEvent<{ gameId: string; played: boolean }>).detail;
+    // A second game given up before the first move does not replace the one that was played.
+    if (played || !s.finishedGame) s.finishedGame = gameId;
     bar.end();
   });
   window.addEventListener("today:study-finished", () => {

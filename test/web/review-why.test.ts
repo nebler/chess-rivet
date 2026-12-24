@@ -1,6 +1,6 @@
 import { Chess } from "chess.js";
 import { expect, it } from "vitest";
-import { why } from "../../src/web/review/why.ts";
+import { explain, teaser, why } from "../../src/web/review/why.ts";
 
 // [position, move played, better move, the reply and the line after it]
 function mistake(fen: string, san: string, best: string, line: string[]) {
@@ -19,8 +19,8 @@ function mistake(fen: string, san: string, best: string, line: string[]) {
 
 it("names the queen the reply takes", () => {
   const m = mistake("rnbq1b1r/p3k1pp/2p5/1p1pB3/6Q1/2NBP3/PPP2PPP/R3K2R w KQ - 4 12", "Bxg7", "Qg5+", ["Bxg4", "Bxh8", "Kf7"]);
-  expect(why(m, "white")).toBe("Your queen on g4 was already under attack. Bxg4 takes it. Qg5+ was better: it moves your queen out of danger.");
-  expect(why(m, "black")).toBe("Their queen on g4 was already under attack. Bxg4 takes it. Qg5+ was better for them: it moves their queen out of danger.");
+  expect(why(m, "white")).toBe("Your queen on g4 was already under attack. Their bishop takes it. Qg5+ was better: it moves your queen out of danger.");
+  expect(why(m, "black")).toBe("Their queen on g4 was already under attack. Your bishop takes it. Qg5+ was better for them: it moves their queen out of danger.");
 });
 
 it("does not call half of a trade a lost piece", () => {
@@ -32,9 +32,9 @@ it("does not call half of a trade a lost piece", () => {
 it("names a price only when one piece is traded for the other", () => {
   // Qxa1 Qxa1 Bxa1 Rxa1: the queens come off too, so the rook did not cost Black a queen.
   const m = mistake("r1b1k1nr/pp1pppbp/2n2qp1/2P5/5B2/4PN2/P1PNBPPP/R2Q1RK1 w kq - 6 9", "Bb5", "Rb1", ["Qxa1", "Qxa1", "Bxa1", "Rxa1"]);
-  expect(why(m, "white")).toBe("Your rook on a1 was already under attack. Qxa1 takes it. Rb1 was better: it moves your rook out of danger.");
+  expect(why(m, "white")).toBe("Your rook on a1 was already under attack. Their queen takes it. Rb1 was better: it moves your rook out of danger.");
   const knight = mistake("rnbqkb1r/ppp1pppp/3p1n2/4P3/3P4/8/PPP2PPP/RNBQKBNR b KQkq - 0 3", "g6", "dxe5", ["exf6", "e6"]);
-  expect(why(knight, "black")).toBe("Your knight on f6 was already under attack. exf6 takes it.");
+  expect(why(knight, "black")).toBe("Your knight on f6 was already under attack. Their pawn takes it.");
 });
 
 it("does not call a square safe when the piece can be taken there", () => {
@@ -48,8 +48,60 @@ it("names the better move alone when nothing on the board can be shown", () => {
   expect(why(m, "black")).toBe("Nd4 was better.");
 });
 
-it("keeps a sentence that already says what was lost", () => {
-  const m = { ...mistake("rnbq1b1r/p3k1pp/2p5/1p1pB3/6Q1/2NBP3/PPP2PPP/R3K2R w KQ - 4 12", "Bxg7", "Qg5+", ["Bxg4"]), note: "Allows mate in 2." };
-  expect(why(m, "white")).toBe("Allows mate in 2.");
+it("says the same thing whatever the server wrote, and nothing for a move that was no mistake", () => {
+  const m = { ...mistake("rnbq1b1r/p3k1pp/2p5/1p1pB3/6Q1/2NBP3/PPP2PPP/R3K2R w KQ - 4 12", "Bxg7", "Qg5+", ["Bxg4"]), note: "Loses the queen on g4 to Bxg4." };
+  expect(why(m, "white")).toBe("Your queen on g4 was already under attack. Their bishop takes it. Qg5+ was better: it moves your queen out of danger.");
   expect(why({ ...m, note: null }, "white")).toBe(null);
+});
+
+it("names a checkmate in words", () => {
+  const m = mistake("rnbqkbnr/pppp1ppp/8/4p3/8/5P2/PPPPP1PP/RNBQKBNR w KQkq - 0 2", "g4", "e4", ["Qh4#"]);
+  expect(explain(m, "white")).toMatchObject({ text: "They can give checkmate at once: their queen goes to h4.", habit: "Before you move, look at every check they could give next." });
+});
+
+it("tells what a move allowed before the practice, but never the better move", () => {
+  const m = mistake("rnbq1b1r/p3k1pp/2p5/1p1pB3/6Q1/2NBP3/PPP2PPP/R3K2R w KQ - 4 12", "Bxg7", "Qg5+", ["Bxg4", "Bxh8", "Kf7"]);
+  expect(teaser(m, { ...m, best: null, bestLine: [] }, "white")?.text).toBe("Your queen on g4 was already under attack. Their bishop takes it.");
+  // A free piece that was not taken: that there was one is the exercise.
+  const missed = mistake("rnbq1b1r/ppp1pQpp/8/2kB4/3p4/P7/3B1PPP/RN2K1NR b KQ - 0 13", "c6", "Qxd5", ["Be4"]);
+  expect(teaser(missed, { ...missed, best: null, bestLine: [] }, "black")?.text).toBe("You had a chance here and missed it. Can you find it?");
+  // The threat itself is the exercise: nothing is said about it.
+  expect(teaser(m, { ...m, best: null, bestLine: [], reply: null, replyLine: [] }, "white")).toBeNull();
+});
+
+it("names the checkmate when the line stops on a piece given up to delay it", () => {
+  const m = { ...mistake("rnbqkbnr/pppp1ppp/8/4p3/8/5P2/PPPPP1PP/RNBQKBNR w KQkq - 0 2", "a3", "e4", ["d5"]), note: "Allows mate in 4." };
+  expect(why(m, "white")).toBe("They can force checkmate in 4 moves. It starts with their pawn on d5.");
+  expect(why(m, "black")).toBe("You can force checkmate in 4 moves. It starts with your pawn on d5.");
+});
+
+// The same, with the whole line behind the better move.
+const known = (fen: string, san: string, best: string[], line: string[]) => ({ ...mistake(fen, san, best[0]!, line), bestLine: best });
+
+it("names an attack that wins nothing yet, and what to check next time", () => {
+  const m = known("r1bq1r1k/5ppp/p1np1n2/1p1pp3/3P4/P1NBPP1N/1PP3PP/R2QK2R w KQ - 0 13", "Ng5", ["Nf2", "exd4"], ["h6", "h4", "Re8", "dxe5"]);
+  expect(explain(m, "white")).toEqual({ text: "Their pawn goes to h6 and attacks your knight.", habit: "Before you move, check what they could attack next." });
+});
+
+it("says that a piece was lost anyway when the better move takes one for it", () => {
+  const m = known("2k5/pp5p/1p5B/8/1P2P3/2bn4/P4PPP/3K4 w - - 0 25", "Bd2", ["Kc2", "Nxf2", "Kxc3", "Nxe4+", "Kd4", "Nd6"], ["Nxf2+", "Kc2", "Be5", "Be3", "Nxe4", "Kd3"]);
+  expect(explain(m, "white")).toEqual({ text: "Your pawn on f2 was lost anyway. After Kc2 you take their bishop for it.",
+    habit: "When you can’t save a piece, look for one you can take for it." });
+});
+
+it("names the queen trade that was there when ahead", () => {
+  const m = known("1q4Q1/2kn4/p1p5/2P1P3/1P1Pp3/P6r/8/1R3RK1 w - - 3 30", "Qg4", ["Qxb8+", "Kxb8", "Kg2", "Rd3", "e6", "Kc7"], ["Qh8", "Rf7", "Rh1+", "Kf2", "Qh2+", "Ke3"]);
+  expect(explain(m, "white")).toEqual({ text: "Qxb8+ was better: with more pieces, trading queens makes it easier to win.", habit: "When you are ahead, trade pieces, queens first." });
+});
+
+it("does not count a piece as won when it got away and was given up later", () => {
+  // ...d5 Bd3 c5 Bxb5: the bishop had left, and takes a pawn before it falls.
+  const m = known("r3kb1r/1bpn1n1p/p2pq1p1/1p2p3/1P2B2P/P1N2NP1/2PPQP2/R1B2RK1 b kq - 0 18", "Bxe4", ["d5", "Bd3", "c5", "Bxb5", "axb5", "Nxb5"], ["Nxe4", "Be7", "a4", "d5", "Neg5", "Bxg5"]);
+  expect(why(m, "black")).not.toMatch(/takes the bishop/);
+});
+
+it("tells a slow opening move from a lost piece", () => {
+  const m = known("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2", "h4", ["Nf3", "Nc6", "Bb5", "a6"], ["Nf6", "Nc3", "Bb4", "d3"]);
+  expect(explain(m, "white")).toMatchObject({ text: expect.stringMatching(/^You moved a pawn on the side, but four of your knights and bishops are still at home\./),
+    habit: "In the first moves, bring out a new piece before you move a pawn on the side." });
 });

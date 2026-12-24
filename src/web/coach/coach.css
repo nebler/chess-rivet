@@ -432,6 +432,7 @@ main:has(.cs) > .page-heading .board-tools { display: none; }
 .cs-lead-actions .button-primary {
   min-width: 220px;
 }
+.cs-record:empty { display: none; }
 .cs-record {
   grid-area: record;
   display: grid;
@@ -725,6 +726,7 @@ main:has(.cs) > .page-heading .board-tools { display: none; }
     text-decoration-thickness: 1px;
   }
 }
+.cs-later { align-self: start; }
 .cs-later > .cs-goal, .cs-later > .cs-shelf { margin-top: var(--space-4); }
 .cs-recap, .cs-later {
   padding: 0 16px 8px;

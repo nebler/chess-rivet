@@ -1,7 +1,6 @@
 import type { PlayerProgress } from "../progress/query.ts";
 import { ownerJson, type Credentials } from "./games/api.ts";
 import type { MomentRecord } from "../domain/types.ts";
-import { whenDue } from "../domain/recall.ts";
 import { isTrainableMoment, playedMovePasses } from "../puzzles/eligibility.ts";
 import { el, link } from "./games/dom.ts";
 import { uiLinkButton } from "./ui/button.ts";
@@ -76,9 +75,9 @@ export async function showQueue(node: HTMLElement, credentials: Credentials, ini
   const counts = queueText(data);
   node.hidden = !counts;
   if (!counts) return data;
-  const item = data?.nextMomentId ? link(counts, practiceUrl(data.nextMomentId), "review-link") : el("span", counts);
-  item.setAttribute("aria-label", `${vocab.practice} · ${counts}`);
-  if (!item.isEqualNode(node.firstChild)) node.replaceChildren(item);
+  // Say what it is for before the numbers, or they read like an error count.
+  const items = data?.nextMomentId ? [link("Practice your mistakes", practiceUrl(data.nextMomentId), "review-link"), el("small", counts)] : [el("span", counts)];
+  if (items.length !== node.children.length || items.some((item, i) => !item.isEqualNode(node.children[i]!))) node.replaceChildren(...items);
   return data;
 }
 
@@ -88,32 +87,4 @@ export function practiceQueue() {
   queue.hidden = true;
   queue.setAttribute("aria-live", "polite");
   return queue;
-}
-
-/** Refresh the page header and the graded screen from the same response. */
-export function practiceHeader(credentials: Credentials) {
-  const queue = practiceQueue();
-  const due = el("small");
-  due.hidden = true;
-  document.querySelector(".page-heading")?.after(queue);
-  // Until the first answer arrives the row keeps its place, so the board below does not jump.
-  queue.dataset.pending = "";
-  let request = 0;
-  const refresh = async () => {
-    const id = ++request;
-    const progress = await ownerJson<PlayerProgress>(credentials, "progress?games=1&weeks=1").catch(() => null);
-    if (request !== id) return;
-    const data = await showQueue(queue, credentials, progress);
-    if (request === id) {
-      const at = data?.retryAt;
-      due.hidden = !at;
-      due.textContent = at ? " · Next review " + whenDue(at, Date.now()) : "";
-      // In the row that already keeps its place, so the board below does not move.
-      queue.append(due);
-    }
-    return data;
-  };
-  void refresh();
-  window.addEventListener("pageshow", event => { if (event.persisted) void refresh(); });
-  return refresh;
 }

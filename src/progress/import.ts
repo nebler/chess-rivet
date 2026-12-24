@@ -14,7 +14,9 @@ export async function getImportProgress(sql: RawAccess, input: {
   const [counts] = await sql.execute(
     `SELECT COUNT(*) AS found,
             COUNT(r.review_committed_at) AS reviewed,
-            COUNT(CASE WHEN r.phase = 'failed' AND r.review_committed_at IS NULL THEN 1 END) AS failed
+            COUNT(CASE WHEN r.phase = 'failed' AND r.review_committed_at IS NULL THEN 1 END) AS failed,
+            COUNT(CASE WHEN g.time_class = 'blitz' THEN 1 END) AS blitz,
+            COUNT(CASE WHEN g.time_class = 'rapid' THEN 1 END) AS rapid
      FROM games g
      LEFT JOIN reviews r ON r.game_id = g.game_id AND r.pgn_hash = g.pgn_hash AND r.profile_id = ?
      WHERE g.provider = 'chesscom'`,
@@ -53,6 +55,8 @@ export async function getImportProgress(sql: RawAccess, input: {
     gamesFound,
     gamesReviewed,
     gamesFailed,
+    /** The speed whose pages have something to show. */
+    mostPlayed: Number(counts?.rapid ?? 0) > Number(counts?.blitz ?? 0) ? "rapid" as const : Number(counts?.blitz ?? 0) ? "blitz" as const : null,
     archivesFound: input.archivesFound,
     backfillPending: input.backfillPending,
     discoveryStatus,

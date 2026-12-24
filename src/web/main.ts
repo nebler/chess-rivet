@@ -13,13 +13,12 @@ import "./puzzles/puzzles.css";
 import { boardTools } from "./boardTools.ts";
 import { moveSeconds } from "../puzzles/blitz-clock.ts";
 import { canonicalRoute } from "./games/routes.ts";
-import { ownerJson, type Credentials, type ImportProgress } from "./games/api.ts";
+import { ownerJson, sessionKey, type Credentials, type ImportProgress } from "./games/api.ts";
+import { checkingNote } from "./games/checking.ts";
 import { errorText, link } from "./games/dom.ts";
 import { mountThemeSwitch } from "./theme.ts";
 import { segmentedLinks } from "./ui/segmented.ts";
 import { errorState, loadingState } from "./ui/state.ts";
-
-const sessionKey = "chess-rivet:owner";
 
 mountThemeSwitch(document.querySelector<HTMLFieldSetElement>("#theme-switch")!);
 
@@ -48,7 +47,7 @@ const route = mode === "coach" ? { title: vocab.coach, action: "Open guides" } :
 const nav = mode === "coach" || lab ? "/drills?mode=coach" : path === "/analysis" || path === "/wall" ? "/games" : path === "/today" ? "/" : path;
 document.querySelector(`.app-nav a[href="${nav}"]`)?.setAttribute("aria-current", "page");
 document.title = `${route.title} · Chess Sense`;
-document.querySelector("h1")!.textContent = path === "/games" ? "Bring your games" : route.title;
+document.querySelector("h1")!.textContent = path === "/games" ? "Bring in your games" : route.title;
 const submit = login.querySelector("button")!;
 const loginError = document.querySelector<HTMLElement>("#login-error")!;
 const playerInput = login.querySelector<HTMLInputElement>("[name=player]")!;
@@ -111,7 +110,11 @@ function mountSiteMenu() {
   const toggle = document.createElement("button");
   toggle.className = "site-menu-toggle";
   toggle.type = "button";
-  toggle.textContent = "Menu";
+  // The links are behind this button on a phone, so it says where you are.
+  const here = nav.querySelector("[aria-current]")?.textContent;
+  toggle.innerHTML = '<svg aria-hidden="true" viewBox="0 0 18 14"><path d="M1 1h16M1 7h16M1 13h16"/></svg>';
+  toggle.append(here ?? "Menu");
+  toggle.setAttribute("aria-label", here ? "Menu. You are on " + here : "Menu");
   toggle.popoverTargetElement = menu;
   const phone = matchMedia("(max-width: 760px)");
   const layout = () => {
@@ -210,6 +213,9 @@ async function openApp(credentials: Credentials, initial?: ImportProgress) {
     modes.classList.add("puzzle-modes");
     document.querySelector(".page-heading")!.append(modes);
   }
+  // Games has the whole story and Today tells its own.
+  // Three games fill a day's practice, and above that board every line counts.
+  if (path === "/drills" || path === "/progress") checkingNote(mount, credentials, path === "/drills" && mode !== "coach" ? 3 : 30);
   mount.replaceChildren(loadingState({ board: !["/", "/today", "/wall", "/progress"].includes(path) }));
   void opening.then(open => open(credentials, initial)).catch(error => { mount.replaceChildren(errorState(error)); });
   // Coach draws its own lessons and hides these tools, so they are never added there (no empty row to collapse).
@@ -275,6 +281,9 @@ function welcomePage() {
   }
   document.title = "Chess Sense · Learn from your games";
   document.querySelector(".app-nav [aria-current]")?.removeAttribute("aria-current");
+  const menu = document.querySelector(".site-menu-toggle");
+  menu?.setAttribute("aria-label", "Menu");
+  menu?.lastChild?.replaceWith("Menu");
   void import("./welcome.ts").then(({ mountExample }) => mountExample(welcome)).catch(() => {
     welcome.querySelector(".welcome-demo")!.textContent = "The sample couldn’t load. Refresh to try again.";
   });

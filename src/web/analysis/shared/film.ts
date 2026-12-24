@@ -5,7 +5,7 @@ import { moveSound } from "../../boardTools.ts";
 import { Chess, type Move, type Square } from "chess.js";
 import type { MomentReplay } from "../../../server/analysis/moment.ts";
 import { PIECE, plainMove } from "../../moveCaption.ts";
-import { defenseStory, explainReply, judgeAttempt, lesson, type AttemptVerdict, type DefenseStory, type Frame } from "./lesson.ts";
+import { defenseStory, evenTrade, explainReply, judgeAttempt, lesson, type AttemptVerdict, type DefenseStory, type Frame } from "./lesson.ts";
 import { Stage, pieceImage, type MoveRef } from "./stage.ts";
 import "./lesson.css";
 
@@ -676,7 +676,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
     },
     /** The page heading for this replay's threat: only its targets while a drill keeps it hidden. */
     heading: () => solved?.heading ?? (captureQuiz && hidden ? "Which piece is in danger?"
-      : mode === "game" && !index && !danger && engine[2]?.move?.captured && engine[2].move.to === d.played.to
+      : mode === "game" && !index && !danger && engine[2]?.move?.captured && engine[2].move.to === d.played.to && !evenTrade(game[1]!.move!)
       ? "Is " + d.played.to + " safe for your " + PIECE[game[1]!.move!.piece] + "?"
       : el.dataset.line === "better" && better
       ? "Why " + better.move!.san + " works better"

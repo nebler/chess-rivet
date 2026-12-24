@@ -19,18 +19,19 @@ it("starts from the latest rated rapid game even when other time classes and rem
     game(),
     game({ myRating: 1_700 }),
   ];
-  expect(matchStrength(games)).toEqual({ ownerRating: 1_000, targetElo: 1_125 });
-  expect(matchStrength([])).toEqual({ ownerRating: 1_000, targetElo: 1_125 });
+  expect(matchStrength(games)).toEqual({ ownerRating: 1_000, targetElo: 800 });
+  expect(matchStrength([])).toEqual({ ownerRating: 1_000, targetElo: 800 });
 });
 
-it("adjusts gradually after played rematches and caps the adjustment", () => {
+it("starts a little below the player, follows the last eight played rematches and never drops below 100", () => {
   const rematch = (result: ImportedGame["result"]) => game({ provider: "rematch", rated: false, result });
   const abandoned = game({ provider: "rematch", rated: false, pgn: "1. e4 0-1" });
-  expect(matchStrength([abandoned, rematch("win"), game()]).targetElo).toBe(1_125);
-  expect(matchStrength([rematch("win"), rematch("win"), game()]).targetElo).toBe(1_155);
-  expect(matchStrength([rematch("loss"), rematch("loss"), game()]).targetElo).toBe(1_095);
-  expect(matchStrength([...Array.from({ length: 10 }, () => rematch("win")), game()]).targetElo).toBe(1_200);
-  expect(matchStrength([rematch("loss"), rematch("draw"), rematch("win"), game()]).targetElo).toBe(1_125);
+  expect(matchStrength([abandoned, rematch("win"), game()]).targetElo).toBe(800);
+  expect(matchStrength([rematch("win"), rematch("win"), game()]).targetElo).toBe(850);
+  expect(matchStrength([rematch("loss"), rematch("loss"), game()]).targetElo).toBe(750);
+  expect(matchStrength([...Array.from({ length: 10 }, () => rematch("win")), game()]).targetElo).toBe(1_000);
+  expect(matchStrength([...Array.from({ length: 10 }, () => rematch("loss")), game({ myRating: 200 })]).targetElo).toBe(100);
+  expect(matchStrength([rematch("loss"), rematch("draw"), rematch("win"), game()]).targetElo).toBe(800);
 });
 
 it("queries the rapid rating and played rematches independently of 60 newer blitz games", async () => {
@@ -47,8 +48,8 @@ it("queries the rapid rating and played rematches independently of 60 newer blit
       : candidate.rated && (selection === "rated" || candidate.timeClass === "rapid"));
     return { games: filtered.slice(offset, offset + limit) };
   };
-  expect(matchStrength(games.slice(0, 60))).toEqual({ ownerRating: 650, targetElo: 775 });
-  expect(await loadMatchStrength(list)).toEqual({ ownerRating: 1000, targetElo: 1200 });
+  expect(matchStrength(games.slice(0, 60))).toEqual({ ownerRating: 650, targetElo: 450 });
+  expect(await loadMatchStrength(list)).toEqual({ ownerRating: 1000, targetElo: 1000 });
   expect(selections.map(({ selection, offset }) => [selection, offset]))
     .toEqual([["rated-rapid", 0], ["rematch", 0], ["rematch", 8]]);
 });

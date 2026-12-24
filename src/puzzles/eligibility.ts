@@ -1,6 +1,7 @@
 import type { MomentRecord } from "../domain/types.ts";
 import { MOVE_TOLERANCE } from "../domain/threats.ts";
 import { CONVERSION_WIN } from "../domain/classify-conversion.ts";
+import { costOf, missedBy } from "../domain/reason.ts";
 
 /** Grade the game move against the stored search, using the judge's tolerance.
  * A proven lost win and a newly allowed mate fail even at a small score change. */
@@ -11,6 +12,22 @@ export function playedMovePasses(moment: MomentRecord) {
   }
   const allowsMate = (evidence.mateAfter ?? 0) < 0 && (evidence.mateBefore ?? 0) >= 0;
   return !allowsMate && beforeWin - afterWin <= MOVE_TOLERANCE;
+}
+
+/** Was there a mate or material to win? A question against the clock needs an answer the player can recognise. */
+export function wasWinning({ fen, playedSan, bestSan, evidence }: Pick<MomentRecord, "fen" | "playedSan" | "bestSan" | "evidence">) {
+  const best = evidence.bestLine.map(step => step.san);
+  if ([bestSan, ...best].some(san => san?.endsWith("#"))) return true;
+  try { return !!missedBy(fen, playedSan, best, evidence.punishLine.map(step => step.san), "you"); }
+  catch { return false; }
+}
+
+/** Can the board show what this mistake cost, or what it missed? Anything else is only a number to a beginner. */
+export function hasPoint({ fen, playedSan, evidence }: Pick<MomentRecord, "fen" | "playedSan" | "evidence">) {
+  const reply = evidence.punishLine.map(step => step.san), best = evidence.bestLine.map(step => step.san);
+  if ([...reply, ...best].some(san => san.endsWith("#"))) return true;
+  try { return !!costOf(fen, playedSan, reply, "your") || !!missedBy(fen, playedSan, best, reply, "you"); }
+  catch { return false; }
 }
 
 export function isTrainableMoment(moment: MomentRecord): boolean {

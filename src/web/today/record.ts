@@ -1,11 +1,35 @@
-import { minute, names, type Session } from "./clock.ts";
+import { day, minute, names, type Session } from "./clock.ts";
 
 export type TimeControl = "blitz" | "rapid";
+export type Result = Pick<Session, "solved" | "missed" | "warmRight" | "warmDone" | "finishedGame">;
 export interface RecordBook {
   session?: Session;
+  /** What the session of `since` came to, for the closing screen. */
+  last?: Result;
   since?: number;
+  /** When it was closed. A late session can end on the next day. */
+  ended?: number;
   days: number[];
   scores: Record<string, string>;
+}
+
+/** Close the session. One in which nothing was done leaves no trace, so the day is still open. */
+export function finish(book: RecordBook, now = Date.now()) {
+  const s = book.session;
+  delete book.session;
+  if (!s || !(s.warmDone || s.solved || s.missed || s.finishedGame || s.lessonDone)) return;
+  // Training more on the same day adds to that day.
+  const before = book.last && book.since !== undefined && day(book.since) === day(s.started) ? book.last
+    : { solved: 0, missed: 0, warmRight: 0, warmDone: 0 };
+  const finishedGame = s.finishedGame ?? before.finishedGame;
+  book.last = { solved: before.solved + s.solved, missed: before.missed + s.missed,
+    warmRight: before.warmRight + s.warmRight, warmDone: before.warmDone + s.warmDone, ...(finishedGame && { finishedGame }) };
+  book.since = s.started;
+  book.ended = now;
+}
+/** Nothing is left to do today. After a session that ran past midnight that stays so for the night, and the new day is still open. */
+export function closed(book: RecordBook, now = Date.now()) {
+  return book.since !== undefined && (day(book.since) === day(now) || (book.ended !== undefined && now - book.ended < 180 * minute));
 }
 
 // Independent versions let a filter change coexist with a running timer.
@@ -25,11 +49,13 @@ export function newer(item: Checkpoint<unknown>, current?: Checkpoint<unknown>) 
 const count = (n: unknown) => Number.isSafeInteger(n) && Number(n) >= 0;
 const time = (n: number) => Number.isFinite(n) && n >= 0 && n <= 30 * minute;
 const id = (v: unknown) => typeof v === "string" && v.length <= 512;
+const validResult = (r: Result) => !!r && [r.solved,r.missed,r.warmRight,r.warmDone].every(count) &&
+  (r.finishedGame === undefined || id(r.finishedGame));
 export function validBook(book: RecordBook) {
   if (!book || !Array.isArray(book.days) || !book.days.every(count) ||
       !book.scores || typeof book.scores !== "object" || Array.isArray(book.scores) ||
       !Object.entries(book.scores).every(([d,v]) => /^\d+$/.test(d) && typeof v === "string" && /^\d+\.\d$/.test(v)) ||
-      (book.since !== undefined && !count(book.since))) return false;
+      ![book.since, book.ended].every(at => at === undefined || count(at)) || (book.last !== undefined && !validResult(book.last))) return false;
   const s = book.session;
   if (s === undefined) return true;
   return !!s && Array.isArray(s.blocks) && s.blocks.length <= 6 &&

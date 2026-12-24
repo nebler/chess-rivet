@@ -6,7 +6,7 @@ import { isTrainableMoment } from "./eligibility.ts";
 
 /** Practice for each owner mistake. Keep the confirmed lessons and their richer questions intact. */
 export function practiceFromSheet(sheet: GameSheet, lessons: readonly MomentRecord[],
-  source: { gameId: string; profileId: string; pgnHash: string }, queueOnly = false): MomentRecord[] {
+  source: { gameId: string; profileId: string; pgnHash: string }): MomentRecord[] {
   const { gameId, pgnHash, profileId } = source;
   const revisionId = pgnHash + ":" + profileId;
   const seen = new Map<string, number>();
@@ -25,7 +25,7 @@ export function practiceFromSheet(sheet: GameSheet, lessons: readonly MomentReco
     const board = new Chess(start.fen);
     const over = repeated.has(ply) || board.isGameOver();
     if (!over && lesson && isTrainableMoment(lesson)) return [lesson];
-    const bestLine = over ? [] : playLine(board, start.pv, queueOnly ? 1 : 6).steps;
+    const bestLine = over ? [] : playLine(board, start.pv, 6).steps;
     const best = bestLine[0];
     const capturesLoosePiece = (position: Chess, uci: string | undefined) => {
       if (!uci) return false;
@@ -44,7 +44,7 @@ export function practiceFromSheet(sheet: GameSheet, lessons: readonly MomentReco
       bestUci: best?.uci ?? null, bestSan: best?.san ?? null,
       evidence: {
         classifierVersion: over ? "game-over" : "game-sheet-v1",
-        bestLine, punishLine: queueOnly ? [] : playLine(new Chess(end.fen), end.pv).steps,
+        bestLine, punishLine: playLine(new Chess(end.fen), end.pv).steps,
         cpBefore: start.cp, cpAfter: -end.cp, mateBefore: start.mate, mateAfter: end.mate == null ? null : -end.mate,
       },
     }];

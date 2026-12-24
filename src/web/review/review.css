@@ -144,21 +144,24 @@ main:has(.rv-shell) { padding-bottom: 12px; }
 .rv-caption h2 span:last-child { font-size: var(--t-head); letter-spacing: -.025em; color: color-mix(in srgb, var(--grade) 77%, var(--ink)); }
 [data-theme=dark] .rv-caption h2 span:last-child { color: color-mix(in srgb, var(--grade) 52%, var(--ink)); }
 .rv-caption > :is(h2,.rv-swing,p,.rv-actions,.rv-variation,.rv-matched,small) { flex-basis: 100%; }
+.rv-swing small { flex: none; }
 .rv-swing { display: flex; justify-content: space-between; gap: 12px; color: var(--ink-2); font-size: var(--t-small); }
 .rv-caption p { font-size: var(--t-body); text-wrap: pretty; margin-block: 4px; }
 .rv-caption > small { color: var(--ink-2); }
-.rv-actions { display: flex; gap: 6px; justify-content: space-between; align-items: center; }
+.rv-caption .rv-habit { padding: 8px 0 0; margin: 0; color: var(--ink-2); font-size: var(--t-ui); border-top: 1px solid var(--panel-rule); }
+.rv-habit b { color: var(--ink); }
+.rv-actions { display: flex; flex-wrap: wrap; gap: 0 18px; align-items: center; }
 .rv-caption .control { box-shadow: none; padding-inline: 8px; }
-.rv-actions .control:last-child { margin-left: auto; box-shadow: inset 0 0 0 1px var(--panel-rule); padding-inline: 14px; }
+.rv-actions .control, .rv-actions .review-link { padding-inline: 0; font-size: var(--t-small); font-weight: var(--w-medium); line-height: 1; color: var(--ink-2); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 6px; }
 .rv-drill { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .rv-drill small { flex: 1; color: var(--ink-2); }
-.rv-drill .review-link:not(.button-primary) { margin-left: auto; }
 .rv-notes { margin-top: 16px; }
 .rv-notes article { padding-block: 10px; border-top: 1px solid var(--hair); }
 .rv-notes article .control { padding-left: 0; color: var(--action-text); }
 .rv-notes p, .rv-notes li { max-width: 68ch; color: var(--ink-2); }
 .rv-caption .rv-play, .rv-matched { color: var(--good); font-weight: var(--w-bold); }
-.rv-caption .rv-play { background: var(--good-tint); padding-inline: 12px; }
+.rv-caption :is(.rv-play,.rv-cause) { background: var(--good-tint); padding-inline: 14px; font-weight: var(--w-bold); }
+.rv-caption .rv-cause { color: var(--mistake); background: var(--mistake-tint); }
 .rv-caption .rv-play[data-reply=true] { color: var(--mistake); background: var(--mistake-tint); }
 .rv-variation { position: relative; display: flex; gap: 8px; min-width: 0; color: var(--ink-2); white-space: nowrap; overflow-x: auto; }
 .rv-variation:empty { display: none; }
@@ -190,11 +193,10 @@ main:has(.rv-shell) { padding-bottom: 12px; }
 .rv-labels { align-items: start; padding: 8px 0 12px; border-block: 1px solid var(--hair); }
 .rv-labels > :first-child { grid-column: 2; }
 .rv-labels > div { padding-left: 12px; font-weight: var(--w-bold); color: var(--ink); }
-.rv-counts { display: grid; grid-template-columns: 1.1fr 1fr; gap: 6px 4px; margin-top: 6px; color: var(--ink-2); font: var(--w-regular) var(--t-small)/1.2 var(--font); }
+.rv-counts { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 6px; color: var(--ink-2); font: var(--w-regular) var(--t-small)/1.2 var(--font); }
 .rv-counts > span { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
 .rv-counts b { color: var(--ink); }
 .rv-counts .an-grade { width: 18px; height: 18px; }
-.rv-zero .an-grade { filter: grayscale(1); opacity: .6; }
 .rv-moves {
   position: relative; min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; align-content: start;
   --row: clamp(32px, 4.5dvh, 40px); height: round(down, 100%, var(--row)); grid-auto-rows: var(--row);
@@ -252,14 +254,13 @@ main:has(.rv-shell) { padding-bottom: 12px; }
   .rv-controls .control { padding-inline: 2px; }
   .rv-caption { padding: 0 12px; gap: 0 8px; border-radius: var(--r); }
   .rv-drill > .button-primary { padding-inline: 10px; }
-  .rv-drill > .review-link { font-size: var(--t-ui); }
-  .rv-caption .rv-actions { margin-top: 6px; }
   .rv-swing small { text-align: right; }
   .rv-caption h2 { font-size: var(--t-head); padding-top: 12px; }
   .rv-caption h2 span:last-child { font-size: var(--t-body); }
   .rv-caption .rv-swing { padding-top: 4px; }
   .rv-caption p { margin: 0; padding-block: 8px; font-size: var(--t-ui); }
-  .rv-caption .rv-actions, .rv-caption .rv-matched, .rv-caption .rv-variation { padding-bottom: 8px; }
+  .rv-caption .rv-matched { padding-bottom: 8px; }
+  .rv-caption .rv-habit { padding-block: 8px; }
   .rv-advantage { margin: 14px 0; }
   .rv-advantage .rv-legend { gap: 6px; }
   .rv-chance { height: 96px; }
@@ -267,7 +268,7 @@ main:has(.rv-shell) { padding-bottom: 12px; }
   .rv-labels { grid-template-columns: 1fr 1fr; gap: 14px; }
   .rv-labels > :first-child { grid-column: 1; }
   .rv-labels > div { padding-left: 0; }
-  .rv-counts { display: flex; flex-direction: column; gap: 6px; }
+  .rv-counts { flex-direction: column; gap: 6px; }
   .rv-counts > span { gap: 6px; }
   .rv-moves { --row: var(--control-h); height: auto; max-height: calc(8 * var(--row)); }
   .rv-info > span { display: none; }

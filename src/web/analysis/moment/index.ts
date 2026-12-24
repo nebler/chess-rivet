@@ -9,7 +9,9 @@ import { scanDelay } from "../shared/scan.ts";
 import { Stage } from "../shared/stage.ts";
 import type { MomentReplay, ScanMove, ScanState } from "../../../server/analysis/moment.ts";
 import { film, type FilmOptions, type TryResult } from "../shared/film.ts";
+import type { MomentRecord } from "../../../domain/types.ts";
 import type { AnalysisContext, AnalysisView } from "../types.ts";
+import { explain, teaser } from "../../review/why.ts";
 import "./moment.css";
 
 /**
@@ -78,6 +80,20 @@ export function reviewFilm(ctx: AnalysisContext, detail: MomentReplay, place: Pi
 
 export function loadDetail(ctx: AnalysisContext, ply: number) {
   return ctx.api<MomentReplay>(`moment/at?${new URLSearchParams({ game: ctx.game.gameId, ply: String(ply), replay: "1" })}`);
+}
+
+/** The mistake in the words of the review page, so both pages give one reason. A practice answer stays out of it. */
+export function reasonFor(d: MomentReplay, practice?: MomentRecord) {
+  if (d.best?.uci === d.played.uci || !d.punish.line.length && !d.bestLine?.length) return null;
+  const move = {
+    color: d.owner, san: d.played.san, fenBefore: d.fenBefore, fenAfter: d.fenAfter, note: "mistake",
+    best: d.best && { san: d.best.san, uci: d.best.uci, from: d.best.from, to: d.best.to },
+    bestLine: d.bestLine?.map(step => step.san) ?? [], replyLine: d.punish.line.map(step => step.san),
+    reply: d.punish.line[0] ?? null,
+  };
+  if (!practice) return explain(move, d.owner);
+  const threat = practice.kind === "missed-threat";
+  return teaser(move, { ...move, best: null, bestLine: [], ...(threat && { reply: null, replyLine: [] }) }, d.owner);
 }
 
 /** The game as one fine line of the owner's win chance; the costly moves are dots you can open. */
@@ -174,8 +190,11 @@ export const view: AnalysisView = {
       try { detail = await loadDetail(ctx, ply); }
       catch { if (alive && mine === request) fail("The engine couldn't look at this move.", () => void show(ply)); return; }
       if (!alive || mine !== request) return;
+      const { lesson } = practiceAt(ctx.review.practiceMoments ?? ctx.review.moments, detail.ply, detail.fenBefore, detail.played.uci);
+      // Only a move that cost something has a reason. The others keep the sentence of their check.
+      const reason = detail.before - detail.after >= 8 ? reasonFor(detail, lesson) : null;
       const rule = node("p", "an-rule");
-      rule.append(node("small", "", "For your next game"), detail.finding.rule);
+      rule.append(node("small", "", "For your next game"), reason?.habit ?? detail.finding.rule);
       const index = ctx.losses.findIndex((g) => g.gameId === ctx.game.gameId);
       const next = ctx.losses[index + 1];
       const actions = node("div", "an-actions");
@@ -193,7 +212,7 @@ export const view: AnalysisView = {
       // Name the threat itself when the board can show it before the move; otherwise the review's finding.
       // While a drill keeps the threat hidden, the heading names only what is in danger.
       const head = node("h2", "an-head");
-      const headline = practiceHeadline(detail.finding.headline, detail.best?.san, detail.played.san);
+      const headline = reason?.text ?? practiceHeadline(detail.finding.headline, detail.best?.san, detail.played.san);
       const film = reviewFilm(ctx, detail, {
         tail: [rule, actions],
         onHeading: () => { head.textContent = film.heading() ?? headline; },

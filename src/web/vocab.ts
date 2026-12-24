@@ -19,7 +19,7 @@ export const vocab = {
   practiceThis: "Practice this", // Try this exact position again.
   waiting: "waiting", // Not yet solved without help.
   learning: "learning", // Solved without help at least once, still due for review.
-  fixed: "fixed", // Solved without help and recalled after 1, 3 and 7 days.
+  fixed: "fixed", // Solved without help, and again after 3 and 7 days.
   coach: "Guides", // Guides and exercises for your goals.
   guide: "Guide", // A Coach unit teaching a plan or tactic.
   memoryCheck: "Memory check", // Try an idea again after at least a day to see what you remember.

@@ -16,9 +16,9 @@ import { namesBestMove, practiceAt } from "../practice.ts";
 import { resultLabel } from "../games/copy.ts";
 import { advantage } from "./graphs.ts";
 import { accuracy, block, gradeName, marked, ratingHelp, title } from "./ui.ts";
-import { why } from "./why.ts";
-import { mistakeStory, type Beat } from "../marks/story.ts";
-import "../marks/marks.css";
+import { explain, teaser, threat, type Explained } from "./why.ts";
+import { mistakeStory, quietStory, type Beat } from "../marks/story.ts";
+import { storyPlayer } from "../marks/player.ts";
 
 type Move = Pick<ReviewedMove, "moveNumber" | "from" | "to" | "color" | "san" | "fenBefore" | "fenAfter">;
 type Player = { name: string; rating: number | null };
@@ -48,9 +48,9 @@ function playerRow(player: Player, color: Color, owner: Color) {
   const meta = [player.rating, owner === color && player.name !== "You" ? "You" : ""].filter(Boolean).join(" · ");
   const score = el("strong", "—");
   const estimate = el("strong", "—");
+  const rated = block("metric", el("small", "Game rating · est."), estimate);
   const row = block("name", square, block("identity", label, el("small", meta)),
-    block("metric", el("small", "Accuracy"), score),
-    block("metric", el("small", "Game rating · est."), estimate));
+    block("metric", el("small", "Accuracy"), score), rated);
   return {
     row,
     update(result: GameReviewResult) {
@@ -59,6 +59,8 @@ function playerRow(player: Player, color: Color, owner: Color) {
       if (side.gameRating != null && result.gameRatingFit) {
         estimate.replaceChildren(String(side.gameRating), el("span", " ±" + result.gameRatingFit.range));
       }
+      // An empty number says nothing. The note under the board tells when there will be one.
+      rated.hidden = side.gameRating == null;
     },
   };
 }
@@ -74,18 +76,15 @@ function ending(result: GameReviewResult["result"], termination: string) {
   return termination && termination !== "draw" ? outcome + " by " + (reasons[termination] ?? termination) : outcome;
 }
 
+/** What went wrong, per side. How many moves were fine is what the accuracy says. */
 function counts(side: GameReviewResult[Color]) {
-  const grades = ["blunder", "best", "mistake", "good", "inaccuracy", "missed-win"] as const;
   const plurals = { blunder: "Blunders", mistake: "Mistakes", inaccuracy: "Inaccuracies", "missed-win": "Missed wins" };
-  return block("counts", ...grades.flatMap(grade => {
+  return block("counts", ...(["blunder", "missed-win", "mistake", "inaccuracy"] as const).flatMap(grade => {
     const n = side.counts[grade];
-    if (!n && grade === "missed-win") return [];
-    const word = grade === "best" ? "Best" : grade === "good" ? "Good" : n === 1 ? gradeName(grade) : plurals[grade];
+    if (!n) return [];
     const badge = gradeBadge(grade);
     badge.setAttribute("aria-hidden", "true");
-    const count = el("span", badge, el("b", String(n)), word);
-    if (!n) count.className = "rv-zero";
-    return count;
+    return [el("span", badge, el("b", String(n)), n === 1 ? gradeName(grade) : plurals[grade])];
   }));
 }
 
@@ -97,7 +96,7 @@ function guide() {
   const details = el("details", el("summary", "Grades and controls"), block("help", grades,
     el("p", "Win chance is the engine’s estimate of how likely you are to win. Accuracy measures how well your moves kept that chance."),
     el("p", "The number by the board counts in pawns. Plus means White is ahead, minus means Black is. M3 means White can force mate in 3, -M3 means Black can."),
-    el("p", "“Show why” replays a mistake: your move, what it allowed, then the better move. Green marks are yours, red ones theirs. A tilted piece is loose, a bar guards, and a broken bar no longer does. Drag a piece or tap two squares to try another move."),
+    el("p", "“Show why” replays a mistake: your move, what it allowed, then the better move. While a position still waits for practice, the better move stays hidden. Green marks are yours, red ones theirs. A tilted piece is loose, a bar guards, and a broken bar no longer does. Drag a piece or tap two squares to try another move."),
     el("p", "The graph numbers your mistakes in game order. A square marks the biggest drop. The mistake buttons include mistakes, blunders and missed wins, and skip inaccuracies."),
     el("p", "Select a move on the graph or use ← and → to step, Home and End to jump, M for your next mistake and Shift + M for the previous one.")));
   details.className = "rv-guide";
@@ -116,7 +115,7 @@ function gradeTitle(move: ReviewedMove) {
   return move.grade === "forced" ? name + " · " + forcedReason(move) : name;
 }
 
-function caption(move: Move | undefined, info: ReviewedMove | undefined, owner: Color, counter: string, label?: string, conceal = false) {
+function caption(move: Move | undefined, info: ReviewedMove | undefined, owner: Color, counter: string, said: Explained | null, cause?: string) {
   const heading = move ? el("h2", el("span", moveNumberText(move.moveNumber, move.color)), " ", move.san) : el("h2", "Starting position");
   const line = block("caption", heading);
   const progress = el("small", counter);
@@ -134,16 +133,19 @@ function caption(move: Move | undefined, info: ReviewedMove | undefined, owner: 
   heading.append(badge, grade);
   const chance = (white: number) => (owner === "white" ? white : 100 - white) + "%";
   const before = chance(info.whiteBefore), after = chance(info.whiteAfter);
-  const note = !conceal && info.note;
-  const sentence = note || forced || (info.grade === "book" ? "This move follows a known opening."
+  const sentence = said?.text || forced || (info.grade === "book" ? "This move follows a known opening."
     : `Your win chance ${before === after ? "stayed at " + after : "went from " + before + " to " + after}.`);
 
   const mine = info.color === owner;
-  const cause = label?.split(" · ")[1];
   // Say whose move it was and whose chance the number is. A mistake by the opponent raises yours.
-  const context = [mine ? "Your move" : "Their move", cause,
-    note && `${mine ? vocab.winChance : "Your " + vocab.winChance.toLowerCase()} ${before} → ${after}`].filter(Boolean).join(" · ");
+  const context = [mine ? "" : "Their move", cause,
+    said ? `${mine ? vocab.winChance : "your " + vocab.winChance.toLowerCase()} ${before} → ${after}` : mine && !cause && "Your move"].filter(Boolean).join(" · ");
   line.append(block("swing", el("span", context), progress), el("p", sentence));
+  if (mine && said?.habit) {
+    const next = el("p", el("b", "Next game: "), said.habit[0]!.toLowerCase() + said.habit.slice(1));
+    next.className = "rv-habit";
+    line.append(next);
+  }
   return line;
 }
 
@@ -164,8 +166,7 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
   let navigated = false;
   let played = false;
   const revealed = new Set<number>();
-  // Worked out when a move is first shown, before any practice answer is filtered out of it.
-  const reasons = new Map<number, string | null>();
+  /** The better move is a practice answer that has not been shown yet. */
   let conceal = false;
   let visible: ReviewedMove | undefined;
 
@@ -187,25 +188,25 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
       return stop < 0 ? line : line.slice(0, stop);
     };
     const hideBest = !conceal && !revealed.has(move.ply) && move.best && leaks(move.best.san);
-    const hideReply = conceal || beforePuzzle || (move.reply && !revealed.has(move.ply) && leaks(move.reply.san));
+    // What the move allowed may be shown before the practice. Unless seeing that threat is the exercise.
+    const threatened = conceal && (!move.best || protectedMoves.get(move.ply)?.threat);
+    const hideReply = threatened || beforePuzzle || (move.reply && !revealed.has(move.ply) && leaks(move.reply.san));
     return {
       ...move,
-      note: conceal || beforePuzzle || move.note && leaks(move.note) ? null : move.note,
-      best: hideBest ? null : move.best,
-      bestLine: hideBest ? [] : safeLine(move.bestLine),
+      note: threatened || beforePuzzle || move.note && leaks(move.note) && !conceal ? null : move.note,
+      best: conceal || hideBest ? null : move.best,
+      bestLine: conceal || hideBest ? [] : safeLine(move.bestLine),
       reply: hideReply ? null : move.reply,
       replyLine: hideReply ? [] : safeLine(move.replyLine),
     };
   }
   let playback: number | undefined;
-  /** The player's own mistake as a replay, when it has a point to show. */
+  /** The player's own mistake as a replay. Without the better move while that is still a practice answer. */
   let story: Beat[] | null = null;
-  let beat = -1;
-  let telling = 0;
   let resume: (() => void) | undefined;
 
   const back = link("← Games", withList("/games", params));
-  const opening = el("span", game.opening || vocab.review);
+  const opening = el("span", game.opening && game.opening !== "Unknown opening" ? game.opening : vocab.review);
   opening.title = opening.textContent!;
   const top = block("top", back, opening, el("strong", resultLabel[game.result]));
   const help = block("info", el("span", "Drag a piece to explore"), guide());
@@ -244,9 +245,41 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
   switcher.setAttribute("role", "group");
   switcher.setAttribute("aria-label", "Board position");
   const state = block("position", position, switcher);
-  const play = button("", () => story ? toggleStory() : playLine(played));
-  play.classList.add("rv-play");
+  const play = button("", () => {
+    if (story) player.toggle(); else playLine(played);
+    revealBoard();
+  });
   const variation = block("variation");
+  const player = storyPlayer({
+    stage, play, steps: variation,
+    say(sentence) {
+      // While the replay runs, its sentence gets the room.
+      switcher.hidden = player.running;
+      position.textContent = sentence;
+    },
+    onStep(step) {
+      const info = report!.moves[current]!;
+      const white = step.better ? info.whiteBefore : info.whiteAfter;
+      const score = step.better ? report!.moves[current - 1]?.evalAfter : info.evalAfter;
+      if (score) meter(ownerColor === "white" ? white : 100 - white, score.replace("M0", "#"));
+      explore.enable();
+    },
+    onStop(ended) {
+      rest();
+      if (!ended || !conceal) return;
+      // They have seen what it cost. Now it is their turn: back to the position, with the answer one tap away.
+      clearTimeout(playback);
+      playback = window.setTimeout(() => {
+        if (!conceal || player.running || !stage.el.isConnected) return;
+        const steps = [...variation.childNodes];
+        showBoard();
+        play.textContent = "▶ Show again";
+        position.textContent = "What would you play instead?";
+        variation.replaceChildren(...steps);
+        variation.querySelector("[aria-current]")?.removeAttribute("aria-current");
+      }, 400);
+    },
+  });
   const alternative = block("matched");
   const previous = button("‹", () => step(-1));
   const next = button("›", () => step(1));
@@ -261,6 +294,7 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
     switcher.hidden = true;
     navigated = true;
     clearTimeout(playback);
+    player.stop();
     resume = undefined;
     variation.replaceChildren();
   }, () => {
@@ -271,7 +305,7 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
   const tryMove = uiButton("Explore", () => {
     explore.open();
     revealBoard();
-  });
+  }, "quiet");
 
   function step(direction: number) {
     if (explore.active) explore.step(direction);
@@ -366,70 +400,16 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
     advance(0);
   }
 
-  function stopStory(label = "▶ Continue") {
-    telling++;
-    clearTimeout(playback);
-    play.textContent = label;
-    play.setAttribute("aria-pressed", "false");
-    // The way back to the game's own position. While the replay runs, its sentence gets the room.
-    if (beat >= 0) switcher.hidden = false;
+  /** The way back to the game's own position. */
+  function rest() {
+    switcher.hidden = false;
     before.setAttribute("aria-pressed", "false");
     after.setAttribute("aria-pressed", "false");
   }
 
-  function toggleStory() {
-    if (play.getAttribute("aria-pressed") === "true") stopStory();
-    else void tell(beat + 1 < story!.length ? beat + 1 : 0);
-  }
-
-  /** Play the replay from one step on. A step chosen by hand is shown alone, so there is time to look. */
-  async function tell(index: number, alone = false) {
-    const beats = story!;
-    if (!variation.childElementCount) variation.replaceChildren(...beats.map(({ move, better }, i) => {
-      const number = move.before.split(" ")[5];
-      const start = i === 0 || better && !beats[i - 1]!.better;
-      const chip = button((move.color === "w" ? number + ". " : start ? number + "… " : "") + move.san, () => void tell(i, true));
-      chip.className = "mk-step";
-      chip.dataset.better = String(better);
-      return chip;
-    }));
-    stopStory();
-    const turn = telling;
-    if (!alone) {
-      play.textContent = "Pause";
-      play.setAttribute("aria-pressed", "true");
-    }
-    for (let i = index; i < beats.length; i++) {
-      const step = beats[i]!, chip = variation.children[i] as HTMLElement;
-      beat = i;
-      variation.querySelector("[aria-current]")?.removeAttribute("aria-current");
-      chip.setAttribute("aria-current", "step");
-      variation.scrollLeft = chip.offsetLeft + chip.offsetWidth - variation.clientWidth;
-      switcher.hidden = !alone;
-      position.textContent = step.say;
-      stage.clear();
-      if (stage.fen !== step.move.before) stage.set(step.move.before);
-      await stage.play(step.move, true, 360);
-      if (turn !== telling || !body.contains(board)) return;
-      for (const mark of step.marks) stage.mark(mark);
-      const info = report!.moves[current]!;
-      const white = step.better ? info.whiteBefore : info.whiteAfter;
-      const score = step.better ? report!.moves[current - 1]?.evalAfter : info.evalAfter;
-      if (score) meter(ownerColor === "white" ? white : 100 - white, score.replace("M0", "#"));
-      explore.enable();
-      if (alone) break;
-      // Long enough to read the sentence and find it on the board.
-      await new Promise<void>(resolve => { playback = window.setTimeout(resolve, Math.max(1500, 700 + step.say.length * 38)); });
-      if (turn !== telling || !body.contains(board)) return;
-    }
-    if (!alone || beat === beats.length - 1) stopStory("▶ Show again");
-  }
-
   function showBoard(reverse?: Move) {
-    stopStory();
-    beat = -1;
+    clearTimeout(playback);
     resume = undefined;
-    variation.replaceChildren();
     const move = moves[current];
     const info = visible;
     const compare = !!move && !played;
@@ -460,13 +440,22 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
     if (info) stage.badge(info.to, info.grade);
     if (!conceal && played && info?.reply) stage.arrow(info.reply.from, info.reply.to, "threat");
     const suggestion = conceal ? null : played ? info?.reply : info?.best;
-    story = !conceal && info && report && info.color === ownerColor && marked(info.grade) ? mistakeStory(info) : null;
+    const mistake = info && report && info.color === ownerColor && marked(info.grade);
+    const raw = report?.moves[current];
+    // What is hidden is cut from the lines, so only the choice between the two halves needs the whole move.
+    const told = mistake ? mistakeStory(conceal ? raw! : info) : null;
+    // Before the practice only the first half is told: your move and what it allowed.
+    story = conceal ? told && told.length > 1 && info?.reply ? told.filter(beat => !beat.better).slice(0, info.replyLine.length + 1) : null
+      : told ?? (mistake ? quietStory(info, threat(info, "your")) : null);
+    if (story && story.length < 2) story = null;
+    player.load(story, told || conceal ? "▶ Show why" : "▶ Show better move");
     alternative.hidden = !!story || !played || conceal || !info?.best;
     alternative.textContent = !alternative.hidden && info?.best ? "Best move · " + info.best.san : "";
     play.hidden = !suggestion && !story;
+    // The first half has its own look: it is their move, and no answer.
+    play.className = "control " + (conceal ? "rv-cause" : "rv-play");
     play.dataset.reply = String(played && !story);
-    if (!story) play.removeAttribute("aria-pressed");
-    play.textContent = story ? "▶ Show why" : suggestion ? (played ? "▶ Best reply · " : "▶ Best move · ") + suggestion.san : "";
+    if (!story) play.textContent = suggestion ? (played ? "▶ Best reply · " : "▶ Best move · ") + suggestion.san : "";
     const white = info ? (compare ? info.whiteBefore : info.whiteAfter) : report?.moves[0]?.whiteBefore;
     const score = compare ? report?.moves[current - 1]?.evalAfter : info?.evalAfter;
     if (white === undefined || !score) explore.evaluate();
@@ -478,25 +467,27 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
     const exercise = raw?.color === ownerColor && saved
       ? practiceAt(saved.practiceMoments ?? saved.moments, raw.ply, raw.fenBefore, raw.uci) : undefined;
     conceal = !revealed.has(current) && protectedMoves.has(current);
-    if (raw && !reasons.has(raw.ply)) reasons.set(raw.ply, why(raw, ownerColor));
-    const info = visible = raw && withoutAnswers({ ...raw, note: reasons.get(raw.ply) ?? null });
+    const info = visible = raw && withoutAnswers(raw);
+    // Worked out from what may be shown, so the words cannot tell more than the board does.
+    const said = !info ? null : conceal ? teaser(raw!, info, ownerColor) : explain(info, ownerColor);
     played = actual || !moves[current];
     showBoard(reverse);
     const summary = report?.summary;
     const rank = moments.indexOf(current);
     const savedMove = exercise?.moment;
-    const label = savedMove && info && marked(info.grade) ? gradedMistakeLabel(savedMove.kind, info.grade) : undefined;
-    const counter = summary ? mistakeCounter(summary.moves, current) : "Checking moves…";
-    const description = caption(moves[current], info, ownerColor, counter, label, conceal);
+    const cause = savedMove && info && marked(info.grade) ? gradedMistakeLabel(savedMove.kind, info.grade).split(" · ")[1] : undefined;
+    const biggest = summary && summary.moves.length > 1 && current === summary.biggest;
+    const counter = summary ? mistakeCounter(summary.moves, current) + (biggest ? ", the biggest" : "") : "Checking moves…";
+    const description = caption(moves[current], info, ownerColor, counter, said, cause);
     // A terminal draw note already explains how the game ended.
-    const drawExplained = !conceal && game.result === "draw" && info?.note && !info.reply;
+    const drawExplained = !conceal && game.result === "draw" && said && !info?.reply;
     if (current === moves.length - 1 && !drawExplained) {
       const result = ending(game.result, game.termination) + ".";
       const note = description.querySelector("p");
       if (note) note.append(note.textContent ? " " : "", result);
       else description.append(el("p", result));
     }
-    const drill = block("drill");
+    const drill = block("drill"), more = block("actions");
     if (rank >= 0 || exercise?.moment || (!saved && raw?.lesson)) {
       const action = exercise?.action ?? button("Retry loading practice positions", () => location.reload());
       if (action instanceof HTMLAnchorElement) {
@@ -508,31 +499,35 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
         if (next !== undefined && next !== current) url.searchParams.set("nextPly", String(next));
         action.href = withList(url.pathname + url.search, params);
       }
-      drill.append(action);
+      // Why a position is not for practice helps nobody here.
+      if (action.matches("a, button")) drill.append(action);
     }
-    const actions = block("actions");
-    if (game.result === "loss" && saved && info?.color === ownerColor && (rank >= 0 || exercise?.moment)) {
-      const query = new URLSearchParams({ view: "moment", game: game.gameId, ply: String(current), hash: saved.game.pgnHash });
-      drill.append(link("Open lesson", "/analysis?" + query, "review-link"));
+    if (story || info?.best) {
+      if (played) description.append(alternative);
+      drill.append(play);
+    } else if (info && raw?.best === null && !conceal) {
+      description.append(block("matched", "Best move · " + info.san));
     }
-    if (drill.childElementCount) description.append(drill);
-    if (conceal && info?.best) {
-      const told = raw && mistakeStory(raw);
-      actions.append(uiButton(told ? "▶ Show why" : "Show best move", () => {
+    if (drill.childElementCount) description.append(drill, variation);
+    if (conceal && raw?.best) {
+      more.append(uiButton("Show better move", () => {
+        const first = !!story;
         revealed.add(current);
         notes?.update(revealed);
         present();
         play.focus({ preventScroll: true });
-        if (story) toggleStory();
+        revealBoard();
+        if (!story) return;
+        if (first) void player.show(story.findIndex(beat => beat.better));
+        else player.toggle();
       }, "quiet"));
-    } else if (story || info?.best) {
-      if (played) description.append(alternative);
-      actions.append(play);
-    } else if (info && raw?.best === null && !conceal) {
-      description.append(block("matched", "Best move · " + info.san));
     }
-    if (!new Chess(stage.fen).isGameOver()) actions.append(tryMove);
-    if (actions.childElementCount) description.append(actions, variation);
+    if (!new Chess(stage.fen).isGameOver()) more.append(tryMove);
+    if (game.result === "loss" && saved && info?.color === ownerColor && (rank >= 0 || exercise?.moment)) {
+      const query = new URLSearchParams({ view: "moment", game: game.gameId, ply: String(current), hash: saved.game.pgnHash });
+      more.append(link("Open lesson", "/analysis?" + query, "review-link"));
+    }
+    if (more.childElementCount) description.append(more);
     text.replaceChildren(description);
     previous.disabled = current === -1;
     next.disabled = current === moves.length - 1;
@@ -582,7 +577,10 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
   });
   let touch: PointerEvent | undefined;
   stage.el.onpointerdown = event => {
-    if (event.defaultPrevented) clearTimeout(playback);
+    if (event.defaultPrevented) {
+      clearTimeout(playback);
+      if (player.running) player.toggle();
+    }
     else if (event.pointerType === "touch" && event.isPrimary && !document.documentElement.hasAttribute("data-drawing")) touch = event;
   };
   stage.el.onpointerup = event => {
@@ -648,7 +646,7 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
       labels.children[0]!.append(counts(result.white));
       labels.children[1]!.append(counts(result.black));
       chart = advantage(result, go, revealBoard);
-      graph.replaceChildren(block("legend", el("b", "Played game"), el("span", vocab.winChance), chart.readout), chart.area);
+      graph.replaceChildren(block("legend", el("b", vocab.winChance), chart.readout), chart.area);
       result.moves.forEach((move, i) => {
         const step = moveButtons[i]!;
         step.tabIndex = -1;
@@ -656,11 +654,14 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
         step.title = gradeTitle(move);
         step.setAttribute("aria-label", `${move.moveNumber} ${move.color} ${move.san}, ${step.title}`);
       });
-      // Open on the move every page leads with: the primary lesson, else the biggest mistake.
+      // Open on the primary lesson, else the biggest mistake.
       const legacy = /^#moment-(\d+)$/.exec(location.hash);
       const oldMoment = legacy && saved ? (saved.practiceMoments ?? saved.moments)
         .toSorted((a, b) => a.ply - b.ply)[Number(legacy[1]) - 1]?.ply : undefined;
-      if (!navigated) current = start ? -1 : requested ?? oldMoment ?? result.summary.primary ?? result.summary.biggest ?? 0;
+      const lead = [result.summary.primary, ...result.summary.ranked].filter(ply => ply !== null);
+      // A mistake with nothing to point at teaches nothing, so the biggest one with a reason goes first.
+      const told = () => lead.find(ply => explain(result.moves[ply]!, ownerColor)?.habit);
+      if (!navigated) current = start ? -1 : requested ?? oldMoment ?? told() ?? lead[0] ?? 0;
       if (!explore.active) present(undefined, navigated ? played : params.get("position") === "played");
       else chart.show(current, !played);
     },

@@ -45,14 +45,14 @@ it("uses the position after the catalog trigger and skips duplicates and broken 
   ]);
 });
 
-it("accepts a single answer strictly before five seconds, even if a frame runs late", () => {
-  const turn = blitzTurn(puzzle, 100);
+it("accepts a single answer strictly before the time is up, even if a frame runs late", () => {
+  const turn = blitzTurn(puzzle, 100, 5000);
   expect(turn.submit(500)).toBeUndefined();
   expect(turn.remaining(5099)).toBe(1);
   expect(turn.submit(5099, "c2b2")?.result).toBe("correct");
   expect(turn.submit(5099, "c2b2")).toBeUndefined();
   for (const delay of [5100, 8000]) {
-    const late = blitzTurn(puzzle, 100);
+    const late = blitzTurn(puzzle, 100, 5000);
     expect(late.submit(delay, "c2b2")?.result).toBe("timeout");
     expect(late.submit(delay + 1)).toBeUndefined();
   }

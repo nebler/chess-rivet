@@ -2,6 +2,7 @@ import type { RawAccess } from "rivetkit/db";
 import { leadInMoves } from "./drills.ts";
 import type { BlitzCandidate, BlitzProfile, BlitzPuzzle } from "../../puzzles/blitz.ts";
 import { eligible } from "../../puzzles/eligible-sql.ts";
+import { wasWinning } from "../../puzzles/eligibility.ts";
 
 /** The actor's database is player-scoped. Only use the active review of each current PGN. */
 export async function blitzProfile(sql: RawAccess, profileId: string): Promise<BlitzProfile> {
@@ -15,7 +16,7 @@ export async function blitzProfile(sql: RawAccess, profileId: string): Promise<B
         AND r.profile_id = ? AND r.review_committed_at IS NOT NULL
     )
     SELECT g.game_id, g.time_class, g.color, g.opponent, g.result,
-      m.pgn_hash, m.ply, m.moment_id, m.fen, m.move_number, m.played_san, m.best_uci, m.motif, (${eligible}) AS trainable,
+      m.pgn_hash, m.ply, m.moment_id, m.fen, m.move_number, m.played_san, m.best_uci, m.best_san, m.evidence_json, m.motif, (${eligible}) AS trainable,
       EXISTS (SELECT 1 FROM json_each(g.insights_json) i
         WHERE json_extract(i.value, '$.kind') = 'time-pressure'
         AND json_extract(i.value, '$.ply') = m.ply) AS pressure
@@ -36,6 +37,7 @@ export async function blitzProfile(sql: RawAccess, profileId: string): Promise<B
     }
     if (group !== "blitz" || !row.trainable) continue;
     if (String(row.fen).split(" ")[1] !== (row.color === "white" ? "w" : "b")) continue;
+    if (!wasWinning({ fen: String(row.fen), playedSan: String(row.played_san), bestSan: String(row.best_san), evidence: JSON.parse(String(row.evidence_json)) })) continue;
     own.push({
       outcome: row.result as BlitzCandidate["outcome"],
       gameId: String(row.game_id), pgnHash: String(row.pgn_hash),

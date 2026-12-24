@@ -539,7 +539,7 @@ it("compares adjacent windows in one rated time class and targets eligible posit
       const fixture = game(String(i), `2026-11-${20 + i}T12:00:00Z`);
       const record: ImportedGame = type === "rematch" ? fixture : { ...fixture,
         provider: "chesscom", rated: type !== "unrated", timeClass: type === "blitz" ? "blitz" : "rapid" };
-      const sample = moment(record, profileId, { kind: "blunder", motif: ["fork"] });
+      const sample = moment(record, profileId, { kind: "blunder", motif: ["fork"], fen: `6k1/5ppp/8/8/8/${i + 1}P${6 - i}/5PPP/4R1K1 w - - 0 23` });
       await commit(store, record, profileId, i === 0 ? [] : [{ ...sample, evidence: { ...sample.evidence,
         bestLine: [{ uci: "d2d4", san: "d4", from: "d2", to: "d4", fen: "fixture" }], tacticalLesson: true } }]);
     }
@@ -548,6 +548,9 @@ it("compares adjacent windows in one rated time class and targets eligible posit
     expect(result.lastGames).toMatchObject({ gamesReviewed: 1, moments: 1 });
     expect(result.previous).toMatchObject({ gamesReviewed: 1, moments: 0 });
     expect(result.practiceTargets).toEqual({ fork: "rematch:1:ply:0" });
+    // Once it is solved, the button on Progress does not send the player back to it the same day.
+    await sql.execute("UPDATE drills SET generation=1, streak=2, due_at=? WHERE moment_id='rematch:1:ply:0'", now);
+    expect((await getPlayerProgress(sql, { ...settings, selection: "rapid" })).practiceTargets).toEqual({});
     expect((await getPlayerProgress(sql, { ...settings, selection: "rematch" })).totals.gamesReviewed).toBe(1);
   } finally { await sql.close(); }
 });

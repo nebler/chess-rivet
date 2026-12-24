@@ -8,6 +8,28 @@ import { saveDailySet } from "../../src/puzzles/daily.ts";
 import { migrateBankSchema } from "../../src/actors/bank/schema.ts";
 import { DAY } from "../../src/domain/recall.ts";
 
+/** One missed mate from the player's own game. */
+async function ownMistake(sql: ReturnType<typeof open>) {
+  const fen = "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 23";
+  const board = new Chess(fen);
+  const { from, to, san, lan, after } = board.move("Re8#");
+  const bestLine = [{ from, to, san, uci: lan, fen: after }];
+  const empty = { cpBefore: 100, cpAfter: -200, mateBefore: 1, mateAfter: null, classifierVersion: "fixture" };
+  await sql.execute(`INSERT INTO games
+    (game_id, provider, external_id, pgn_hash, pgn, played_at, color, result, termination,
+     rated, time_control, my_rating, opponent_rating, opponent, opening, url, imported_at)
+    VALUES ('g', 'chesscom', 'g', 'hash', '*', 1, 'white', 'loss', 'checkmate',
+      1, '600', 700, 700, 'Rival', 'Italian Game', '', 1)`);
+  await sql.execute(`INSERT INTO moments
+    (moment_id, revision_id, game_id, pgn_hash, profile_id, ply, move_number, kind, tags, pattern_key,
+     before_win, after_win, drop_points, fen, played_uci, played_san, best_uci, best_san, evidence_json,
+     motif, phase, side)
+    VALUES ('m', 'v', 'g', 'hash', 'profile', 44, 23, 'blunder', '[]', 'm',
+      100, 30, 70, ?, 'e1e2', 'Re2', 'e1e8', 'Re8#', ?, '["backRankMate","mateIn1"]', 'endgame', 'attack')`,
+    fen, JSON.stringify({ ...empty, bestLine, punishLine: [] }));
+  return bestLine;
+}
+
 it("resumes a catalog line and records one result across concurrent and repeated deliveries", async () => {
   vi.stubEnv("CHESS_PUZZLES_DIR", fileURLToPath(new URL("./fixtures", import.meta.url)));
   const sql = open(":memory:");
@@ -52,23 +74,7 @@ it("records a hinted own mistake once and preserves its scheduled retry and game
   const sql = open(":memory:");
   try {
     await migrateBankSchema(sql);
-    const fen = "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 23";
-    const board = new Chess(fen);
-    const { from, to, san, lan, after } = board.move("Re8#");
-    const bestLine = [{ from, to, san, uci: lan, fen: after }];
-    const empty = { cpBefore: 100, cpAfter: -200, mateBefore: 1, mateAfter: null, classifierVersion: "fixture" };
-    await sql.execute(`INSERT INTO games
-      (game_id, provider, external_id, pgn_hash, pgn, played_at, color, result, termination,
-       rated, time_control, my_rating, opponent_rating, opponent, opening, url, imported_at)
-      VALUES ('g', 'chesscom', 'g', 'hash', '*', 1, 'white', 'loss', 'checkmate',
-        1, '600', 700, 700, 'Rival', 'Italian Game', '', 1)`);
-    await sql.execute(`INSERT INTO moments
-      (moment_id, revision_id, game_id, pgn_hash, profile_id, ply, move_number, kind, tags, pattern_key,
-       before_win, after_win, drop_points, fen, played_uci, played_san, best_uci, best_san, evidence_json,
-       motif, phase, side)
-      VALUES ('m', 'v', 'g', 'hash', 'profile', 44, 23, 'blunder', '[]', 'm',
-        100, 30, 70, ?, 'e1e2', 'Re2', 'e1e8', 'Re8#', ?, '["backRankMate","mateIn1"]', 'endgame', 'attack')`,
-      fen, JSON.stringify({ ...empty, bestLine, punishLine: [] }));
+    const bestLine = await ownMistake(sql);
     await sql.execute(`INSERT INTO moments
       SELECT 'other', revision_id, game_id, pgn_hash, profile_id, ply, move_number, kind, tags, pattern_key,
         before_win, after_win, drop_points, fen, played_uci, played_san, best_uci, best_san, evidence_json,
@@ -104,10 +110,10 @@ it("records a hinted own mistake once and preserves its scheduled retry and game
     expect(await store.next(now(), "profile")).toMatchObject({ assignment: { source: "lichess" }, completed: 1 });
     let at = now();
     const ownCount = async () => (await sql.execute("SELECT id FROM puzzle_daily_items WHERE source='own'")).length;
-    for (const days of [1, 1, 3, 7]) {
+    for (const days of [1, 3, 7]) {
       const before = await ownCount();
       at += days * DAY;
-      await store.next(at - 1, "profile");
+      await store.next(new Date(at).setHours(0, 0, 0, 0) - 1, "profile");
       expect(await ownCount()).toBe(before);
       await store.next(at, "profile");
       expect(await ownCount()).toBe(before + 1);
@@ -118,6 +124,25 @@ it("records a hinted own mistake once and preserves its scheduled retry and game
     const fixed = await ownCount();
     await store.next(at + 30 * DAY, "profile");
     expect(await ownCount()).toBe(fixed);
+  } finally {
+    await sql.close();
+    vi.unstubAllEnvs();
+  }
+});
+
+it("gives an untouched Lichess place to the player's own mistake once their game is checked", async () => {
+  vi.stubEnv("CHESS_PUZZLES_DIR", fileURLToPath(new URL("./fixtures", import.meta.url)));
+  const sql = open(":memory:"), now = Date.UTC(2026, 11, 2, 12);
+  try {
+    await migrateBankSchema(sql);
+    const store = new DrillStore(sql);
+    const early = await store.next(now, "profile");
+    expect(early).toMatchObject({ total: 1, assignment: { source: "lichess" } });
+    await ownMistake(sql);
+    expect(await store.next(now, "profile")).toMatchObject({ total: 1, completed: 0, assignment: { source: "own", context: { momentId: "m" } } });
+    // Another tab still shows the puzzle that made room.
+    expect(await store.submit({ assignmentId: early.assignment!.id, attemptId: "late", move: "e1a5", square: null, step: 0 },
+      () => now, async () => ({ status: "indeterminate" }))).toEqual({ status: "expired" });
   } finally {
     await sql.close();
     vi.unstubAllEnvs();

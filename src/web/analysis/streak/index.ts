@@ -1,5 +1,6 @@
 import { cause, lessonLink, mistakeLabel, noTurningPoints, vocab } from "../../vocab.ts";
 import { Chess, type Square } from "chess.js";
+import { costOf } from "../../../domain/reason.ts";
 import type { Story, StoryKind } from "../../../server/analysis/story.ts";
 import type { StreakGameResult } from "../../../server/analysis/streak-game.ts";
 import type { StreakLoss, StreakSelection } from "../../../server/analysis/streak.ts";
@@ -201,7 +202,10 @@ export const view: AnalysisView<Pick<AnalysisContext, "open" | "api">> = {
         const target = story?.focus.target;
         const attacker = story?.focus.move?.from;
         const piece = attacker && new Chess(d.fen).get(attacker);
-        const reason = story?.focus.kind === "capture" && target && piece && story.cost.at === 0
+        // The review's words for the piece the board marks, so both pages tell one story.
+        const cost = story && costOf(d.fen, d.san, d.reply, "your");
+        const marked = story?.cost.piece?.square ?? target?.square;
+        const reason = cost && (!marked || cost.target === marked) ? cost.text : story?.focus.kind === "capture" && target && piece && story.cost.at === 0
           ? `Their ${pieceName(piece.type)} on ${attacker} can take your ${pieceName(target.type)} on ${target.square}.`
           : story ? practiceHeadline(story.headline, d.bestSan, d.san) : rule(d.classification.cause, d);
         const label = story?.lesson ? mistakeLabel(story.lesson, story.ply, done.get(loss.gameId)?.summary) : story ? storyGroup[groupOf(story)] : causeName[d.classification.cause];

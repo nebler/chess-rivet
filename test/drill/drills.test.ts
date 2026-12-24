@@ -33,10 +33,11 @@ it("returns the same receipt under concurrent retries and after reopening SQLite
       store.submit(input, () => 1, judge),
     ]);
     expect(results[0]).toMatchObject({ status: "graded", clean: true });
-    expect(results[0]).not.toHaveProperty("dueAt");
+    // The player is told when it comes back.
+    expect(results[0]).toMatchObject({ dueAt: 3 * 86_400_000 + 1 });
     expect(results[1]).toEqual(results[0]);
     expect(await sql.execute("SELECT streak, generation, due_at FROM drills"))
-      .toEqual([{ streak: 1, generation: 1, due_at: 1 }]);
+      .toEqual([{ streak: 2, generation: 1, due_at: 1 }]);
     expect(await sql.execute("SELECT id FROM drill_attempts")).toEqual([{ id: "attempt" }]);
     await sql.close();
     sql = open(file);
@@ -134,14 +135,30 @@ it("grades the named square separately from the move and probes a surviving capt
   expect(await judgeMove(reviewed, { ...input, square: "b2" }, { evaluate, defaultProfileFingerprint: "current" }))
     .toMatchObject({ status: "graded", movePassed: true, squarePassed: false, candidateLine: [{ san: "Qb2" }] });
   expect(evaluate).not.toHaveBeenCalled();
-  await judgeMove(reviewed, { ...input, square: "a2" }, { evaluate, defaultProfileFingerprint: "different" });
-  expect(evaluate).toHaveBeenCalled();
+  // The engine was updated since the review: the app's own answer still passes, and other moves still get a grade.
+  expect(await judgeMove(reviewed, { ...input, square: "a2" }, { evaluate, defaultProfileFingerprint: "different" }))
+    .toMatchObject({ status: "graded", movePassed: true, squarePassed: true });
+  expect(evaluate).not.toHaveBeenCalled();
   expect(await judgeMove(position, { ...input, square: "b2" }, { evaluate }))
     .toMatchObject({ status: "graded", movePassed: true, squarePassed: false, threatenedSquare: "a2" });
   expect(await judgeMove(position, { ...input, move: "e1f1", square: "a2" }, { evaluate }))
     .toMatchObject({ status: "graded", movePassed: false, squarePassed: true });
   expect(evaluate).toHaveBeenCalledWith(expect.objectContaining({ searchMove: "a8a2", history: ["e1f1"], lane: "judge" }));
 });
+
+it("still grades positions reviewed with an older engine", async () => {
+  const engine = createEngineService();
+  try {
+    const position: DrillPosition = {
+      fen: new Chess().fen(), ply: 0, pgn: "*", kind: "mistake", fingerprint: "an older engine",
+      evidence: { bestLine: [], punishLine: [], cpBefore: 0, cpAfter: 0, mateBefore: null, mateAfter: null, classifierVersion: "fixture" },
+    };
+    expect(await judgeMove(position, { assignmentId: "a", attemptId: "b", move: "e2e4", square: null }, engine))
+      .toMatchObject({ status: "graded", movePassed: true });
+  } finally {
+    await engine.close();
+  }
+}, 30_000);
 
 it("accepts a stable conversion above 90 even when more than five points below mate", async () => {
   const fen = "k7/8/2K5/2Q5/8/8/8/8 w - - 0 1";
@@ -159,7 +176,11 @@ it("accepts a stable conversion above 90 even when more than five points below m
   expect(evaluate).toHaveBeenCalledWith(expect.objectContaining({ searchNodes: RECHECK_NODES }));
   const unstable = async (request: EngineEvalRequest) => request.searchNodes === RECHECK_NODES && request.searchMove
     ? { cp: 580, mate: false, pv: [request.searchMove] } : evaluate(request);
-  expect(await judgeMove(position, input, { evaluate: unstable })).toEqual({ status: "indeterminate" });
+  // One search says it holds and a deeper one says just short of it: too close to call it a mistake.
+  expect(await judgeMove(position, input, { evaluate: unstable })).toMatchObject({ status: "graded", movePassed: true });
+  const mated = async (request: EngineEvalRequest) => request.searchNodes === RECHECK_NODES && request.searchMove
+    ? { cp: -9999, mate: true, pv: [request.searchMove] } : evaluate(request);
+  expect(await judgeMove(position, input, { evaluate: mated })).toMatchObject({ status: "graded", movePassed: false });
 });
 
 it("grades an exact conversion with the same verdict source as its review", async () => {

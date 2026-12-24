@@ -55,37 +55,39 @@ try {
     await p.goto(base);
     await p.waitForSelector(".cs-lead [data-act=test]");
     // Engine checks settle in the background; wait for the confirmed count.
-    await p.waitForFunction(() => /confirmed miss/.test(document.querySelector(".cs-why")?.textContent ?? ""));
+    await p.waitForFunction(() => /mistake/.test(document.querySelector(".cs-why")?.textContent ?? "") &&
+      /confirmed miss/.test(document.querySelector(".cs-check-note")?.textContent ?? "") &&
+      !/checking more/.test(document.querySelector(".cs-check-note").textContent));
     const lead = await p.$eval(".cs-lead", (e) => e.innerText);
-    // Confirmed, goal-relevant evidence leads: the stalemate drawn from a winning position.
-    assert.match(lead, /Can you finish the win/);
-    assert.match(lead, /Finish the win/i);
-    assert.match(lead, /confirmed miss/);
+    // Confirmed evidence leads, and pieces lost for free come before the drawn win.
+    assert.match(lead, /Goal: Keep your pieces/);
+    assert.match(lead, /1 mistake in your games/);
     // The test never shows the answer on the home.
     assert.doesNotMatch(lead, /Qe8|Kf6/);
     // Why this lesson, from evidence only.
     const why = await p.$eval(".cs-why", (e) => e.innerText);
-    assert.match(why, /1 confirmed miss/);
+    assert.match(why, /1 mistake/);
     // Goals: each one shows what the games contain, examples are never counted as misses.
     const goals = await p.$$eval(".cs-goal", (list) =>
       list.map((g) => ({ id: g.dataset.goal, text: g.innerText || g.textContent })),
     );
-    // The lead's goal first, then by confirmed misses: 2 tactics, 1 unconfirmed endgame miss. London is for later, folded away.
+    // The lead's goal first, then by mistakes: 2 tactics, 1 stalemate, 1 unconfirmed endgame miss. London is for later, folded away.
     assert.deepEqual(
       goals.map((g) => g.id),
-      ["finish", "convert", "endgame", "london"],
+      ["convert", "finish", "endgame", "london"],
     );
-    assert.match(goals[1].text, /2 confirmed misses/);
+    assert.match(goals[0].text, /2 mistakes/);
+    assert.match(goals[1].text, /1 mistake/);
     assert.match(goals[2].text, /1 missed chance/);
-    assert.doesNotMatch(goals[2].text, /confirmed/);
+    assert.doesNotMatch(goals[2].text, /mistake/);
     const london = goals.find((g) => g.id === "london");
     assert.ok(london, "London goal kept");
     assert.equal(await p.$eval(".cs-later", node => node.open), false);
     assert.ok(await p.$('.cs-later .cs-goal[data-goal="london"]'));
     assert.doesNotMatch(london.text, /miss/i, "an example is not a miss: " + london.text);
     assert.match(london.text, /1 position/);
-    assert.equal(await p.$('.cs-goal[data-goal="finish"] [data-act="goal-games"]'), null);
-    assert.match(goals[0].text, /featured above/);
+    // A goal that does not lead offers its own position from the games.
+    assert.ok(await p.$('.cs-goal[data-goal="finish"] [data-act="goal-games"]'));
     // Guided study for each goal, one tap away.
     assert.ok(await p.$('.cs-goal[data-goal="london"] [data-guide]'), "London study reachable");
     assert.ok(await p.$('.cs-goal[data-goal="finish"] [data-guide]'), "Finishing study reachable");

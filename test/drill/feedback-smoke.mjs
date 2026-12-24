@@ -19,7 +19,7 @@ const chrome = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Conte
 const fen = "7k/5Q2/6K1/8/8/8/8/8 w - - 0 1";
 const { end } = playLine(new Chess(fen), ["f7e6"]);
 const bestLine = playLine(new Chess(fen), ["f7f8"]).steps;
-const now = () => Date.UTC(2026, 11, 2, 12);
+const started = Date.now(), now = () => started;
 const token = "feedback-smoke-token";
 const examples = [
   { profile: "phone", width: 390, height: 844, move: "f7e8", san: "Qe8#", passed: true },
@@ -93,54 +93,32 @@ try {
     const receipt = await (await pending).json();
     assert.equal(receipt.status, "graded");
     assert.equal(receipt.movePassed, passed);
-    // The played-out result comes first. The move comparison opens from it.
-    await page.waitForSelector(".line-footer .button-primary");
-    assert.equal(await page.$eval(".line-prompt h2", n => n.textContent), passed ? "Checkmate" : "Stalemate");
-    assert.match(await page.$eval(".line-prompt p", n => n.textContent), passed ? /Solved without help.*you played Qe6/ : /game ends after Qe6/);
-    if (passed) assert.deepEqual(await page.$$eval(".line-path button", nodes => nodes.map(n => n.textContent)), [san]);
-    else assert(await page.$$eval(".line-prompt > .line-actions button", nodes => nodes.some(n => n.textContent === "Try again")));
-    assert(await page.$eval(".line-footer .button-primary", n => n.getBoundingClientRect().bottom <= innerHeight));
-    await page.screenshot({ path: join(output, `result-${width}.png`), fullPage: true });
-    await page.evaluate(() => [...document.querySelectorAll(".line-footer button")].find(n => n.textContent === "Compare moves").click());
-    await page.waitForSelector(".puzzle-review");
-    const more = await page.$(".puzzle-notes summary");
-    assert(more);
-    assert(await page.$eval(".puzzle-review :is(.puzzle-primary, .puzzle-retry)", n => n.getBoundingClientRect().bottom <= innerHeight));
+    const heading = () => page.$eval(".line-prompt h2", n => n.textContent);
+    const buttons = () => page.$$eval(".line-prompt :is(button, a)", nodes => nodes.map(n => n.textContent));
     if (!passed) {
-      assert.equal(await page.$$eval(".bd-closed", nodes => nodes.length), 3);
-      assert.equal(await page.$$eval(".bd-guard", nodes => nodes.length), 3);
-      assert.match(await page.$eval(".puzzle-explanation", n => n.textContent), /draw/);
-      await page.click(".puzzle-lines button:nth-child(2)");
-      await page.waitForFunction(() => document.querySelector(".puzzle-heading").textContent === "Checkmate");
-      await page.click(".puzzle-lines button:first-child");
-      await page.waitForSelector(".bd-closed");
+      // The miss is told on the board. The answer waits until it is asked for.
+      await page.waitForSelector(".line-prompt > .line-actions .button-primary");
+      assert.equal(await heading(), "Stalemate");
+      assert.match(await page.$eval(".line-prompt p", n => n.textContent), /played this in the game too/);
+      assert.deepEqual(await buttons(), ["Try again", "Show answer"]);
+      assert.doesNotMatch(await page.$eval("#app", n => n.textContent), /Qf8/);
+      assert.match(await page.$eval(".line-due", n => n.textContent), /again tomorrow/);
+      await page.screenshot({ path: join(output, `result-${width}.png`), fullPage: true });
+      await page.click(".line-prompt > .line-actions .quiet");
     }
-    await new Promise(resolve => setTimeout(resolve, 600));
-    await page.screenshot({path:join(output, `feedback-${width}.png`),fullPage:true});
-    await more.click();
-    const feedback = await page.$eval(".puzzle-notes", (node) => node.textContent);
-    assert.match(feedback, /Qe6 stalemates/);
-    assert.match(feedback, /Qf8# gives checkmate/);
-    if (passed) {
-      assert.match(feedback, /Qe8# works/);
-      assert.equal(await page.$eval(".puzzle-replay button:last-child", (node) => node.textContent), san);
-    }
-    assert(await page.evaluate(() => document.querySelector(".puzzle-explanation").getBoundingClientRect().bottom
-      < document.querySelector(".puzzle-replay").getBoundingClientRect().top));
-    await page.screenshot({ path: join(output, `notes-${width}.png`), fullPage: true });
-    if (!passed) assert.match(await page.$eval(".puzzle-retry", n => n.href), /drills\?moment=/);
-    await page.click(".puzzle-review :is(.puzzle-primary, .puzzle-next)");
-    await page.waitForSelector(".puzzle-completed button");
-    await page.click(".puzzle-completed button");
-    await page.waitForSelector(".puzzle-review .puzzle-nemesis");
-    const study = page.waitForRequest(req => req.method()==="POST" && req.url().endsWith("/studies"));
-    await page.setRequestInterception(true);
-    page.on("request",req=>req.url().endsWith("/studies") ? req.respond({status:200, contentType:"application/json",body:'{"id":"abc"}'}) : req.continue());
-    const redirect = page.waitForNavigation();
-    await page.click(".puzzle-nemesis");
-    assert.deepEqual(JSON.parse((await study).postData()),{gameId:profile, pgnHash:"hash", ply:0});
-    await redirect;
-    assert.equal(new URL(page.url()).search, "?study=abc&line=0");
+    await page.waitForSelector(".line-footer .button-primary");
+    assert.match(await heading(), passed ? /^Checkmate/ : /^The answer · Qf8#/);
+    if (passed) await page.click(".line-again");
+    await page.waitForSelector(".line-path button");
+    assert((await page.$$eval(".line-path button", nodes => nodes.map(n => n.textContent.replace(/^\d+\. /, "")))).includes(passed ? san : "Qf8#"));
+    assert.match(await page.$eval(".line-due", n => n.textContent), passed ? /^Comes back in 3 days/ : /again tomorrow/);
+    assert.equal(await page.$$eval(".line-footer :is(button, a)", nodes => nodes.length), 1, "one way on");
+    assert(await page.$eval(".line-footer .button-primary", n => n.getBoundingClientRect().bottom <= innerHeight));
+    await page.screenshot({ path: join(output, `feedback-${width}.png`), fullPage: true });
+    await page.click(".line-footer .button-primary");
+    await page.waitForSelector(".puzzle-finish");
+    assert.match(await page.$eval(".puzzle-finish", n => n.textContent), passed ? /You solved 1 of 1 without help/ : /comes back tomorrow/);
+    await page.screenshot({ path: join(output, `done-${width}.png`), fullPage: true });
     assert.deepEqual(errors, []);
     await page.close();
   }

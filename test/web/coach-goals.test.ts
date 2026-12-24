@@ -35,6 +35,9 @@ describe("goal evidence", () => {
     const goalMiss = spotRank(spot("forking-check", "missed", true), false);
     expect(offGoalMiss).toBeGreaterThan(example);
     expect(goalMiss).toBeGreaterThan(offGoalMiss);
+    // What costs beginners most comes first, before an endgame plan and before a wing attack.
+    expect(goals.map(g => g.id)).toEqual(["convert", "finish", "endgame", "london"]);
+    expect(spotRank(spot("left-hanging", "example"), false)).toBeGreaterThan(spotRank(spot("endgame-checklist", "missed"), false));
     // Unseen positions always come before ones already answered.
     expect(spotRank(spot("central-break", "example"), false)).toBeGreaterThan(spotRank(spot("stalemate-check", "missed"), true));
   });
@@ -45,10 +48,10 @@ describe("goal evidence", () => {
     expect(whyLine(examples)).toMatch(/practice position from your games · Goal: London wing pawns$/);
     expect(whyLine(examples)).not.toMatch(/miss/);
     const mixed = [spot("forking-check", "missed", true), spot("forking-check", "missed"), spot("forking-check", "found")];
-    expect(evidenceLine(tally(mixed))).toBe("1 confirmed miss · 1 missed chance · 1 chance found · 3 positions");
+    expect(evidenceLine(tally(mixed))).toBe("1 mistake · 1 missed chance · 1 chance found · 3 positions");
     const rapid = spot("forking-check", "missed", true, "rapid");
     expect(whyLine([rapid, spot("forking-check", "missed")])).not.toContain("in blitz");
-    expect(whyLine(mixed)).toBe("Why this next · 1 confirmed miss in your games, 1 in blitz · Goal: Convert your attacks");
+    expect(whyLine(mixed)).toBe("Why this next · 1 mistake in your games, 1 in blitz · Goal: Keep your pieces");
   });
 
   it("keeps an unseen confirmed miss above a fresh example even after rotating the theme", () => {

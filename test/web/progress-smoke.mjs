@@ -15,15 +15,8 @@ const counts = (gamesReviewed, moments, byMotif = {}, legacy = 0) => ({
   gamesReviewed, moments, byMotif,
   byKind: { "missed-threat": moments - legacy, "thrown-win": 0, blunder: 0, ...(legacy ? { mistake: legacy } : {}) },
 });
-function weekly(perWeek) {
-  const monday = new Date();
-  monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7 - 77);
-  return Array.from({ length: 12 }, (_, i) => {
-    const weekStart = monday.toISOString().slice(0, 10);
-    monday.setUTCDate(monday.getUTCDate() + 7);
-    return { weekStart, ...counts(perWeek, i % 3, { fork: i % 2 }) };
-  });
-}
+const hanging = (latest, prior, size = 10) => ({ size, latest: { games: latest[0], count: latest[1] }, prior: { games: prior[0], count: prior[1] } });
+const chance = (gameId, handled) => ({ ply: 20, moveNumber: 11, san: "Nf3", theme: "hangingPiece", task: "save", handled, gameId, at: 1, opponent: "Marin" });
 const started = Date.UTC(2026, 11, 1, 12);
 const base = { playerId: "fixture", profileId: "fixture", practiceByTheme: [], weekly: [] };
 /** One fixture per game group, so the group select switches between cases. */
@@ -34,7 +27,9 @@ const fixtures = {
     totals: counts(1000, 750, { fork: 375, untagged: 200, pin: 100 }, 1),
     lastGames: { limit: games, ...counts(games, games / 2, { fork: games / 4 }, 1) },
     previous: counts(games, games, { fork: games / 2 }),
-    weekly: weekly(6),
+    ratings: [450, 470, 462, 481],
+    evidence: { windows: [hanging([10, 8], [10, 9]), hanging([30, 20], [30, 45], 30)],
+      examples: [{ original: chance("g1", false), later: chance("g2", true), opportunities: 5, handled: 3 }] },
     recurrence: [
       { theme: "fork", startedAt: started, gamesPerSide: 20, availableBefore: 40, availableAfter: 20, beforeAffected: 8, afterAffected: 3 },
       { theme: "pin", startedAt: started, gamesPerSide: 3, availableBefore: 10, availableAfter: 3, beforeAffected: 1, afterAffected: 0 },
@@ -42,10 +37,10 @@ const fixtures = {
     practiceByTheme: [{ theme: "fork", attempts: 80, clean: 60 }, { theme: "pin", attempts: 3, clean: 1 }],
   }),
   // Nothing reviewed and no puzzles yet.
-  blitz: games => ({ ...base, totals: counts(0, 0), lastGames: { limit: games, ...counts(0, 0) }, previous: counts(0, 0), recurrence: [], practiceTargets: {} }),
+  blitz: games => ({ ...base, ratings: [], evidence: { windows: [hanging([0, 0], [0, 0])], examples: [] }, totals: counts(0, 0), lastGames: { limit: games, ...counts(0, 0) }, previous: counts(0, 0), recurrence: [], practiceTargets: {} }),
   // Top theme never practiced and no puzzle target for it: generic action, no comparison claim.
   bullet: games => ({
-    ...base, practiceTargets: {}, recurrence: [],
+    ...base, practiceTargets: {}, recurrence: [], ratings: [500], evidence: { windows: [hanging([10, 12], [2, 1])], examples: [] },
     totals: counts(12, 13, { untagged: 10, pin: 3 }), lastGames: { limit: games, ...counts(12, 13, { pin: 3 }) },
   }),
   // Practiced, but too few later games to compare; not enough reviews for a prior window.
@@ -59,7 +54,6 @@ const fixtures = {
     ...base, practiceTargets: { fork: "m-fork" },
     totals: counts(40, 20, { fork: 9 }), lastGames: { limit: games, ...counts(Math.min(40, games), 10, { fork: 5 }) },
     previous: counts(Math.max(0, Math.min(games, 40 - games)), 3),
-    weekly: weekly(2),
   }),
 };
 
@@ -124,15 +118,15 @@ try {
     const hero = await text(".progress-hero");
     assert.match(hero, /Your most common mistake/);
     assert.match(hero, /Fork/);
-    assert.match(hero, /375 of 750 lessons in 1,000 rated rapid games/);
-    assert.match(hero, /In real games after practice/);
+    assert.match(hero, /375 of 750 mistakes saved from 1,000 rated rapid games/);
+    assert.match(hero, /In your games after practice/);
     assert.match(hero, /8 of 20.*3 of 20.*This mistake showed up in fewer games after practice\. 5 fewer out of 20\..*What counts 20 games each side/);
     // One plain caveat: no cause.
     assert.equal(await text(".progress-hero .practice-caveat"),
       "Counts don’t show what caused a change.");
     assert.doesNotMatch(hero, /small sample/i);
     assert.deepEqual(await page.$$eval(".progress-hero a", links => links.map(a => [a.textContent, a.getAttribute("href")])),
-      [["Practice this theme", "/drills?moment=m-fork"]]);
+      [["Practice this mistake", "/drills?moment=m-fork"]]);
     // The action sits with the theme, before the counts, in reading and keyboard order.
     assert(await page.$eval(".progress-focus", n => n.contains(document.querySelector(".progress-action"))));
 
@@ -148,15 +142,19 @@ try {
     await page.click('[data-section="method-top"] > summary');
     assert.equal(await page.$eval(".progress-hero h2", h => h.id), "progress-hero-title");
 
-    // Am I improving: the recent window against the one before it, without causal words.
-    assert.equal(await text(".progress-summary"), "30 games · 15 lessons · 0.5 per game");
-    assert.match(await text(".progress-verdict"), /^Fewer lessons per game than the previous 30 games · 1 per game then\.$/);
+    // Am I getting better: the rating as it was, and hanging pieces over the largest window both sides fill.
+    const answer = await text(".progress-answer");
+    assert.match(answer, /^Are you getting better\? Rapid rating 481 up 31 over 3 games/);
+    assert.match(answer, /Last 30 games 0\.7 per game 30 before 1\.5 per game You leave fewer pieces hanging than before\./);
+    assert.match(answer, /Since you practiced, you saved it 3 of 5 times\. Missed before · Move 11 → Got it later · Move 11/);
+    assert.equal(await page.$eval(".progress-rating svg", n => n.getAttribute("aria-label")), "Rating from 450 to 481, between 450 and 481");
+    assert(await page.evaluate(() => document.querySelector(".progress-answer").getBoundingClientRect().top <
+      document.querySelector(".progress-hero").getBoundingClientRect().top), "the answer comes first");
 
     // Every chart and table starts collapsed; the legacy kind never shows its internal name.
     const sections = await page.$$eval(".progress-disclosure", all => all.map(d => [d.dataset.section, d.open]));
-    assert.deepEqual(sections, [["types", false], ["weekly", false], ["practice", false], ["puzzles", false]]);
+    assert.deepEqual(sections, [["practice", false], ["puzzles", false]]);
     assert.doesNotMatch(await page.$eval("#app", n => n.textContent), /legacy/i);
-    assert.match(await page.$eval('[data-section="types"] tbody', n => n.textContent), /Other \(older games\)1/);
     if (phone) {
       const tall = await height();
       assert(tall < 1700, `phone page is ${tall}px tall with detail collapsed`);
@@ -165,12 +163,10 @@ try {
     await shot("progress");
 
     // Keyboard: a disclosure opens from the keyboard and keeps focus on its summary.
-    await page.focus('[data-section="weekly"] > summary');
+    await page.focus('[data-section="puzzles"] > summary');
     await page.keyboard.press("Enter");
-    assert(await page.$eval('[data-section="weekly"]', d => d.open));
-    assert.equal(await page.evaluate(() => document.activeElement?.closest("details")?.dataset.section), "weekly");
-    assert.equal(await page.$eval(".trend-bars", n => n.children.length), 12);
-    await page.select(".trend-card select", "fork");
+    assert(await page.$eval('[data-section="puzzles"]', d => d.open));
+    assert.equal(await page.evaluate(() => document.activeElement?.closest("details")?.dataset.section), "puzzles");
 
     // All practiced themes, opening on one the hero does not already show; the hero's theme stays selectable.
     assert.match(await text('[data-section="practice"] > summary'), /Before and after practice 1 more theme/);
@@ -184,34 +180,26 @@ try {
     assert.match(pin, /Before 1 of 3 · After 0 of 3.*Too few games to compare: 3 games on each side so far/);
     assert.doesNotMatch(pin, /percentage|fewer games|more games/);
 
-    // Changing the window keeps the open sections, the filters and focus on the window select.
-    await page.focus(".progress-recent select");
-    await page.select(".progress-recent select", "100");
-    await page.waitForFunction(() => document.querySelector(".progress-summary")?.textContent.startsWith("100 games"));
-    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Recent games to count");
-    assert.deepEqual(await page.$$eval(".progress-disclosure[open]", all => all.map(d => d.dataset.section)), ["weekly", "practice"]);
-    assert.equal(await page.$eval(".trend-card select", n => n.value), "fork");
-    assert.equal(await page.$eval(".practice-effect select", n => n.value), "pin");
     if (phone) await shot("progress-open");
 
     // Zero state: no comparison claims, no empty tables, one way forward.
     await group("blitz");
     assert.match(await text(".progress-hero"), /No games checked yet.*Once Chess Sense checks a finished game/);
     assert.deepEqual(await page.$$eval(".progress-hero a", links => links.map(a => a.textContent)), ["Open practice"]);
-    assert(await page.$eval(".progress-recent", n => n.hidden));
+    assert.equal(await page.$(".progress-answer"), null);
     assert.equal(await page.$(".progress-more .progress-disclosure"), null);
     await shot("progress-empty");
 
     // Unpracticed top theme without a target; uncategorized moments never lead.
     await group("bullet");
     const bullet = await text(".progress-hero");
-    assert.match(bullet, /Pin.*3 of 13 lessons in 12 rated bullet games/);
+    assert.match(bullet, /Pin.*3 of 13 mistakes saved from 12 rated bullet games/);
     assert.match(bullet, /No graded Pin puzzles yet/);
     assert.doesNotMatch(bullet, /Before|After \d|fewer|more games/);
     assert.deepEqual(await page.$$eval(".progress-hero a", links => links.map(a => a.textContent)), ["Open practice"]);
-    // Too few reviews for any window: say where comparisons start instead of "188 more reviews".
-    assert.equal(await text(".progress-verdict"),
-      "Comparisons start at 20 games: the latest 10 against the 10 before them. 12 so far.");
+    // Too few games for a comparison: one bar, no direction, and how many games are missing.
+    assert.match(await text(".progress-answer"), /Bullet rating 500 Pieces left hanging Last 10 games 1\.2 per game Play 8 more rated bullet games to see if this goes down\./);
+    assert.equal(await page.$(".progress-rating svg"), null);
     assert.equal(await page.$('[data-section="practice"]'), null);
 
     // Too few later games: counts only, no direction.
@@ -228,18 +216,11 @@ try {
     await group("rematch");
     const rematch = await text(".progress-hero");
     assert.doesNotMatch(rematch, /after practice|reviewed rated|rated (rapid|blitz|bullet|daily)/i);
-    assert.match(rematch, /9 of 20 lessons in 40 Nemesis practice games/);
+    assert.match(rematch, /9 of 20 mistakes saved from 40 Nemesis practice games/);
     assert.match(rematch, /compared with rated games only/);
-    assert.deepEqual(await page.$$eval(".progress-hero a", links => links.map(a => a.textContent)), ["Practice this theme"]);
+    assert.deepEqual(await page.$$eval(".progress-hero a", links => links.map(a => a.textContent)), ["Practice this mistake"]);
+    assert.equal(await page.$(".progress-answer"), null);
     await shot("progress-rematch");
-
-    // A window too large to compare offers the largest one that fits, and keeps focus on the window select.
-    assert.match(await text(".progress-verdict"), /^40 games: not enough for two windows of 100\. Compare the latest 10$/);
-    await page.click(".progress-window-switch");
-    await page.waitForFunction(() => document.querySelector(".progress-summary")?.textContent.startsWith("10 games"));
-    assert.equal(await page.$eval(".progress-recent select", n => n.value), "10");
-    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Recent games to count");
-    assert.match(await text(".progress-verdict"), /^More lessons per game than the previous 10 games/);
 
     if (phone) {
       // The smallest phones: the breadcrumb and filters wrap instead of overflowing.

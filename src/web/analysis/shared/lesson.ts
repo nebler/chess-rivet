@@ -172,6 +172,10 @@ export function threatBefore(fenBefore: string, reply: Move, owner: Color): Dang
       + ". Find a move that stops it." };
 }
 
+const WORTH: Record<PieceSymbol, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 99 };
+/** A capture that already paid for the piece that made it. Being taken back is no mistake, so the lesson is elsewhere. */
+export const evenTrade = (move: Move) => !!move.captured && WORTH[move.captured] >= WORTH[move.piece];
+
 export function lesson(d: MomentReplay) {
   const start = new Chess(d.fenBefore);
   const owner = start.turn();
@@ -196,6 +200,9 @@ export function lesson(d: MomentReplay) {
       tone: "good", from: played.from, targets: [target] };
     else if (existed) opening.cue = { text: "Their " + attacker + " on " + reply.from + " attacks your " + piece + " on " + target + ".",
       tone: "threat", from: reply.from, targets: [target] };
+    else if (target === played.to && evenTrade(played)) {
+      if (d.bestLine?.[0]?.san.includes("+")) opening.cue = { ...opening.cue, text: "Before you take on " + target + ", look for a check that forces a reply. Use “Try it yourself” to play it." };
+    }
     else if (target === played.to && start.attackers(target, reply.color).includes(reply.from)) {
       opening.cue = { tone: "threat", targets: [target],
         text: d.bestLine?.[0]?.san.includes("+")

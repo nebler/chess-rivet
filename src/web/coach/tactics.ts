@@ -329,7 +329,7 @@ export function candidates(moves: Move[], color: Color): Insight[] {
           fen: m.before,
           outcome,
           title,
-          question: `Which unguarded ${Opp} piece is worth the most and can be taken without an immediate recapture, mate or equal loss?`,
+          question: `Which ${Opp} piece can you take without being taken back? If there are two, pick the bigger one.`,
           answers: unique(free.filter((x) => VALUE[x.captured!] === VALUE[c.captured!]).map((x) => x.to)),
           hint: "Go through every enemy piece you attack. For each one, ask what could capture on that square afterwards.",
           why,

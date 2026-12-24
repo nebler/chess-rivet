@@ -11,6 +11,8 @@ export interface Hints {
 export interface GameContext {
   origin?: import("../domain/study.ts").StudyOrigin;
   momentId?: string;
+  /** The last time this position was practised. */
+  last?: { at: number; solved: boolean };
   opponent: string;
   timeClass?: string;
   timeControl?: string;
@@ -53,6 +55,8 @@ export interface DailyQueue {
   completed: number;
   clean: number;
   streak: number;
+  /** Own positions of today that were missed or needed help. They return, catalog puzzles don’t. */
+  again?: number;
 }
 
 export interface Deferral {

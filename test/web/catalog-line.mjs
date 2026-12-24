@@ -1,4 +1,4 @@
-// Exercise a late mistake on a real Lichess fixture without recording a user attempt.
+// A late mistake on a real Lichess fixture, without recording a user attempt. It ends like a position from your own games.
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -15,6 +15,8 @@ const output = process.env.LINE_OUTPUT ?? ".data/catalog-line";
 await mkdir(output, { recursive:true });
 const [row] = JSON.parse(await readFile(new URL("../puzzles/fixtures/catalog.json", import.meta.url), "utf8"));
 const entry = preparePuzzle(row);
+const after = uci => new Chess(entry.line[1].fen).move(uci).after.split(" ")[0];
+const miss = after("a5b6"), right = after("f1d1");
 const server = createServer(async (req,res) => {
   if (!await serveDrillWeb(new URL(req.url,"http://localhost").pathname,res)) res.writeHead(404).end();
 });
@@ -38,6 +40,14 @@ try {
       if (path === "/api/local-session") return json({player:"fixture",token:"fixture"});
       if (path.endsWith("/next")) return json({day:"2026-12-12",total:1,clean:0,streak:0,completed:Number(complete),
         assignment:complete ? null : catalogAssignment("demo",entry,0,false)});
+      if (path.endsWith("/line")) {
+        const {fen,move} = JSON.parse(req.postData());
+        if (move) return json({accepted:false,line:[]});
+        const board = new Chess(fen), last = fen.split(" ")[0];
+        const reply = last === miss ? ["a7b6","f1d1","d8d1","h1d1"] : last === right ? ["d8d1","h1d1","b6a5"] : [];
+        const quiet = board.moves({verbose:true}).find(m => !m.captured && m.piece === "k") ?? board.moves({verbose:true})[0];
+        return json({accepted:true,line:(reply.length ? reply : quiet ? [quiet.lan] : []).map(uci => asStep(board.move(uci)))});
+      }
       if (path.endsWith("/attempts")) {
         const {move,attemptId,step} = JSON.parse(req.postData());
         sent.push(move);
@@ -56,88 +66,71 @@ try {
     await page.goto("http://127.0.0.1:"+server.address().port+"/drills");
     await page.waitForSelector(".board.playable");
     await page.evaluate(() => document.fonts.ready);
-    const top = () => page.$eval(".board", el => el.getBoundingClientRect().top);
+    const top = () => page.$eval(".board, .personal-board .an-stage", el => el.getBoundingClientRect().top);
     const modeLeft = () => page.$eval(".puzzle-modes", el => el.getBoundingClientRect().left);
     const modeAnchor = await modeLeft();
     const start = await top();
     const shot = async name => {
       await wait(410);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),name);
-      assert(Math.abs(await top()-start)<1,"Board moved at "+name);
+      // The closing screen starts with its message.
+      if (name !== "finish") assert(Math.abs(await top()-start)<1,"Board moved at "+name);
       await page.screenshot({path:join(output,name+"-"+width+".png"),fullPage:true});
     };
     await shot("start");
     await play("e1","a5");
     await page.waitForSelector('[data-square=b6] img[src$="bP.svg"]');
     await shot("reply");
+    // One hint names the piece. The answer is only offered after a try.
+    await click(".puzzle-quiet");
+    assert.equal(await page.$eval(".puzzle-hints", el => el.textContent), "Move your rook on f1.");
+    assert.equal(await page.$(".puzzle-quiet"), null);
     await play("a5","b6");
-    await page.waitForSelector(".puzzle-review");
+    const heading = title => page.waitForFunction(title => document.querySelector(".line-prompt h2")?.textContent.startsWith(title), {}, title);
+    const buttons = () => page.$$eval(".line-prompt :is(button, a)", nodes => nodes.map(n => n.textContent));
+    await heading("You lose your bishop for a pawn");
+    assert.deepEqual(await buttons(), ["Try again", "Show answer"]);
+    assert.doesNotMatch(await page.$eval("#app", el => el.textContent), /Rxd1/);
     await shot("miss");
-    assert.match(await page.$eval(".puzzle-candidate", el => el.textContent), /bishop on b6/);
-    assert.match(await page.$eval(".puzzle-candidate", el => el.textContent), /safe after the check/);
-    await page.waitForSelector('[data-square=b6] img[src$="bP.svg"]');
+    await page.waitForSelector('.an-piece[data-square="b6"], .personal-board');
+    await page.waitForFunction(() => /pawn takes your bishop/.test(document.querySelector(".line-prompt h2 + p").textContent));
     await shot("punish");
-    assert.match(await page.$eval(".puzzle-candidate", el => el.textContent), /bishop for a pawn/);
-    assert(await page.$('[data-square=b6] img[src$="bP.svg"]'));
-    await click(".catalog-retry");
+    await click(".line-prompt .line-actions .button-primary");
+    await heading("Find the best move");
     await shot("retry");
     await play("a5","b6");
-    await page.waitForFunction(() => document.querySelector(".puzzle-candidate")?.textContent.includes("different line"));
-    await click("[data-square=f1]");
-    await page.waitForSelector("[data-square=f1][aria-pressed=true]");
-    await page.focus("[data-square=f1]");
-    await page.keyboard.press("Escape");
-    await page.waitForSelector("[data-square=f1][aria-pressed=true]", {hidden:true});
-    assert.equal(await page.$("[aria-pressed=true][data-square]"), null);
-    await click(".practice-controls button:last-child");
-    await shot("clue");
+    await heading("You lose your bishop for a pawn");
+    await click(".line-prompt .line-actions .button-primary");
+    await heading("Find the best move");
     await play("f1","d1");
-    await shot("correction");
-    assert.match(await page.$eval(".puzzle-heading", el => el.textContent), /Found it in practice/);
-    assert(await page.$('[data-square=d1] img[src$="wR.svg"]'));
-    await click(".line-picker button:first-child");
-    await click(".line-picker button:last-child");
-    await shot("solution");
-    assert.match(await page.$eval(".puzzle-candidate", el => el.textContent), /rook on d1/);
-    await click(".puzzle-steps button:last-child");
-    await shot("trade");
-    await click(".puzzle-steps button:last-child");
-    await shot("gain");
-    assert.match(await page.$eval(".puzzle-candidate", el => el.textContent), /bishop on a5/);
-    assert.match(await page.$eval(".puzzle-candidate", el => el.textContent), /win a rook/);
-    await click(".puzzle-steps button:last-child");
-    await shot("balance");
-    assert.equal((await page.$$(".trade-tally img")).length,4);
-    assert.match(await page.$eval(".puzzle-candidate", el => el.textContent), /bishop for a rook/);
-    await click(".puzzle-steps button:last-child");
-    await shot("replay");
-    assert(await page.$('[data-square=e1] img[src$="wB.svg"]'));
-    await click(".puzzle-steps .step-primary");
-    await shot("check");
-    assert.match(await page.$eval(".puzzle-candidate", el => el.textContent), /leaves e1/);
-    await click(".puzzle-steps .step-primary");
-    await shot("block");
-    await click(".puzzle-review .puzzle-next");
+    await heading("You win");
+    await page.waitForSelector(".line-footer .button-primary");
+    assert.deepEqual(await buttons(), ["▶ Show again", "See today’s result"]);
+    await shot("solved");
+    await click(".line-footer .button-primary");
     await page.waitForSelector(".puzzle-completed");
     await shot("finish");
     assert.equal(await modeLeft(), modeAnchor, "Mode switch stays anchored when board tools disappear");
     assert(await page.$('.result-diagram [data-square=b6] img[src$="wB.svg"]'));
     assert.equal(await page.$('.result-diagram [data-square=a5] img'), null);
-    assert(await page.$$eval(".puzzle-totals dd", nodes => new Set(nodes.map(el => el.offsetTop)).size === 1));
+    assert.equal(await page.$eval(".puzzle-score", el => el.textContent), "You solved 0 of 1 without help.");
     assert.match(await page.$eval(".puzzle-completed", el => el.textContent), /You played Bxb6/);
     await click(".puzzle-completed button");
-    await page.waitForSelector(".practice-controls");
+    await heading("Find the best move");
     await shot("revisit");
-    assert(await page.$('[data-square=b6] img[src$="bP.svg"]'));
-    await click(".practice-controls button:first-child");
+    await click(".line-prompt .line-actions button");
+    await heading("The answer · Rxd1");
+    await page.waitForSelector(".line-footer .button-primary");
+    await shot("answer");
+    await click(".line-footer .button-primary");
     await page.waitForSelector(".puzzle-completed");
     await click(".result-solution");
-    await page.waitForSelector(".puzzle-steps .step-primary");
-    assert(await page.$('[data-square=d1] img[src$="wR.svg"]'));
-    await click(".puzzle-review .puzzle-next");
+    await heading("The answer · Rxd1");
+    await page.waitForSelector(".line-footer .button-primary");
+    await click(".line-footer .button-primary");
     await page.waitForSelector(".puzzle-completed");
-    // Older reviews had no stored reply. A local promotion retry must never
-    // fall through to the normal scored promotion handler.
+    // Older reviews had no stored reply. A promotion tried again is only practice
+    // and must never be sent as another scored attempt.
     const promotion = preparePuzzle({fen:"4k3/P7/8/8/8/8/8/4K3 b - - 0 1", moves:["e8f7","a7a8r"]});
     const saved = {
       queue: { day:"2026-12-12", completed:0, total:1, assignment:catalogAssignment("promo",promotion,0,false) },
@@ -157,20 +150,12 @@ try {
     await click(".result-strip button:last-child");
     await page.waitForSelector('.result-diagram [data-square=a8] img[src$="wN.svg"]');
     await click(".missed-position");
-    await page.waitForSelector(".practice-controls");
-    await click(".practice-controls button:first-child");
-    await page.waitForSelector('.result-strip button:last-child[aria-pressed=true]');
-    await click(".missed-position");
-    await page.waitForSelector(".practice-controls");
+    await heading("Find the best move");
     await play("a7","a8");
-    const promote = '[aria-label="Promote pawn"] button';
-    await page.waitForSelector(promote);
-    await click(promote + ":last-child");
-    await page.waitForFunction(() => document.querySelector(".puzzle-candidate")?.textContent.includes("different line"));
-    await play("a7","a8");
-    await page.waitForSelector(promote);
-    await click(promote + ":nth-child(2)");
-    await page.waitForSelector('[data-square=a8] img[src$="wR.svg"]');
+    // The stage asks for the piece itself.
+    await page.waitForSelector(".an-promote button");
+    await click(".an-promote button:nth-of-type(4)");
+    await page.waitForFunction(() => [...document.querySelectorAll(".line-prompt button")].some(b => b.textContent === "Try again"));
     assert.deepEqual(sent,["e1a5","a5b6"]);
     assert.deepEqual(errors,[]);
     console.log(width,"Ba5+ b6 Bxb6+ vs Rxd1 · stationary board, no overflow, two submissions");

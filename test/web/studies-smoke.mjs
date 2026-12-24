@@ -54,7 +54,7 @@ try {
   assert.equal(new URL(await page.$eval(".study-nav a", a => a.href)).pathname, "/analysis");
   await move("f6","g8");
   await page.waitForSelector(".match-result");
-  assert.match(await page.$eval(".match-result", el => el.textContent), /Threefold repetition.*½–½/);
+  assert.match(await page.$eval(".match-result", el => el.textContent), /Same position three times.*½–½/);
   await page.type(".study-coach textarea", "I repeated.");
   await page.click(".study-coach > .study-action button");
   await page.waitForSelector(".coach-log article");

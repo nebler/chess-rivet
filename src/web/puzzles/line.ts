@@ -1,4 +1,5 @@
 import { Chess, type Move } from "chess.js";
+import { costOf } from "../../domain/reason.ts";
 import { captureExchange, passPosition } from "../../domain/threats.ts";
 import type { LineStep } from "../../domain/types.ts";
 import type { GameContext } from "../../puzzles/types.ts";
@@ -7,10 +8,21 @@ import { Stage, wait } from "../analysis/shared/stage.ts";
 import { explainReply, immediate } from "../analysis/shared/lesson.ts";
 import { el } from "../games/dom.ts";
 import type { Credentials } from "../games/api.ts";
+import { storyPlayer } from "../marks/player.ts";
+import { mistakeStory, type Beat } from "../marks/story.ts";
 import { moveCaption, PIECE } from "../moveCaption.ts";
 import { uiButton } from "../ui/button.ts";
 import { mateDiagram } from "./mate.ts";
 import "./line.css";
+
+/** Why this board is here again. */
+export function comeback({ at, solved }: { at: number; solved: boolean }) {
+  // By the calendar: an evening board is from yesterday the next morning.
+  const midnight = (time: number) => new Date(time).setHours(0, 0, 0, 0);
+  const days = Math.round((midnight(Date.now()) - midnight(at)) / 86_400_000);
+  const when = days < 1 ? "earlier today" : days === 1 ? "yesterday" : days + " days ago";
+  return solved ? `You solved this ${when}. Do you still see it?` : `Back again: you missed this ${when}.`;
+}
 
 export async function drillRequest<T>(owner: Credentials, route: string, input: unknown): Promise<T> {
   const response = await fetch("/api/players/" + encodeURIComponent(owner.player) + "/drills/" + route, {
@@ -136,69 +148,87 @@ function traded(played: Move[], us: Move["color"]) {
   return { won, lost };
 }
 
-/** How much of the reply line to show. Material counts only in a position where the
- * side to move has no winning capture left, so half of a trade never reads as a loss.
- * Without mate or lost material in the next moves, the reply alone has to do. */
-export function punishment(made: Move, line: readonly LineStep[]) {
-  const us = made.color, board = new Chess(made.after), moves: Move[] = [];
-  const quiet: { end: number; net: number }[] = [];
-  for (const step of line.slice(0, 7)) {
-    const move = board.move(step.uci);
-    moves.push(move);
-    if (board.isCheckmate() && move.color !== us) return { moves, cost: "That is checkmate." };
-    if (board.isGameOver()) break;
-    if (!board.isCheck() && !board.moves({ verbose: true }).some(m => m.captured && captureExchange(board, m) > 0)) {
-      quiet.push({ end: moves.length, net: gain(made.before, board) });
-    }
+/** Tell what a move that already stands on the board allows. The first beat only draws. */
+async function tell(stage: Stage, beats: readonly Beat[], active: () => boolean, say: (sentence: string, first: boolean) => void) {
+  for (const [i, { move, marks, say: sentence }] of beats.entries()) {
+    // Long enough to read the sentence and find it on the board.
+    if (i) await wait(Math.max(1400, 700 + beats[i - 1]!.say.length * 38));
+    if (!active()) return;
+    say(sentence, !i);
+    stage.clear();
+    if (i) await stage.play(move, true, 360);
+    else stage.wash(move.from, move.to);
+    if (!active()) return;
+    for (const mark of marks) stage.mark(mark);
   }
-  const net = quiet.at(-1)?.net ?? 0;
-  const end = net < 0 ? quiet.find(q => q.net <= net)!.end : 1;
-  const shown = moves.slice(0, end);
-  const { won, lost } = traded([made, ...shown], us);
-  return { moves: shown, cost: net < 0 && lost.length ? "You lose " + pieces(lost) + (won.length ? " for " + pieces(won) : "") + "." : "" };
 }
 
-/** Play the reply that refutes a move, and the captures it leads to. `onReply` runs once the reply
- * has landed: from there the player knows what went wrong and need not wait for the rest. */
+/** What a wrong move costs, in the words and marks of game review. No beats: nothing falls that the board can show. */
+export function against(made: Move, line: readonly LineStep[]): { title: string; beats: Beat[] } | null {
+  const replyLine = line.map(step => step.san);
+  const beats = mistakeStory({ san: made.san, fenBefore: made.before, best: null, bestLine: [], replyLine });
+  if (!beats) return null;
+  if (beats.at(-1)!.move.san.endsWith("#")) return { title: "That allows checkmate", beats };
+  const cost = costOf(made.before, made.san, replyLine, "your")!;
+  if (cost.kind === "castling") return { title: "You can no longer castle", beats };
+  const take = beats[cost.at + 1]!.move;
+  const got = [made.captured, beats[cost.at + 2]?.move.captured].flatMap(type => type ? [PIECE[type]] : []);
+  // A piece for the same piece is a trade. What the move cost lies elsewhere.
+  if (take.captured && got.includes(PIECE[take.captured])) return null;
+  return { beats, title: take.captured ? "You lose your " + PIECE[take.captured] + (got.length ? " for " + pieces(got) : "") : "They get a new " + PIECE[take.promotion!] };
+}
+
+/** Moves of a line that went well. The win in it is told like a replay, other moves in plain words.
+ * `short` stops once it is won. */
+export function lineBeats(moves: readonly Move[], short = false): Beat[] {
+  const first = moves[0]!, us = first.color;
+  // The story compares with a move that wins nothing.
+  const quiet = new Chess(first.before).moves({ verbose: true }).filter(m => m.lan !== first.lan).sort((a, b) => Number(!!a.captured) - Number(!!b.captured))[0];
+  const won = quiet && mistakeStory({ san: quiet.san, fenBefore: first.before, best: { san: first.san, uci: first.lan, from: first.from, to: first.to }, bestLine: moves.map(m => m.san), replyLine: [] })
+    ?.filter(beat => beat.better);
+  return moves.slice(0, short && won?.length || moves.length).map((move, i) => {
+    const beat = won?.[i];
+    return { move, better: true, marks: beat?.marks ?? [],
+      say: beat ? beat.say.replace(/^Better: (castle)?/, (_, castle) => castle ? "You castle" : "").replace(/^./, c => c.toUpperCase()) : moveCaption(move, us) };
+  });
+}
+
+/** A worse move that loses no piece. The reply may still take a pawn, or trade. */
+export function smallCost(made: Move, [reply]: readonly LineStep[]) {
+  const board = new Chess(made.after), take = board.move(reply!.uci);
+  if (!take.captured) return "Nothing falls at once, but your position gets harder.";
+  return !made.captured && captureExchange(new Chess(made.after), take) >= 100 ? "That costs you a " + PIECE[take.captured] + "." : "Your position gets harder.";
+}
+
+/** Play the punishment of a wrong move. `say` gets the verdict at once and each step as it is shown:
+ * the player knows what went wrong and may go on before the rest has played. */
 export async function punish(stage: Stage, owner: Credentials, made: Move, known: readonly LineStep[] = [], active = () => stage.el.isConnected,
-  onReply?: (reason: { title: string; text: string }) => void) {
+  say: (title: string, text: string, first: boolean) => void = () => {}, quiet?: (line: readonly LineStep[]) => { title: string; text: string }) {
   const board = new Chess(made.after);
   if (board.isGameOver()) {
-    const reason = { title: board.isStalemate() ? "Stalemate" : "Game over", text: "The game ends after " + made.san + "." };
-    onReply?.(reason); // No reply will come. The way forward must still appear.
-    return reason;
+    say(board.isStalemate() ? "Stalemate" : "Game over", board.isStalemate() ? (markMove(stage, made, made.color, true), "They have no move left, so it is a draw.") : "The game ends after " + made.san + ".", true);
+    return;
   }
-  // The pause lets the player see their own move land. Find the reply meanwhile.
-  const pause = wait(240);
   const line = known.length ? known : (await lineFrom(owner, made.after)).line;
   if (!line.length) throw Error("No reply available");
-  const { moves, cost } = punishment(made, line);
-  const move = moves[0]!;
-  await pause;
+  if (!active()) return;
+  const told = against(made, line);
+  if (told) {
+    await tell(stage, told.beats, active, (sentence, first) => say(told.title, sentence, first));
+    return;
+  }
+  const reply = new Chess(made.after).move(line[0]!.uci);
+  const { title, text } = quiet?.(line) ?? { title: "There was something better", text: "Nothing falls at once." };
+  say(title, "They answer " + reply.san + ". " + text, true);
+  await wait(400);
   if (!active()) return;
   stage.clear();
-  stage.arrow(move.from, move.to, "threat");
-  await stage.play(move);
-  if (!active()) return;
-  let text = markMove(stage, move, made.color, true);
-  if (moves.length > 1) text = "Then " + moves.slice(1).map(m => m.san).join(" ") + ". " + cost;
-  else if (cost && !move.san.endsWith("#")) text += (/[.!?]$/.test(text) ? " " : ". ") + cost;
-  const reason = { title: made.san + " allows " + move.san, text };
-  onReply?.(reason);
-  for (const next of moves.slice(1)) {
-    await wait(420);
-    if (!active()) return;
-    stage.clear();
-    await stage.play(next);
-    if (!active()) return;
-    markMove(stage, next, made.color, true, true);
-  }
-  return reason;
+  await stage.play(reply);
 }
 
 // Track a saved piece through the actual moves, including a retreat. Only
 // name it as safe when there is no profitable capture in the final position.
-function savedPiece(played: Move[], board: Chess, paid: number) {
+export function savedPiece(played: Move[], board: Chess, paid: number) {
   const first = played[0]!;
   const danger = passPosition(new Chess(first.before));
   const enemy = board.turn() === first.color ? passPosition(board) : board;
@@ -213,8 +243,8 @@ function savedPiece(played: Move[], board: Chess, paid: number) {
     const piece = board.get(square);
     if (piece?.color !== first.color || piece.type !== move.captured) continue;
     if (enemy.moves({ verbose: true }).some(m => m.to === square && m.captured && captureExchange(enemy, m) > 0)) continue;
-    return { title: "You save the " + PIECE[piece.type], text: "They threatened " + move.san + ". " +
-      (move.to === square ? "The " + PIECE[piece.type] + " on " + square + " now holds." : "Your " + PIECE[piece.type] + " escapes to " + square + ".") };
+    return { title: "You save the " + PIECE[piece.type], text: "They wanted to take your " + PIECE[piece.type] + " on " + move.to + ". " +
+      (move.to === square ? "Now it is safe." : "It gets away to " + square + ".") };
   }
 }
 
@@ -232,79 +262,45 @@ export function outcome(played: Move[]) {
   const unsettled = board.isCheck() || risk.cost >= Math.max(delta, 2);
   const saved = delta <= 0 && !board.isGameOver() ? savedPiece(played, board, -delta) : null;
   const title = mate ? (last.color === first.color ? "Checkmate" : "They deliver mate")
-    : board.isDraw() ? "Draw" : unsettled && !saved ? (delta > 0 ? "Ahead so far · +" + delta : delta < 0 ? "Behind so far · " + delta : "Even so far")
-    : delta > 0 ? (single ? "You win the " + single : "Material gained") + " · +" + delta
-    : saved ? saved.title : delta < 0 ? "Your best move · " + delta : (taken.length ? "Even exchange" : "Nothing lost");
+    : board.isDraw() ? "Draw" : unsettled && !saved ? (delta > 0 ? "Ahead so far" : delta < 0 ? "Behind so far" : "Even so far")
+    : delta > 0 ? (single ? "You win the " + single : "You win material")
+    : saved ? saved.title : delta < 0 ? "The best you had" : (taken.length ? "Even trade" : "Good move");
   const key = (delta > 0 ? taken.findLast(m => m.color === first.color) : null) ?? first;
   const exchange = promotions || taken.length < 2 ? null
     : won.length && lost.length ? "You traded " + pieces(lost) + " for " + pieces(won) + "."
-    : won.length ? "After the exchanges you’ve gained " + pieces(won) + "."
+    : won.length ? "You end up with " + pieces(won) + "."
     : lost.length ? "It cost you " + pieces(lost) + "."
     : "Both sides took " + pieces(taken.flatMap(m => m.color === first.color && m.captured ? [PIECE[m.captured]] : [])) + ".";
   const story = saved ? saved.text + (lost.length && !won.length ? " It cost " + pieces(lost) + "." : "") : delta < 0 && !unsettled
-    ? (exchange ?? (lost.length ? "It cost you " + pieces(lost) + "." : moveCaption(key, first.color))) + " Stockfish found nothing clearly better."
+    ? (exchange ?? (lost.length ? "It cost you " + pieces(lost) + "." : moveCaption(key, first.color))) + " There was nothing better."
     : exchange ?? moveCaption(key, first.color);
   const text = story + (risk.target && !saved ? " Watch your " + PIECE[risk.target.captured!] + " on " + risk.target.to + ". They can win it next." : "");
-  return { delta, title, text: mate?.text ?? text, key };
+  return { delta, title, text: mate?.text ?? text, mate: !!mate, quiet: title === "Good move" && !risk.target };
 }
 
-export function resultCard(stage: Stage, played: Move[], host: HTMLElement) {
-  const { delta, key } = outcome(played);
-  const last = played.at(-1)!;
-  const bar = el("div", el("span", "Material change"), el("i"), el("b", (delta > 0 ? "+" : "") + delta));
-  bar.className = "line-balance";
-  bar.style.setProperty("--change", Math.min(50, Math.abs(delta) * 50 / 9) + "%");
-  bar.dataset.negative = String(delta < 0);
-  const rail = el("div");
-  rail.className = "line-path";
-  const us = played[0]!.color;
-  let revision = 0;
-  const select = (i: number) => {
-    const move = played[i]!;
-    if (stage.fen !== move.after) stage.step(move);
-    const caption = markMove(stage, move, us);
-    stage.el.setAttribute("aria-label", move.san + ". " + caption);
-    if (move === last && key !== last && !last.san.endsWith("#") &&
-      !played.slice(played.indexOf(key) + 1).some(m => m.from === key.to || m.to === key.to)) {
-      if (key.piece === "n") stage.knightArrow(key.from, key.to, "good");
-      else stage.arrow(key.from, key.to, "good", { stopShort: true });
-    }
-    [...rail.children].forEach((button, j) => button.setAttribute("aria-pressed", String(j === i)));
-  };
-  played.forEach((move, i) => {
-    const pick = uiButton(move.san, () => { revision++; select(i); }, "quiet");
-    pick.title = moveCaption(move, us);
-    pick.onkeydown = event => {
-      const index = event.key === "ArrowLeft" ? i - 1 : event.key === "ArrowRight" ? i + 1 : -1;
-      const button = rail.children[index] as HTMLButtonElement | undefined;
-      if (!button) return;
-      event.preventDefault();
-      button.focus();
-      button.click();
-    };
-    rail.append(pick);
-  });
-  const replay = uiButton("Replay line", async () => {
-    const current = ++revision;
-    stage.set(played[0]!.before);
-    for (let i = 0; i < played.length; i++) {
-      await wait(i ? 690 : 230);
-      if (current !== revision || !rail.isConnected) return;
-      select(i);
-    }
-  });
-  host.replaceChildren(bar, rail, replay);
-  select(played.length - 1);
+/** The way to see a finished line again, step by step. The board keeps the end of it until then. */
+export function resultCard(stage: Stage, beats: readonly Beat[], host: HTMLElement, say: (sentence: string) => void) {
+  const steps = el("div");
+  steps.className = "line-path";
+  const play = uiButton("", () => player.toggle(), "quiet");
+  play.classList.add("line-again");
+  const player = storyPlayer({ stage, play, steps, say, label: "▶ Show again" });
+  player.load(beats);
+  host.replaceChildren(play, steps);
+  return player;
 }
 
-function finished(played: Move[], rest: readonly LineStep[]) {
+export function finished(played: Move[], rest: readonly LineStep[]) {
   const last = played.at(-1)!, us = played[0]!.color;
   const board = new Chess(last.after);
   if (!board.isGameOver() && !board.isCheck() && played.length > 1 && !rest.some(m => m.san.endsWith("#"))) {
-    const forcing = !!rest[0] && /[x+=]/.test(rest[0].san);
+    // A check alone is no reason to go on. Finding quiet checks after the win is a new puzzle.
+    const forcing = !!rest[0] && /[x=]/.test(rest[0].san);
     const risk = exposure(board, us).cost, won = gain(played[0]!.before, board);
-    // Won more than they can win back: stop here, don't ask for quiet moves.
-    if (!forcing && !last.captured && won > 0 && risk < won) return true;
+    // Won more than they can win back: stop here, don't ask for quiet moves or one more pawn.
+    if (!last.captured && won > 0 && (forcing ? won - risk >= 3 : risk < Math.max(won, 2))) return true;
+    // They just took back, nothing of yours hangs and your next move is quiet: the exchange is over.
+    if (last.captured && last.color !== us && rest[0] && !forcing && risk < 2) return true;
     // A piece still hangs: play on until it is dealt with.
     if (risk >= 3 && risk >= won && played.length < 10) return false;
   }

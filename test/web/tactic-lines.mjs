@@ -79,7 +79,7 @@ try {
       await page.goto(url);
       await page.waitForSelector(".board.playable");
       await page.evaluate(() => document.fonts.ready);
-      const top = () => page.$eval(".board", n => n.getBoundingClientRect().top);
+      const top = () => page.$eval(".board, .personal-board .an-stage", n => n.getBoundingClientRect().top);
       const initial = await top();
       if (width === 390 && name === "double") {
         await click(".site-menu-toggle");
@@ -110,16 +110,16 @@ try {
         const pieces = () => page.$$eval(".personal-board .an-stage-pieces .an-piece:not(.is-taken)", nodes => nodes.length);
         const retry = ".line-prompt > .line-actions .button-primary";
         await page.waitForSelector(retry);
-        assert.equal(await page.$eval(".line-prompt h2", n => n.textContent), "h3 allows Nf2+");
-        assert.match(await page.$eval(".line-prompt h2 + p", n => n.textContent), /Then Kg1 Nxd1\. You lose a queen\./);
+        assert.equal(await page.$eval(".line-prompt h2", n => n.textContent), "You lose your queen");
+        await page.waitForFunction(() => /attacks your king and queen at once/.test(document.querySelector(".line-prompt h2 + p").textContent));
         assert.equal(await pieces(), 9, "the rest of the line is still to come");
         await click(retry);
-        await wait(1600);
+        await wait(5000); // The rest of the line would take the queen about 4.5 seconds after the check.
         assert.equal(await pieces(), 9, "the old line doesn't play on");
         assert(await page.$(".personal-board .an-stage.is-playable"));
         await play(candidate[0]);
         await page.waitForSelector(retry);
-        await page.waitForFunction(() => document.querySelectorAll(".personal-board .an-stage-pieces .an-piece:not(.is-taken)").length === 8);
+        await page.waitForFunction(() => document.querySelectorAll(".personal-board .an-stage-pieces .an-piece:not(.is-taken)").length === 8, { timeout: 15000 });
         assert.deepEqual(sent, ["h2h3"], "one graded attempt");
         assert.deepEqual(errors, []);
         await context.close();
@@ -133,121 +133,39 @@ try {
         assert(!prompt.includes(candidate[2].san));
         await play(candidate[2]);
         await page.waitForSelector(".line-path");
-        assert.equal(await page.$eval(".line-balance b", n => n.textContent), "+9");
+        assert.equal(await page.$eval(".line-prompt h2", n => n.textContent), "You win the queen");
       } else {
-        await page.waitForFunction(() => document.querySelector(".line-prompt h2")?.textContent.includes("allows Qxe2"));
-        assert(await page.$(".an-arrows path.t-threat"));
-      }
-      await click(".line-footer > button");
-      await page.waitForSelector(".puzzle-review");
-      for (let i=0;i<candidate.length;i++) {
-        if (i===1) await click(".puzzle-steps button:last-child");
-        if (i===2) {
-          await page.waitForSelector(".board.playable");
-          await play(candidate[i]);
-        }
-        await wait(430);
-        const heading = await page.$eval(".puzzle-heading", n => n.textContent);
-        const caption = await page.$eval(".puzzle-candidate", n => n.textContent);
-        if (!i && name === "double") {
-          assert.match(heading, /Double check/);
-          assert.equal((await page.$$(".bd-arrow")).length, 2);
-          assert.equal(await page.$('[data-square="a6"] .bd-covered'), null);
-          assert.doesNotMatch(caption, /queen|a6/);
-        }
-        if (!i && name === "skewer") {
-          assert.match(heading, /skewer/i);
-          assert.equal(await page.$(".bd-guard"), null);
-          assert.doesNotMatch(caption, /queen|e1/);
-        }
-        if (name === "skewer" && i===1) assert.equal(await page.$(".bd-guard"), null);
-        if (name === "skewer" && i===2) assert.match(caption, /diagonal.*queen/);
-        if (i===0) assert.equal(await page.$(".line-picker"), null);
-        if (name === "miss") {
-          if (!i) {
-            assert.equal(await page.$(".puzzle-review .puzzle-next"), null);
-            assert.equal((await page.$$(".puzzle-steps :is(a,button)")).length, 2);
-            assert.match(await page.$eval(".puzzle-steps .puzzle-retry", a => a.href), /moment=miss$/);
-          }
-          if (i) assert(await page.$(".line-picker"));
-          assert.equal((await page.$$(".bd-break")).length, i ? 0 : 1);
-          assert.equal((await page.$$(".bd-arrow")).length, 1);
-          assert.equal(await page.$('[data-square="e1"] img'), null);
-          assert.match(caption, i ? /bishop.*take back/ : /rook.*bishop.*undefended/);
-        }
-        console.log(width,name,i+1,heading,caption);
-        assert(Math.abs(await top()-initial)<1, "Board moved in " + name);
-        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-        await page.screenshot({path:join(output,name+"-"+(i+1)+"-"+width+".png"),fullPage:true});
-        if (i===1 && passed) {
-          const controlTop = () => page.$eval(".puzzle-steps", el => el.getBoundingClientRect().top);
-          const controls = await controlTop();
-          await click(".follow-hint");
-          await page.waitForSelector(name === "skewer" ? ".bd-through" : ".bd-hint");
-          if (name === "skewer") {
-            assert(await page.$(".bd-guard"));
-            assert.equal(await page.$(".bd-arrow"), null);
-            assert(await page.$('[data-square="b4"] .bd-hint'));
-            assert(await page.$(".bd-through"));
-            assert(await page.$(".bd-guide"));
-            assert.equal(heading, "Black to move");
-            assert.equal(await page.$('[data-square="e1"] .bd-hint'), null);
-          }
-          await wait(300);
-          assert(Math.abs(controls - await controlTop()) < 1, "Hint shifted controls");
-          await page.screenshot({path:join(output,name+"-hint-"+width+".png"),fullPage:true});
-          await click(".follow-hint");
-          await page.waitForSelector('[data-square="'+candidate[2].to+'"] .bd-hint');
-          assert(await page.$(".bd-guard"));
-          await wait(300);
-          await page.screenshot({path:join(output,name+"-target-"+width+".png"),fullPage:true});
-          assert(await page.$(".follow-reveal"));
-          assert(Math.abs(controls - await controlTop()) < 1, "Showing the target shifted controls");
-          await click(".follow-hide");
-          await page.waitForSelector(".bd-hint",{hidden:true});
-        }
+        await page.waitForFunction(() => document.querySelector(".line-prompt h2")?.textContent === "You lose your bishop");
+        await page.waitForSelector(".personal-board .mk[data-by=them]");
       }
       if (passed) {
-        assert.equal(await page.$(".puzzle-steps"), null);
-        assert.equal((await page.$$(".tactic-steps button")).length, 3);
-        assert(await page.$('[data-square="' + candidate[2].to + '"] .bd-covered'));
-        assert.match(await page.$eval(".tactic-steps button", el => el.textContent), /Replay/);
-        assert.equal(await page.$eval(".tactic-steps [aria-pressed=true] b", el => el.textContent), candidate[2].san);
-        assert(await page.$eval(".puzzle-primary", n => n.getBoundingClientRect().bottom <= innerHeight));
-        if (width === 1440) {
-          await page.focus(".tactic-steps button:last-child");
-          await page.keyboard.press("ArrowLeft");
-          await page.waitForSelector(".tactic-steps button:nth-child(2)[aria-pressed=true]");
-          assert.equal(await page.$(".board.playable"), null);
-          await page.keyboard.press("ArrowRight");
-          await page.waitForSelector(".tactic-steps button:last-child[aria-pressed=true]");
+        // The way on appears once the result is saved. The solved line can be seen again, a step at a time.
+        await page.waitForSelector(".line-footer button.button-primary");
+        assert.equal(await page.$(".an-stage.is-playable"), null);
+        await click(".line-again");
+        await page.waitForSelector(".line-path button:nth-child(3)");
+        const step = i => page.$eval(".line-path button:nth-child(" + i + ")", n => n.textContent);
+        for (let i=0;i<candidate.length;i++) {
+          assert((await step(i+1)).endsWith(candidate[i].san), "step " + (i+1));
+          if (i === 1 && width === 1440) {
+            await page.focus(".line-path button:nth-child(2)");
+            await page.keyboard.press("Enter");
+          } else await click(".line-path button:nth-child(" + (i+1) + ")");
+          await page.waitForSelector(".line-path button:nth-child(" + (i+1) + ")[aria-current=step]");
+          await wait(430);
+          const said = await page.$eval(".line-prompt h2 + p", n => n.textContent);
+          assert.match(said, [flipped ? /attacks their king, with their queen behind it/ : /attacks their king and queen at once/,
+            /^Their king goes to/, /^Your bishop takes their queen/][i]);
+          console.log(width, name, i+1, said);
+          assert(Math.abs(await top()-initial)<1, "Board moved in " + name);
+          assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+          await page.screenshot({path:join(output,name+"-"+(i+1)+"-"+width+".png"),fullPage:true});
         }
-        const replayTop = () => page.$eval(".tactic-steps", el => el.getBoundingClientRect().top);
-        const captureTop = await replayTop();
-        await click(".tactic-steps button:first-child");
-        await page.waitForFunction(title => document.querySelector(".puzzle-heading").textContent === title,
-          {}, flipped ? "A skewer" : "Double check and a fork");
-        if (flipped) assert(await page.$(".bd-guard"));
-        if (!flipped) {
-          await page.waitForSelector('[data-square="a6"] .bd-covered');
-          assert.equal((await page.$$(".bd-arrow")).length, 3);
-          assert.equal(await page.$(".bd-guard"), null);
-          await wait(540);
-          await page.screenshot({path:join(output,"replay-"+width+".png"),fullPage:true});
-        }
-        assert.equal(await page.$(".puzzle-review .puzzle-primary"), null);
-        assert(Math.abs(await replayTop() - captureTop) < 1, "The replay controls shifted on the check");
-        await click(".tactic-forward");
-        await page.waitForSelector(".tactic-steps button:nth-child(2)[aria-pressed=true]");
-        assert.equal(await page.$(".board.playable"), null);
-        assert.match(await page.$eval(".puzzle-candidate", n => n.textContent), /king moved.*queen/);
-        assert(await page.$('[data-square="' + candidate[2].to + '"] .bd-covered'));
-        await wait(430);
-        assert(Math.abs(await replayTop() - captureTop) < 1, "The replay controls shifted on the reply");
-        await page.screenshot({path:join(output,name+"-reply-"+width+".png"),fullPage:true});
-        await click(".tactic-forward");
-        await page.waitForSelector(".tactic-steps button:last-child[aria-pressed=true]");
-        assert(Math.abs(await top()-initial)<1);
+        assert.equal(await page.$(".an-stage.is-playable"), null, "looking back never reopens the puzzle");
+      } else {
+        await page.waitForSelector(".line-prompt > .line-actions .button-primary");
+        assert(Math.abs(await top()-initial)<1, "Board moved in " + name);
+        await page.screenshot({path:join(output,name+"-"+width+".png"),fullPage:true});
       }
       assert.deepEqual(sent,[sequence[0]]);
       assert.deepEqual(errors,[]);

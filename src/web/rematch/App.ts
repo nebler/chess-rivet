@@ -5,15 +5,16 @@ import { Html } from "effect/ui/html";
 import { Chess, type Square } from "chess.js";
 import { Effect, Queue, Schema, Stream, SubscriptionRef } from "effect";
 import type { ProfilePreview } from "../nemesis.ts";
-import type { MatchState } from "../../domain/types.ts";
+import type { MatchState, ReviewPhase } from "../../domain/types.ts";
 import { moveSound } from "../boardTools.ts";
 import { Board, type BoardEvent } from "../Board.ts";
 import { matchCopy } from "./planCopy.ts";
-import { plainPlan, planHit } from "./plan.ts";
+import { planHit } from "./plan.ts";
 import { watchMatch } from "./events.ts";
 import { planSymbol } from "../symbols.ts";
 import { SymbolMount } from "../symbolMount.ts";
 import { PATIENCE_MS } from "../games/api.ts";
+import { reviewReady } from "../games/copy.ts";
 import { gameUrl } from "../games/routes.ts";
 import "../motion.css";
 import "./rematch.css";
@@ -45,16 +46,18 @@ const Model = Schema.Struct({
   match: Schema.Unknown, optimistic: Schema.Unknown, drag: Schema.Unknown,
   busy: Schema.Boolean, error: Schema.String, syncError: Schema.String,
   selected: Schema.NullOr(Schema.String), promotion: Schema.NullOr(Schema.String),
-  confirming: Schema.Boolean, reviewed: Schema.Boolean, reviewChecks: Schema.Number, weakness: Schema.String, focusSymbol: Schema.String,
+  /** The move on its way to the server. It is sent until it arrives. */
+  sending: Schema.Unknown,
+  confirming: Schema.Boolean, reviewed: Schema.Boolean, lesson: Schema.Boolean, reviewChecks: Schema.Number, weakness: Schema.String, focusSymbol: Schema.String,
   counter: Schema.String, example: Example, showThreat: Schema.Boolean, planReady: Schema.Boolean,
   polling: Schema.Boolean, restoreId: Schema.NullOr(Schema.String),
   reconcile: Schema.Boolean, revision: Schema.Number,
 });
 const clearInput = { selected: null, promotion: null, drag: null, confirming: false };
 const initial = {
-  ...clearInput, match: null, optimistic: null, busy: false, error: "", syncError: "",
+  ...clearInput, match: null, optimistic: null, sending: null, busy: false, error: "", syncError: "",
   counter: "", example: null, showThreat: false, planReady: false,
-  reviewed: false, reviewChecks: 0, polling: false, restoreId: null, weakness: "", focusSymbol: "mistake", reconcile: false, revision: 0,
+  reviewed: false, lesson: false, reviewChecks: 0, polling: false, restoreId: null, weakness: "", focusSymbol: "mistake", reconcile: false, revision: 0,
 };
 const request = (operation: Operation, path: string, body: unknown = null, delay = false, revision = 0) =>
   Request.make({ operation, path, body, delay, revision });
@@ -65,6 +68,11 @@ const following = (match: MatchState) => match.status === "ongoing" ||
   match.importStatus?.state === "pending" || match.importStatus?.state === "retrying";
 const readyForReview = (match: MatchState) => !match.study && !following(match) &&
   match.importStatus?.state !== "failed" && match.history.length > 0;
+/** The same move again: its id lets the server count it once, also when only the answer was lost. */
+const sendMove = (match: MatchState, sending: unknown, revision: number, again = false) =>
+  request("move", matchPath(match) + "/moves", sending, again, revision);
+const moveBody = (match: MatchState, uci: string) => ({ ply: match.history.length, uci, clientMoveId: crypto.randomUUID() });
+const unreachable = "Could not reach the server. Try again.";
 const refresh = (match: MatchState, revision: number) => following(match)
   ? request("get", matchPath(match), null, true, revision)
   : request("review", "/review" + query(match), null, true, revision);
@@ -108,23 +116,31 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
   study?: { matchId: string; update: (match: MatchState) => void }) {
   const base = `/api/players/${encodeURIComponent(credentials.player)}`;
   const savedMatchKey = `chess-rivet:rematch:${credentials.player}`;
-  const restoreId = study?.matchId ?? sessionStorage.getItem(savedMatchKey);
+  // This tab shows its own game, also when it is over. A new tab, or a phone that closed the page, finds the one still being played.
+  const restoreId = study?.matchId ?? sessionStorage.getItem(savedMatchKey) ?? localStorage.getItem(savedMatchKey);
+  const remember = (match: MatchState) => {
+    if (study) return;
+    sessionStorage.setItem(savedMatchKey, match.matchId);
+    if (match.status === "ongoing") localStorage.setItem(savedMatchKey, match.matchId);
+    else if (localStorage.getItem(savedMatchKey) === match.matchId) localStorage.removeItem(savedMatchKey);
+  };
   const restore = (id: string) => request("restore", `/matches/${encodeURIComponent(id)}`);
   const layer = Request.toLayer(({ operation, path, body, delay, revision }) => Effect.promise(async (signal) => {
     try {
       const response = await fetch(base + path, {
         method: body === null ? "GET" : "POST",
         headers: { authorization: `Bearer ${credentials.token}`, "content-type": "application/json" },
-        signal: AbortSignal.any([signal, AbortSignal.timeout(PATIENCE_MS)]),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(operation === "move" || operation === "get" ? 12_000 : PATIENCE_MS)]),
         ...(body === null ? {} : { body: JSON.stringify(body) }),
       });
       if (operation === "review" && response.status === 404) {
         return Message.Reply({ operation, revision, value: null, error: "" });
       }
       if (operation === "restore" && response.status === 404) {
-        if (!study) sessionStorage.removeItem(savedMatchKey);
+        if (!study) for (const storage of [sessionStorage, localStorage]) storage.removeItem(savedMatchKey);
         return Message.Reply({ operation, revision, value: null, error: "" });
       }
+      if (operation === "move" && response.status >= 500) return Message.Reply({ operation, revision, value: null, error: unreachable });
       if (!response.ok) {
         const reply = await response.json().catch(() => null);
         throw new Error(response.status === 401 ? "Check your owner token."
@@ -132,24 +148,28 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
       }
       const value = await response.json();
       if (study && value?.study) study.update(value);
-      if (operation === "start") sessionStorage.setItem(savedMatchKey, (value as MatchState).matchId);
+      if (operation === "start" || operation === "restore" || operation === "move" || operation === "resign") remember(value as MatchState);
       return Message.Reply({ operation, revision, value, error: "" });
     } catch (error) {
       return Message.Reply({ operation, revision, value: null, error: error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError")
-        ? "Could not reach the server. Try again." : error instanceof Error ? error.message : "Request failed." });
+        ? unreachable : error instanceof Error ? error.message : "Request failed." });
     }
   }).pipe(Effect.delay(delay ? "1 second" : "0 millis")));
 
   const subscribe = (match: MatchState, revision: number) => Subscription.make("match", [match.matchId, revision],
     () => Stream.callback<typeof Message.Type>((queue) => Effect.promise(async (signal) => {
+      // A phone that changes networks can leave a stream open that never says anything again.
+      const silent = new AbortController(), timer = setTimeout(() => silent.abort(), 15_000);
       try {
-        await watchMatch(base + matchPath(match) + "/events", credentials.token, signal, (value) => {
+        await watchMatch(base + matchPath(match) + "/events", credentials.token, AbortSignal.any([signal, silent.signal]), (value) => {
+          if (!value.botThinking) clearTimeout(timer);
           study?.update(value);
           Queue.offerUnsafe(queue, Message.Live({ value, revision }));
         });
       } catch {
         // A missing or interrupted stream switches this match to the HTTP snapshots.
       }
+      clearTimeout(timer);
       if (!signal.aborted) Queue.offerUnsafe(queue, Message.Disconnected({ revision }));
     })));
 
@@ -159,10 +179,11 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
     }))));
   let lastEvidence: { key: string; hit: ReturnType<typeof planHit> } | undefined;
   const onSnapshot = (match: MatchState, previous: MatchState | null) => {
+    if (match.status !== "ongoing") remember(match);
     if (previous?.matchId === match.matchId && previous.status === "ongoing" && match.status !== "ongoing") {
       window.dispatchEvent(study
         ? new CustomEvent("today:study-finished", { detail: { matchId: match.matchId } })
-        : new CustomEvent("today:finished", { detail: { gameId: "rematch:" + match.matchId } }));
+        : new CustomEvent("today:finished", { detail: { gameId: "rematch:" + match.matchId, played: match.history.some(move => move.by === "owner") } }));
     }
     const reply = match.history.at(-1);
     if (reply?.by === "bot" && (!previous || previous.matchId !== match.matchId || previous.history.length < match.history.length)) moveSound(reply.san);
@@ -208,22 +229,21 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
         if (legal.length > 1) return $.evolve({ ...clearInput, promotion: from! + to! });
         const move = legal[0];
         if (move) moveSound(move.san);
-        if (move) return $.evolve({ ...clearInput, busy: true, polling: false, revision: $.model.revision + 1, error: "", optimistic: optimisticMove(match, move.lan, input._tag !== "Drop") })
-          .run(request("move", matchPath(match) + "/moves", {
-            ply: match.history.length, uci: move.lan, clientMoveId: crypto.randomUUID(),
-          }));
+        if (move) {
+          const sending = moveBody(match, move.lan), revision = $.model.revision + 1;
+          return $.evolve({ ...clearInput, busy: true, polling: false, revision, sending, error: "", optimistic: optimisticMove(match, move.lan, input._tag !== "Drop") })
+            .run(sendMove(match, sending, revision));
+        }
         const own = to && chess.get(to as Square)?.color === chess.turn();
         return $.evolve({ drag: null, selected: input._tag === "Tap" && own && from !== to ? to : null });
       },
       Promote: ($, { piece }) => {
         const match = $.model.match as MatchState | null;
         if (!match || !$.model.promotion || !Object.hasOwn(promotions, piece) || !canPlay(match, $.model)) return $.model;
-        const uci = $.model.promotion + piece;
+        const uci = $.model.promotion + piece, sending = moveBody(match, uci), revision = $.model.revision + 1;
         moveSound(new Chess(match.fen).move(uci).san);
-        return $.evolve({ ...clearInput, busy: true, polling: false, revision: $.model.revision + 1, error: "", optimistic: optimisticMove(match, uci, true) })
-          .run(request("move", matchPath(match) + "/moves", {
-            ply: match.history.length, uci, clientMoveId: crypto.randomUUID(),
-          }));
+        return $.evolve({ ...clearInput, busy: true, polling: false, revision, sending, error: "", optimistic: optimisticMove(match, uci, true) })
+          .run(sendMove(match, sending, revision));
       },
       Live: ($, { value, revision }) => {
         const current = $.model.match as MatchState | null;
@@ -254,11 +274,11 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
         }
         // A poll belongs to the match that scheduled it. Mutations start a new poll chain when they settle.
         if (operation === "get" || operation === "review") {
-          const reply = value as { matchId?: string; review?: { phase?: string } } | null;
+          const reply = value as { matchId?: string; review?: { phase?: ReviewPhase }; moments?: readonly unknown[] } | null;
           if (!current || $.model.busy || revision !== $.model.revision) return $.model;
           if (operation === "review") {
             if (current.status === "ongoing" || $.model.reviewed) return $.model;
-            if (reply?.review?.phase === "completed") return $.evolve({ reviewed: true });
+            if (reviewReady(reply?.review?.phase)) return $.evolve({ reviewed: true, lesson: Boolean(reply?.moments?.length) });
             const reviewChecks = $.model.reviewChecks + 1;
             return reviewChecks >= reviewLimit ? $.evolve({ reviewChecks })
               : $.evolve({ reviewChecks }).run(refresh(current, revision));
@@ -272,8 +292,11 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
             match, syncError: "", reconcile: false });
           return following(match) || readyForReview(match) ? next.run(refresh(match, revision)) : next;
         }
+        if (operation === "move" && error === unreachable && current && $.model.sending) {
+          return $.evolve({ syncError: "No connection. Your move is kept and sent again." }).run(sendMove(current, $.model.sending, revision, true));
+        }
         if (error) {
-          const next = $.evolve({ busy: false, optimistic: null, error, reconcile: Boolean(current), polling: Boolean(current) });
+          const next = $.evolve({ busy: false, optimistic: null, sending: null, error, reconcile: Boolean(current), polling: Boolean(current) });
           return current ? next.run(request("get", matchPath(current), null, false, $.model.revision)) : next;
         }
         const match = value as MatchState;
@@ -281,7 +304,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
           window.dispatchEvent(new CustomEvent("today:started", { detail: { matchId: match.matchId } }));
         }
         if (operation !== "restore") onSnapshot(match, current);
-        const next = $.evolve({ match, optimistic: null, busy: false, error: "", syncError: "", reconcile: false, restoreId: null });
+        const next = $.evolve({ match, optimistic: null, sending: null, busy: false, error: "", syncError: "", reconcile: false, restoreId: null });
         return readyForReview(match) ? next.run(refresh(match, $.model.revision)) : next;
       },
     },
@@ -301,19 +324,18 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
       const pendingPlan = !match && !model.restoreId && !study && !model.planReady;
       const counter = match ? copy?.counter : model.counter;
       const weakness = match ? plan?.behavior ?? "" : model.weakness;
-      const decision = !optimistic && history.at(-1)?.by === "bot" ? history.at(-1)?.decision : undefined;
-      const evidenceKey = match ? JSON.stringify([match.matchId, match.fen, history.length, weakness, decision]) : "";
+      const evidenceKey = match ? JSON.stringify([match.matchId, match.fen, history.length]) : "";
       if (lastEvidence?.key !== evidenceKey) {
-        lastEvidence = { key: evidenceKey, hit: match ? planHit(match, weakness) : null };
+        lastEvidence = { key: evidenceKey, hit: match ? planHit(match) : null };
       }
       const hit = optimistic ? null : lastEvidence.hit;
       const playable = match !== null && canPlay(match, model) && !model.promotion;
       const finished = match !== null && match.status !== "ongoing";
       const reason = match?.status === "resigned" ? "You resigned" : match?.status === "checkmate" ? "Checkmate"
         : match?.status === "stalemate" ? "Stalemate"
-        : match?.repetition ? "Threefold repetition"
-        : chess.isInsufficientMaterial() ? "Insufficient material"
-        : chess.isDrawByFiftyMoves() ? "Fifty-move rule" : "Drawn position";
+        : match?.repetition ? "Same position three times"
+        : chess.isInsufficientMaterial() ? "Too few pieces to checkmate"
+        : chess.isDrawByFiftyMoves() ? "50 moves without a capture or pawn move" : "Drawn position";
       const won = match?.result === (match?.ownerColor === "white" ? "1-0" : "0-1");
       const result = match?.result === "1/2-1/2" ? "Draw" : won ? "You won" : "Nemesis won";
       const plies = [...history.map((move) => move.san), ...(optimistic ? [optimistic.san] : [])];
@@ -340,6 +362,20 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
       const retrying = statusText === "Retrying Nemesis…";
       const waiting = retrying || statusText === "Sending move…" || statusText === "Nemesis is thinking…" || statusText === "Starting match…";
       const yourColor = match?.ownerColor ?? "white";
+      const game = match ? "rematch:" + match.matchId : "";
+      const wait = (text: string, saving = false) => h.p.attr("role", "status").class(`drill-meta${saving ? " import-status" : ""}`).children(text);
+      // Your own mistake comes before another game: it is the reason to have played this one.
+      const after = !match || !finished ? null
+        : match.importStatus?.state === "failed" ? h.p.attr("role", "alert").class("drill-meta").children("We couldn’t save this game.")
+        : following(match) ? wait(match.importStatus?.state === "retrying" ? "Game saved. Trying the import again…" : "Saving this game…", true)
+        : study || !history.some(move => move.by === "owner") ? null
+        : model.reviewed ? h.div.class("rematch-next").children(
+          model.lesson ? h.a.class("button-primary").attr("href", `/analysis?game=${encodeURIComponent(game)}&view=moment`).children("See your biggest mistake") : null,
+          h.a.class(model.lesson ? "review-link" : "button-primary").attr("href", gameUrl(game)).children("Review game"),
+        ) : model.reviewChecks >= reviewLimit ? h.div.children(
+          h.p.class("drill-meta").children("Checking this game is taking longer than usual."),
+          button("Check again", Message.RetryReview()),
+        ) : wait("Looking for the move that cost you most…");
       const seat = (who: "nemesis" | "you") => {
         const color = who === "you" ? yourColor : yourColor === "white" ? "black" : "white";
         return h.p.key(who).class("seat").children(h.i.class(`side ${color === "black" ? "b" : "w"}`).attr("aria-hidden", "true"),
@@ -350,11 +386,12 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
           h.section.class("rematch-score").children(
             h.div.class("match-status").children(
               h.h2.attr("role", "status").class("status").children(h.span.class("breath").attr("aria-hidden", "true"), statusText),
-              match ? h.p.class("drill-meta").children(`You play ${match.ownerColor}`)
+              match ? finished ? null : h.p.class("drill-meta").children(`You play ${match.ownerColor}`)
                 : !model.restoreId && !study ? h.p.class("context").children(`A new practice game. Nemesis ${example ? "aims at your weak spots" : "learns from your games"}.`) : null,
               finished ? h.p.class("match-result").children(reason, h.strong.children(match.result === "1/2-1/2" ? "½–½" : (match.result ?? "").replace("-", "–"))) : null,
             ),
             !match && !model.restoreId ? study ? h.p.children("This line is no longer available.") : choices : null,
+            after,
             finished && !study ? h.div.class("rematch-replay").children(h.h3.children("Play again"), choices) : null,
             error,
             model.restoreId && !model.busy ? button("Retry restore", Message.RetryRestore()) : null,
@@ -363,14 +400,13 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
             ) : null,
             model.syncError ? h.p.attr("role", "status").children(model.syncError) : null,
           ),
-          !study && (weakness || decision) ? h.div.class("plan").children(
+          !study && (weakness || hit) ? h.div.class("plan").children(
             h.span.class("sym-slot").attr("aria-hidden", "true").onMount(SymbolMount({ key: plan ? planSymbol(plan.id, plan.behavior) : model.focusSymbol })),
-            h.div.children(h.p.class("plan-v").children(copy?.text ?? plainPlan(weakness || decision!.reason)),
+            h.div.children(weakness ? h.p.class("plan-v").children(copy?.text ?? weakness) : null,
               counter ? h.p.class("plan-counter").children(counter) : null,
-              match ? h.p.class("plan-k").children(copy?.label ?? "Last move") : null,
+              copy ? h.p.class("plan-k").children(copy.label) : null,
               h.div.class("plan-feedback").attr("role", "status").children(
-                hit ? h.p.key(evidenceKey).class("plan-hit").children(hit.caption) : decision && weakness
-                  ? h.p.class("plan-hit").children(`${history.at(-1)!.san} · ${plainPlan(decision.reason)}`) : null,
+                hit ? h.p.key(evidenceKey).class("plan-hit").children(hit.caption) : null,
               )),
           ) : pendingPlan ? h.div.class("plan plan-pending").attr("aria-hidden", "true") : null,
           h.div.class("board-col").children(pendingPlan ? h.p.class("example-source").attr("aria-hidden", "true").children("\u00a0") : example
@@ -427,17 +463,6 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
               model.confirming ? button("Cancel", Message.Cancel()) : button("Resign", Message.Resign(), model.busy || model.reconcile),
               model.confirming ? button("Confirm resignation", Message.ConfirmResign()) : null,
             ) : null,
-            finished && model.reviewed && !won && match.result !== "1/2-1/2" && history.some(m => m.by === "owner")
-              ? h.a.attr("href", `/analysis?game=${encodeURIComponent("rematch:" + match.matchId)}&view=moment`).children("Open lesson") : null,
-            finished && match.importStatus?.state === "failed"
-              ? h.p.attr("role", "alert").class("drill-meta").children("We couldn’t save this game.")
-              : finished && following(match) ? h.p.attr("role", "status").class("drill-meta import-status").children(
-                match.importStatus?.state === "retrying" ? "Game saved. Trying the import again…" : "Saving this game…")
-              : finished && !study && history.length > 0 ? model.reviewed ? h.a.attr("href", gameUrl("rematch:" + match.matchId)).children("Review game")
-              : model.reviewChecks >= reviewLimit ? h.div.children(
-                h.p.class("drill-meta").children("Checking this game is taking longer than usual."),
-                button("Check again", Message.RetryReview()),
-              ) : h.p.class("drill-meta").children("Checking the game for mistakes…") : null,
             study ? h.p.class("profile-link").children(h.a.attr("href", "#coach").children("Open saved line"), " · Practice only") : null,
           ),
         ),

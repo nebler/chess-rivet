@@ -188,7 +188,7 @@ try {
     assert.equal(await page.$(".line-path"), null);
     assert.match(await page.$eval(".line-prompt h2", n => n.textContent), /Ka6/);
     const prompt = await page.$eval(".line-prompt", n => n.textContent);
-    assert.match(prompt, /White to move/);
+    assert.match(prompt, /How do you go on/);
     assert.doesNotMatch(prompt, /knight|rook|Nxe8/);
     await shot("reply");
     if (mobile) {
@@ -198,8 +198,9 @@ try {
     } else {
       await tap(initial,"a2");
       await tap(initial,"a3");
-      await page.waitForFunction(() => document.querySelector(".line-prompt h2")?.textContent.includes("allows Re1#"));
-      assert(await page.$(".an-arrows path.t-threat"));
+      await page.waitForFunction(() => document.querySelector(".line-prompt h2")?.textContent === "That allows checkmate");
+      await page.waitForFunction(() => /Checkmate/.test(document.querySelector(".line-prompt h2 + p").textContent));
+      await page.waitForSelector(".personal-board .mk[data-by=them]");
       await shot("follow-miss");
       await page.click(".line-actions button");
       await page.waitForSelector(".personal-board .an-stage.is-playable");
@@ -218,23 +219,16 @@ try {
       await tap(initial,"d6");
       await tap(initial,"e8");
     }
-    await page.waitForSelector(".line-path");
-    assert.match(await page.$eval(".line-prompt h2", n => n.textContent), /\+6/);
-    assert.equal(await page.$eval(".line-path [aria-pressed=true]", n => n.textContent), "Nxe8");
+    await page.waitForSelector(".line-footer .button-primary");
+    assert.match(await page.$eval(".line-prompt h2", n => n.textContent), /^You win/);
     await shot("payoff");
+    // The solved line can be told again. Its first step draws the fork.
+    await page.click(".line-again");
+    await page.waitForSelector(".line-path button:nth-child(3)");
     await page.click(".line-path button");
-    assert.equal((await page.$$(".an-knight-arrow")).length, 2);
-    await page.keyboard.press("ArrowRight");
-    await page.waitForSelector(".line-path button:nth-child(2)[aria-pressed=true]");
-    await page.click(".line-footer > button");
-    await page.waitForSelector(".puzzle-review");
-    await page.waitForSelector('[data-square="e8"] .bd-covered');
-    await page.click(".puzzle-steps button:last-child");
-    await page.waitForSelector(".board.playable");
-    await page.click(".follow-hint");
-    await page.click(".follow-hint");
-    await page.click(".follow-reveal");
-    await page.waitForSelector('[data-square="e8"] img[src$="/wN.svg"]');
+    await page.waitForFunction(() => document.querySelectorAll(".personal-board .mk[data-by=you]").length === 2);
+    await page.click(".line-path button:nth-child(2)");
+    await page.waitForSelector(".line-path button:nth-child(2)[aria-current=step]");
     await page.reload();
     await page.waitForSelector(".board.playable");
     await wait(330);
@@ -262,14 +256,15 @@ try {
     await tap(box,"d6");
     await trace("Blitz tap capture");
     await page.waitForSelector('[data-state=correct]');
-    await page.waitForSelector(".blitz-example-line .line-path");
-    assert.match(await page.$eval(".blitz-status h2", n => n.textContent), /\+6/);
-    assert.equal(await page.$eval(".line-path [aria-pressed=true]", n => n.textContent), "Nxe8");
+    await page.waitForSelector(".blitz-example-line .line-again");
+    assert.match(await page.$eval(".blitz-status h2", n => n.textContent), /^Correct · You win/);
     assert.equal((await page.$$(".an-knight-arrow")).length, 1);
     assert.equal(await page.$eval(".blitz-progress strong", n => n.textContent), "1 correct");
     await shot("take");
+    await page.click(".line-again");
+    await page.waitForSelector(".line-path button");
     await page.click(".line-path button:first-child");
-    assert.equal((await page.$$(".an-knight-arrow")).length, 2);
+    await page.waitForFunction(() => document.querySelectorAll(".blitz .mk[data-by=you]").length === 2);
     await shot("blitz-fork");
     await page.click(".line-path button:nth-child(2)");
     await wait(400);
@@ -280,8 +275,7 @@ try {
     await tap(other,"a2");
     await page.waitForSelector('[data-state=miss]');
     await wait(430);
-    await page.waitForFunction(() => document.querySelector(".blitz-status h2").textContent.includes("allows Nc3"));
-    assert(await page.$(".an-arrows path.t-threat"));
+    await page.waitForFunction(() => document.querySelector(".blitz-status p").textContent.includes("They answer Nc3. But you had a checkmate."));
     await shot("attempt");
     await page.click(".blitz-retry button");
     await page.waitForSelector("[data-practicing] .an-key");
@@ -302,18 +296,16 @@ try {
     assert.equal(await page.$("[data-practicing]"),null);
     assert.equal(await page.$eval(".blitz-progress strong", el => el.textContent), "1 correct");
     assert.doesNotMatch(await page.$eval(".blitz-panel", n => n.textContent), /Ra8/);
-    await page.waitForFunction(() => document.querySelector(".blitz-status h2").textContent.includes("allows Nc3"));
+    await page.waitForFunction(() => document.querySelector(".blitz-status p").textContent.includes("They answer Nc3. But you had a checkmate."));
     assert.doesNotMatch(await page.$eval(".blitz-status p", n => n.textContent), /Look for a check/);
     assert.equal(await page.$(".blitz-board .an-ring"), null, "Keep the pawn clue behind Hint");
-    assert.equal(await page.$eval(".blitz-compare button:last-child", el => el.textContent), "Show solution");
-    assert.equal(await page.$eval(".blitz-compare button:first-child", el => el.ariaPressed), "true");
-    await page.click(".blitz-compare button:last-child");
+    assert.equal(await page.$eval(".blitz-compare button", el => el.textContent), "Show answer");
+    await page.click(".blitz-compare button");
     await wait(470);
     assert.equal((await page.$$(".blitz-board .an-tag")).length, 2);
     assert.match(await page.$eval(".blitz-status p", n => n.textContent), /Back-rank mate/);
     await shot("miss");
-    assert(await page.$eval(".blitz-compare [aria-pressed=true]", el =>
-      getComputedStyle(el).borderRadius === getComputedStyle(el.previousElementSibling).borderRadius));
+    assert.equal(await page.$(".blitz-compare button"), null, "the answer is shown once");
     assert(Math.abs((await rect()).y - other.y) < 1, "Blitz board moved on solution");
     await page.click(".blitz-retry button");
     const practice = await rect();
@@ -342,7 +334,7 @@ try {
     await page.keyboard.press("Home");
     await page.keyboard.press("ArrowRight");
     assert(await page.$(".blitz-marks :nth-child(2):focus[aria-pressed=true]"));
-    await page.click('[aria-label="Retry puzzle 2 untimed"]');
+    await page.click('[aria-label="Try puzzle 2 again"]');
     await page.waitForSelector("[data-practicing]");
     assert.equal(await page.$eval(".blitz-practice", el => el.offsetHeight), 0);
     assert(await page.$eval(next, el => el.hidden));
@@ -356,9 +348,9 @@ try {
     assert.match(await page.$eval(".blitz-status p", n => n.textContent), /rook/);
     await page.click(".retry-back");
     assert.equal(await page.$("[data-practicing]"),null);
-    await page.click('[aria-label="Retry puzzle 2 untimed"]');
+    await page.click('[aria-label="Try puzzle 2 again"]');
     await page.click(".blitz-retry button:not(.retry-clue,.retry-back)");
-    assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "Solution · Checkmate");
+    assert.equal(await page.$eval(".blitz-status h2", n => n.textContent), "The answer · Checkmate");
     assert.equal(await page.$eval(".blitz-progress strong", n => n.textContent), "9 / 10");
     assert.deepEqual(errors,[]);
     await context.close();

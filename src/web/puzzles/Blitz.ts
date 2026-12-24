@@ -8,9 +8,10 @@ import { reportUrl } from "../games/copy.ts";
 import { ownerJson, PATIENCE_MS, puzzleUnavailable, type Credentials } from "../games/api.ts";
 import { Stage, wait, pieceImage, type MoveRef } from "../analysis/shared/stage.ts";
 import { PIECE } from "../moveCaption.ts";
-import { gameLabel, leadIn, markMove, nextStep, outcome, punish, resultCard } from "./line.ts";
+import { gameLabel, leadIn, lineBeats, markMove, nextStep, outcome, punish, resultCard } from "./line.ts";
 import { mateDiagram } from "./mate.ts";
 import { takeTurn } from "../rematch/studies.ts";
+import { uiButton } from "../ui/button.ts";
 import { errorState, loadingState } from "../ui/state.ts";
 import "./blitz.css";
 
@@ -23,20 +24,17 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
 
 function roundMix(puzzles: BlitzPuzzle[]) {
   const own = puzzles.filter(p => p.source === "own").length;
-  const matched = puzzles.filter(p => p.source === "lichess" && p.match).length;
-  const general = puzzles.filter(p => p.source === "lichess" && !p.match).length;
-  const starter = puzzles.length - own - matched - general;
-  const parts = [own && `${own} from your Blitz games`, matched && `${matched} on recurring themes`,
-    general && `${general} random tactics`, starter && `${starter} starter mates`];
+  const level = puzzles.filter(p => p.source === "lichess").length;
+  const starter = puzzles.length - own - level;
+  const parts = [own && `${own} from your games`, level && `${level} at your level`, starter && `${starter} short checkmates`];
   return parts.filter(Boolean).join(" · ");
 }
 
 function sourceNote(puzzle: BlitzPuzzle) {
   if (puzzle.source === "own") {
-    return `Your Blitz ${puzzle.outcome} vs ${puzzle.opponent} · In that game you played ${puzzle.played} on move ${puzzle.moveNumber}${puzzle.pressure ? " under time pressure" : ""}.`;
+    return `Your ${puzzle.outcome} vs ${puzzle.opponent} · You played ${puzzle.played}${puzzle.pressure ? " with little time left" : ""}.`;
   }
-  if (puzzle.source === "starter") return "Starter puzzle · Mate in one";
-  return `Lichess · ${puzzle.rating}${puzzle.match ? " · Matched to your games" : ""}`;
+  return puzzle.source === "starter" ? "" : "Lichess puzzle";
 }
 
 type OwnPuzzle = Extract<BlitzPuzzle, { source: "own" }>;
@@ -140,13 +138,13 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   const adaptive = puzzles.some(p => p.source === "lichess");
   const source = node("p", "blitz-source");
   if (!puzzles.some(p => p.source === "own")) {
-    source.textContent = "One point per correct move. Retry misses without the clock.";
+    source.textContent = "Try the ones you miss again without the clock.";
   }
   const record = node("p", "drill-meta");
   function showBest() {
     best = 0;
     try { best = Number(localStorage.getItem(bestKey())) || 0; } catch { /* optional */ }
-    record.textContent = [adaptive && `Puzzle target ${level}`, best && `Best ${best}/${puzzles.length}`].filter(Boolean).join(" · ");
+    record.textContent = best ? `Your best: ${best} of ${puzzles.length}` : "";
   }
   showBest();
   select.onchange = () => {
@@ -166,9 +164,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   let index = 0;
   let solved = 0;
   const results: Result[] = [];
-  const compare = node("div", "blitz-compare puzzle-actions puzzle-lines");
-  compare.setAttribute("role", "group");
-  compare.setAttribute("aria-label", "Compare moves");
+  const compare = node("div", "blitz-compare");
   const line = node("div", "blitz-example-line line-result");
   line.setAttribute("role","group");
   line.setAttribute("aria-label","Puzzle line");
@@ -178,32 +174,30 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   function review(stage: Stage, { puzzle, played, result }: Result, reveal = false) {
     const correct = result === "correct";
     const solution = correct && played ? played : new Chess(puzzle.fen).move(puzzle.solution);
-    const mine = node("button", "", "Your move");
-    const best = node("button", "", "Show solution");
     async function display(own: boolean) {
       const current = ++version;
       const active = () => current === version && stage.el.isConnected;
       stage.playable(null);
       const shown = own && played ? played : solution;
       line.replaceChildren();
-      mine.setAttribute("aria-pressed", String(own));
-      best.setAttribute("aria-pressed", String(!own));
-      if (!own) best.textContent = "Solution";
+      if (!own) compare.replaceChildren();
       status.dataset.verdict = correct ? "correct" : own ? "miss" : "solution";
-      const heading = correct ? "Correct" : result === "timeout" ? "Time’s up" : own ? "Miss" : "Solution";
+      const heading = correct ? "Correct" : own ? "Miss" : "The answer";
       title.textContent = heading + " · " + shown.san;
       if (stage.fen !== shown.after) {
         stage.set(puzzle.fen);
         await stage.play(shown);
         if (!active()) return;
       }
-      hint.textContent = markMove(stage, shown, shown.color, own);
+      hint.textContent = own ? "What do they play now?" : markMove(stage, shown, shown.color);
       try {
         if (own) {
-          const reason = await punish(stage, credentials, shown, [], active);
-          if (!reason || !active()) return;
-          title.textContent = reason.title;
-          hint.textContent = reason.text;
+          const better = new Chess(puzzle.fen).move(puzzle.solution).san;
+          await punish(stage, credentials, shown, [], active, (heading, text) => {
+            title.textContent = heading;
+            hint.textContent = text;
+          }, () => ({ title: "Miss · " + shown.san, text: better.endsWith("#") ? "But you had a checkmate." : "There is a stronger move." }));
+          if (!active()) return;
         } else {
           const moves = [shown];
           let rest = puzzle.line?.[0]?.uci === shown.lan ? puzzle.line.slice(1) : [];
@@ -227,7 +221,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
           title.textContent = heading + " · " + (correct ? payoff.title
             : payoff.title.replace(/^You (win|save)/, (_, verb) => shown.san + " " + verb + "s"));
           hint.textContent = payoff.text;
-          resultCard(stage, moves, line);
+          resultCard(stage, lineBeats(moves), line, sentence => { hint.textContent = sentence; });
         }
         stage.el.setAttribute("aria-label", title.textContent + ". " + hint.textContent);
       } catch {
@@ -239,15 +233,27 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       }
     }
     compare.replaceChildren();
-    if (result === "miss" && played) {
-      mine.onclick = () => void display(true);
-      best.onclick = () => void display(false);
-      compare.append(mine, best);
+    if (!correct && !reveal) {
+      const show = uiButton("Show answer", () => {
+        const keyboard = show.matches(":focus-visible");
+        void display(false);
+        if (keyboard) button.focus();
+      }, "quiet");
+      compare.append(show);
+      if (!played) {
+        // Nothing was tried yet, so the answer stays hidden.
+        ++version;
+        stage.playable(null);
+        status.dataset.verdict = "miss";
+        title.textContent = "Time’s up";
+        hint.textContent = "Try it without the clock, or go on.";
+        return;
+      }
     }
-    return display(!reveal && result === "miss" && Boolean(played));
+    return display(!correct && !reveal);
   }
 
-  const retry = node("button", "control", "Retry untimed");
+  const retry = node("button", "control", "Try again");
   function focusBoard() {
     board.querySelector<HTMLElement>('.an-key[tabindex="0"]')?.focus({ preventScroll: true });
   }
@@ -258,7 +264,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   }
   function offerRetry(i: number) {
     retry.hidden = false;
-    retry.textContent = "Retry untimed";
+    retry.textContent = "Try again";
     retry.onclick = () => openPractice(i);
     tools.replaceChildren(retry);
   }
@@ -297,7 +303,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       offerRetry(i);
       if (complete && item.result !== "correct") {
         retry.hidden = !panel.classList.contains("many-misses");
-        retry.textContent = `Retry puzzle ${i + 1} untimed`;
+        retry.textContent = `Try puzzle ${i + 1} again`;
       }
       if (complete && puzzle.source === "own") {
         const practice = node("a", "review-link", vocab.practiceThis);
@@ -347,7 +353,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       hint.textContent = "Play one move. Your score stays the same.";
       stage.el.setAttribute("aria-label", title.textContent);
       retry.hidden = false;
-      retry.textContent = "Show solution";
+      retry.textContent = "Show answer";
       retry.onclick = () => returnToReview("solution");
       stage.playable({ color, onMove: async move => {
         const keyboard = stage.el.querySelector(":focus-visible");
@@ -363,7 +369,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
           catch {
             if (current !== version) return;
             practise();
-            hint.textContent = "Couldn’t check that move. Try again or show the solution.";
+            hint.textContent = "Couldn’t check that move. Try again, or see the answer.";
             if (keyboard) focusBoard();
             return;
           }
@@ -381,7 +387,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   }
 
   function focusResult() {
-    const selected = compare.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
+    const selected = compare.querySelector<HTMLButtonElement>("button");
     const current = marks.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
     (selected ?? current ?? button).focus();
   }
@@ -390,7 +396,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     root.dataset.state = "complete";
     const list = node("section", "blitz-practice");
     const rows = node("ul", "");
-    list.setAttribute("aria-label", "Retry without the clock");
+    list.setAttribute("aria-label", "Try again without the clock");
     list.append(rows);
     root.prepend(progress);
     marks.removeAttribute("aria-hidden");
@@ -419,8 +425,8 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       const label = puzzle.source === "own" ? " vs " + puzzle.opponent : "";
       const again = node("button", "quiet control");
       row.dataset.puzzle = String(i);
-      again.textContent = `Retry puzzle ${i + 1} untimed${label}`;
-      again.setAttribute("aria-label", `Retry puzzle ${i + 1} untimed`);
+      again.textContent = `Try puzzle ${i + 1} again${label}`;
+      again.setAttribute("aria-label", `Try puzzle ${i + 1} again`);
       again.onclick = () => openPractice(i);
       row.append(again);
       rows.append(row);
@@ -557,12 +563,12 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
             localStorage.setItem(bestKey(), String(best));
             if (adaptive) {
               localStorage.setItem(levelKey, String(next));
-              if (level !== next) adjustment = ` · Next puzzle target ${next}`;
+              if (level !== next) adjustment = next > level ? " · The next round is a bit harder" : " · The next round is a bit easier";
             }
           } catch { /* storage disabled */ }
           counter.textContent = "Round complete";
           score.textContent = solved + " / " + index;
-          record.textContent = `Best ${best}/${index}${adjustment}`;
+          record.textContent = `Your best: ${best} of ${index}${adjustment}`;
           record.prepend(node("span", "", "Results"));
           progress.insertBefore(record, marks);
           button.textContent = "Play again";

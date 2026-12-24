@@ -29,5 +29,8 @@ export function openRematch(mount: HTMLElement, credentials: Credentials) {
   const notice = document.createElement("div");
   mount.replaceChildren(notice, game, recentStudies(credentials), profile);
   Layer.launch(BrowserHost.mount(rematchApp(credentials, preview), {}, game)).pipe(Effect.runFork);
-  openNemesis(credentials, profile, value => Effect.runFork(SubscriptionRef.set(preview, { ...value, ready: true })), notice);
+  // In a session the player has just solved these positions. Then the board only waits for the game.
+  const session = !!document.querySelector(".today-bar");
+  openNemesis(credentials, profile, value => Effect.runFork(SubscriptionRef.set(preview,
+    { ...value, example: session ? null : value.example ?? null, ready: true })), notice);
 }

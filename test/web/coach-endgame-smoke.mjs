@@ -173,7 +173,8 @@ try {
   assert.match(go, /Rb7 hits the loose pawn on a7 and keeps the king on g8 off the next rank/);
   assert.match(go, /You played it in the game/);
   await geometry("go-checked");
-  assert.deepEqual(verified, ["b1b7"]);
+  // Once before the find is praised in their history, once when it is played on the board.
+  assert.deepEqual(verified, ["b1b7", "b1b7"]);
 
   const saved = [...rows.values()];
   assert.equal(saved.length, 2);

@@ -1,8 +1,10 @@
 import { Chess, type Move, type Square } from "chess.js";
-import { costOf, missedBy, type Reason } from "../../domain/reason.ts";
+import { costOf, fallsAnyway, missedBy, outweighs, preyOf, trapped, wonBack, type Reason } from "../../domain/reason.ts";
 import { captureExchange, victimSquare } from "../../domain/threats.ts";
 import type { ReviewedMove } from "../../server/analysis/review-types.ts";
+import { immediate } from "../analysis/shared/lesson.ts";
 import { PIECE } from "../moveCaption.ts";
+import { canTradeAttacker } from "../recapture.ts";
 import type { Mark } from "./marks.ts";
 
 /** One step of a replay: a move is played, a few marks are drawn, one short sentence says what to see. */
@@ -28,45 +30,70 @@ function checkers(move: Move, by: "you" | "them"): Mark[] {
   return board.attackers(king, move.color).slice(0, 2).map(from => ({ kind: "arrow", from, to: king, by }));
 }
 
-/** The moves of a line that wins something, up to where the trade is over. `you` is whether the winner is the player. */
-function winning(moves: readonly Move[], reason: Reason, you: boolean, better: boolean): Beat[] {
-  const by = you ? "you" : "them", whose = you ? "their" : "your";
+type Side = "you" | "them";
+const whose = (side: Side) => side === "you" ? "your" : "their";
+const Whose = (side: Side) => side === "you" ? "Your" : "Their";
+const other = (side: Side): Side => side === "you" ? "them" : "you";
+
+/** A move in words, without its full stop. The steps under the replay carry the notation. */
+function tell(move: Move, by: Side): string {
+  if (move.san.startsWith("O-O")) return `${by === "you" ? "You" : "They"} castle`;
+  const piece = `${Whose(by)} ${PIECE[move.piece]}`;
+  if (move.promotion) return `${piece} becomes a ${PIECE[move.promotion]}`;
+  return `${piece} ${move.captured ? `takes ${whose(other(by))} ${PIECE[move.captured]}` : `goes to ${move.to}`}`;
+}
+/** The same as a whole sentence. A check is said, because it is why the next move is no free choice. */
+const plain = (move: Move, by: Side) => `${tell(move, by)}${move.san.endsWith("+") ? " with check" : ""}.`;
+const lower = (sentence: string) => sentence[0]!.toLowerCase() + sentence.slice(1);
+const better = (sentence: string) => `Better: ${sentence.startsWith("You castle") ? sentence.slice(4) : lower(sentence)}`;
+
+/** The moves of a line that wins something, up to where the trade is over. `by` is the side that wins it. */
+function winning(moves: readonly Move[], reason: Reason, by: Side, better: boolean): Beat[] {
+  const owner = whose(other(by));
   return moves.slice(0, reason.end + 1).map((move, i) => {
-    const winner = i % 2 === 0;
-    if (i === reason.at) {
-      const say = move.captured ? `${move.san} takes ${whose} ${PIECE[move.captured]}.` : `${move.san} makes a new ${PIECE[move.promotion!]}.`;
-      return { move, better, marks: [], say };
+    const mover = i % 2 ? other(by) : by, last = moves[i - 1];
+    if (i > reason.at) {
+      const price = reason.end === reason.at + 1 && i === reason.end ? ` A ${PIECE[last!.captured!]} for a ${last!.promotion ? "pawn" : PIECE[move.captured!]}.` : "";
+      return { move, better, marks: [], say: `${mover === "you" ? "You" : "They"} take back with ${whose(mover)} ${PIECE[move.piece]}.${price}` };
     }
-    if (!winner) return { move, better, marks: [], say: i > reason.at ? `${you ? "They take" : "You take"} back with ${move.san}.` : `${you ? "They answer" : "You answer"} ${move.san}.` };
-    if (i === 0 && (reason.kind === "fork" || reason.kind === "attack")) {
+    const said = tell(move, mover);
+    if (i || i === reason.at) return { move, better, marks: [], say: plain(move, mover) };
+    if (reason.mate) return { move, better, marks: [{ kind: "arrow", from: reason.mate.from, to: reason.mate.to, by }], say: `${said} and threatens checkmate.` };
+    if (reason.kind === "skewer") return { move, better, say: `${said} and attacks ${owner} ${PIECE[new Chess(move.after).get(reason.also!)!.type]}, with ${owner} ${PIECE[moves[reason.at]!.captured!]} behind it.`,
+      marks: [{ kind: "arrow", from: move.to, to: reason.target, by }] };
+    if (reason.kind === "fork" || reason.kind === "attack") {
       const board = new Chess(move.after);
       const targets = [reason.also, reason.target].filter(square => square !== undefined);
       const marks: Mark[] = targets.map(to => ({ kind: "arrow", from: move.to, to, by }));
       const names = targets.map(square => PIECE[board.get(square)!.type]);
-      return { move, better, say: names.length === 2 ? `${move.san} attacks ${names[0] === names[1] ? `both ${whose} ${names[0]}s` : `${whose} ${names[0]} and ${names[1]}`} at once.`
-        : `${move.san} attacks ${whose} ${names[0]}.`, marks: names.length === 1 ? [...marks, { kind: "tilt", at: reason.target }] : marks };
+      return { move, better, say: names.length === 2 ? `${said} and attacks ${names[0] === names[1] ? `both ${owner} ${names[0]}s` : `${owner} ${names[0]} and ${names[1]}`} at once.`
+        : `${said} and attacks ${owner} ${names[0]}${reason.trapped ? ", which cannot get away" : ""}.`, marks: names.length === 1 ? [...marks, { kind: "tilt", at: reason.target }] : marks };
     }
-    return { move, better, marks: [], say: i > reason.at ? `${you ? "You take" : "They take"} back with ${move.san}.` : `${i ? "Then" : you ? "First" : "They start with"} ${move.san}.` };
+    return { move, better, marks: [], say: plain(move, mover) };
   });
 }
 
 /** What the played move left behind, drawn before it is punished. */
 function left(played: Move, reason: Reason): Pick<Beat, "marks" | "say"> {
   const attack: Mark[] = [{ kind: "arrow", from: reason.by, to: reason.target, by: "them" }, { kind: "tilt", at: reason.target }];
-  const victim = PIECE[new Chess(played.after).get(reason.target)?.type ?? "p"];
+  const victim = PIECE[new Chess(played.after).get(reason.target)?.type ?? "p"], piece = PIECE[played.piece];
   switch (reason.kind) {
-    case "moved-into": return { marks: attack, say: `${played.san} puts your ${victim} where they can take it.` };
-    case "ignored": return { marks: attack, say: `${played.san} leaves your ${victim} under attack.` };
-    case "guard-left": return { marks: [{ kind: "break", from: played.from, to: reason.target, by: "you" }, ...attack], say: `After ${played.san}, nothing guards your ${victim}${victim === PIECE[played.piece] ? ` on ${reason.target}` : ""} well enough.` };
-    case "line-opened": return { marks: attack, say: `${played.san} opens the way to your ${victim}.` };
-    case "taken": return { marks: attack, say: `After ${played.san}, your ${victim} is loose.` };
-    default: return { marks: [], say: `You played ${played.san}.` };
+    case "moved-into": return { marks: attack, say: played.captured ? `You take a ${PIECE[played.captured]}, but now they can take your ${victim}.` : `You put your ${victim} where they can take it.` };
+    case "ignored": return { marks: attack, say: `You leave your ${victim} under attack.` };
+    case "guard-left": return { marks: [{ kind: "break", from: played.from, to: reason.target, by: "you" }, ...attack], say: `Your ${piece} stops guarding your ${victim === piece ? "other " : ""}${victim}.` };
+    case "line-opened": return { marks: attack, say: `Your ${piece} opens the way to your ${victim === piece ? "other " : ""}${victim}.` };
+    case "taken": return { marks: attack, say: `Now they can take your ${victim}.` };
+    default: return { marks: [], say: `${tell(played, "you")}.` };
   }
 }
 
 /** The better move, and what it does for the piece that was lost. Drawn only when the board shows it. */
-function repaired(best: Move, reason: Reason | null): Pick<Beat, "marks" | "say"> {
-  const plain = { marks: [], say: `Better was ${best.san}.` };
+function repaired(best: Move, played: Move, reason: Reason | null): Pick<Beat, "marks" | "say"> {
+  // "Your queen takes their pawn" twice: only the square tells them apart.
+  const twin = best.captured && best.captured === played.captured && best.piece === played.piece;
+  const said = better(tell(best, "you")) + (twin ? ` on ${victimSquare(best)}` : "");
+  if (best.captured && played.captured && best.to === played.to) return { marks: [], say: `Better: take it with your ${best.piece === played.piece ? "other " : ""}${PIECE[best.piece]}.` };
+  const plain = { marks: [], say: `${said}.` };
   if (!reason || !["ignored", "guard-left", "taken", "line-opened"].includes(reason.kind)) return plain;
   const before = new Chess(best.before), board = new Chess(best.after), color = best.color;
   const piece = before.get(reason.target);
@@ -74,15 +101,23 @@ function repaired(best: Move, reason: Reason | null): Pick<Beat, "marks" | "say"
   const name = PIECE[piece.type], at: Square = best.from === reason.target ? best.to : reason.target;
   const takes = board.moves({ verbose: true }).filter(m => m.captured && victimSquare(m) === at);
   if (takes.some(m => captureExchange(board, m) >= 100)) return plain;
-  if (best.from === reason.target) return { marks: [], say: `Better was ${best.san}: your ${name} gets away.` };
-  if (!takes.length) return { marks: [], say: `Better was ${best.san}: now nothing can take your ${name}.` };
+  if (best.from === reason.target) return best.captured ? plain : { marks: [], say: `Better: your ${name} gets away to ${best.to}.` };
+  if (!takes.length) return { marks: [], say: `${said}. Now nothing can take your ${name}.` };
   const take = takes.find(m => m.from === reason.by) ?? takes[0]!;
   // A bar is a promise that this piece takes back, so it must be a legal move once the capture has happened.
   const back = new Chess(take.after).moves({ verbose: true }).filter(m => m.to === take.to && m.captured);
   const guard = back.find(m => m.from === best.to) ?? back[0];
   if (!guard) return plain;
   return { marks: [{ kind: "arrow", from: take.from, to: at, by: "them" }, { kind: "bar", from: guard.from, to: at, by: "you" }],
-    say: guard.from === best.to ? `Better was ${best.san}: it guards your ${name}.` : `Better was ${best.san}: your ${name} stays guarded.` };
+    say: guard.from === best.to ? `${said} and guards your ${name}.` : `${said}. Your ${name} stays guarded.` };
+}
+
+/** A line that ends in checkmate, every move in words. */
+function mating(moves: readonly Move[], by: Side, isBetter: boolean): Beat[] {
+  return moves.map((move, i) => {
+    const said = tell(move, i % 2 ? other(by) : by), last = i === moves.length - 1;
+    return { move, better: isBetter, marks: last ? checkers(move, by) : [], say: `${i === 0 && isBetter ? better(said) : said}${last ? ". Checkmate" : ""}.` };
+  });
 }
 
 /**
@@ -93,21 +128,53 @@ export function mistakeStory(m: Input): Beat[] | null {
   try {
     const played = new Chess(m.fenBefore).move(m.san), best = m.best && new Chess(m.fenBefore).move(m.best.san);
     if (best?.lan === played.lan) return null;
+    const after = new Chess(played.after), start = tell(played, "you");
+    if (best && after.isStalemate()) return [
+      { move: played, better: false, marks: [], say: `${start}. They have no move left, so it is a draw.` },
+      { move: best, better: true, marks: [], say: `${better(tell(best, "you"))}.` }];
     const reply = line(played.after, m.replyLine), ideal = line(m.fenBefore, m.bestLine);
-    const cost = reply.mate ? null : costOf(m.fenBefore, m.san, m.replyLine, "your");
     const missed = ideal.mate ? null : missedBy(m.fenBefore, m.san, m.bestLine, m.replyLine, "you");
+    const found = reply.mate ? null : costOf(m.fenBefore, m.san, m.replyLine, "your");
+    const lost = found && !fallsAnyway(m.fenBefore, found, m.bestLine) ? found : null;
+    const cost = ideal.mate || missed && outweighs(missed, lost) ? null : lost;
     if (!reply.mate && !ideal.mate && !cost && !missed) return null;
-    const beats: Beat[] = [{ move: played, better: false, ...(cost ? left(played, cost) : { marks: [], say: `You played ${m.san}.` }) }];
-    if (reply.mate) beats.push(...reply.moves.map((move, i): Beat => ({ move, better: false,
-      marks: i === reply.moves.length - 1 ? checkers(move, "them") : [],
-      say: i === reply.moves.length - 1 ? `${move.san} is checkmate.` : i % 2 ? `You answer ${move.san}.` : `They play ${move.san}.` })));
-    else if (cost) beats.push(...winning(reply.moves, cost, false, false));
-    if (ideal.mate) beats.push(...ideal.moves.map((move, i): Beat => ({ move, better: true,
-      marks: i === ideal.moves.length - 1 ? checkers(move, "you") : [],
-      say: i === ideal.moves.length - 1 ? `${move.san} is checkmate.` : i % 2 ? `They answer ${move.san}.` : i ? `Then ${move.san}.` : `Better was ${move.san}.` })));
-    else if (missed) beats.push(...winning(ideal.moves, missed, true, true)
-      .map((beat, i) => i ? beat : { ...beat, say: `You had ${beat.say[0] === "F" ? beat.say.slice(6) : beat.say.replace(/^(\S+) (attacks|takes|makes)/, "$1, which $2")}` }));
-    else if (best) beats.push({ move: best, better: true, ...repaired(best, cost) });
+    const back = lost && wonBack(m.fenBefore, m.san, lost, m.bestLine);
+    const beats: Beat[] = [{ move: played, better: false, ...(cost ? left(played, cost) : { marks: [], say: `${start}.` }) }];
+    if (reply.mate) beats.push(...mating(reply.moves, "them", false));
+    else if (cost?.kind === "castling") beats.push(...reply.moves.slice(0, cost.at + 1).map((move, i): Beat => ({ move, better: false,
+      marks: i === cost.at - 1 ? [{ kind: "arrow", from: cost.by, to: cost.target, by: "them" }] : [],
+      say: i === cost.at ? "Your king moves, so you can no longer castle." : i === cost.at - 1 ? `Their ${PIECE[move.piece]} checks your king.` : plain(move, i % 2 ? "you" : "them") })));
+    else if (cost) beats.push(...winning(reply.moves, cost, "them", false));
+    if (ideal.mate) beats.push(...mating(ideal.moves, "you", true));
+    else if (back) beats.push(...ideal.moves.slice(0, 3).map((move, i): Beat => ({ move, better: true, marks: [], say: i ? plain(move, i % 2 ? "them" : "you") : `${better(tell(move, "you"))}.` })));
+    // Beside a real loss, a win three moves deep is a second story.
+    else if (missed && (!cost || missed.at === 0 || missed.kind !== "later")) beats.push(...winning(ideal.moves, missed, "you", true).map((beat, i) => i ? beat : { ...beat, say: better(beat.say) }));
+    else if (best) beats.push({ move: best, better: true, ...repaired(best, played, cost) });
     return beats;
+  } catch { return null; }
+}
+
+/**
+ * The same three looks for a mistake with nothing to win or lose at once: your move, their answer, the
+ * better move. `answer` is a sentence for their answer, when it threatens something.
+ */
+export function quietStory(m: Input, answer: string | null = null): Beat[] | null {
+  try {
+    const played = new Chess(m.fenBefore).move(m.san), best = m.best && new Chess(m.fenBefore).move(m.best.san);
+    if (!best || best.lan === played.lan) return null;
+    const replies = line(played.after, m.replyLine).moves, [reply] = replies;
+    // One check after the other is a story of its own, so the second one is played too.
+    const hunted = reply?.san.endsWith("+") && replies[2]?.san.endsWith("+") ? replies.slice(1, 3) : [];
+    const attacks = (move: Move, by: Side): Mark[] => {
+      const { from = move.to, targets } = immediate(new Chess(move.after), move, move.color), prey = preyOf(move);
+      return (targets.length || !prey ? targets : [prey]).map(to => ({ kind: "arrow", from, to, by }));
+    };
+    const board = new Chess(best.after), [prey] = [...immediate(board, best, best.color).targets, preyOf(best)];
+    const caught = prey && board.get(prey)!.type !== "k" && !canTradeAttacker(board, best.to) && trapped(board, prey);
+    return [{ move: played, better: false, marks: [], say: `${tell(played, "you")}.` },
+      ...(reply ? [{ move: reply, better: false, marks: answer ? attacks(reply, "them") : [], say: answer ?? `Their best answer: ${lower(tell(reply, "them"))}.` }] : []),
+      ...hunted.map((move, i): Beat => ({ move, better: false, marks: i ? attacks(move, "them") : [], say: plain(move, i ? "them" : "you") })),
+      caught ? { move: best, better: true, marks: attacks(best, "you"), say: `${better(tell(best, "you"))} and attacks their ${PIECE[board.get(prey)!.type]}, which cannot get away.` }
+        : { move: best, better: true, ...repaired(best, played, null) }];
   } catch { return null; }
 }

@@ -31,7 +31,12 @@ case "${1:-status}" in
     echo '{"event":"chess-rivet.gave-up","why":"stopped five times within a minute of starting"}'
     rm -f "$pidfile"
     ;;
-  stop) running && kill -TERM "$(cat "$pidfile")" && echo stopping || echo "not running" ;;
+  stop)
+    running || { echo "not running"; exit 0; }
+    kill -TERM "$(cat "$pidfile")"
+    # Come back once it is down, so a start right after this one works.
+    for _ in $(seq 60); do running || { echo stopped; exit 0; }; sleep 0.5; done
+    echo "still stopping"; exit 1 ;;
   status)
     running && echo "keeper: running" || echo "keeper: not running"
     curl -s -o /dev/null -m 5 -w 'app: HTTP %{http_code}\n' http://localhost:3001/ ;;

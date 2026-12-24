@@ -15,8 +15,11 @@ const minute = 60_000, api = "/api/players/fixture";
 const blocks = [{ phase: "play", duration: 10 * minute }, { phase: "wrap", duration: 2 * minute }];
 const session = left => ({ blocks, index: 0, left, paused: false, started: Date.now(), solved: 0, missed: 3, attempted: [],
   warmRight: 0, warmDone: 0, warmMs: 0, matchId: "m1" });
-const plan = { pending: false, player: "fixture", warm: [], queue: [], lesson: null, cue: "hangingPiece", due: 0, active: [],
-  recent: { count: 0, biggest: null }, ownPractice: null, evidence: null };
+const warm = [{ start: "4k3/8/3b4/8/8/2N5/8/4K3 b - - 0 7", fen: "4k3/8/8/8/1b6/2N5/8/4K3 w - - 0 8", from: "d6", to: "b4", san: "Bb4", targets: ["c3"] }];
+const plan = { pending: false, player: "fixture", warm, queue: [], lesson: null, cue: "hangingPiece",
+  // The knight on c3 is under attack. Kf2 leaves it there.
+  habit: { games: 3, of: 10, example: { gameId: "g", ply: 14, fen: "4k3/8/8/8/1b6/2N5/8/4K3 w - - 0 8", san: "Kf2", line: ["Bxc3"], moveNumber: 8, opponent: "rival", clear: 2 } }, due: 0, active: [],
+  recent: { count: 0 }, ownPractice: null };
 let book, match;
 const reset = left => {
   book = { writer: "fixture", sequence: 1, base: "", value: { days: [], scores: {}, session: session(left) } };
@@ -67,6 +70,19 @@ try {
     assert.equal(new URL(page.url()).pathname, "/progress");
     assert.equal(book.value.session.left, 1500, "looking around costs no session time");
 
+    // The time of a step runs out on Today: the board stays until the player moves on.
+    reset(1500);
+    book.value.session.blocks = [{ phase: "warm", duration: 2 * minute }, ...blocks];
+    delete book.value.session.matchId;
+    await page.evaluate(() => localStorage.clear());
+    await page.goto(origin + "/today");
+    await page.waitForFunction(() => document.querySelector(".today-bar")?.textContent.includes("Time’s up"));
+    assert(await page.$(".today-prompt h2"));
+    await (await button("Next step")).click();
+    await page.waitForFunction(() => location.pathname === "/rematch");
+    reset(1500);
+    await page.evaluate(() => localStorage.clear());
+
     // The game ends: its last position stays until the player moves on.
     await page.evaluate(() => sessionStorage.setItem("chess-rivet:rematch:fixture", "m1"));
     await page.goto(origin + "/rematch");
@@ -80,18 +96,20 @@ try {
     assert.equal(book.value.session.finishedGame, "rematch:m1");
     await shot("game-over");
 
-    // Wrap up, finish, done.
+    // Wrap up closes the session: one screen with one thing for the next game and the board that shows it.
     await (await button("Wrap up")).click();
     await page.waitForFunction(() => location.pathname === "/today");
-    await page.waitForSelector(".today-summary", { timeout: 8000 }).catch(async error => {
-      throw new Error("No wrap-up: " + await text("main") + " " + errors.join(" "), { cause: error });
+    await page.waitForSelector(".today-done", { timeout: 8000 }).catch(async error => {
+      throw new Error("No closing screen: " + await text("main") + " " + errors.join(" "), { cause: error });
     });
-    assert.equal(await text(".today-summary h2"), "3 positions will come back");
-    await shot("wrap-up");
-    await (await button("Finish session")).click();
-    await page.waitForFunction(() => document.querySelector(".today-summary h2")?.textContent === "Done for today");
+    assert.equal(await text(".today-done"), "Done for today3 to try again tomorrow");
+    assert.equal(await text(".today-prompt h2"), "Before you move, check which of your pieces is under attack.");
+    assert.equal(book.value.session, undefined);
+    assert.equal(book.value.last.finishedGame, "rematch:m1");
+    await button("▶ Show again");
+    assert(await page.$(".today-prompt p") && (await text(".today-prompt p")).includes("knight"), "the replay ends with the reason");
     await page.reload();
-    await page.waitForFunction(() => document.querySelector(".today-summary h2")?.textContent === "Done for today");
+    await page.waitForSelector(".today-done");
     assert.equal(await page.$(".today-bar"), null);
     await shot("done");
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

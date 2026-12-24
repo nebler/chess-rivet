@@ -39,6 +39,11 @@ const captureGame = { gameId: "capture", pgnHash: "hash", pgn: pgnFrom(new Chess
 const captureMoment = { ...base, momentId: "cap", gameId: "capture", ply: 4, moveNumber: 3, kind: "blunder",
   fen: captureFen, playedUci: "f3e5", playedSan: "Nxe5", bestUci: "b1c3", bestSan: "Nc3", evidence: evidence(captureFen, "f3e5", "d6e5") };
 
+// The same mistake, saved as a practice position.
+const waitingGame = { ...captureGame, gameId: "waiting", playedAt: 1_685_000_000 };
+const waitingMoment = { ...captureMoment, momentId: "wait", gameId: "waiting",
+  evidence: { ...captureMoment.evidence, tacticalLesson: true, bestLine: [step(captureFen, "b1c3")] } };
+
 // Black underpromotes and misses the Nf6+ fork: a practice position, so the reply starts hidden.
 const forkFen = "4k3/3q4/8/8/4N3/8/7p/4K3 b - - 0 14";
 const forkGame = { ...captureGame, gameId: "fork", pgn: pgnFrom(forkFen, ["h2h1n", "e4d6"]), color: "black", opponent: "Forker", playedAt: 1_690_000_000 };
@@ -55,6 +60,7 @@ const reviews = {
   clean: { game: clean, moments: [], summary: { mistakes: 0, turningPoints: [], moves: [] } },
   scanned: { game: scanned, moments: [], summary: { mistakes: 1, turningPoints: [], moves: [{ ply: 4, grade: "mistake" }] } },
   capture: { game: captureGame, review: { phase: "completed" }, moments: [captureMoment], timeline: [] },
+  waiting: { game: waitingGame, review: { phase: "completed" }, moments: [waitingMoment], timeline: [] },
   // Takeaways that would give the practice answer away: one tied to the position, one with no ply naming the attacker by side.
   fork: { game: forkGame, summary: { mistakes: 2, turningPoints: [0], primary: 0, lessons: [0],
     moves: [{ ply: 0, grade: "blunder" }, { ply: 9, grade: "mistake" }] }, review: { phase: "completed" }, moments: [forkMoment, brokenMoment], timeline: [], insights: [
@@ -106,7 +112,7 @@ try {
 
     await page.waitForSelector(".rv-entry");
     await page.waitForSelector(".practice-queue a");
-    assert.equal(await page.$eval(".practice-queue", n => n.innerText), "1 waiting · 1 learning · 0 fixed");
+    assert.match(await page.$eval(".practice-queue", n => n.innerText), /^Practice your mistakes\s*1 waiting · 1 learning · 0 fixed$/);
     assert.equal(await page.$eval(".rv-entry", n => new URL(n.href).searchParams.get("game")), "capture");
     assert.equal(await page.$eval(".rv-trends", n => n.open), false);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll on Games");
@@ -122,26 +128,43 @@ try {
     // The mistake is told as a short replay: what it left loose, the punishment, the better move.
     const told = () => page.$eval(".rv-position strong", n => n.innerText);
     assert.equal(await page.$eval(".rv-play", n => n.innerText), "▶ Show why");
+    assert.match(await page.$eval(".rv-caption", n => n.innerText), /You took a pawn, but their pawn takes your knight\.[^]*Next game: before you let go/);
     assert(await page.$(".rv-board .an-arrow.t-threat"));
     const score = await page.$eval(".an-evaluation b", n => n.innerText);
     assert((await page.$eval(".rv-legend strong", n => n.innerText)).includes(score));
 
     await page.click(".rv-play");
     await page.waitForFunction(() => document.querySelectorAll(".rv-board .mk[data-by=them]").length === 1 && document.querySelector(".rv-board .mk-loose"));
-    assert.equal(await told(), "Nxe5 puts your knight where they can take it.");
+    assert.equal(await told(), "You take a pawn, but now they can take your knight.");
     await page.click(".rv-play");
     assert.equal(await page.$eval(".rv-play", n => n.innerText), "▶ Continue");
     const paused = await told();
     await new Promise(resolve => setTimeout(resolve, 2600));
     assert.equal(await told(), paused, "a paused replay waits");
     await page.click(".rv-play");
-    await page.waitForFunction(() => document.querySelector(".rv-play").innerText === "▶ Show again", { timeout: 12000 });
-    assert.match(await told(), /Nc3/);
+    await page.waitForFunction(() => document.querySelector(".rv-play").innerText === "▶ Show again", { timeout: 15000 });
+    assert.equal(await told(), "Better: your knight goes to c3.");
     await page.click(".mk-step:nth-child(2)");
-    assert.equal(await told(), "dxe5 takes your knight.");
+    assert.equal(await told(), "Their pawn takes your knight.");
     assert.equal(await page.$(".rv-board .mk-loose"), null);
     await page.click(".rv-moves button");
     assert.equal(await page.$(".rv-board .mk"), null, "leaving the move ends its replay");
+
+    // While the position waits for practice, the replay tells what the move allowed and then asks.
+    await page.goto(origin + "/games?game=waiting&ply=4");
+    await page.waitForSelector(".rv-cause");
+    const hidden = async () => {
+      assert.doesNotMatch(await page.$eval("main", n => n.innerText), /Nc3|knight goes to c3/);
+      assert.equal(await page.$(".rv-board .an-arrow.t-good"), null);
+    };
+    await hidden();
+    await page.click(".rv-cause");
+    await page.waitForFunction(() => document.querySelector(".rv-position strong").innerText === "What would you play instead?", { timeout: 15000 });
+    assert.equal(await page.$eval(".rv-cause", n => n.innerText), "▶ Show again");
+    await hidden();
+    await page.click(".rv-caption button.quiet");
+    await page.waitForFunction(() => document.querySelector(".rv-position strong").innerText === "Better: your knight goes to c3.");
+    assert.equal(await page.$(".rv-cause"), null);
 
     await page.goto(origin + "/timeline?gameId=fork#ply-0");
     await page.waitForSelector(".rv-caption a.button-primary");

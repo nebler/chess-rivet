@@ -229,7 +229,7 @@ try {
         await page.keyboard.press("ArrowRight");
         await page.locator(".rv-caption button.quiet").click();
         // The mistake is told as a replay that ends with the better move.
-        await page.waitForFunction(() => /Qh4/.test(document.querySelector(".rv-position strong").innerText), { timeout: 15000 });
+        await page.waitForFunction(() => /queen goes to h4/.test(document.querySelector(".rv-position strong").innerText), { timeout: 15000 });
         assert.match(await page.$eval(".rv-variation", n => n.innerText), /Qh4/);
         await shot("revealed");
         await page.keyboard.press("ArrowLeft");
@@ -260,7 +260,7 @@ try {
       await page.locator('.rv-entry[href="/games?game=new"]').click();
       await page.locator('.rv-caption a.button-primary').click();
       await page.waitForSelector(".puzzle-board .board.playable");
-      await page.waitForSelector(".practice-queue a");
+      assert.equal(await page.$(".practice-queue"), null, "no counts above a board to solve");
       assert.match(await page.$eval("#app", n => n.innerText), /Find the best move/);
       await shot("own");
       async function solve(squares = ["d8", "h4"]) {
@@ -273,19 +273,17 @@ try {
         return (await (await progress).json()).ownPractice;
       }
       const after = await solve();
-      assert.deepEqual(after, { waiting: 1, learning: 1, fixed: 0, nextMomentId: "older:ply:3", retryAt: now + DAY });
-      const next = '.line-footer a[href^="/drills?moment="]';
+      assert.deepEqual(after, { waiting: 1, learning: 1, fixed: 0, nextMomentId: "older:ply:3", retryAt: now + 3 * DAY });
+      const next = '.line-footer a.button-primary[href^="/drills?moment="]';
       await page.waitForSelector(next);
       assert.equal(await page.$eval(next, a => new URL(a.href).searchParams.get("moment")), "older:ply:3");
       assert(await page.$('.line-footer a[href="/games?game=new&ply=3"]'));
       assert.equal(await page.$eval(".line-footer", n => n.innerText.includes("Next mistake")), false, "only one mistake in this game");
-      assert.match(await page.$eval(".practice-counts", n => n.innerText), /1 waiting · 1 learning · 0 fixed/);
-      assert.match(await page.$eval("body", n => n.innerText), /Next review tomorrow/);
-      assert.equal(await page.$$eval(".line-footer .button-primary, .line-footer .puzzle-primary", n => n.length), 1);
-      assert.notEqual(await page.$eval(next, a => getComputedStyle(a).backgroundColor),
-        await page.$eval(".line-footer button.control", b => getComputedStyle(b).backgroundColor));
+      assert.equal(await page.$eval(".line-due", n => n.innerText), "Comes back in 3 days.");
+      assert.equal(await page.$$eval(".line-footer :is(a, button)", n => n.length), 2, "the way on and the way back");
+      assert.equal(await page.$$eval(".line-footer .button-primary", n => n.length), 1);
       await shot("graded");
-      await page.click(".line-footer .line-actions button.control");
+      await page.goto(http.url + "/drills?moment=new:ply:3");
       await page.waitForSelector(".puzzle-board .board.playable");
       assert.deepEqual(await solve(), after, "retry does not count twice");
       await page.waitForSelector(next);
@@ -299,7 +297,7 @@ try {
       await page.click(".practice-queue a");
       await page.waitForSelector(".puzzle-board .board.playable");
       assert.match(await page.$eval("#app", n => n.innerText), /Find a better move/);
-      assert.deepEqual(await solve(["c8", "g4"]), { waiting: 0, learning: 2, fixed: 0, nextMomentId: null, retryAt: now + DAY });
+      assert.deepEqual(await solve(["c8", "g4"]), { waiting: 0, learning: 2, fixed: 0, nextMomentId: null, retryAt: now + 3 * DAY });
       await Promise.all([page.waitForNavigation(), page.locator('.line-footer a[href="/games?game=older&ply=3"]').click()]);
       await page.waitForSelector(".rv-moves [aria-current]");
       assert.equal(new URL(page.url()).searchParams.get("ply"), "3");
@@ -310,11 +308,10 @@ try {
       await shot("queue-done");
       await page.goto(http.url + "/review?game=new");
       await page.waitForSelector(".rv-caption button.quiet");
-      for (const days of [1, 3, 7]) {
+      for (const days of [3, 7]) {
         now += days * DAY;
         await page.goto(http.url + "/drills?moment=new:ply:3");
         await page.waitForSelector(".puzzle-board .board.playable");
-        await page.waitForSelector(".practice-queue a");
         const queue = await solve();
         assert.equal(queue.fixed, days === 7 ? 1 : 0);
       }

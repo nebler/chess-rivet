@@ -19,6 +19,11 @@ export class BotError extends Error {
 const MATE_SCORE = 9_000;
 const SAFETY_RECHECK_NODES = 300_000;
 const TACTICAL_RECHECK_NODES = 100_000;
+// Without the human model the reply comes from Stockfish, which never errs. On a busy computer the
+// model needs longer to start, so wait for it rather than turn into another opponent mid-game.
+const MAIA_BUDGET_MS = 4_000;
+/** Chess.com rating of the weakest human model. */
+const MODEL_FLOOR = 600;
 const MATCH_CONCURRENCY = 2;
 const MATCH_QUEUE_LIMIT = 8;
 
@@ -57,12 +62,17 @@ export function policyRank(seed: string, { uci, prior }: { uci: string; prior: n
  * The move a player of this strength makes here, drawn with the model's own chances. Everything
  * after it looks for a safe move that suits the owner; a safe move alone never blunders, and
  * then there is nothing to punish.
+ *
+ * The weakest model plays like about 600 on Chess.com. Below that `targetElo` spreads its choice over more
+ * of the moves it considers, up to the ones it gives one chance in a hundred: weaker, but never senseless.
  */
-export function humanMove(seed: string, moves: readonly { uci: string; prior: number }[]): string | undefined {
-  const total = moves.reduce((sum, { prior }) => sum + prior, 0);
+export function humanMove(seed: string, moves: readonly { uci: string; prior: number }[], targetElo = MODEL_FLOOR): string | undefined {
+  const spread = 1 + Math.max(0, MODEL_FLOOR - targetElo) / 500;
+  const chances = moves.map(({ uci, prior }) => ({ uci, chance: spread > 1 && prior < 0.01 ? 0 : prior ** (1 / spread) }));
+  const total = chances.reduce((sum, { chance }) => sum + chance, 0);
   if (!(total > 0)) return undefined;
   let left = total * createHash("sha256").update(seed).update("\0human").digest().readUInt32BE() / 2 ** 32;
-  return moves.find(({ prior }) => (left -= prior) < 0)?.uci ?? moves.findLast(({ prior }) => prior > 0)?.uci;
+  return chances.find(({ chance }) => (left -= chance) < 0)?.uci ?? chances.findLast(({ chance }) => chance > 0)?.uci;
 }
 
 interface BotEvaluator {
@@ -102,7 +112,7 @@ export function makeMoveChooser(engine?: BotEvaluator) {
           });
 
           const [policy, best] = await Promise.all([
-            maiaPolicy(uciPosition + history, input.targetElo, Math.min(750, (deadline - Date.now()) / 3), signal),
+            maiaPolicy(uciPosition + history, input.targetElo, Math.min(MAIA_BUDGET_MS, (deadline - Date.now()) / 2), signal),
             evaluate(24_000),
           ]);
           const bestUci = best.pv[0];
@@ -111,7 +121,7 @@ export function makeMoveChooser(engine?: BotEvaluator) {
           }
 
           const human = [...legal.values()].map((move) => ({ uci: move.lan, prior: policyPrior(policy, move) }));
-          const drawn = humanMove(input.seed, human);
+          const drawn = humanMove(input.seed, human, input.targetElo);
           const likely = human
             .filter(({ prior }) => prior > 0)
             .sort((a, b) => b.prior - a.prior || a.uci.localeCompare(b.uci))

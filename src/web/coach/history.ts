@@ -1,3 +1,4 @@
+import { goalOf } from "./goals.ts";
 import { ownerJson, type Credentials } from "../games/api.ts";
 import type { GameRecord } from "../../domain/types.ts";
 import type { Evidence } from "./scan.ts";
@@ -14,7 +15,8 @@ export async function history(
   let shown = false;
   function append(row: Evidence) {
     games.push(row);
-    if (!shown && row.insights.length) {
+    // Loose pieces decide most games at this level, so the first lesson shown is one about them, never a rook on an open file.
+    if (!shown && row.insights.some(i => goalOf(i.concept)?.id === "convert")) {
       shown = true;
       preview(games.slice());
     }

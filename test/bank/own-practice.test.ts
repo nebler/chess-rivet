@@ -1,7 +1,7 @@
 import { Chess } from "chess.js";
 import { expect, it } from "vitest";
-import { gamePractice, type PracticeCache } from "../../src/actors/bank/practice.ts";
-import { isTrainableMoment, playedMovePasses } from "../../src/puzzles/eligibility.ts";
+import { gamePractice, isReady, readyPositions, type PracticeCache } from "../../src/actors/bank/practice.ts";
+import { hasPoint, isTrainableMoment, playedMovePasses, wasWinning } from "../../src/puzzles/eligibility.ts";
 import { DrillStore } from "../../src/actors/bank/drills.ts";
 import { migrateBankSchema } from "../../src/actors/bank/schema.ts";
 import { BankStore } from "../../src/actors/bank/store.ts";
@@ -10,6 +10,8 @@ import { judgeMove } from "../../src/drill/judge.ts";
 import { getPlayerProgress } from "../../src/progress/query.ts";
 import { open } from "../drill/sqlite.ts";
 
+/** A review is ready all of its day, for a player who sits down earlier than yesterday. */
+const early = (due: number) => new Date(due).setHours(0, 0, 0, 0);
 const now = Date.parse("2026-12-10T12:00Z");
 const board = new Chess();
 const played = board.move("Nh3");
@@ -55,14 +57,16 @@ it("grades a scan-only mistake, spaces misses and hints, and carries a clean sol
       }));
     };
     expect(await answer(now, "g1h3")).toMatchObject({ status: "graded", movePassed: false, clean: false });
-    expect((await progress(now + DAY - 1)).ownPractice).toEqual({ waiting: 1, learning: 0, fixed: 0, nextMomentId: null, retryAt: now + DAY });
-    expect((await progress(now + DAY)).ownPractice?.nextMomentId).toBe(id);
+    expect((await progress(early(now + DAY) - 1)).ownPractice).toEqual({ waiting: 1, learning: 0, fixed: 0, nextMomentId: null, retryAt: now + DAY });
+    expect((await progress(early(now + DAY))).ownPractice?.nextMomentId).toBe(id);
+    // The player is told why the board is back.
+    expect((await drills.forMoment(now + DAY, "first", id)).assignment).toMatchObject({ context: { last: { at: now, solved: false } } });
     expect(await answer(now + DAY, "e2e4", true)).toMatchObject({ status: "graded", clean: false });
     expect((await progress(now + DAY)).ownPractice).toMatchObject({ waiting: 1, learning: 0, fixed: 0, retryAt: now + 2 * DAY });
     expect(await answer(now + 2 * DAY, "e2e4")).toMatchObject({ status: "graded", clean: true });
-    await drills.nextAlarm(now + 3 * DAY, "first");
+    await drills.nextAlarm(now + 5 * DAY, "first");
     await review("second");
-    expect((await progress(now + 3 * DAY, "second")).ownPractice).toEqual({ waiting: 0, learning: 1, fixed: 0, nextMomentId: id });
+    expect((await progress(now + 5 * DAY, "second")).ownPractice).toEqual({ waiting: 0, learning: 1, fixed: 0, nextMomentId: id });
     // A legacy database with a pruned assignment has only the receipt.
     await sql.execute("UPDATE drills SET streak=0");
     await sql.execute("ALTER TABLE drills DROP COLUMN solved");
@@ -71,9 +75,10 @@ it("grades a scan-only mistake, spaces misses and hints, and carries a clean sol
     let at = now + 2 * DAY;
     expect((await progress(at, "second")).ownPractice?.retryAt).toBe(at + DAY);
     expect(await answer(at + 1, "e2e4")).toMatchObject({ clean: true });
+    // An older row stands one step lower than a solve does now, and keeps the check it was promised.
     for (const days of [1, 3, 7]) {
       at += days * DAY;
-      expect((await progress(at - 1, "second")).ownPractice).toEqual({ waiting: 0, learning: 1, fixed: 0, nextMomentId: null, retryAt: at });
+      expect((await progress(early(at) - 1, "second")).ownPractice).toEqual({ waiting: 0, learning: 1, fixed: 0, nextMomentId: null, retryAt: at });
       expect((await progress(at, "second")).ownPractice?.nextMomentId).toBe(id);
       expect(await answer(at, "e2e4")).toMatchObject({ clean: true });
     }
@@ -205,7 +210,7 @@ it("plans and grades scan-only boards through Daily, then shares the exact posit
     expect(await drills.submit(input, () => now, pos => judgeMove(pos, input, {
       defaultProfileFingerprint: "recorded", evaluate: async () => { throw Error("Stored solution"); },
     }))).toMatchObject({ status: "graded", clean: true });
-    expect((await progress()).ownPractice?.retryAt).toBe(now + DAY);
+    expect((await progress()).ownPractice?.retryAt).toBe(now + 3 * DAY);
     async function recall(at: number, extra = {}) {
       const lesson = "spot:left-hanging:abc123:0";
       const r = { id: lesson, of: lesson, at, seconds: 2, plan: false, move: true, finish: null, hint: false,
@@ -213,16 +218,14 @@ it("plans and grades scan-only boards through Daily, then shares the exact posit
           revealed: false, tries: 1 }], ...extra };
       await sql.execute("INSERT INTO coach_attempts VALUES (?, ?, ?, 'recall')", lesson, at, JSON.stringify(r));
     }
-    await recall(now + DAY, { pending: true });
-    expect((await progress(now + DAY)).ownPractice?.nextMomentId).toBe(id);
-    await recall(now + DAY + 1);
-    expect((await progress(now + DAY + 1)).ownPractice?.retryAt).toBe(now + 4 * DAY + 1);
-    await recall(now + 4 * DAY + 1);
-    expect((await progress(now + 4 * DAY + 1)).ownPractice?.retryAt).toBe(now + 11 * DAY + 1);
-    await recall(now + 11 * DAY + 1);
-    const fixed = await progress(now + 11 * DAY + 1);
+    await recall(now + 3 * DAY, { pending: true });
+    expect((await progress(now + 3 * DAY)).ownPractice?.nextMomentId).toBe(id);
+    await recall(now + 3 * DAY + 1);
+    expect((await progress(now + 3 * DAY + 1)).ownPractice?.retryAt).toBe(now + 10 * DAY + 1);
+    await recall(now + 10 * DAY + 1);
+    const fixed = await progress(now + 10 * DAY + 1);
     expect(fixed.ownPractice?.fixed).toBe(1);
-    expect(fixed.practiceByTheme).toContainEqual({ theme: "hangingPiece", attempts: 3, clean: 3 });
+    expect(fixed.practiceByTheme).toContainEqual({ theme: "hangingPiece", attempts: 2, clean: 2 });
     expect((await drills.next(now + 30 * DAY, "first")).due).toBe(0);
   } finally { await sql.close(); }
 });
@@ -255,5 +258,77 @@ it("reports cold index progress but never returns partial queue counts", async (
     await plan();
     // The first slice and the whole list. In between at most every two seconds, because the file holds every game.
     expect(saved).toEqual([3, 5]);
+  } finally { await sql.close(); }
+});
+
+it("tells a mistake the board can explain from one that is only a number", () => {
+  const steps = (...sans: string[]) => sans.map(san => ({ san }));
+  const moment = (fen: string, playedSan: string, bestLine: string[], punishLine: string[]) =>
+    ({ fen, playedSan, bestSan: bestLine[0]!, evidence: { bestLine: steps(...bestLine), punishLine: steps(...punishLine) } }) as never;
+  const start = new Chess().fen(), mate = "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 23";
+  const quiet = moment(start, "Nh3", ["e4", "e5"], ["e5", "Ng1"]);
+  expect([hasPoint(quiet), wasWinning(quiet)]).toEqual([false, false]);
+  const missed = moment(mate, "Re2", ["Re8#"], ["Kf8"]);
+  expect([hasPoint(missed), wasWinning(missed)]).toEqual([true, true]);
+  // A lost knight can be shown, but there was nothing to win against the clock.
+  const lost = moment("4k3/8/8/3p4/8/2N5/8/4K3 w - - 0 1", "Ne4", ["Ke2"], ["dxe4"]);
+  expect([hasPoint(lost), wasWinning(lost)]).toEqual([true, false]);
+});
+
+it("brings a miss back the next morning, but not the same evening", () => {
+  const at = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime();
+  const missed = (when: number) => ({ at: when, streak: 0, solved: false });
+  expect(isReady(missed(at(10, 21)), at(11, 8))).toBe(true);
+  expect(isReady(missed(at(10, 8)), at(10, 21))).toBe(false);
+  // Around midnight one sitting is still one sitting.
+  expect(isReady(missed(at(10, 23)), at(11, 1))).toBe(false);
+});
+
+it("keeps new mistakes coming between the ones that return, and lets misses go first", () => {
+  type Known = { at: number; streak: number; solved: boolean };
+  const known = new Map<string, Known>();
+  const order = (misses: number, solves: number) => {
+    known.clear();
+    for (let i = 0; i < misses; i++) known.set("miss" + i, { at: now - 2 * DAY + i, streak: 0, solved: false });
+    for (let i = 0; i < solves; i++) known.set("solve" + i, { at: now - 9 * DAY + i, streak: 2, solved: true });
+    const positions = [...["new0", "new1", "new2"], ...known.keys()].map(fen => ({ fen, momentId: fen }));
+    const history = Object.assign((fen: string) => known.get(fen), { entries: known });
+    return readyPositions(positions as never, history, now).map(r => r.item.momentId);
+  };
+  expect(order(2, 5)).toEqual(["miss0", "miss1", "solve0", "new0", "solve1", "solve2", "solve3", "new1", "solve4", "new2"]);
+  // Too many misses for one day: nothing new on top, but a solved one still gets its check.
+  expect(order(9, 1)).toEqual(["miss0", "miss1", "miss2", "solve0", "miss3", "miss4", "miss5", "new0", "miss6", "miss7", "miss8", "new1", "new2"]);
+});
+
+it("does not bring the same loss back as the lesson every day", async () => {
+  const { sql, drills } = await fixture();
+  try {
+    const store = new BankStore(sql), { todayPlan } = await import("../../src/actors/bank/today.ts");
+    for (const [name, san, days] of [["old", "Na3", 2], ["new", "Nh3", 1]] as const) {
+      const board = new Chess(), move = board.move(san), gameId = "chesscom:live/" + name;
+      await store.importGame({ ...game, gameId, externalId: name, pgnHash: name, pgn: board.pgn(), provider: "chesscom", rated: true,
+        timeClass: "blitz", playedAt: now / 1000 - days * 86_400 }, "first", now);
+      await store.enqueueReview(gameId, "first");
+      const claim = await store.claimReviewSlice({ gameId, profileId: "first", now, leaseMs: 1000 });
+      const data = { ...claim!.review, totalSteps: 2, leaseUntil: 0 };
+      await store.checkpointReviewSlice({ ...data, nextCursor: 2, evaluations: [
+        { stepKey: "ply:0", fen: move.before, eval: { cp: 0, mate: false, pv: ["e2e4"] }, evaluatedAt: now },
+        { stepKey: "ply:1", fen: move.after, eval: { cp: 500, mate: false, pv: ["e7e5"] }, evaluatedAt: now },
+      ] });
+      await store.commitReviewMoments({ ...data, moments: [], now });
+    }
+    const lesson = async (at: number) => {
+      const plan = await todayPlan(sql, sql, { playerId: "owner", profileId: "first", selection: "blitz", since: 0, now: at });
+      return !plan.pending && plan.lesson?.san;
+    };
+    expect(await lesson(now)).toBe("Nh3");
+    const { assignment } = await drills.forMoment(now, "first", "chesscom:live/new:ply:0");
+    const input = { assignmentId: assignment!.id, attemptId: "solve", move: "e2e4", square: null };
+    await drills.submit(input, () => now, position => judgeMove(position, input, {
+      defaultProfileFingerprint: "recorded", evaluate: async () => { throw Error("Stored solution"); } }));
+    // Still today: its replay stays open. Both games start from one board, so tomorrow neither is a lesson.
+    expect(await lesson(now + 60_000)).toBe("Nh3");
+    expect(await lesson(now + DAY)).toBeUndefined();
+    expect(await lesson(now + 3 * DAY)).toBe("Nh3");
   } finally { await sql.close(); }
 });

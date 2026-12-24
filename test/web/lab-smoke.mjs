@@ -16,6 +16,7 @@ const mocks = {
   "/api/local-session": { player: "fixture", token: "fixture" },
   "/api/players/fixture/games": { games: [] },
   "/api/players/fixture/today/state": {},
+  "/api/players/fixture/import-progress": { gamesFound: 0, gamesReviewed: 0, gamesFailed: 0 },
   "/api/players/fixture/king-practice": {
     lesson: null, later: [], reviewed: 0,
     before: { chances: 0, converted: 0 }, after: { chances: 0, converted: 0 },

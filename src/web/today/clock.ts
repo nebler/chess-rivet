@@ -1,6 +1,8 @@
-export const minutes = { warm: 3, queue: 10, loss: 5, play: 10, wrap: 2, guide: 4 };
-export type Phase = keyof typeof minutes;
-export const names = { warm: "Warm-up", queue: "Your mistakes", loss: "Latest loss", play: "Nemesis", wrap: "Wrap-up", guide: "Guide" };
+// The first real move comes after two minutes. A game against Nemesis needs the most time.
+export const minutes = { warm: 2, queue: 10, loss: 5, play: 13 };
+// A saved session may still hold a wrap-up (now the closing screen) or a guide (now only on its own page).
+export type Phase = keyof typeof minutes | "wrap" | "guide";
+export const names = { warm: "Warm-up", queue: "Your mistakes", loss: "Lost game", play: "Nemesis", wrap: "Wrap-up", guide: "Guide" };
 export const minute = 60_000;
 // Civil dates for streaks and warm-up history, including DST transitions.
 // Recall intervals are elapsed time and remain independent of calendar days.
@@ -9,17 +11,15 @@ export function day(at = Date.now()) {
   return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
 }
 
-export function schedule(input: { warm: boolean; queue: boolean; loss: boolean; guide: boolean }) {
-  const { warm, queue, loss, guide } = input;
+export function schedule(input: { warm: boolean; queue: boolean; loss: boolean }) {
+  const { warm, queue, loss } = input;
   const budget = minutes.queue + (warm ? 0 : minutes.warm) + (loss ? 0 : minutes.loss);
   const blocks: { phase: Phase; duration: number }[] = [];
-  function add(phase: Phase, length = minutes[phase]) { blocks.push({ phase, duration: length * minute }); }
-  if (warm) add("warm");
-  if (queue) add("queue", budget - (guide ? minutes.guide : 0));
-  if (guide) add("guide");
-  if (loss) add("loss");
-  add("play", minutes.play + (queue ? 0 : budget - (guide ? minutes.guide : 0)));
-  add("wrap");
+  function add(phase: Phase, length: number) { blocks.push({ phase, duration: length * minute }); }
+  if (warm) add("warm", minutes.warm);
+  if (queue) add("queue", budget);
+  if (loss) add("loss", minutes.loss);
+  add("play", minutes.play + (queue ? 0 : budget));
   return blocks;
 }
 
@@ -48,6 +48,14 @@ export function advance(s: Session) {
   delete s.current;
   delete s.hinted;
   s.paused = false;
+  skipRetired(s);
+}
+export function skipRetired(s: Session) {
+  if (phase(s) === "wrap" || phase(s) === "guide") advance(s);
+}
+/** Yesterday's half-finished session is over. Coming back starts a new one. */
+export function stale(s: Session, now = Date.now()) {
+  return day(now) !== day(s.started) && now - s.started > 6 * 60 * minute;
 }
 export function tick(s: Session, elapsed: number) {
   if (s.paused) return;
@@ -57,11 +65,4 @@ export function tick(s: Session, elapsed: number) {
 }
 export function speed(s: Session) {
   return s.warmMs >= minute && s.warmDone ? (s.warmRight * minute / s.warmMs).toFixed(1) : null;
-}
-export function streak(active: number[], now = Date.now()) {
-  const days = new Set(active);
-  let d = day(now), total = 0;
-  if (!days.has(d)) d--;
-  while (days.has(d--)) total++;
-  return total;
 }

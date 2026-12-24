@@ -9,7 +9,9 @@ import { accuracy, block, date, delta, formatClass, ratingHelp, reviewUrl, title
 
 function row(g: ReviewIndexGame, range?: number) {
   const entry = link("", reviewUrl(g), "rv-entry");
-  const opponent = el("span", el("b", g.opponent || "Unknown opponent"), g.opponentRating ? " " + g.opponentRating : "");
+  // A practice game has no rating to win or lose.
+  const practice = g.gameId.startsWith("rematch:");
+  const opponent = el("span", el("b", g.opponent || "Unknown opponent"), g.opponentRating && !practice ? " " + g.opponentRating : "");
   if (g.opening && !/^unknown(?: opening)?$/i.test(g.opening)) {
     const opening = el("span", g.opening);
     opening.className = "rv-opening";
@@ -18,7 +20,9 @@ function row(g: ReviewIndexGame, range?: number) {
   const time = el("time", date.format(g.playedAt * 1000));
   time.dateTime = new Date(g.playedAt * 1000).toISOString();
   time.title = new Date(g.playedAt * 1000).toUTCString();
-  const rating = el("span", String(g.myRating ?? "—"), " ", delta(g.ratingDelta));
+  // A rise after a loss means games in between are missing here, so the change is not from this game.
+  const change = g.result === "loss" && g.ratingDelta! > 0 || g.result === "win" && g.ratingDelta! < 0 ? null : g.ratingDelta;
+  const rating = practice ? el("span") : el("span", String(g.myRating ?? "—"), " ", change === null ? "" : delta(change));
   const result = resultMark(g.result);
   result.removeAttribute("aria-hidden");
   result.setAttribute("role", "img");
@@ -29,9 +33,10 @@ function row(g: ReviewIndexGame, range?: number) {
   entry.append(result, opponent, time, el("span", formatClass(g.timeClass)), rating, score, estimate, counts);
   function update(game: ReviewIndexGame, error?: number) {
     const ready = game.accuracy !== null;
-    score.replaceChildren(ready ? accuracy(game.accuracy) : "Imported", el("small", ready ? "Accuracy" : "No grades yet"));
+    score.replaceChildren(ready ? accuracy(game.accuracy) : "Not checked", el("small", ready ? "Accuracy" : ""));
     entry.dataset.ready = String(ready);
     const value = game.gameRating == null || error == null ? el("b", "—") : el("b", String(game.gameRating), el("span", " ±" + error));
+    estimate.classList.toggle("rv-none", game.gameRating == null || error == null);
     estimate.replaceChildren(value, el("small", "Game rating · est."));
     counts.replaceChildren(String(game.mistakes ?? "—"), el("small", game.mistakes === 1 ? "Mistake" : "Mistakes"));
     counts.classList.toggle("rv-minus", !!game.mistakes);
@@ -58,7 +63,7 @@ export function historyView(body: HTMLElement, player: string) {
   const tabs = block("tabs");
   tabs.setAttribute("role", "group");
   tabs.setAttribute("aria-label", "Time control");
-  const latest = link("Review latest game →", "/games", "review-link rv-latest");
+  const latest = link("", "/games", "button-primary rv-last");
   const trends = el("details", el("summary", "Rating and accuracy trends"), graph);
   trends.className = "rv-trends";
   const count = el("h3");
@@ -75,6 +80,7 @@ export function historyView(body: HTMLElement, player: string) {
   let active = "";
   let index: ReviewIndex;
   let chart: ReturnType<typeof ratings> | undefined;
+  let pick = () => {};
   const rows = new Map<string, ReturnType<typeof row>>();
   const series = () => games.filter(g => formatClass(g.timeClass) === active && g.myRating !== null).reverse();
 
@@ -86,12 +92,13 @@ export function historyView(body: HTMLElement, player: string) {
     renderList(page);
   }
 
+  const shown = (g: ReviewIndexGame) => (!results.value || g.result === results.value) &&
+    (!selectedClass || formatClass(g.timeClass) === selectedClass);
+
   function renderList(page = 0) {
-    const filtered = games.filter(g => (!results.value || g.result === results.value) &&
-      (!selectedClass || formatClass(g.timeClass) === selectedClass));
+    const filtered = games.filter(shown);
     const type = selectedClass ? " " + selectedClass : "";
     count.textContent = `${filtered.length}${type} ${filtered.length === 1 ? "game" : "games"}`;
-    latest.hidden = !filtered.length;
     if (page * pageSize >= filtered.length) page = 0;
     history.replaceState({ page, time: selectedClass, result: results.value }, "");
     rows.clear();
@@ -100,7 +107,15 @@ export function historyView(body: HTMLElement, player: string) {
     if (start) filters.set("offset", String(start));
     if (results.value) filters.set("result", results.value);
     if (selectedClass !== title(readTimeControl(player))) filters.set("time", selectedClass);
-    if (filtered[0]) latest.href = withList(reviewUrl(filtered[0]), filters);
+    pick = () => {
+      // A loss has the most to teach, so it is the next thing to do whatever was played since. Only a checked game can teach yet.
+      const checked = games.filter(g => g.accuracy !== null && shown(g));
+      const next = checked.find(g => g.result === "loss") ?? checked[0];
+      latest.hidden = !next;
+      if (next) latest.href = withList(reviewUrl(next), filters);
+      latest.textContent = next?.result === "loss" ? "Review your last loss" : "Review your last game";
+    };
+    pick();
     list.replaceChildren(...filtered.slice(start, start + pageSize).map(game => {
       const item = row(game, index.gameRatingFit?.range);
       item.entry.href = withList(reviewUrl(game), filters);
@@ -154,12 +169,13 @@ export function historyView(body: HTMLElement, player: string) {
     method.open = !!help.querySelector("details[open]");
     help.replaceChildren(method);
     const next = data.games.toSorted((a, b) => b.playedAt - a.playedAt);
-    const status = `All games · ${data.total} imported · ${data.reviewed} graded`;
+    const status = data.reviewed < data.total ? `${data.reviewed} of ${data.total} checked` : "";
     if (status !== progress.textContent) progress.textContent = status;
     if (index && next.length === games.length && next.every((g, i) =>
       g.gameId === games[i]!.gameId && g.myRating === games[i]!.myRating && g.timeClass === games[i]!.timeClass)) {
       next.forEach(g => rows.get(g.gameId)?.update(g, data.gameRatingFit?.range));
       games = next;
+      pick();
       chart?.update(series());
       index = data;
       return;
@@ -184,7 +200,7 @@ export function historyView(body: HTMLElement, player: string) {
       tabs.append(button(name || "All", () => selectClass(name, true)));
     }
     body.replaceChildren(block("intro", heading, progress, tabs), block("history", ledger, trends,
-      block("more", link("Compare losses", "/analysis?view=streak", "review-link"), link("Lessons from losses", "/analysis", "review-link"))));
+      ...(games.some(g => g.result === "loss") ? [block("more", link("What your losses have in common", "/analysis?view=streak", "review-link"))] : [])));
     const page = state?.page ?? Math.floor(Number(params.get("offset")) / pageSize);
     selectClass(classes.includes(selected) ? selected : selected ? classes[0]! : "", false, Number.isSafeInteger(page) && page > 0 ? page : 0);
   };
