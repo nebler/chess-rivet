@@ -6,27 +6,17 @@ main:has(.cs) > .page-heading .board-tools { display: none; }
   margin: 0 0 80px;
   line-height: 1.45;
 }
-.cs-home,
 .cs-play {
   display: grid;
   grid-template-columns: 1.15fr 1fr;
   gap: clamp(24px, 5vw, 76px);
 }
-.cs-side,
-.cs-list,
 .cs-panel,
-.cs-evidence,
-.cs-choices,
-.cs-topic {
+.cs-choices {
   display: flex;
   flex-direction: column;
   gap: 14px;
   min-width: 0;
-}
-.cs-evidence {
-  padding: clamp(18px, 3vw, 34px);
-  border-radius: var(--r);
-  background: var(--surface);
 }
 .cs h2,
 .cs h3,
@@ -64,10 +54,16 @@ main:has(.cs) > .page-heading .board-tools { display: none; }
   margin-bottom: 8px;
   color: var(--ink-2);
 }
+/* Only there when an answer could not be saved or loaded. */
 .cs-note {
-  font-size: var(--t-small);
+  font-size: var(--t-ui);
 }
-.cs-stat,
+.cs-note:empty {
+  display: none;
+}
+.cs > .cs-note {
+  margin-top: 20px;
+}
 .cs-top,
 .cs-row,
 .cs-stats {
@@ -76,35 +72,12 @@ main:has(.cs) > .page-heading .board-tools { display: none; }
   align-items: center;
   justify-content: space-between;
 }
-.cs-stat {
-  font-size: var(--t-ui);
-  border-bottom: 1px solid var(--hair);
-  padding-bottom: 10px;
-}
 .cs-metric {
   display: grid;
   font-size: var(--t-small);
 }
 .cs-metric b {
   font-size: var(--t-head);
-}
-.cs-topic {
-  gap: 6px;
-  border-top: 1px solid var(--hair);
-  padding-top: 16px;
-}
-.cs-topic p {
-  font-size: var(--t-ui);
-  margin-bottom: 6px;
-}
-.cs-topic .control {
-  justify-content: space-between;
-  color: var(--ink);
-  font-size: var(--t-ui);
-}
-.cs-topic span {
-  color: var(--good);
-  font-weight: var(--w-medium);
 }
 .cs button:not(.an-key) {
   min-height: 44px;
@@ -131,15 +104,11 @@ main:has(.cs) > .page-heading .board-tools { display: none; }
   text-decoration: line-through;
   text-decoration-color: var(--mistake);
 }
-.cs-choices button,
-.cs-evidence details button {
+.cs-choices button {
   text-align: left;
   justify-content: flex-start;
   padding: 14px;
   width: 100%;
-}
-.cs-evidence details button {
-  margin: 3px 0;
 }
 .cs-row {
   flex-wrap: wrap;
@@ -158,17 +127,9 @@ main:has(.cs) > .page-heading .board-tools { display: none; }
   .cs {
     margin: 12px auto 56px;
   }
-  .cs-home,
   .cs-play {
     grid-template-columns: 1fr;
     gap: 16px;
-  }
-  .cs-side {
-    display: contents;
-  }
-  .cs-note,
-  .cs-evidence {
-    order: 2;
   }
   .cs-top {
     margin-bottom: 6px;
@@ -196,18 +157,6 @@ main:has(.cs) > .page-heading .board-tools { display: none; }
     font-size: var(--t-ui);
   }
 }
-.cs-side > .control {
-  display: none;
-}
-@media (max-width: 760px) {
-  .cs-side > .control {
-    display: flex;
-    order: 0;
-  }
-  .cs-evidence {
-    scroll-margin-top: 16px;
-  }
-}
 .cs-rule {
   background: var(--surface);
   padding: 14px;
@@ -216,10 +165,6 @@ main:has(.cs) > .page-heading .board-tools { display: none; }
 .cs .cs-rule p {
   font-size: var(--t-ui);
   margin-top: 5px;
-}
-.cs-topic .control {
-  gap: 8px;
-  padding-inline: 12px;
 }
 .cs-guide-head {
   margin-bottom: 20px;
@@ -513,12 +458,7 @@ main:has(.cs) > .page-heading .board-tools { display: none; }
   font-weight: var(--w-bold);
   letter-spacing: -0.02em;
 }
-.cs .cs-ledger p {
-  font-size: var(--t-ui);
-  max-width: 52ch;
-}
-.cs-lessons,
-.cs-more {
+.cs-lessons {
   margin-top: 64px;
 }
 .cs-lessons > small {
@@ -745,19 +685,6 @@ main:has(.cs) > .page-heading .board-tools { display: none; }
   display: block;
   margin: 16px 0 6px;
 }
-.cs-more > .cs-ledger {
-  margin-bottom: 0;
-}
-.cs-more > .cs-note {
-  margin-top: 20px;
-}
-.cs-more > .cs-discovery .cs-fold {
-  border-top: 0;
-}
-.cs-more > .cs-discovery > :is(small, p) {
-  display: block;
-  padding-block: 14px;
-}
 .cs-record-foot small {
   font-size: inherit;
 }
@@ -822,8 +749,7 @@ main:has(.cs) > .page-heading .board-tools { display: none; }
   .cs-metric b {
     font-size: var(--t-head);
   }
-  .cs-lessons,
-  .cs-more {
+  .cs-lessons {
     margin-top: 44px;
   }
   .cs-ledger {

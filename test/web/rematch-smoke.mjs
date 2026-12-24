@@ -6,8 +6,9 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { Chess } from "chess.js";
 import puppeteer from "puppeteer-core";
-import { renderNemesis, renderTimeline } from "../../src/server/views/launch.ts";
+import { renderNemesis } from "../../src/server/views/launch.ts";
 import { planHit } from "../../src/web/rematch/plan.ts";
+import { counters, planCopy } from "../../src/web/rematch/planCopy.ts";
 import { behaviors } from "../../src/bot/strategy.ts";
 import { serveDrillWeb } from "../../src/web/serve.ts";
 
@@ -67,7 +68,6 @@ const demoGame = {
   gameId: "demo", opponent: longName, playedAt: 1, importedAt: 2000, color: "black",
   result: "loss", myRating: 1500, opening: longName, reviewPhase: "completed", momentCount: 1,
 };
-let learnedGames = 500;
 let livePlan = "fork";
 function publishProfile() {
   assert(profileStreams.size);
@@ -80,7 +80,7 @@ const ownerFixture = {
     diff: async () => Array.from({ length: 500 }, (_, i) =>
       ({ path: i === 0 ? "weaknesses.json" : i === 1 ? "openings.json" : `receipts/${i}.json`, status: "modified" })),
     readFile: async (path, commit) => ({
-      "weaknesses.json": JSON.stringify({ gamesAnalyzed: commit === "parent" ? 499 : learnedGames,
+      "weaknesses.json": JSON.stringify({ gamesAnalyzed: commit === "parent" ? 499 : 500,
         patterns: { [weakness.patternKey]: { ...weakness, count: commit === "parent" ? 39 : 40 } },
         history: "long".repeat(55_000) }),
       "openings.json": JSON.stringify({ white: { [longName]: { ...stats, games: commit === "parent" ? 499 : 500 } } }),
@@ -147,10 +147,8 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
     res.write("event: ready\ndata: {}\n\n");
     return;
   }
-  if (path === "/views/nemesis" || path === "/views/timeline") {
-    const html = path.endsWith("nemesis") ? await renderNemesis(ownerFixture, player)
-      : await renderTimeline(ownerFixture, player, url.searchParams.get("gameId") ?? undefined);
-    return res.writeHead(200, { "content-type": "text/html" }).end(html);
+  if (path === "/views/nemesis") {
+    return res.writeHead(200, { "content-type": "text/html" }).end(await renderNemesis(ownerFixture, player));
   }
   if ((path === "/import" && req.method === "POST") || path === "/import-progress") return send(res, 200, {
     playerId: player, gamesFound: 1, gamesReviewed: 1, gamesFailed: 0, archivesFound: 1,
@@ -166,10 +164,6 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
       decisive: { ply: 0, moveNumber: 14, uci: played.lan, fen: forkFen, before: 90, after: 37, classification: { cause: "other" } },
     } },
   });
-  if (path === "/analysis/decided/game") return send(res, 200, { status: "done", result: {
-    causes: ["move"], clock: { has: true, lostOnTime: false }, termination: "resigned", plies: [],
-    decisive: { ply: 1, clockLeft: 128 }, story: { ply: 0, headline: "A knight fork was possible.", rule: "Check for forks." },
-  } });
   if (path === "/analysis/moment/scan") return send(res, 200, {
     state: "done", owner: "black", decisivePly: null, moves: [{ ply: 0, san: played.san, moveNumber: 14, before: 90, after: 37, drop: 53 }],
   });
@@ -310,7 +304,9 @@ let browser;
 try {
   browser = await puppeteer.launch({ executablePath: chrome, headless: true });
   for (const width of [1280, 390]) {
-    const page = await browser.newPage();
+    // One device each: the sign-in and a game still being played are kept on it.
+    const device = await browser.createBrowserContext();
+    const page = await device.newPage();
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
@@ -318,11 +314,15 @@ try {
     let initialFen;
     let matchesStarted = 0;
     let failProgress = Boolean(mock);
+    let failPlan = false;
     await page.setRequestInterception(true);
     page.on("request", (req) => {
       if (failProgress && req.url().startsWith(origin + api + "/progress?")) {
         failProgress = false;
         return req.respond({ status: 503, contentType: "application/json", body: "{}" });
+      }
+      if (failPlan && req.url() === origin + api + "/views/nemesis") {
+        return req.respond({ status: 503, contentType: "text/plain", body: "" });
       }
       if (req.method() === "POST" && req.url() === matchUrl(origin)) {
         matchesStarted++;
@@ -358,9 +358,10 @@ try {
       const freshPlayer = `ui-empty-${width}`;
       await page.goto(origin + "/nemesis");
       await signIn(freshPlayer);
-      const empty = await (await page.waitForSelector("iframe[srcdoc]")).contentFrame();
-      await empty.waitForSelector("h1");
-      assert.match(await empty.$eval("main", (node) => node.textContent), /After we check your first game/);
+      await page.waitForSelector(".rematch .side-choices");
+      assert.match(await page.$eval(".rematch-score", (node) => node.textContent), /Nemesis learns from your games/);
+      await page.waitForSelector(".plan-pending", { hidden: true });
+      assert.equal(await page.$(".plan"), null);
       await screenshot("nemesis-empty");
       await page.goto(origin + "/progress");
       await page.waitForSelector(".progress-intro");
@@ -402,9 +403,8 @@ try {
       await page.waitForSelector(".board-col .board svg path");
       assert.match(await page.$eval(".board-col", n => n.innerText), /Nf6/);
       await page.click(reveal);
-      await page.waitForFunction(() => document.querySelector("#profile iframe")?.contentDocument?.querySelector(".nem-head h1"));
-      assert.equal(await page.$eval(".plan-v", n => n.textContent),
-        await page.$eval("#profile iframe", f => f.contentDocument.querySelector(".nem-head h1").textContent));
+      assert.equal(await page.$eval(".plan-v", n => n.textContent), planCopy.fork);
+      assert.equal(await page.$eval(".plan-counter", n => n.textContent), counters.fork);
     }
     await screenshot("rematch-start");
     if (mock && width === 1280) {
@@ -515,20 +515,13 @@ try {
     }, {}, width === 390);
     await status("Your move");
     if (mock) {
-      const embedded = await (await page.waitForSelector("#profile iframe[srcdoc]")).contentFrame();
-      await embedded.waitForSelector("a.nem-play");
-      assert.equal(await embedded.$eval("a.nem-play", n => n.getAttribute("href")), "/rematch#app");
       assert.equal(await page.$eval(".plan-k", n => n.textContent), "Nemesis plan · From 38 of your games");
-      assert.equal(await page.$eval(".plan-v", n => n.textContent), await embedded.$eval(".nem-head h1", n => n.textContent));
-      assert.equal(await page.$eval(".plan-counter", n => n.textContent), await embedded.$eval(".nem-counter", n => n.textContent));
-      assert.match(await page.$eval(".profile-link", n => n.textContent), /What Nemesis knows about you/);
+      assert.equal(await page.$eval(".plan-v", n => n.textContent), planCopy.fork);
+      assert.equal(await page.$eval(".plan-counter", n => n.textContent), counters.fork);
       if (width === 390) {
         const viewport = page.viewport();
         await page.setViewport({ ...viewport, width: 360 });
         await screenshot("rematch-playing");
-        await page.click("#profile summary.profile-link");
-        assert(await embedded.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-        await page.click("#profile summary.profile-link");
         await page.setViewport(viewport);
       }
       const match = matches.get(openingId);
@@ -539,13 +532,14 @@ try {
     if (mock && width === 1280) {
       const pinned = await page.$eval(".plan-v", n => n.textContent);
       livePlan = "promotion";
+      const updated = page.waitForResponse(res => res.url().endsWith("/views/nemesis"));
       publishProfile();
-      await page.waitForFunction(() => document.querySelector("#profile iframe")?.contentDocument?.querySelector("h1")?.textContent.includes("last rank"));
+      assert.match(await (await updated).text(), /last rank/);
+      await page.evaluate(() => new Promise(done => setTimeout(done, 50)));
       assert.equal(await page.$eval(".plan-v", n => n.textContent), pinned);
       livePlan = "fork";
     }
     await assertPhoneLayout(".match-status", ".rematch-moves");
-    if (mock) await assertPhoneLayout(".match-status", "#profile summary.profile-link");
 
     const boardAndMoves = () => page.evaluate(() => ({
       flipped: document.querySelector(".board").dataset.flipped,
@@ -584,7 +578,9 @@ try {
       assert.deepEqual(await boardAndMoves(), position);
     }
     await page.goto(origin + "/nemesis");
-    await page.waitForSelector('.owner-frame[srcdoc]');
+    // The old address of the profile opens the page with the game that is going on.
+    await page.waitForSelector(".board.playable");
+    assert.equal(new URL(page.url()).pathname, "/rematch");
     assert(await page.$eval("#login", (node) => node.hidden));
     await openMenu();
     await assertRestored(() => Promise.all([page.waitForNavigation(), page.click('.app-nav a[href="/rematch"]')]));
@@ -657,59 +653,34 @@ try {
     assert.match(side, /You play (black|white)/);
     assert.equal(await page.$eval(".board", (board) => board.dataset.flipped), String(side.endsWith("black")));
 
-    await page.goto(origin + "/nemesis");
-    const profileFrame = await (await page.waitForSelector("iframe[srcdoc]")).contentFrame();
-    await profileFrame.waitForSelector("h1");
-    if (mock) {
-      assert.equal(await profileFrame.$eval(".nem-evidence", n => n.textContent), "From 38 of your games · 500 games checked");
-      const example = await profileFrame.$eval('.nem-head a[href*="/analysis"]', (node) => node.textContent);
-      assert.match(example, /Move 14/);
-      assert.doesNotMatch(example, /Move 4\b/);
-      assert.match(await profileFrame.$eval(".nem-counter", n => n.textContent), /Guard it or move a target/);
-      assert.equal(await profileFrame.$eval("a.nem-play", n => n.getAttribute("href")), "/rematch#app");
-      assert.equal(await profileFrame.$eval('.nem-actions a[href="/drills?moment=smoke"]', n => n.target), "_top");
-      if (width === 390) {
-        assert(await page.$("#profile details[open]"));
-        await page.$eval("#profile", n => n.scrollIntoView({ block: "start", behavior: "instant" }));
-        // The profile is an iframe, so its own place in the page is part of every position.
-        const order = await page.evaluate(() => {
-          const frame = document.querySelector(".owner-frame"), top = frame.getBoundingClientRect().top, doc = frame.contentDocument;
-          const board = doc.querySelector(".nem-head .board").getBoundingClientRect();
-          const practice = doc.querySelector(".nem-head a.nem-practice");
-          const link = practice.getBoundingClientRect();
-          const between = Array.from(doc.querySelectorAll(".nem-head *")).filter(e =>
-            !e.closest(".board") && e !== practice && e.getClientRects().length &&
-            Array.from(e.childNodes).some(n => n.nodeType === 3 && n.textContent.trim())).filter(e => {
-            const r = e.getBoundingClientRect();
-            return r.top >= board.bottom - 1 && r.bottom <= link.top + 1;
-          }).map(e => e.textContent.trim());
-          return { boardTop: top + board.top, boardBottom: top + board.bottom, linkTop: top + link.top, linkBottom: top + link.bottom,
-            linkHeight: practice.offsetHeight, between, screen: innerHeight, filled: doc.defaultView.getComputedStyle(practice).backgroundColor };
-        });
-        assert(order.boardTop >= 0 && order.boardBottom <= order.linkTop && order.linkBottom <= order.screen,
-          "The profile needs its board followed by Practice on the first screen " + JSON.stringify(order));
-        assert(order.linkHeight >= 44, "Practice on the profile is a 44px target " + JSON.stringify(order));
-        assert.deepEqual(order.between, [], "No text between the profile board and Practice");
-        assert.notEqual(order.filled, "rgba(0, 0, 0, 0)", "Practice is the filled action on the profile");
-      }
-      await profileFrame.click(".nem-extra > summary");
-      learnedGames++;
-      publishProfile();
-      await page.waitForFunction(count => {
-        const profile = document.querySelector(".owner-frame")?.contentDocument;
-        return profile?.querySelector(".nem-extra[open]") && profile.querySelector(".nem-evidence")?.textContent === `From 38 of your games · ${count} games checked`;
-      }, {}, learnedGames);
-      learnedGames = 500;
-      assert(await profileFrame.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    }
+    // Without a game going on, the old profile address shows the plan for the next one.
+    await page.evaluate(() => {
+      for (const storage of [localStorage, sessionStorage])
+        for (const key of Object.keys(storage)) if (key.startsWith("chess-rivet:rematch:")) storage.removeItem(key);
+    });
+    await page.goto(origin + "/nemesis#profile");
+    await page.waitForSelector(mock ? ".example-source a" : ".rematch .side-choices");
     await screenshot("nemesis");
     if (mock) {
-      const url = await profileFrame.$eval("a.nem-board", link => link.href);
+      assert.equal(await page.$eval(".plan-v", n => n.textContent), planCopy.fork);
+      assert.equal(await page.$("iframe"), null);
+      const example = await page.$eval(".example-source a", link => ({ url: link.href, text: link.textContent }));
+      const { url } = example;
+      assert.match(example.text, /Move 14$/);
       assert.equal(new URL(url).searchParams.get("ply"), "0");
       assert.equal(new URL(url).searchParams.get("hash"), "fork-revision");
-      await page.evaluate(() => {
-        for (const key of Object.keys(localStorage)) if (key.startsWith("chess-rivet:decided:v2:")) localStorage.removeItem(key);
-      });
+      // A plan that can't be loaded is said above the game, which can still start. Trying again brings it back.
+      failPlan = true;
+      await page.reload();
+      await page.waitForFunction(() => /Couldn’t load the Nemesis plan\. You can still play\./.test(document.querySelector("#app [role=alert]")?.textContent));
+      assert.equal(await page.$(".plan"), null);
+      assert.equal(await page.$eval(".side-choices button", b => b.disabled), false);
+      assert(await page.evaluate(() => document.querySelector("#app [role=alert]").getBoundingClientRect().bottom <= document.querySelector(".rematch").getBoundingClientRect().top));
+      await screenshot("nemesis-failed");
+      failPlan = false;
+      await page.click("#app [role=alert] button");
+      await page.waitForSelector(".plan-v");
+      assert.equal(await page.$("#app [role=alert]"), null);
       await page.goto(origin + "/analysis?view=streak&game=unavailable");
       await page.waitForSelector(".an-mini");
       assert.match(await page.$eval(".an-streak-summary .an-head", n => n.textContent), /1 of your last 2 losses/);
@@ -872,16 +843,9 @@ try {
       await toggleOptions();
       await page.focus('[role="tab"][aria-selected="true"]');
       await page.keyboard.press("ArrowRight");
-      await page.waitForSelector(".an-decided-chips");
+      await page.waitForSelector(".an-streak-summary .an-head");
+      assert.equal(new URL(page.url()).searchParams.get("view"), "streak");
       assert.equal(await page.$eval(".an-options", b => b.getAttribute("aria-expanded")), "false");
-      await page.click(".an-decided-chips button:nth-child(4)");
-      await page.waitForSelector(".an-decided-facts");
-      assert.match(await page.$eval(".an-decided-facts", n => n.textContent), /Ungraded.*2:08/);
-      await page.click(".an-decided-lead button");
-      await page.click(".an-decided-chips button:first-child");
-      const firstGuess = await page.evaluate(() => JSON.parse(localStorage.getItem(
-        Object.keys(localStorage).find(k => k.startsWith("chess-rivet:decided:v2:") && !k.endsWith(":latest") && !k.endsWith(":causes")))));
-      assert.equal(Object.values(firstGuess)[0], "clock");
       await page.goBack();
       await page.waitForSelector(".an-moment .an-beats");
       assert.equal(new URL(page.url()).searchParams.get("ply"), "0");
@@ -898,10 +862,7 @@ try {
     assert.equal(new URL(page.url()).pathname, "/games");
     if (mock) {
       assert.match(await page.$eval(".rv-caption", n => n.innerText), /h1=N/);
-      const replay = new URL(await page.$eval('.rv-caption a[href^="/analysis"]', a => a.href));
-      assert.deepEqual(Object.fromEntries(replay.searchParams), {
-        view: "moment", game: "demo", ply: "0", hash: "fork-revision",
-      });
+      assert.equal(new URL(page.url()).searchParams.get("ply"), "0");
     }
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await screenshot("timeline");
@@ -1180,8 +1141,7 @@ try {
       await page.waitForFunction(() => document.querySelector(".blitz-status h2").textContent.startsWith("Correct"));
       assert.match(await page.$eval(".blitz-progress", n => n.textContent), /8 \/ 10/);
       assert.match(await page.$eval(".blitz-progress .drill-meta", n => n.textContent), /The next round is a bit harder/);
-      const expected = width === 1280 ? "1100" : "1200";
-      const replay = page.waitForRequest(req => req.url().endsWith("/drills/blitz?level=" + expected));
+      const replay = page.waitForRequest(req => req.url().endsWith("/drills/blitz?level=1100"));
       await page.click(next);
       await replay;
       await page.waitForSelector(".blitz:not([data-state])");
@@ -1212,9 +1172,7 @@ try {
       console.log(`Games onboarding smoke passed at ${width}px (mock).`);
     }
     assert.deepEqual(errors, []);
-    // A game still being played follows the player into a new tab. The next width starts without one.
-    await page.evaluate(() => { for (const key of Object.keys(localStorage)) if (key.startsWith("chess-rivet:rematch:")) localStorage.removeItem(key); });
-    await page.close();
+    await device.close();
     console.log(`Rematch smoke passed at ${width}px (${mock ? "mock" : "live"}).`);
   }
 } finally {

@@ -68,7 +68,7 @@ try {
   } } }, { ownerToken: token, port: 0, enableNemesisGit: false });
   browser = await puppeteer.launch({ executablePath: chrome, headless: true });
   for (const { profile, width, height, move, san, passed } of examples) {
-    const page = await browser.newPage();
+    const page = await (await browser.createBrowserContext()).newPage();
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.setViewport({ width, height });

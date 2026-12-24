@@ -2,7 +2,6 @@ import { gameUrl, readPly } from "../games/routes.ts";
 import { vocab } from "../vocab.ts";
 import type { GameRecord } from "../../domain/types.ts";
 import { ownerJson, type Credentials, type GameReview } from "../games/api.ts";
-import { view as decided } from "./decided/index.ts";
 import { view as moment } from "./moment/index.ts";
 import { view as streak } from "./streak/index.ts";
 import type { AnalysisContext, AnalysisView } from "./types.ts";
@@ -10,9 +9,9 @@ import { emptyState, errorState, loadingState } from "../ui/state.ts";
 import { guard, versionOf } from "./shared/revision.ts";
 import "./analysis.css";
 
-const views: readonly AnalysisView[] = [moment, decided, streak];
+const views: readonly AnalysisView[] = [moment, streak];
 
-/** /analysis?game=<id>&view=<streak|decided|moment>: pick a recent loss, then one of three ways to look at it. */
+/** /analysis?game=<id>&view=<streak|moment>: pick a recent loss, then its lesson or what the losses have in common. */
 export async function openAnalysis(mount: HTMLElement, credentials: Credentials) {
   mount.replaceChildren(loadingState({ board: true }));
   let losses: GameRecord[];
@@ -230,12 +229,4 @@ export async function openAnalysis(mount: HTMLElement, credentials: Credentials)
   }
   window.addEventListener("popstate", () => { reloads = 0; void open(); });
   await open();
-}
-
-function status(text: string, role = "status") {
-  const p = document.createElement("p");
-  p.setAttribute("role", role);
-  p.className = "an-status";
-  p.textContent = text;
-  return p;
 }

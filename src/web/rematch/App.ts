@@ -4,7 +4,7 @@ import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { Chess, type Square } from "chess.js";
 import { Effect, Queue, Schema, Stream, SubscriptionRef } from "effect";
-import type { ProfilePreview } from "../nemesis.ts";
+import type { PlanPreview } from "../nemesis.ts";
 import type { MatchState, ReviewPhase } from "../../domain/types.ts";
 import { moveSound } from "../boardTools.ts";
 import { Board, type BoardEvent } from "../Board.ts";
@@ -112,7 +112,7 @@ const FollowMoves = Mount.make("FollowMoves", { args: { count: Schema.Number } }
 const reviewLimit = 45;
 const promotions = { q: "Queen", r: "Rook", b: "Bishop", n: "Knight" } as const;
 
-export function rematchApp(credentials: Credentials, preview: SubscriptionRef.SubscriptionRef<ProfilePreview>,
+export function rematchApp(credentials: Credentials, preview: SubscriptionRef.SubscriptionRef<PlanPreview>,
   study?: { matchId: string; update: (match: MatchState) => void }) {
   const base = `/api/players/${encodeURIComponent(credentials.player)}`;
   const savedMatchKey = `chess-rivet:rematch:${credentials.player}`;
@@ -320,7 +320,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
       const plan = match?.plan;
       const copy = plan && matchCopy(plan);
       const example = !match && !model.restoreId && !study ? model.example : null;
-      // Until the profile answers, the plan and the line above the board keep their place, so the board does not jump down.
+      // Until it is loaded, the plan and the line above the board keep their place, so the board does not jump down.
       const pendingPlan = !match && !model.restoreId && !study && !model.planReady;
       const counter = match ? copy?.counter : model.counter;
       const weakness = match ? plan?.behavior ?? "" : model.weakness;
@@ -463,7 +463,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
               model.confirming ? button("Cancel", Message.Cancel()) : button("Resign", Message.Resign(), model.busy || model.reconcile),
               model.confirming ? button("Confirm resignation", Message.ConfirmResign()) : null,
             ) : null,
-            study ? h.p.class("profile-link").children(h.a.attr("href", "#coach").children("Open saved line"), " · Practice only") : null,
+            study ? h.p.class("study-note").children(h.a.attr("href", "#coach").children("Open saved line"), " · Practice only") : null,
           ),
         ),
       );

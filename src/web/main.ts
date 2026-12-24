@@ -13,7 +13,7 @@ import "./puzzles/puzzles.css";
 import { boardTools } from "./boardTools.ts";
 import { moveSeconds } from "../puzzles/blitz-clock.ts";
 import { canonicalRoute } from "./games/routes.ts";
-import { ownerJson, sessionKey, type Credentials, type ImportProgress } from "./games/api.ts";
+import { forgetSession, keepSession, ownerJson, savedSession, type Credentials, type ImportProgress } from "./games/api.ts";
 import { checkingNote } from "./games/checking.ts";
 import { errorText, link } from "./games/dom.ts";
 import { mountThemeSwitch } from "./theme.ts";
@@ -59,8 +59,8 @@ const switchAccount = document.querySelector<HTMLButtonElement>("#switch-account
 const signedOutKey = "chess-rivet:signed-out";
 switchAccount.addEventListener("click", async () => {
   await import("./analysisPractice.ts").then(({ forgetAnalysisPractice }) => forgetAnalysisPractice(), () => {});
+  forgetSession();
   try {
-    sessionStorage.removeItem(sessionKey);
     for (const key of Object.keys(sessionStorage)) if (key.startsWith("chess-rivet:daily-reviews:")) sessionStorage.removeItem(key);
     sessionStorage.setItem(signedOutKey, "1");
   } catch { /* Storage blocked: the form below still shows. */ }
@@ -254,7 +254,7 @@ async function connect() {
       progress = await ownerJson<ImportProgress>(credentials, "import", "POST");
     }
     tokenInput.value = "";
-    sessionStorage.setItem(sessionKey, JSON.stringify(credentials));
+    keepSession(credentials);
     await openApp(credentials, progress);
     mount.focus({ preventScroll: true });
   } catch (error) {
@@ -267,8 +267,7 @@ async function connect() {
 }
 playerInput.addEventListener("input", () => playerInput.setCustomValidity(""));
 
-let saved: string | null = null;
-try { saved = sessionStorage.getItem(sessionKey); } catch { /* The example works without storage. */ }
+const saved = savedSession();
 function welcomePage() {
   login.hidden = true;
   document.querySelector<HTMLElement>(".page-heading")!.hidden = true;
@@ -293,15 +292,8 @@ function signedOutPage() {
   else login.hidden = false;
 }
 if (path === "/" && url.searchParams.has("sample")) welcomePage();
-else if (saved) {
-  let credentials: Credentials | undefined;
-  try { credentials = JSON.parse(saved) ?? undefined; }
-  catch { sessionStorage.removeItem(sessionKey); }
-  if (typeof credentials?.player === "string" && credentials.player &&
-      typeof credentials?.token === "string" && credentials.token) {
-    void openApp(credentials);
-  } else signedOutPage();
-} else if (!signedOut()) {
+else if (saved) void openApp(saved);
+else if (!signedOut()) {
   // The sign-in form starts hidden in index.html and appears only when it is needed, so the
   // page does not show the form (and its narrow column) for a moment before every first screen.
   void startPage();
@@ -323,7 +315,7 @@ async function localSignIn() {
     if (typeof session.player !== "string" || typeof session.token !== "string") return;
     // Visiting Games is a read. Only the import controls start an import.
     const credentials = { player: session.player, token: session.token };
-    sessionStorage.setItem(sessionKey, JSON.stringify(credentials));
+    keepSession(credentials);
     await openApp(credentials);
   } catch {
     // Keep the login form.

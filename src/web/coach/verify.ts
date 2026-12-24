@@ -153,7 +153,7 @@ function cachedItem(item: Occurrence, checks: ReadonlyMap<string, ClaimCheck>, s
 export function settle(games: Evidence[], checks: ReadonlyMap<string, ClaimCheck>, state: EngineState): Evidence[] {
   return games.map((g) => {
     // A rejected claim must not reappear as a scored drill or a fallback
-    // square quiz. Keep the original in raw history for engine coverage.
+    // square quiz.
     const insights = g.insights.filter((i) => {
       if (!i.drill) return true;
       const claim = claimOf(i);
@@ -162,29 +162,6 @@ export function settle(games: Evidence[], checks: ReadonlyMap<string, ClaimCheck
     if (insights.length !== g.insights.length) return { ...g, insights };
     return insights.some((i, n) => i !== g.insights[n]) ? { ...g, insights } : g;
   });
-}
-
-/** How many tactical claims exist, how many the engine has checked, and how many it confirmed as misses. */
-export function coverage(games: Evidence[], checks: ReadonlyMap<string, ClaimCheck>) {
-  let total = 0,
-    checked = 0,
-    misses = 0;
-  const seen = new Set<string>();
-  for (const g of games)
-    for (const i of g.insights) {
-      const c = claimOf(i);
-      if (!c) continue;
-      const key = claimKey(c);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      total++;
-      const v = checks.get(key);
-      if (v && v.holds !== null) {
-        checked++;
-        if (v.holds && c.kind !== "found") misses++;
-      }
-    }
-  return { total, checked, misses };
 }
 
 export interface VerifyOptions {

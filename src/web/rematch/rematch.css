@@ -12,9 +12,6 @@
   text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
 }
 .example-caption p { margin-top: 8px; }
-.nemesis-profile .owner-frame { min-height: 0; }
-#app .nemesis-profile { margin-top: 0; border-top: 1px solid var(--hair); }
-#app .nemesis-profile summary { padding-block: 10px; }
 .rematch { margin-bottom: 24px; }
 .board-col { grid-area: board; display: grid; gap: 14px; min-width: 0; }
 .board-col .board { margin-bottom: 4px; }
@@ -40,12 +37,12 @@
 /* Plan and evidence from the current position. */
 .plan { grid-area: plan; position: relative; display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 16px; align-items: start; margin-top: 24px; max-width: 480px; padding: 18px 0; border-block: 1px solid var(--hair); }
 .plan .sym { width: 40px; height: 40px; margin-top: 2px; }
-/* The plan's place while the profile loads: two lines of plan and two of advice. */
+/* The plan's place while it loads: two lines of plan and two of advice. */
 .plan-pending { min-height: 126px; }
 .plan-k { font-size: var(--t-ui); color: var(--ink-3); margin-top: 8px; }
 .plan-v { font-size: var(--t-head); font-weight: var(--w-bold); letter-spacing: -.01em; line-height: 1.3; margin-top: 2px; }
 
-.plan-counter, .profile-link { font-size: var(--t-ui); line-height: 1.4; color: var(--ink-2); }
+.plan-counter, .study-note { font-size: var(--t-ui); line-height: 1.4; color: var(--ink-2); }
 .plan-counter { margin-top: 6px; }
 .plan-feedback { color: var(--mistake); font-size: var(--t-ui); }
 .plan-feedback:not(:empty) { margin-top: 6px; }
@@ -64,14 +61,14 @@
 .rematch-moves .drill-meta { font-size: var(--t-ui); }
 .rematch-moves li span:not(:empty) { animation: m-fade-up 300ms var(--m-out) both; }
 .rematch-moves li span.drill-meta { animation: none; }
-.rematch-details a, .example-source a, .study-nav a, .study-recent a {
+.rematch-details a, .example-source a, .study-nav a {
   display: inline-flex; align-items: center; min-height: 44px; color: var(--action-text);
   font-weight: var(--w-medium); text-decoration: underline; text-decoration-color: var(--rule);
 }
 .rematch-details code { font-size: var(--t-small); }
 
 /* Buttons: outlined squares, one quiet radius. */
-.rematch :is(.rematch-score, .rematch-details, .promotion-dialog, .rematch-document) button {
+.rematch :is(.rematch-score, .rematch-details, .promotion-dialog) button {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   min-height: 44px; padding: 0 18px; border: 0; border-radius: var(--r);
   background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink);
@@ -87,34 +84,31 @@
 .rematch .resign-controls button { min-height: 44px; padding-inline: 14px; }
 .rematch .resign-controls button:first-child { min-width: 84px; }
 @media (prefers-reduced-motion: no-preference) {
-  .rematch :is(.rematch-score, .rematch-details, .promotion-dialog, .rematch-document) button:active:not(:disabled) { scale: .97; }
+  .rematch :is(.rematch-score, .rematch-details, .promotion-dialog) button:active:not(:disabled) { scale: .97; }
 }
 .rematch .drill-controls button:active:not(:disabled) { transform: none; }
 .rematch :is(.rematch-score, .rematch-details) button:disabled { opacity: .45; cursor: default; }
-@media (hover: hover) and (pointer: fine) { .rematch :is(.rematch-score, .rematch-details, .promotion-dialog, .rematch-document) button:hover:not(:disabled) { background: var(--surface); } .rematch .side-choices:not(.rematch-replay *) button:first-child:hover:not(:disabled) { background: var(--action-hover); } }
+@media (hover: hover) and (pointer: fine) { .rematch :is(.rematch-score, .rematch-details, .promotion-dialog) button:hover:not(:disabled) { background: var(--surface); } .rematch .side-choices:not(.rematch-replay *) button:first-child:hover:not(:disabled) { background: var(--action-hover); } }
 
 /* Dialogs. */
-.promotion-dialog, .rematch-document {
+.promotion-dialog {
   margin: auto; padding: 24px; border: 0; border-radius: var(--r);
   background: var(--page); color: var(--ink); box-shadow: 0 0 0 1px var(--rule);
 }
 .promotion-dialog { width: min(420px, calc(100% - 32px)); gap: 16px; }
 .promotion-dialog[open] { display: grid; }
 .promotion-dialog h3 { font-size: var(--t-head); font-weight: var(--w-bold); letter-spacing: -.02em; }
-.rematch-document { width: min(900px, calc(100% - 24px)); }
-.rematch-document .owner-frame { min-height: min(75dvh, 100dvh - 130px, 680px); margin-top: 12px; }
-.promotion-dialog::backdrop, .rematch-document::backdrop { background: color-mix(in srgb, var(--shade) 60%, transparent); }
+.promotion-dialog::backdrop { background: color-mix(in srgb, var(--shade) 60%, transparent); }
 .promotion-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .rematch .promotion-options button { display: grid; justify-items: center; gap: 6px; padding: 8px 3px; height: auto; font-size: var(--t-small); }
 .promotion-options img { width: min(100%, 52px); aspect-ratio: 1; background: var(--board-light); border-radius: var(--r); transition: scale var(--m-press) var(--m-out); }
 @media (hover: hover) and (pointer: fine) { .promotion-options button:hover img { scale: 1.06; } }
 @media (prefers-reduced-motion: no-preference) {
-  .promotion-dialog[open], .rematch-document[open] { animation: rematch-open 160ms var(--m-out); }
+  .promotion-dialog[open] { animation: rematch-open 160ms var(--m-out); }
   @keyframes rematch-open { from { translate: 0 5px; } }
 }
 @media (max-width: 480px), (max-height: 480px) {
-  .promotion-dialog, .rematch-document { padding: 14px; }
-  .rematch-document { max-width: calc(100% - 20px); }
+  .promotion-dialog { padding: 14px; }
 }
 
 @media (max-width: 1000px) {

@@ -1,5 +1,4 @@
 import { gameUrl } from "../games/routes.ts";
-import { resultLabel } from "../games/copy.ts";
 import { vocab } from "../vocab.ts";
 import { Chess, type Square } from "chess.js";
 import {
@@ -12,7 +11,7 @@ import {
   type CoachResult,
   type CoachStep,
 } from "../../domain/coach.ts";
-import { recallKind, recallOutcome, type RecallKind } from "../../domain/recall.ts";
+import type { RecallKind } from "../../domain/recall.ts";
 import { Stage } from "../analysis/shared/stage.ts";
 import { loadingState } from "../ui/state.ts";
 import { button, el, link } from "../games/dom.ts";
@@ -48,38 +47,6 @@ function primary(label: string, action: () => void) {
 function context({ game, item }: Spot) {
   return (game.timeClass || "Game") + " · vs " + game.opponent + " · move " + item.fen.split(" ")[5];
 }
-/** How the first response to the first question went, in words. */
-function outcome(r: CoachResult) {
-  const [s] = stepsOf(r);
-  if (!s || s.first === "none") return "answer shown";
-  return (s.first === "right" ? "correct" : "missed") + (s.hint ? " with hint" : "");
-}
-/** The decisions after the first one: the other side's reply and the follow-up. */
-function later(r: CoachResult) {
-  const rest = stepsOf(r).slice(1);
-  return rest.length ? " · then " + rest.filter(unaidedStep).length + "/" + rest.length + " without help" : "";
-}
-/** The latest delayed recall of a position, in words. A shown answer is not graded. */
-export function recallLine(r: CoachResult) {
-  return (
-    (recallKind(r) === "fresh" ? "New position, same idea · " : "Same position · ") +
-    { unfinished: "follow-up unfinished", remembered: "remembered", missed: "missed", shown: "answer shown, not graded" }[recallOutcome(r)]
-  );
-}
-/** One line per position on the shelf: what was taught, what the first test measured, and recall. */
-export function status(l: CoachLedger | undefined) {
-  const recall = l?.lastRecall ? recallLine(l.lastRecall) : null;
-  if (!l?.first) return recall ?? (l?.study?.hint ? "Hint used · not tested yet" : l?.study ? "Walked through · not tested yet" : null);
-  if (modeOf(l.first) === "practice")
-    return l.recall && l.recall.at <= l.first.at ? recall + " · practiced since" : "Practice · first test not synced";
-  return (
-    (taughtFirst(l) ? "Tested after a walkthrough · " : "First test · ") +
-    outcome(l.first) +
-    later(l.first) +
-    (recall ? " · " + recall : "")
-  );
-}
-
 /** The board-led lead of the Coach home. Phone: heading, board, action. Desktop: board left. */
 export function lead(o: {
   kicker: string;
@@ -185,115 +152,6 @@ export function personalRecord(attempts: Map<string, CoachLedger>) {
   line.title =
     "A first test is your first answer to a position you had not been shown. Hints, retries and later visits are practice.";
   return line;
-}
-
-export function personalShelf(
-  games: Evidence[],
-  attempts: Map<string, CoachLedger>,
-  launch: (s: Spot, group: Spot[], test: boolean) => void,
-  checkNote: string | null = null,
-  expanded = new Map<string, number>(),
-) {
-  const groups = groupSpots(games, attempts);
-  const shelf = box("cs-personal");
-  if (!groups.length) {
-    if (games.length)
-      shelf.append(
-        el(
-          "p",
-          "No matching positions yet in " +
-            games.length +
-            (games.length === 1 ? " game" : " games") +
-            ". Practice the set positions above meanwhile.",
-        ),
-      );
-    else shelf.append(link("Import games for personal guides", "/games"));
-    return shelf;
-  }
-  const detail = el(
-    "details",
-    el(
-      "summary",
-      "Your games · " +
-        groups.length +
-        (groups.length === 1 ? " idea" : " ideas") +
-        " in " +
-        games.length +
-        (games.length === 1 ? " game" : " games"),
-    ),
-  );
-  detail.className = "cs-fold";
-  detail.open = expanded.has("games");
-  detail.append(
-    el(
-      "p",
-      "One position per idea per game, including wins and draws. A tactic counts as missed only when a short Stockfish check confirms it changed the game. Unconfirmed ones are shown as examples.",
-    ),
-  );
-  if (checkNote) {
-    const note = el("small", checkNote);
-    note.className = "cs-check-note";
-    detail.append(note);
-  }
-  for (const list of groups) {
-    const n = list.filter((s) => s.item.outcome === "missed").length;
-    const section = el(
-      "details",
-      el("summary", topic(list[0]!.item) + " · " + list.length + (n ? " · " + n + " missed" : "")),
-    );
-    const concept = list[0]!.item.concept;
-    section.dataset.concept = concept;
-    section.addEventListener("toggle", () => {
-      if (!section.open || section.childElementCount > 1) return;
-      let cursor = 0;
-      function more(count = 6) {
-        for (const s of list.slice(cursor, cursor + count)) {
-          const record = status(attempts.get(s.item.id));
-          const choice = button("", () => launch(s, list, true));
-          choice.append(
-            el("span", context(s)),
-            el(
-              "small",
-              resultLabel[s.game.result] +
-                " · " +
-                (record
-                  ? record
-                  : s.item.outcome === "missed" && s.item.check
-                    ? "missed · engine-checked"
-                    : s.item.outcome),
-            ),
-          );
-          section.append(choice);
-        }
-        cursor += count;
-        section.dataset.shown = String(cursor);
-        if (cursor < list.length) {
-          const expand = button("More games", () => {
-            expand.remove();
-            more();
-          });
-          section.append(expand);
-        }
-      }
-      more(expanded.get(concept) || 6);
-    });
-    section.open = expanded.has(concept);
-    detail.append(section);
-  }
-  shelf.append(detail);
-  return shelf;
-}
-
-/** The shelf's entry to the king and queen ending. Needs no imported games. */
-export function conversionEntry(open: () => void) {
-  const b = button("", open);
-  b.className = "control cs-kq-entry";
-  b.dataset.act = "conversion";
-  b.append(
-    el("span", "Win with king and queen"),
-    el("small", "Box the king, leave it a move, bring your king, mate. Unscored practice."),
-  );
-  return b;
 }
 
 export function personalLesson(
@@ -575,7 +433,7 @@ export function personalLesson(
       // Outside the action row, which is pinned on phones.
       const leave = other ? button("Try another game", () => go(other)) : button("Back to Guides", home);
       leave.classList.add("quiet");
-      panel.append(leave, ...winLink(), box("cs-rule", el("strong", "Before your next move"), el("p", item.habit)), review);
+      panel.append(sync, leave, ...winLink(), box("cs-rule", el("strong", "Before your next move"), el("p", item.habit)), review);
     }
     if (node.verifyReply && played) {
       const status = el("small", "Checking a few moves deeper…");

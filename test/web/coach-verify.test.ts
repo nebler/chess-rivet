@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { claimKey, type ClaimCheck } from "../../src/domain/tactic-check.ts";
 import type { Occurrence } from "../../src/web/coach/insight.ts";
 import type { Evidence } from "../../src/web/coach/scan.ts";
-import { claimOf, coverage, loadChecks, settle, settleItem, verifyHistory } from "../../src/web/coach/verify.ts";
+import { claimOf, loadChecks, settle, settleItem, verifyHistory } from "../../src/web/coach/verify.ts";
 import { groupSpots } from "../../src/web/coach/personal.ts";
 
 const FEN = "4k3/8/8/3q4/8/2N5/8/4K3 w - - 0 1";
@@ -26,7 +26,7 @@ const rook = item({
 const mate = item({ concept: "mate-in-one", title: "Close every escape" });
 const ending = item({ concept: "unstoppable-pawn", title: "Race to promotion" });
 const game = (insights: Occurrence[], gameId = "g1"): Evidence =>
-  ({ insights, gameId, pgnHash: "a", timeClass: "blitz", result: "loss", opponent: "x", rated: true, storm: null, ending: null, mate: null });
+  ({ insights, gameId, pgnHash: "a", timeClass: "blitz", result: "loss", opponent: "x", rated: true });
 const yes = (over: Partial<ClaimCheck> = {}): ClaimCheck => ({ holds: true, reason: "gain", better: "c3d5", cost: 900, played: { cp: -900, mate: null }, alternative: { cp: 0, mate: null }, ...over });
 
 describe("claims from generated tactics", () => {
@@ -88,7 +88,7 @@ describe("settling outcomes", () => {
     expect(sound).toMatchObject({ outcome: "found", check: { counted: true } });
   });
 
-  it("preserves mates and non-tactical examples and only counts confirmed misses on the shelf", () => {
+  it("preserves mates and non-tactical examples and only counts confirmed misses", () => {
     const games = [game([free, mate, ending]), game([{ ...free, id: "spot:x:b:10" }], "g2")];
     const settled = settle(games, new Map(), "checking");
     expect(settled[0]!.insights[1]).toBe(mate);
@@ -96,7 +96,6 @@ describe("settling outcomes", () => {
     const freeGroup = groupSpots(settled, new Map()).find((g) => g[0]!.item.concept === "free-piece")!;
     expect(freeGroup.filter((s) => s.item.outcome === "missed")).toHaveLength(0);
     const checks = new Map([[claimKey(claimOf(free)!), yes()]]);
-    expect(coverage(games, checks)).toEqual({ total: 1, checked: 1, misses: 1 });
     expect(settle(games, checks, "ready").flatMap((g) => g.insights).filter((i) => i.outcome === "missed")).toHaveLength(4);
   });
 });
@@ -167,6 +166,5 @@ it("removes refuted tactical drills without turning them into scored square quiz
   for (const reason of ["same-won", "best", "unrelated"] as const) {
     const checks = new Map([[claimKey(claimOf(free)!), yes({holds: false, reason})]]);
     expect(settle([source], checks, "ready")[0]!.insights).toEqual([mate]);
-    expect(coverage([source], checks).checked).toBe(1);
   }
 });

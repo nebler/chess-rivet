@@ -6,6 +6,11 @@ import { serveDrillWeb } from "../../src/web/serve.ts";
 import { course } from "../../src/web/coach/course.ts";
 import { goals } from "../../src/web/coach/goals.ts";
 const rows = new Map();
+let down = false;
+const until = async (test) => {
+  for (let i = 0; i < 100 && !test(); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(test(), "timed out: " + test);
+};
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
   if (await serveDrillWeb(path, res)) return;
@@ -43,6 +48,7 @@ const server = createServer(async (req, res) => {
     });
   if (path.endsWith("/coach")) {
     if (req.method === "POST") {
+      if (down) return res.writeHead(503).end();
       let s = "";
       for await (const chunk of req) s += chunk;
       const r = JSON.parse(s);
@@ -71,7 +77,9 @@ try {
     });
     await p.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
     await p.goto("http://127.0.0.1:" + server.address().port + "/drills?mode=coach");
-    await p.waitForSelector(".cs-evidence details");
+    // The games are read: the lead is a position, not the loading state.
+    const ready = () => p.waitForSelector(".cs-lead:not(:has(.is-busy))");
+    await ready();
     const tap = async (sel) => {
       await p.waitForSelector(sel);
       // Advanced guides are folded away under "More guides".
@@ -81,6 +89,12 @@ try {
     const next = () => tap(".cs-panel .button-primary");
     const play = async (m) => {
       for (const square of [m.from, m.to]) await tap('.an-key[data-square="' + square + '"]');
+    };
+    /** A set position in its goal track. */
+    const position = (id) => {
+      const goal = goals.find((g) => g.topic === course.find((l) => l.id === id).topic);
+      const place = course.filter((l) => l.topic === goal.topic).findIndex((l) => l.id === id) + 1;
+      return '.cs-goal[data-goal="' + goal.id + '"] .cs-pip:nth-of-type(' + place + ")";
     };
     const rook = () => tap('[data-guide="rook-lift"]');
     const more = () => tap(".cs-panel .cs-tools:not([open]) > summary");
@@ -506,10 +520,9 @@ try {
     assert.ok(rows.size > 0);
     assert.ok([...rows.values()].every((r) => r.mode === "study" && !r.plan && !r.move && !r.steps));
     const studied = new Set([...rows.values()].map((r) => r.id));
-    await tap(".cs-course > summary");
     // "Next" follows the goals: pieces and mates before pawn breaks.
     const order = goals.flatMap((g) => course.filter((l) => l.topic === g.topic));
-    await tap('[data-lesson="' + order[0].id + '"]');
+    await tap('.cs-goal[data-goal="' + goals[0].id + '"] .cs-track-open');
     for (const l of order) {
       console.log(width, l.id);
       await p.waitForSelector(".cs-choices");
@@ -531,9 +544,8 @@ try {
         await geometry("lesson " + l.id + " " + san);
         await next();
       }
-      await p.waitForFunction(
-        () => document.querySelector(".cs-note")?.textContent === "Saved to your coach",
-      );
+      await until(() => rows.get(l.id)?.mode === "test");
+      assert.equal(await p.$eval(".cs-panel .cs-note", (e) => e.textContent), "", "a saved answer needs no words");
       assert.ok(rows.get(l.id).move && rows.get(l.id).plan && rows.get(l.id).finish !== false);
       // A position walked through in its guided study is saved as seen, not as an unseen test.
       assert.equal(rows.get(l.id).seen === true, studied.has(l.id), l.id + " seen");
@@ -556,9 +568,9 @@ try {
     await p.waitForSelector(".cs-stats");
     await p.evaluate(() => localStorage.clear());
     await p.reload();
-    await p.waitForFunction(() => document.body.innerText.includes("10 of 10 complete"));
-    await tap(".cs-course > summary");
-    await tap(".cs-topic .control");
+    await p.waitForFunction(() => document.querySelectorAll(".cs-pip:not(.is-new)").length === 10);
+    await ready();
+    await tap(position("rook-lift"));
     await tap(".cs-choices button");
     await next();
     await play(new Chess(course[0].fen).move("gxh6"));
@@ -576,7 +588,7 @@ try {
     await next();
     await tap(".cs-panel .control:last-child");
     await next();
-    await p.waitForFunction(() => document.querySelector(".cs-note")?.textContent === "Saved to your coach");
+    await until(() => rows.get("rook-lift").mode === "practice" && rows.get("rook-lift").finish !== null);
     assert.equal(rows.get("rook-lift").hint, true);
     assert.equal(rows.get("rook-lift").move, false);
     await tap(".cs-top button");
@@ -587,7 +599,7 @@ try {
       new RegExp(studied.size + " tried after a guide, not scored"),
     );
     const start = async (id) => {
-      await tap('[data-lesson="' + id + '"]');
+      await tap(position(id));
       await tap(".cs-choices button");
       await next();
     };
@@ -608,12 +620,6 @@ try {
     await next();
     await play({ from: "f5", to: "e6" });
     assert.match(await p.$eval(".cs-panel h2", (e) => e.textContent), /Ke6/);
-    await tap(".cs-top button");
-    await tap(".cs-archive > summary");
-    await tap(".cs-evidence summary");
-    await tap(".cs-evidence details button");
-    await play({ from: "d8", to: "h4" });
-    assert.match(await p.$eval(".cs-panel h2", (e) => e.innerText), /Checkmate/);
     await tap(".cs-top button");
     await tap('.cs-lead [data-act="walk"]');
     anchor = null;
@@ -655,19 +661,20 @@ try {
       [rows.get("spot:mate-in-one:b:3").move, rows.get("spot:mate-in-one:b:3").revealed],
       [false, false],
     );
-    await tap(".cs-personal > details > summary");
-    await tap(".cs-personal details details summary");
-    await p.waitForSelector(".cs-personal details details button");
-    assert.match(await p.$eval(".cs-personal", (e) => e.innerText), /Walked through · not tested yet/);
-    assert.match(await p.$eval(".cs-personal", (e) => e.innerText), /First test · missed with hint/);
     // A tapped square is neither a plan nor a move. The step records what it was.
     assert.deepEqual(
       [rows.get("spot:mate-in-one:b:3").plan, rows.get("spot:mate-in-one:b:3").steps],
       [false, [{ side: "own", kind: "square", first: "wrong", hint: true, revealed: false, tries: 2 }]],
     );
     assert.equal(rows.get("spot:mate-in-one:a:3").mode, "study");
-    // Testing the walked-through position: saved as seen and kept out of the first-test score.
-    await tap(".cs-personal details details button:first-of-type");
+    // With every set position solved, the lead comes back to the player's own game. Testing the
+    // walked-through position is saved as seen and kept out of the first-test score.
+    for (const l of course)
+      rows.set(l.id, { id: l.id, mode: "test", plan: true, move: true, finish: null, hint: false, revealed: false, seconds: 5, at: Date.now() });
+    await p.evaluate(() => localStorage.clear());
+    await p.reload();
+    await p.waitForFunction(() => /Revisit/.test(document.querySelector(".cs-lead .cs-kicker")?.textContent ?? ""));
+    await tap('.cs-lead [data-act="test"]');
     assert.match(await p.$eval(".cs-panel .cs-tag", (el) => el.innerText), /First test after a walkthrough/);
     await tap('.an-pick[data-square="h4"]');
     for (let t = 0; rows.get("spot:mate-in-one:a:3").mode === "study" && t < 80; t++)
@@ -681,6 +688,22 @@ try {
       await p.$eval(".cs-personal-count", (el) => el.innerText),
       /0\/1 first tries without help · 1 after a walkthrough, not scored/,
     );
+    // An answer that can't be saved is said where it was given and on the way out, and it is sent on the next visit.
+    down = true;
+    await tap(position("back-rank"));
+    await p.waitForSelector(".cs-panel .cs-choices button");
+    for (let i = 0; i < 30 && !(await p.$(".cs-panel .cs-note")); i++)
+      await p.evaluate(() => ([...document.querySelectorAll(".cs-panel button")].find((b) => b.textContent === "Show answer") ??
+        document.querySelector(".cs-panel .button-primary, .cs-panel .cs-choices button")).click());
+    await p.waitForFunction(() => /kept on this device and sent on your next visit/.test(document.querySelector(".cs-panel .cs-note")?.innerText ?? ""));
+    await tap(".cs-top button");
+    assert.match(await p.$eval(".cs > .cs-note", (e) => e.innerText), /kept on this device/);
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    down = false;
+    assert.notEqual(rows.get("back-rank").mode, "practice");
+    await p.reload();
+    await until(() => rows.get("back-rank").mode === "practice");
+    assert.equal(await p.$eval(".cs-note", (e) => e.offsetHeight), 0, "nothing to say once it is saved");
     assert.deepEqual(errors, []);
     await ctx.close();
   }

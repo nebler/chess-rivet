@@ -101,11 +101,8 @@
 }
 .an-film-board { width: min(100%, var(--board-size)); justify-self: center; }
 .an-film-side { display: grid; gap: 16px; align-content: start; min-width: 0; }
-/* ---------- Type shared by the three views ---------- */
-.an-kicker { margin: 0; color: var(--ink-2); font-size: var(--t-ui); }
-.an-kicker button { all: unset; cursor: pointer; margin-left: 12px; min-height: 44px; text-decoration: underline; text-underline-offset: 4px; color: var(--ink); }
+/* ---------- Type shared by the views ---------- */
 .an-head { margin: 0 0 36px; max-width: 22ch; font-size: var(--t-title); line-height: 1.08; letter-spacing: -.025em; font-weight: var(--w-bold); text-wrap: balance; }
-.an-sub { margin: 0 0 12px; max-width: 46ch; color: var(--ink-2); font-size: var(--t-head); line-height: 1.4; text-wrap: pretty; }
 .an-rule { margin: 24px 0 0; padding: 16px 0 0; border-top: 1px solid var(--hair); font-size: var(--t-body); font-weight: var(--w-bold); text-wrap: balance; }
 .an-rule small { display: block; margin-bottom: 4px; color: var(--ink-2); font-size: var(--t-small); font-weight: var(--w-medium); }
 .an-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 24px; }

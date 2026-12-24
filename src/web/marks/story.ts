@@ -1,6 +1,7 @@
 import { Chess, type Move, type Square } from "chess.js";
 import { costOf, fallsAnyway, missedBy, outweighs, preyOf, trapped, wonBack, type Reason } from "../../domain/reason.ts";
 import { captureExchange, victimSquare } from "../../domain/threats.ts";
+import { explain } from "../review/why.ts";
 import type { ReviewedMove } from "../../server/analysis/review-types.ts";
 import { immediate } from "../analysis/shared/lesson.ts";
 import { PIECE } from "../moveCaption.ts";
@@ -120,6 +121,29 @@ function mating(moves: readonly Move[], by: Side, isBetter: boolean): Beat[] {
   });
 }
 
+/** A mistake where no piece falls, but there is something to see (`pointOf`): only the moves that show it. */
+const at = ({ san, lan, from, to }: Move) => ({ san, uci: lan, from, to });
+function pointed(m: Input, played: Move, best: Move | null, reply: readonly Move[], ideal: readonly Move[]): Beat[] | null {
+  // The sentence and the replay have to be about the same thing, so the sentence decides.
+  const point = best && explain({ ...m, color: played.color === "w" ? "white" : "black", fenAfter: played.after, reply: reply[0] ? at(reply[0]) : null, note: "mistake" }, played.color === "w" ? "white" : "black")?.point;
+  if (!point) return null;
+  const by: Side = point.missed ? "you" : "them";
+  const beats = (point.missed ? ideal : reply).slice(0, point.at + 1).map((move, i): Beat => {
+    const mover = i % 2 ? other(by) : by, text = plain(move, mover), next = ideal[i + 1];
+    const said = { move, better: point.missed, marks: move.san.endsWith("+") ? checkers(move, mover) : [], say: point.missed && !i ? better(text) : text } satisfies Beat;
+    if (point.kind === "chase") return i ? { ...said, say: `Their ${PIECE[move.piece]} has to leave.` }
+      : { ...said, marks: [{ kind: "arrow", from: move.to, to: next!.from, by }], say: `${better(tell(move, by))} and attacks their ${PIECE[next!.piece]}.` };
+    if (point.kind === "king-out" && i) return { ...said, say: "Their king moves, so they can no longer castle." };
+    if (point.kind === "king-line" && i === point.at) return { ...said, say: `${text.slice(0, -1)}: your ${PIECE[played.piece]} opened the way.` };
+    if (point.kind === "blocked") {
+      return { ...said, marks: point.attacks ? [{ kind: "arrow", from: move.to, to: played.to, by }] : [], say: `${tell(move, by)} and stops the check${point.attacks ? `. Now it attacks your ${PIECE[played.piece]}` : ""}.` };
+    }
+    return said;
+  });
+  return [{ move: played, better: false, marks: played.san.endsWith("+") ? checkers(played, "you") : [], say: `${tell(played, "you")}${played.san.endsWith("+") ? " with check" : ""}.` }, ...beats,
+    ...(point.missed ? [] : [{ move: best!, better: true, marks: [], say: `${better(tell(best!, "you"))}.` } satisfies Beat])];
+}
+
 /**
  * A mistake of the player as a short replay: the move, what it allowed, then the move that was better.
  * Null when neither side of it can be shown on the board; a replay without a point teaches nothing.
@@ -137,7 +161,7 @@ export function mistakeStory(m: Input): Beat[] | null {
     const found = reply.mate ? null : costOf(m.fenBefore, m.san, m.replyLine, "your");
     const lost = found && !fallsAnyway(m.fenBefore, found, m.bestLine) ? found : null;
     const cost = ideal.mate || missed && outweighs(missed, lost) ? null : lost;
-    if (!reply.mate && !ideal.mate && !cost && !missed) return null;
+    if (!reply.mate && !ideal.mate && !cost && !missed) return pointed(m, played, best, reply.moves, ideal.moves);
     const back = lost && wonBack(m.fenBefore, m.san, lost, m.bestLine);
     const beats: Beat[] = [{ move: played, better: false, ...(cost ? left(played, cost) : { marks: [], say: `${start}.` }) }];
     if (reply.mate) beats.push(...mating(reply.moves, "them", false));

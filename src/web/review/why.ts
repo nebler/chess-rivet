@@ -1,5 +1,5 @@
 import { Chess, type Move, type Square } from "chess.js";
-import { costOf, fallsAnyway, habit, mateHabit, look, missedBy, opening, outweighs, preyOf, trapped, wonBack, type Reason } from "../../domain/reason.ts";
+import { costOf, fallsAnyway, habit, mateHabit, look, missedBy, opening, outweighs, pointOf, preyOf, trapped, wonBack, type Point, type Reason } from "../../domain/reason.ts";
 import { captureExchange, passPosition } from "../../domain/threats.ts";
 import type { Color } from "../../domain/types.ts";
 import type { ReviewedMove } from "../../server/analysis/review-types.ts";
@@ -106,7 +106,7 @@ function checkmate(fen: string, line: readonly string[], who: "you" | "they", co
 const alert = (danger: string) => danger.includes("more checks follow") ? mateHabit(false)
   : danger.includes("at once") ? habit({ kind: "fork" } as Reason) : "Before you move, check what they could attack next.";
 
-export interface Explained { readonly text: string; readonly habit?: string }
+export interface Explained { readonly text: string; readonly habit?: string; readonly point?: Point }
 
 /**
  * Why a mistake was one, in words the board can prove: how the reply wins something, or what the better
@@ -133,10 +133,14 @@ export function explain(m: Input, owner: Color): Explained | null {
     if (missed && outweighs(missed, cost?.reason)) return { text: missed.text, habit: habit(missed, true, m.san) };
     const better = m.best && advice(m, whose, mine ? "" : " for them");
     const wins = /: it (takes|attacks (?:two|.+ no safe square)|moves .+ out of danger)/.exec(better || "");
-    const danger = cost ? null : threat(m, whose), slow = !cost && !danger && !wins && m.best && opening(m.fenBefore, m.san, m.best.san, whose);
+    const danger = cost ? null : threat(m, whose), open = !cost && !danger && !wins && m.best;
+    const point = open && pointOf(m.fenBefore, m.san, m.bestLine, m.replyLine, whose);
+    if (point) return { point, text: point.missed ? point.text : [point.text, better].filter(Boolean).join(" "), habit: point.habit };
+    const slow = open && opening(m.fenBefore, m.san, m.best!.san, whose);
     const first = cost?.text ?? danger ?? (slow ? slow.text : null);
     if (better && /trading queens/.test(better) && !first) return { text: better, habit: "When you are ahead, trade pieces, queens first." };
     if (mine && !first && better && !wins && quiet(m)) return { text: `Nothing is lost at once, so this is hard to see. ${better}` };
+    if (mine && !first && better && !wins) return { text: `This one is hard to see. ${better}` };
     // Once the cost is named, the better move needs a sentence only if it wins or saves something: it has its own button.
     const text = [first, first && !wins && !slow ? null : better].filter(Boolean).join(" ");
     const next = cost?.habit ?? (danger ? alert(danger) : slow ? slow.habit : !wins ? undefined
@@ -179,6 +183,10 @@ export function teaser(m: Input, shown: Input, owner: Color): Explained | null {
     if (cost) return cost;
     const danger = threat(shown, "your");
     if (danger) return { text: danger, habit: alert(danger) };
+    const point = m.best && pointOf(m.fenBefore, m.san, m.bestLine, m.replyLine, "your");
+    if (point) return point.missed ? chance : { text: point.text, habit: point.habit };
+    const slow = m.best && shown.reply && opening(m.fenBefore, m.san, m.best.san, "your");
+    if (slow && !slow.text.includes("would reach")) return slow;
     return (quiet(m) ? { text: "Nothing is lost at once, but there was a better move." } : null);
   } catch { return cost; }
 }

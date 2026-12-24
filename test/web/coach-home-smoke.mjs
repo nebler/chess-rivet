@@ -56,8 +56,9 @@ try {
     await p.waitForSelector(".cs-lead [data-act=test]");
     // Engine checks settle in the background; wait for the confirmed count.
     await p.waitForFunction(() => /mistake/.test(document.querySelector(".cs-why")?.textContent ?? "") &&
-      /confirmed miss/.test(document.querySelector(".cs-check-note")?.textContent ?? "") &&
-      !/checking more/.test(document.querySelector(".cs-check-note").textContent));
+      /2 mistakes/.test(document.querySelector('.cs-goal[data-goal="convert"]')?.textContent ?? ""));
+    // The goals are the one way in: nothing is listed a second time below them.
+    assert.equal(await p.$eval(".cs", (e) => e.lastElementChild.lastElementChild.className), "cs-tracks");
     const lead = await p.$eval(".cs-lead", (e) => e.innerText);
     // Confirmed evidence leads, and pieces lost for free come before the drawn win.
     assert.match(lead, /Goal: Keep your pieces/);

@@ -169,15 +169,10 @@ try {
   await play("f6", "e5");
   assert.match(await text(), /attacks White’s bishop on f4 again/);
   await geometry("renewed-attack");
-  await tap(".cs-guide-head button");
-  // A tested position leaves the home lead. Its shelf row reports the first test, not the retry.
-  await tap(".cs-personal > details > summary");
-  await tap(".cs-personal details details summary");
-  await p.waitForSelector(".cs-personal details details button");
-  assert.match(await p.$eval(".cs-personal", (e) => e.innerText), /First test · missed · then 0\/2 without help/);
-  assert.match(await p.$eval(".cs-record", (e) => e.innerText), /0\/1 first tries without help · 0\/2 later decisions/);
-  await tap(".cs-personal details details button");
-  assert.match(await text(), /Practice · first test saved/);
+  // Playing the whole position again from here is practice.
+  await press("Replay game line");
+  await press("Back");
+  await press("Play it on the board");
   await play("e7", "e5");
   await press("Continue as White");
   // Mock a deeper tactical warning on a move that passed the local exchange count.
@@ -196,7 +191,7 @@ try {
   assert.match(await text(), /Before your next move/);
   await geometry("replay-end");
   const saved = [...rows.values()];
-  assert.deepEqual(saved.map((r) => r.mode), ["test", "practice"]);
+  assert.deepEqual(saved.map((r) => r.mode), ["test"], "playing it again is not a second test");
   assert.equal(saved[0].move, false, "the first try was a miss and stays a miss");
   // Black's push, White's reply and Black's renewed attack, each with its own first response.
   // White is at the bottom, so Black's decisions are the other side's.
@@ -208,8 +203,11 @@ try {
       ["other", "move", "wrong", false, 2],
     ],
   );
-  // The retry of the whole position is practice: its own row, the first test untouched.
-  assert.equal(saved[1].steps[0].first, "right");
+  // On the home page the first test counts, not the retry, and the goal does not offer the position again.
+  await tap(".cs-guide-head button");
+  assert.match(await p.$eval(".cs-record", (e) => e.innerText), /0\/1 first tries without help · 0\/2 later decisions/);
+  await tap(".cs-later > summary");
+  assert.match(await p.$eval('.cs-goal[data-goal="london"] .cs-goal-games', (e) => e.innerText), /all answered/);
   assert.deepEqual(errors, []);
   console.log("central smoke ok", m1);
 } finally {

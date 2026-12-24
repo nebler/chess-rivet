@@ -1,10 +1,9 @@
 import { showPosition } from "./DecisionView.ts";
-import { resultLabel } from "../games/copy.ts";
 import { vocab } from "../vocab.ts";
 import { choiceOrder } from "./decision.ts";
 import { starts } from "./conversion.ts";
 import { conversionLesson } from "./ConversionView.ts";
-import { conversionEntry, personalShelf, personalLesson, personalLead, personalRecord, lead } from "./PersonalView.ts";
+import { personalLesson, personalLead, personalRecord, lead } from "./PersonalView.ts";
 import { groupSpots, placement, topic, type Spot } from "./personal.ts";
 import {
   nextRecall,
@@ -40,11 +39,11 @@ import { takeTurn } from "../rematch/studies.ts";
 import type { Evidence } from "./scan.ts";
 import { Stage } from "../analysis/shared/stage.ts";
 import { errorState } from "../ui/state.ts";
-import { button, el, link } from "../games/dom.ts";
+import { button, el, link, message } from "../games/dom.ts";
 import { ownerJson, type Credentials } from "../games/api.ts";
 import { course, matches, topics, type Lesson } from "./course.ts";
 import { history } from "./history.ts";
-import { checkPracticeMove, coverage, loadChecks, settle, verifyHistory, type EngineState } from "./verify.ts";
+import { checkPracticeMove, loadChecks, settle, verifyHistory, type EngineState } from "./verify.ts";
 import "./coach.css";
 
 function action(text: string, fn: () => void, cls = "button-primary") {
@@ -91,7 +90,6 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
   // The goal of the lesson the lead offers. Its track comes first.
   let leadSpot: string | null = null;
   let leadGoal: Goal["id"] | null = null;
-  const personal = box("cs-discovery");
   let scanned = "Finding positions in your games…";
   function openSpot(s: Spot, group: Spot[], test: boolean, recall?: { of: string; kind: RecallKind }) {
     active = true;
@@ -132,9 +130,9 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
     );
     return true;
   }
-  function refreshShelf() {
+  function refreshGames() {
     if (active) return;
-    if (deferRefresh(leadSlot, refreshShelf) || deferRefresh(goalsSlot, refreshShelf) || deferRefresh(personal, refreshShelf))
+    if (deferRefresh(leadSlot, refreshGames) || deferRefresh(goalsSlot, refreshGames))
       return;
     // A failed scan is said where the lesson starts, with a way to try again: the set position
     // below it is a fallback, not the lesson from the player's games.
@@ -143,17 +141,6 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
       leadView(),
     );
     goalsSlot.replaceChildren(...goalViews());
-    const expanded = new Map<string, number>();
-    personal.querySelectorAll<HTMLDetailsElement>("details[open]").forEach(section => {
-      expanded.set(section.dataset.concept ?? "games", Number(section.dataset.shown) || 6);
-    });
-    personal.replaceChildren(
-      loaded
-        ? personalShelf(sources, visits, openSpot, checkNote(), expanded)
-        : failed
-          ? el("p", "Couldn’t check your games. Set positions still work.")
-          : el("small", scanned),
-    );
   }
   /** Set positions answered at least once, and their first and latest answers. */
   const records = {
@@ -184,14 +171,10 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
     } catch { /* Ignore damaged device records. */ }
     return null;
   }
-  const sync = box("cs-note", "Checking saved guides…");
-  const practice = el("details"),
-    archive = el("details");
-  practice.className = "cs-fold cs-course";
-  archive.className = "cs-fold cs-archive";
-  const historyTitle = el("summary", "Your game history");
-  const gamesLabel = (n: number) => n + (n === 1 ? " game" : " games");
-  const evidence = box("cs-evidence", "Reading your games…");
+  // Says only what the player must know: an answer that was not saved, or earlier answers that are missing.
+  // Empty otherwise. It sits at the end of a lesson, where the answer was given, and on the home page.
+  const sync = message("");
+  sync.className = "cs-note";
   const url = "/api/players/" + encodeURIComponent(credentials.player) + "/coach";
   function merge(rows: unknown[]) {
     for (const raw of rows) {
@@ -204,7 +187,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
   } catch {}
   let active = false;
   let sources: Evidence[] = [];
-  // Scanned games before engine verdicts. `sources` is the settled view the shelf shows.
+  // Scanned games before engine verdicts. `sources` is the settled view the page shows.
   let raw: Evidence[] = [];
   // Imported games that could not be read: the player has games, so nothing asks them to import.
   let unread = 0;
@@ -213,18 +196,6 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
   let engine: EngineState = "checking";
   function resettle() {
     sources = settle(raw, checks, engine);
-  }
-  function checkNote() {
-    const { total, checked, misses } = coverage(raw, checks);
-    if (!total) return null;
-    const head = "Engine-checked " + checked + " of " + total + " tactical positions · " + misses + (misses === 1 ? " confirmed miss" : " confirmed misses");
-    return engine === "checking"
-      ? head + " · checking more…"
-      : engine === "unavailable"
-        ? head + " · engine unavailable, unchecked ones are shown as examples"
-        : checked < total
-          ? head + " · more are checked on your next visit"
-          : head;
   }
   function local() {
     try {
@@ -239,7 +210,6 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
   async function save(r: CoachResult) {
     merge([r]);
     const cached = local();
-    sync.textContent = "Saving guide…";
     try {
       const response = await fetch(url, {
         method: "POST",
@@ -250,10 +220,12 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
       if (!response.ok) throw Error();
       merge(await response.json());
       local();
-      sync.textContent = "Saved to your coach";
+      sync.textContent = "";
       return true;
     } catch {
-      sync.textContent = cached ? "Saved on this device only." : "Results are available until you reload.";
+      sync.textContent = cached
+        ? "Couldn’t reach the server. Your answer is kept on this device and sent on your next visit."
+        : "Couldn’t save your answer. It is lost when you close this page.";
       return false;
     }
   }
@@ -268,7 +240,6 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
     .then(async (rows) => {
       merge(rows);
       local();
-      sync.textContent = "Progress saved per guide";
       if (!active) refreshProgress();
       const remote = new Map(rows.map(coachResult).filter((r): r is CoachResult => !!r)
         .map((r) => [r.id + ":" + r.at, r]));
@@ -279,24 +250,22 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
       }
     })
     .catch(() => {
-      sync.textContent = "Using progress on this device.";
+      sync.textContent = "Couldn’t load your earlier answers. You see only what this device has.";
     });
   void history(
     credentials,
     (n) => {
-      evidence.textContent = "Looked through " + n + " games…";
       scanned = "Looking for examples · " + n + " games so far";
       if (!loaded) {
         const status = leadSlot.querySelector(".cs-lead-head > p");
         if (status && leadSlot.querySelector(".is-busy")) status.textContent = scanned;
-        if (personal.firstElementChild?.tagName === "SMALL") personal.firstElementChild.textContent = scanned;
       }
     },
     (firstGames) => {
       raw = firstGames;
       resettle();
       loaded = true;
-      refreshShelf();
+      refreshGames();
     },
   )
     .then(async ({ games, skipped }) => {
@@ -305,131 +274,22 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
       unread = skipped;
       resettle();
       loaded = true;
-      refreshShelf();
-      // Verify after the shelf is on screen, a few claims at a time. Never blocks the page.
+      refreshGames();
+      // Verify after the page is on screen, a few claims at a time. Never blocks the page.
       void verifyHistory({
         credentials,
         games,
         checks,
-        onUpdate: () => {
-          resettle();
-          const note = personal.querySelector(".cs-check-note");
-          if (note) note.textContent = checkNote();
-        },
+        onUpdate: resettle,
       }).then((state) => {
         engine = state;
         resettle();
-        refreshShelf();
+        refreshGames();
       });
-      const blitz = games.filter((g) => g.rated && g.timeClass === "blitz");
-      const count = (r: string) => games.filter((g) => g.result === r).length;
-      historyTitle.textContent = "Your game history · " + gamesLabel(games.length);
-      evidence.replaceChildren(
-        tag("Your game history"),
-        el("h3", gamesLabel(games.length) + " looked through"),
-        el("p", count("win") + " won · " + count("draw") + " drawn · " + count("loss") + " lost"),
-      );
-      if (skipped) evidence.append(el("p", skipped + " incomplete or unreadable records skipped."));
-      if (!games.length) {
-        evidence.append(link("Import games", "/games"));
-        return;
-      }
-      for (const tc of ["blitz", "rapid"]) {
-        const pool = games.filter((g) => g.rated && g.timeClass === tc);
-        const chances = pool.filter((g) => g.mate);
-        if (!chances.length) continue;
-        evidence.append(
-          box(
-            "cs-stat",
-            el("strong", tc === "blitz" ? "Blitz" : "Rapid"),
-            el("span", gamesLabel(pool.length)),
-            el(
-              "b",
-              chances.length
-                ? chances.filter((g) => g.mate?.found).length + " / " + chances.length + " mates found"
-                : "No mate in one",
-            ),
-          ),
-        );
-      }
-      if (evidence.querySelector(".cs-stat"))
-        evidence.append(
-          el(
-            "p",
-            "For each rated Blitz or Rapid game, we check whether you played the first available checkmate in one.",
-          ),
-        );
-      for (const kind of ["storm", "ending"] as const) {
-        const spots = blitz.filter((g) => g[kind] !== null);
-        if (!spots.length) continue;
-        const list = el(
-          "details",
-          el("summary", kind === "storm" ? "Practice your wing pushes" : "Practice your pawn endings"),
-          el(
-            "p",
-            kind === "storm"
-              ? "Before committing the second pawn, look for a central break. Play it out against Nemesis."
-              : "Try the ending again against Nemesis. Which square does the other king need?",
-          ),
-        );
-        for (const g of spots) {
-          const ply = g[kind]!;
-          list.append(
-            takeTurn(
-              credentials,
-              { gameId: g.gameId, pgnHash: g.pgnHash, ply },
-              "vs " + g.opponent + " · move " + (Math.floor(ply / 2) + 1) + " · " + resultLabel[g.result],
-            ),
-          );
-        }
-        evidence.append(list);
-      }
-      const misses = games
-        .filter((g) => g.mate && !g.mate.found)
-        .sort((a, b) => Number(b.timeClass === "blitz") - Number(a.timeClass === "blitz"));
-      if (misses.length) {
-        const list = el(
-          "details",
-          el(
-            "summary",
-            "Try missed mates from " + misses.length + (misses.length === 1 ? " game" : " games"),
-          ),
-        );
-        for (const g of misses) {
-          const m = g.mate!;
-          const label =
-            "vs " +
-            g.opponent +
-            " · " +
-            (g.timeClass || "Game") +
-            " · move " +
-            new Chess(m.fen).moveNumber() +
-            " · " +
-            resultLabel[g.result];
-          list.append(
-            button(label, () =>
-              lesson({
-                id: "extra",
-                fen: m.fen,
-                question: label,
-                plans: [],
-                topic: 1,
-                mate: true,
-                task: "Find checkmate in one.",
-                hint: "Look for a check from " + new Chess(m.fen).move(m.solution).from + ".",
-                line: [[m.solution, "The king has no legal reply."]],
-                played: [m.played, "This was the game move. You had an immediate mate."],
-              }),
-            ),
-          );
-        }
-        evidence.append(list);
-      }
     })
     .catch(() => {
       failed = true;
-      refreshShelf();
-      evidence.replaceChildren(errorState("Couldn’t check your games. You can still try the guides.", () => location.reload()));
+      refreshGames();
     });
   function show(...nodes: Node[]) {
     root.replaceChildren(...nodes);
@@ -789,26 +649,25 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
     later.addEventListener("toggle", () => { laterOpen = later.open; });
     return [...views.filter(({ id }) => id !== laterGoal).map(({ view }) => view), later];
   }
-  function studyLink(c: (typeof chapters)[number]) {
-    const g = guides.find((g) => g.id === c.id)!;
+  /** One row of a track's shelf: a piece, what it teaches and how it went. */
+  function shelfRow(piece: string, title: string, note: string, open: () => void) {
     const icon = el("img");
     icon.alt = "";
-    icon.src = "/drills/pieces/" + c.piece + ".svg";
-    const go = action("", () => learn(g), "cs-book");
-    go.dataset.guide = g.id;
-    const copy = el("div", el("strong", c.name));
+    icon.src = "/drills/pieces/" + piece + ".svg";
+    const go = action("", open, "cs-book");
+    go.append(icon, el("div", el("strong", title), el("small", note)));
+    return go;
+  }
+  function studyLink(c: (typeof chapters)[number]) {
+    const g = guides.find((g) => g.id === c.id)!;
     const r = recall.get(c.id);
-    copy.append(
-      el(
-        "small",
-        r
-          ? (r.later === undefined ? "First choice" : vocab.memoryCheck) +
-              " · " +
-              ((r.later ?? r.first) ? "Correct" : "Revisit why")
-          : vocab.guide + " · " + c.concept,
-      ),
-    );
-    go.append(icon, copy);
+    const note = r
+      ? (r.later === undefined ? "First choice" : vocab.memoryCheck) +
+        " · " +
+        ((r.later ?? r.first) ? "Correct" : "Revisit why")
+      : vocab.guide + " · " + c.concept;
+    const go = shelfRow(c.piece, c.name, note, () => learn(g));
+    go.dataset.guide = g.id;
     return go;
   }
   function trackView(t: (typeof tracks)[number], groups: Spot[][]) {
@@ -905,10 +764,12 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
           show(...conversionLesson({ back: home, at: 5, practiceStart: last.fen, onMate: rememberMate }));
         }, "control cs-queen-recall"));
       }
-      shelf.prepend(conversionEntry(() => {
+      const win = shelfRow("wK", "Win with king and queen", "Practice · Box the king in, then mate", () => {
         active = true;
         show(...conversionLesson({ back: home, onMate: rememberMate }));
-      }));
+      });
+      win.dataset.act = "conversion";
+      shelf.prepend(win);
     }
     // Until one is played the numbers say nothing "Next" does not.
     const article = el("article", open, games, ...(played.length ? [pips] : []), shelf);
@@ -988,45 +849,13 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
       lessons.append(recap);
     }
     lessons.append(goalsSlot);
-    const list = box("cs-list");
-    topics.forEach(([title, rule], i) => {
-      const row = box("cs-topic", el("h3", title), el("p", rule));
-      for (const l of course) {
-        if (l.topic !== i) continue;
-        const r = first.get(l.id);
-        const b = button("", () => lesson(l));
-        b.dataset.lesson = l.id;
-        b.append(
-          el("strong", titles[l.id]!),
-          el("span", r ? (taught(l.id) ? "After a guide · " : "") + score(r) : "Play →"),
-        );
-        row.append(b);
-        const latest = records.get(l.id);
-        if (r && latest && latest.at > r.at) row.append(el("small", "Latest practice · " + score(latest)));
-      }
-      list.append(row);
-    });
-    refreshShelf();
-    practice.replaceChildren(
-      el("summary", "All set positions · " + records.size + " of " + course.length + " complete"),
-      list,
-    );
-    archive.replaceChildren(historyTitle, evidence);
-    const more = box(
-      "cs-more",
-      box("cs-ledger", el("h2", "Everything else")),
-      personal,
-      practice,
-      archive,
-      sync,
-    );
-    if (background) root.replaceChildren(leadSlot, lessons, more);
-    else show(leadSlot, lessons, more);
+    refreshGames();
+    if (background) root.replaceChildren(leadSlot, sync, lessons);
+    else show(leadSlot, sync, lessons);
   }
   function lesson(l: Lesson, recalled = false) {
     active = true;
     const index = course.indexOf(l),
-      extra = index < 0,
       initial = new Chess(l.fen);
     const side = initial.turn() === "w" ? "White" : "Black";
     const board = new Stage(side === "White" ? "white" : "black", { coords: true });
@@ -1043,12 +872,10 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
       button("‹ Guides", home),
       el(
         "strong",
-        extra
-          ? "From your games"
-          : (recallMode ? vocab.memoryCheck + " · " : practice ? "Practice · " : seen ? "Studied · " : "Position ") +
-            (index + 1) +
-            " / " +
-            course.length,
+        (recallMode ? vocab.memoryCheck + " · " : practice ? "Practice · " : seen ? "Studied · " : "Position ") +
+          (index + 1) +
+          " / " +
+          course.length,
       ),
       meta,
       "cs-top",
@@ -1112,7 +939,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
             // Feedback reveals the plan. If the learner leaves before finishing,
             // a new attempt must not be presented as an unseen test.
             // A recall left here has still met the position today, so it is not offered again at once.
-            if (!extra && !recallMode && !practice && !seen) void save({
+            if (!recallMode && !practice && !seen) void save({
               id: l.id, mode: "study", plan: false, move: false, finish: null, hint: false,
               revealed: true, seconds: 0, at: Math.max(Date.now(), startedAt + 1),
             });
@@ -1188,8 +1015,8 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
         accept(false);
       });
       render(
-        tag(extra ? l.question : n ? "Continue the line" : "Play your move"),
-        el("h2", extra ? l.task : n ? "What changed after their reply?" : "What would you play?"),
+        tag(n ? "Continue the line" : "Play your move"),
+        el("h2", n ? "What changed after their reply?" : "What would you play?"),
         note,
         actions(clue, reveal),
       );
@@ -1375,31 +1202,27 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
         seconds: Math.min(seconds, 86400),
         at: recallAt || Date.now(),
       };
-      if (!extra && !completed) void save(result);
+      if (!completed) void save(result);
       const next = bySkill.find((item) => !records.has(item.id));
-      const text = el("p", extra ? "Check every escape square before chasing material." : l.plans[0]![1]);
-      const summary = extra
-        ? tag("Extra practice")
-        : recallMode
-          ? tag(
-              vocab.memoryCheck + " · " +
-                { unfinished: "follow-up unfinished", remembered: "remembered", missed: "needed help", shown: "answer shown, not graded" }[
-                  recallOutcome(result)
-                ],
-            )
-          : tag((practice ? "Practice · " : seenAtStart ? "First try after a guide · " : "First attempt · ") + score(result));
+      const text = el("p", l.plans[0]![1]);
+      const summary = recallMode
+        ? tag(
+            vocab.memoryCheck + " · " +
+              { unfinished: "follow-up unfinished", remembered: "remembered", missed: "needed help", shown: "answer shown, not graded" }[
+                recallOutcome(result)
+              ],
+          )
+        : tag((practice ? "Practice · " : seenAtStart ? "First try after a guide · " : "First attempt · ") + score(result));
       const controls = actions(
         button("Try again", () => lesson(l)),
-        action(!extra && next ? "Next position" : "Back to Guides", () =>
-          !extra && next ? lesson(next) : home(),
-        ),
+        action(next ? "Next position" : "Back to Guides", () => next ? lesson(next) : home()),
       );
       const replay = button("Replay the line", () => review(0, "Example line", true));
       const options = tools(contrasts[l.id] ? "Compare plans, replay and more" : "Replay and more", replay);
       const list = options.lastElementChild!;
-      const title = chapters.find((c) => c.id === l.id)?.name ?? topics[l.topic]![0];
+      const title = chapters.find((c) => c.id === l.id)?.name ?? topics[l.topic]!;
       const takeaway =
-        !extra && l.played ? el("p", "In the game · " + l.played[0] + " · " + l.played[1]) : text;
+        l.played ? el("p", "In the game · " + l.played[0] + " · " + l.played[1]) : text;
       render(summary, el("h2", title), takeaway, controls);
       if (takeaway !== text) panel.append(text);
       if (l.topic === 0)
@@ -1451,10 +1274,9 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
       }
       if (l.game && source)
         list.append(link("Original game ↗", "https://www.chess.com/game/live/" + l.game));
-      if (!extra) panel.append(sync);
+      panel.append(sync);
     }
-    if (extra) tryMove(0);
-    else plan();
+    plan();
   }
   if (new URLSearchParams(location.search).get("guide") === "conversion") {
     active = true;

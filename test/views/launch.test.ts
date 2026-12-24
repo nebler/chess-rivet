@@ -5,7 +5,7 @@ import { startHttpServer } from "../../src/server/http.ts";
 import { renderNemesis } from "../../src/server/views/launch.ts";
 
 describe("owner launch views", () => {
-  it("authenticates before actor lookup and pins the profile to the listed commit", async () => {
+  it("authenticates before actor lookup and pins the plan to the listed commit", async () => {
     const readFile = vi.fn(async () => "<script>unsafe</script>");
     const get = vi.fn(() => ({
       log: async () => [{ oid: "123456789", parents: ["parent"], message: "one\nbody" }],
@@ -24,14 +24,14 @@ describe("owner launch views", () => {
       expect(readFile).toHaveBeenCalledWith("style.json", "123456789");
       expect(readFile).toHaveBeenCalledWith("weaknesses.json", "123456789");
       const html = await response.text();
-      expect(html).toContain("Your nemesis is learning how you play.");
+      expect(html).toContain("No plan yet");
       expect(html).not.toContain("<script>");
     } finally {
       await server.close();
     }
   });
 
-  it("renders a fresh player's empty profile without creating an actor", async () => {
+  it("says there is no plan for a fresh player without creating an actor", async () => {
     const log = vi.fn().mockRejectedValue({ group: "actor", code: "not_found" });
     const client = { nemesis: { get: () => ({ log }) },
       mistakeBank: { get: () => ({ listGames: async () => ({ games: [] }) }) } };
@@ -41,7 +41,7 @@ describe("owner launch views", () => {
       const response = await fetch(`${server.url}/api/players/player/views/nemesis`,
         { headers: { Authorization: "Bearer test-owner" } });
       expect(response.status).toBe(200);
-      expect(await response.text()).toContain("After we check your first game");
+      expect(await response.text()).toContain("No plan yet");
     } finally {
       await server.close();
     }
@@ -54,69 +54,79 @@ describe("owner launch views", () => {
       mistakeBank: { get: () => ({ listGames: async () => ({ games }) }) } };
     const html = await renderNemesis(client as unknown as Client<ChessRegistry>, "player");
     expect(html).toContain("Open Game");
-    expect(html).toContain("From 2 imported games");
-    expect(html).not.toContain("Practice this position");
+    expect(html).toContain('data-nemesis-plan data-symbol="opening"');
+    expect(html).not.toContain("data-nemesis-example");
   });
 
-  it.each([
-    [3, 2, "Seen in 2 of 3 games checked"],
-    [501, 2, "501 games checked · Seen in 2 of the last 3"],
-    [501, 38, "From 38 of your games · 501 games checked"],
-  ] as const)("summarises %i reviews with %i plan examples", async (gamesAnalyzed, gamesSeen, expected) => {
-    const recentGames = ["a", "b", "c"].map((gameId, i) => ({
-      gameId, exploits: i < 2 ? [["fork", "missed-threat", 1]] : [],
+  const gameId = "chesscom:live/123";
+  const planClient = (style: object, moment: object | object[], color = "white") => {
+    const opening = { name: "King’s Pawn", color: "white", moves: ["e2e4"], lost: true };
+    const getReview = vi.fn(async () => ({
+      game: { gameId, pgn: "1. e4 e5", pgnHash: "revision", color, opponent: "Opponent", playedAt: 1700000000 },
+      moments: [moment].flat().map(row => ({ momentId: "capture/34", moveNumber: 18, ply: 34, ...row })),
     }));
     const client = {
       nemesis: { get: () => ({
         log: async () => [{ oid: "tip", message: "Review" }],
-        readFile: async (path: string) => JSON.stringify(path === "style.json"
-          ? { generation: 1, targetPatterns: [{ exploit: "fork", gamesSeen }] }
-          : { gamesAnalyzed, recentGames }),
-      }) },
-      mistakeBank: { get: () => ({ listGames: async () => ({ games: [] }) }) },
-    } as unknown as Client<ChessRegistry>;
-    const html = await renderNemesis(client, "player");
-    expect(html).toContain(`<p class="context nem-evidence">${expected}</p>`);
-  });
-
-  it.each([true, false])("links only the matching missed capture when trainable=%s, never the opening", async (trainable) => {
-    const gameId = "chesscom:live/123";
-    const opening = { name: "King’s Pawn", color: "white", moves: ["e2e4"], lost: true };
-    const getReview = vi.fn(async () => ({
-      game: { gameId, pgn: "1. e4 e5", pgnHash: "revision", color: "white", opponent: "Opponent <3", playedAt: 1700000000 },
-      moments: [{
-        momentId: "capture/34", playedUci: "d1d2", evidence: { bestLine: [{ uci: trainable ? "d1d5" : "d1d3" }], threat: { uci: "d5d1" } },
-        kind: "missed-threat", side: "attack", patternKey: "missed-threat:hangingPiece",
-        moveNumber: 18, ply: 34, fen: "4k3/8/8/3r4/8/8/8/3QK3 w - - 0 18", bestUci: "d1d5",
-      }],
-    }));
-    const client = {
-      nemesis: { get: () => ({
-        log: async () => [{ oid: "tip", message: `Review\n\nNemesis-Game: ${gameId}` }],
-        readFile: async (path: string) => JSON.stringify(path === "style.json" ? {
-          generation: 99, openingTargets: [opening],
-          targetPatterns: [{ exploit: "missed-capture" }, { exploit: "rookEndgame" }],
-        } : {
+        readFile: async (path: string) => JSON.stringify(path === "style.json" ? { generation: 99, openingTargets: [opening], ...style } : {
           gamesAnalyzed: 5,
-          recentGames: [{ gameId, opening, exploits: [["missed-capture", "missed-threat", 1]] }],
+          recentGames: [{ gameId, opening, exploits: [["missed-capture", "missed-threat", 1], ["fork", "missed-threat", 1], ["hangingPiece", "missed-threat", 1]] }],
         }),
       }) },
       mistakeBank: { get: () => ({ getReview, listGames: async () => ({ games: [{ gameId, result: "loss" }] }) }) },
     } as unknown as Client<ChessRegistry>;
+    return { client, getReview };
+  };
+  const link = 'href="/analysis?game=chesscom%3Alive%2F123&amp;view=moment&amp;ply=34&amp;hash=revision"';
+
+  it("shows the first plan with its own example and never gives away a move the player missed", async () => {
+    const missed = {
+      playedUci: "d1d2", evidence: { bestLine: [{ uci: "d1d5" }], threat: { uci: "d5d1" } },
+      kind: "missed-threat", side: "attack", patternKey: "missed-threat:hangingPiece", fen: "4k3/8/8/3r4/8/8/8/3QK3 w - - 0 18", bestUci: "d1d5",
+    };
+    // The first one cost nothing, so its lesson has nothing to practice. The one that did is shown.
+    const { client, getReview } = planClient({ targetPatterns: [{ exploit: "missed-capture" }, { exploit: "rookEndgame" }] },
+      [{ ...missed, ply: 20, moveNumber: 11, beforeWin: 97, afterWin: 96 }, { ...missed, beforeWin: 90, afterWin: 40 }]);
     const html = await renderNemesis(client, "player");
-    expect(html).toContain("5 games checked");
     expect(html).toContain("It leaves pieces you could take, betting you won’t see them.");
-    expect(html).toContain('href="/analysis?game=chesscom%3Alive%2F123&amp;view=moment&amp;ply=34&amp;hash=revision" target="_top"');
-    expect(html).toContain("arrow from d1 to d5");
-    expect(html).toContain("Opponent &lt;3");
-    expect(html).toContain("You missed a capture you could make.");
-    expect(html.match(/class="nem-board"/g)).toHaveLength(2);
-    expect(html.match(/class="nem-counter"/g)).toHaveLength(3);
-    expect(html).toContain('href="/rematch" target="_top"');
-    expect(html.match(/Practice this position/g) ?? []).toHaveLength(trainable ? 1 : 0);
-    if (trainable) expect(html).toContain('href="/drills?moment=capture%2F34" target="_top"');
-    expect(html.slice(html.indexOf("</header>"))).not.toContain("/drills?moment=");
+    expect(html).toContain("Scan for loose pieces");
+    expect(html.match(/data-nemesis-plan/g)).toHaveLength(1);
+    expect(html).toContain('data-fen="4k3/8/8/3r4/8/8/8/3QK3 w - - 0 18" data-color="white" data-move="18" data-threat=""');
+    expect(html).toContain(link);
+    expect(html).toContain("It was your move here. What could you take?");
+    expect(html).not.toMatch(/d1d5|Qxd5/);
     expect(getReview).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the reply their position allowed, but not under a plan another mistake decided", async () => {
+    const fork = {
+      kind: "missed-threat", patternKey: "missed-threat:fork", motif: ["fork"], playedUci: "h2h1n", bestUci: "h2h1q",
+      fen: "4k3/3q4/8/8/4N3/8/7p/4K3 b - - 0 14", evidence: { punishLine: [{ uci: "e4f6" }], mateAfter: null },
+    };
+    const style = { targetPatterns: [{ exploit: "fork" }] };
+    const html = await renderNemesis(planClient(style, fork, "black").client, "player");
+    expect(html).toContain('data-threat="e4f6"');
+    expect(html).toContain("Nf6+ would fork your king on e8 and queen on d7.");
+    // They could checkmate instead: that is what the position teaches.
+    const mated = await renderNemesis(planClient(style, { ...fork, evidence: { ...fork.evidence, mateAfter: -2 } }, "black").client, "player");
+    expect(mated).toContain("data-nemesis-plan");
+    expect(mated).not.toContain("data-nemesis-example");
+  });
+
+  it("says a loose piece is taken, also when the capture attacks more", async () => {
+    const { client } = planClient({ targetPatterns: [{ exploit: "hangingPiece" }] }, {
+      kind: "missed-threat", patternKey: "missed-threat:hangingPiece", motif: ["hangingPiece"], playedUci: "f1g1", bestUci: "e4c3",
+      fen: "rn2kb1r/ppB1pppp/4q3/8/3PN3/8/PPP1B2n/R2QKR2 w Qkq - 0 13", evidence: { punishLine: [{ uci: "e6e4" }] },
+    });
+    expect(await renderNemesis(client, "player")).toContain(">Qxe4 would take your knight on e4.</a>");
+  });
+
+  it("shows where the opening it repeats went wrong when that is the plan", async () => {
+    const { client } = planClient({ targetPatterns: [] }, {});
+    const html = await renderNemesis(client, "player");
+    expect(html).toContain("It replays the early moves from your King’s Pawn games as white.");
+    expect(html).toContain('data-color="white" data-move="1" data-threat=""');
+    expect(html).toContain("ply=0&amp;hash=revision");
   });
 
   it("shows the latest game's stored events and move, pairing the account poll by import time", async () => {

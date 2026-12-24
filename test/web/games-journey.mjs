@@ -67,16 +67,11 @@ try{for(const [w,h] of vps) for (const scheme of ["light","dark"]) {
   assert.equal(await p.$eval("main > .page-heading h1", n => n.textContent), "Games");
   assert(await p.$eval("main > .page-heading", n => n.getBoundingClientRect().height <= 1));
   assert.deepEqual(await p.$$eval(".rv-identity small", nodes => nodes.map(n => n.innerText.split(" ")[0])), ["1510","1490"]);
-  const analyze = '.rv-caption a[href^="/analysis"]';
-  assert.equal(await p.$eval(analyze, a => a.getAttribute("href")), "/analysis?view=moment&game=review&ply=44&hash=sample");
+  assert.equal(await p.$('.rv-caption a[href^="/analysis"]'), null, "The review tells the whole story itself");
   await noSideScroll("the review");
   await p.screenshot({path:`${out}/2-review-${tag}.png`});
 
-  if (phone) await Promise.all([p.waitForNavigation(),p.tap(analyze)]);
-  else {
-    await p.focus(analyze);
-    await Promise.all([p.waitForNavigation(), p.keyboard.press("Enter")]);
-  }
+  await p.goto(origin + "/analysis?view=moment&game=review&ply=44&hash=sample");
   await p.waitForSelector(".an-lesson"); await p.evaluate(() => document.fonts.ready);
   assert.match(await p.$eval(".an-head", n => n.innerText), /g4/);
   assert.match(await p.$eval(".an-step-meta", n => n.innerText), /Move 23 · Blunder · White to move/);

@@ -9,7 +9,7 @@
  *   - both: the blue-grey board and red mistakes
  * Red is only ever a mistake (squares, ??, the cliff); a button is never red.
  * Each block also applies to a switcher swatch carrying the same data-theme.
- * The server-rendered nemesis view inlines this file, so both stay in step.
+ * The server-rendered views (src/server/views) inline this file, so both stay in step.
  */
 
 /* The board stays light in both themes. Its markings need the same dark ink on both.

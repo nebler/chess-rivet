@@ -300,11 +300,20 @@ it("keeps new mistakes coming between the ones that return, and lets misses go f
   expect(order(9, 1)).toEqual(["miss0", "miss1", "miss2", "solve0", "miss3", "miss4", "miss5", "new0", "miss6", "miss7", "miss8", "new1", "new2"]);
 });
 
+it("leaves out a mistake nobody can explain, unless it was tried before or there is nothing else", () => {
+  const known = new Map([["tried", { at: now - 2 * DAY, streak: 0, solved: false }]]);
+  const history = Object.assign((fen: string) => known.get(fen), { entries: known });
+  const order = (...names: string[]) => readyPositions(names.map(fen => ({ fen, momentId: fen, hard: fen !== "clear" })) as never, history, now).map(r => r.item.momentId);
+  expect(order("clear", "hard", "tried")).toEqual(["tried", "clear"]);
+  expect(order("hard")).toEqual(["hard"]);
+});
+
 it("does not bring the same loss back as the lesson every day", async () => {
   const { sql, drills } = await fixture();
   try {
     const store = new BankStore(sql), { todayPlan } = await import("../../src/actors/bank/today.ts");
-    for (const [name, san, days] of [["old", "Na3", 2], ["new", "Nh3", 1]] as const) {
+    // The newest loss turns on a move no beginner can see through. It is not the lesson.
+    for (const [name, san, days] of [["old", "a4", 2], ["new", "h4", 1], ["hard", "Nh3", 0.5]] as const) {
       const board = new Chess(), move = board.move(san), gameId = "chesscom:live/" + name;
       await store.importGame({ ...game, gameId, externalId: name, pgnHash: name, pgn: board.pgn(), provider: "chesscom", rated: true,
         timeClass: "blitz", playedAt: now / 1000 - days * 86_400 }, "first", now);
@@ -321,14 +330,14 @@ it("does not bring the same loss back as the lesson every day", async () => {
       const plan = await todayPlan(sql, sql, { playerId: "owner", profileId: "first", selection: "blitz", since: 0, now: at });
       return !plan.pending && plan.lesson?.san;
     };
-    expect(await lesson(now)).toBe("Nh3");
+    expect(await lesson(now)).toBe("h4");
     const { assignment } = await drills.forMoment(now, "first", "chesscom:live/new:ply:0");
     const input = { assignmentId: assignment!.id, attemptId: "solve", move: "e2e4", square: null };
     await drills.submit(input, () => now, position => judgeMove(position, input, {
       defaultProfileFingerprint: "recorded", evaluate: async () => { throw Error("Stored solution"); } }));
-    // Still today: its replay stays open. Both games start from one board, so tomorrow neither is a lesson.
-    expect(await lesson(now + 60_000)).toBe("Nh3");
+    // Still today: its replay stays open. All games start from one board, so tomorrow none is a lesson.
+    expect(await lesson(now + 60_000)).toBe("h4");
     expect(await lesson(now + DAY)).toBeUndefined();
-    expect(await lesson(now + 3 * DAY)).toBe("Nh3");
+    expect(await lesson(now + 3 * DAY)).toBe("h4");
   } finally { await sql.close(); }
 });

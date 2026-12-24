@@ -55,6 +55,9 @@ await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const origin = "http://127.0.0.1:" + server.address().port;
 const browser = await puppeteer.launch({ channel: "chrome", headless: true });
 
+/** The answers saved earlier have arrived. */
+const earlier = (p) => p.waitForResponse((r) => r.url().endsWith("/coach") && r.request().method() === "GET").then((r) => r.text());
+
 /** A page whose clock runs `offset` ms ahead of the real one. */
 async function open(ctx, width, offset) {
   const p = await ctx.newPage();
@@ -76,8 +79,9 @@ async function open(ctx, width, offset) {
   }, offset);
   await p.setViewport({ width, height: width < 500 ? 667 : 844, hasTouch: true, isMobile: width < 500 });
   await p.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
+  const loaded = earlier(p);
   await p.goto(origin + "/drills?mode=coach");
-  await p.waitForFunction(() => document.querySelector(".cs-note")?.textContent === "Progress saved per guide");
+  await loaded;
   // The game scan settles the lead.
   await p.waitForFunction(() => !document.querySelector(".cs-lead .is-busy"));
   return { p, errors };
@@ -140,8 +144,9 @@ try {
     await p.waitForSelector(".cs-lead");
     for (const pass of ["home", "reload"]) {
       if (pass === "reload") {
+        const loaded = earlier(p);
         await p.reload();
-        await p.waitForFunction(() => document.querySelector(".cs-note")?.textContent === "Progress saved per guide");
+        await loaded;
         await p.waitForFunction(() => !document.querySelector(".cs-lead .is-busy"));
       }
       await p.waitForFunction(() => /first memory check/.test(document.querySelector(".cs-recall-note")?.innerText ?? ""));

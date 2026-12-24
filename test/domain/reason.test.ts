@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { costOf, habit, look, missedBy } from "../../src/domain/reason.ts";
+import { costOf, habit, look, missedBy, opening, pointOf } from "../../src/domain/reason.ts";
 
 it("says the piece was moved to where it could be taken, and what it got", () => {
   const fen = "r1bqnrk1/ppp1ppb1/2n3pp/4P3/5B2/3B1N2/PPP2PPP/RN1Q1RK1 b - - 3 10";
@@ -94,4 +94,33 @@ it("says a piece already stood under attack when the line only takes it a move l
 it("chooses the advice by what the move was", () => {
   expect(look("Nxe4", false)).toBe("Before you take, look for a move that attacks something.");
   expect(look("a5", true)).toBe("Before a quiet move, look for something you can take.");
+});
+
+it("names a check that is simply stopped, and a line that was opened to the king", () => {
+  expect(pointOf("r1b3nr/p4k1p/1p1P1qp1/4pp2/Q7/2NR4/PPP2PPP/2KR4 b - - 3 18", "Qg5+", ["Be6", "Nd5", "Bxd5"], ["f4", "Qxf4+", "Qxf4", "exf4"], "your"))
+    .toMatchObject({ kind: "blocked", missed: false, attacks: true, text: "Your check on g5 wins nothing: their pawn stops it on f4 and attacks your queen." });
+  expect(pointOf("r1bqkbnr/ppp3pp/2np1p2/8/3P1p2/2P1P2N/PP4PP/RNBQKB1R w KQkq - 0 6", "exf4", ["Nxf4", "f5"], ["Qe7+", "Be2", "Bxh3"], "your"))
+    .toMatchObject({ kind: "king-line", missed: false, at: 0, text: "Your pawn opened the way to your king: their queen checks on e7." });
+});
+
+it("names a check or a chase that was there, only as far as the saved line shows it", () => {
+  const chase = (fen: string, best: string[]) => pointOf(fen, "bxa5", best, ["Rxa5", "O-O"], "your");
+  const fen = "r1bq1rk1/1pp2ppp/1bn1pn2/p7/1P1P4/2PQ1N2/PB2BPPP/RN2K2R w KQ - 0 13";
+  expect(chase(fen, ["b5", "Ne7", "c4"])).toMatchObject({ kind: "chase", missed: true, text: "b5 was better: your pawn attacks their knight and drives it to e7." });
+  // The knight stayed where it was: nothing was driven away.
+  expect(chase(fen, ["b5", "a4"])).toBeNull();
+  const out = "rn1qkb1r/pb5p/1p3p2/3Pp3/8/P4N2/1P4PP/R1BQKB1R w KQkq - 1 13";
+  expect(pointOf(out, "Bc4", ["Bb5+", "Ke7", "Qe2"], ["Qd7", "Be3"], "your")).toMatchObject({ kind: "king-out", text: "Bb5+ was better: after Ke7 they can no longer castle." });
+  expect(pointOf(out, "Bc4", ["Bb5+", "Nd7", "Qe2"], ["Qd7", "Be3"], "your")).toBeNull();
+  expect(pointOf("r1bq1b1r/4kp2/1ppp1N1p/p7/2BpP3/P2P1Q2/1PP2PPP/R3K2R w KQ - 1 13", "Ng4", ["Ng8+", "Kd7", "Qxf7+"], ["f5", "exf5"], "your"))
+    .toMatchObject({ kind: "checks", text: "Ng8+ was better: after Kd7 you check again with Qxf7+." });
+  // A king that goes after a bishop is no small piece chasing a bigger one.
+  expect(pointOf("8/2B2k2/8/2b5/1p2P1p1/1K6/P7/8 w - - 0 41", "e5", ["Kc4", "Bf2", "Kxb4"], ["Ke6", "Kc4", "g3"], "your")).toBeNull();
+});
+
+it("knows the slow opening moves of a beginner", () => {
+  expect(opening("rnbqkbnr/pppp1ppp/8/4p3/2B1P3/8/PPPP1PPP/RNBQK1NR b KQkq - 1 2", "f6", "Nf6", "your"))
+    .toEqual({ text: "Your pawn now stands on f6, where your knight wants to go.", habit: "In the first moves, leave your f pawn at home." });
+  expect(opening("rnbqkbnr/ppp2ppp/8/3p4/1P2p3/P3P3/1BPP1PPP/RN1QKBNR b KQkq - 1 4", "Nh6", "Nf6", "your")?.text).toBe("At the edge your knight reaches 4 squares. On f6 it would reach 8.");
+  expect(opening("rn1qk1nr/2p2ppp/1p1pp3/p7/P1PP4/2P1PQP1/5P1P/R1B1KB1R b KQkq - 0 9", "Ra6", "Nd7", "your")?.text).toBe("You moved a rook, but two of your knights and bishops are still at home.");
 });

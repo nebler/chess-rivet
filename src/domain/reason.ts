@@ -285,26 +285,112 @@ function castling(played: Move, line: readonly string[], whose: string): Reason 
 const HOME: Partial<Record<PieceSymbol, string>> = { n: "bg", b: "cf" };
 /**
  * A slow move in the opening, when nothing falls: the first moves are for bringing pieces out. Only said when
- * two or more knights and bishops still wait and the better move is itself such a move.
+ * two or more knights and bishops still wait, and for most moves only when the better move is itself such a move.
  */
 export function opening(fenBefore: string, san: string, best: string, whose: "your" | "their"): { readonly text: string; readonly habit: string } | null {
   const board = new Chess(fenBefore), color = board.turn(), row = color === "w" ? "1" : "8";
   const played = new Chess(fenBefore).move(san), better = new Chess(fenBefore).move(best);
   const home = (move: Move) => !!HOME[move.piece]?.includes(move.from[0]!) && move.from[1] === row;
   const waiting = board.board().flat().filter(p => p?.color === color && HOME[p.type]?.includes(p.square[0]!) && p.square[1] === row).length;
+  const You = whose === "your" ? "You" : "They", Whose = whose === "your" ? "Your" : "Their", { k, q } = board.getCastlingRights(color);
+  if (better.san.startsWith("O-O") && board.findPiece({ type: "q", color: color === "w" ? "b" : "w" }).length) {
+    return { text: `${Whose} king is still in the middle.`, habit: "Castle early, before they can check your king." };
+  }
   if (Number(fenBefore.split(" ")[5]) > 12 || played.captured || board.isCheck()) return null;
-  const You = whose === "your" ? "You" : "They", { k, q } = board.getCastlingRights(color);
   if (played.piece === "k" && (k || q) && !played.san.startsWith("O-O") && better.piece !== "k") {
     return { text: `${You} can no longer castle once the king has moved.`, habit: "Castle early, and leave your king at home until then." };
   }
-  const builds = home(better) || better.san.startsWith("O-O") || better.piece === "p" && "de".includes(better.from[0]!);
-  if (waiting < 2 || !builds || home(played)) return null;
+  // The same knight, one square nearer the middle.
+  if (played.piece === "n" && better.from === played.from && home(played) && "ah".includes(played.to[0]!) && "cf".includes(better.to[0]!)) {
+    return { text: `At the edge ${whose} knight reaches 4 squares. On ${better.to} it would reach 8.`, habit: "Bring your knights out toward the middle, not to the edge." };
+  }
+  if (waiting < 2) return null;
   const still = `${["two", "three", "four"][waiting - 2]} of ${whose} knights and bishops are still at home`;
+  if (played.piece === "p" && played.from[0] === "f" && "36".includes(played.to[1]!) && board.get(`g${row}` as Square)?.type === "n") {
+    return { text: `${Whose} pawn now stands on ${played.to}, where ${whose} knight wants to go.`, habit: "In the first moves, leave your f pawn at home." };
+  }
+  if (played.piece === "r") return { text: `${You} moved a rook, but ${still}.`, habit: "Bring out your knights and bishops first. The rooks can wait." };
+  const builds = home(better) || better.san.startsWith("O-O") || better.piece === "p" && "cde".includes(better.from[0]!);
+  if (!builds || home(played)) return null;
   if (played.piece === "q") return { text: `${You} moved ${whose} queen, but ${still}.`, habit: "Bring out your knights and bishops before your queen." };
   if (played.piece === "p" && "abgh".includes(played.from[0]!)) return { text: `${You} moved a pawn on the side, but ${still}.`, habit: "In the first moves, bring out a new piece before you move a pawn on the side." };
-  // A piece that was under attack had to move.
-  if (HOME[played.piece] && !board.attackers(played.from, color === "w" ? "b" : "w").length) {
+  if (played.piece === "p" && waiting > 2 && home(better)) return { text: `${You} moved a pawn, but ${still}.`, habit: "After a pawn or two in the middle, bring out your knights and bishops." };
+  // A piece that could be taken there had to move.
+  const taken = passPosition(board)?.moves({ verbose: true }).some(m => m.to === played.from && m.captured && captureExchange(new Chess(m.before), m) >= 100);
+  if (HOME[played.piece] && !taken) {
     return { text: `${You} moved the same ${NAME[played.piece]} again, but ${still}.`, habit: "In the first moves, bring out a new piece instead of moving one twice." };
+  }
+  return null;
+}
+
+/** Something to see in a mistake that loses nothing you can count. */
+export interface Point {
+  readonly kind: "king-line" | "blocked" | "chase" | "checks" | "king-out";
+  /** It is about the better move, so it may not be told before the practice. */
+  readonly missed: boolean;
+  readonly text: string;
+  readonly habit: string;
+  /** The last move of the line that belongs to it: the reply's line, or the better one when `missed`. */
+  readonly at: number;
+  /** What stops the check attacks the piece that gave it. */
+  readonly attacks?: boolean;
+}
+
+function replayed(fen: string, sans: readonly string[]): Move[] {
+  const board = new Chess(fen), moves: Move[] = [];
+  for (const san of sans) {
+    try { moves.push(board.move(san)); } catch { break; }
+  }
+  return moves;
+}
+const kingOf = (board: Chess, color: Move["color"]) => board.findPiece({ type: "k", color })[0]!;
+/** Is `square` on the straight line between the two others? */
+function between(a: string, b: string, square: string): boolean {
+  const x = b.charCodeAt(0) - a.charCodeAt(0), y = Number(b[1]) - Number(a[1]), n = Math.max(Math.abs(x), Math.abs(y));
+  const dx = square.charCodeAt(0) - a.charCodeAt(0), dy = Number(square[1]) - Number(a[1]), m = Math.max(Math.abs(dx), Math.abs(dy));
+  return m > 0 && m < n && dx * n === x * m && dy * n === y * m;
+}
+
+/**
+ * What a mistake shows when no piece falls, read off the two saved lines: a line opened to the king, a check
+ * that is simply stopped, a chase or a check that was there. Null for the rest, which is most of them: a player
+ * could not have seen why.
+ */
+export function pointOf(fenBefore: string, san: string, bestLine: readonly string[], replyLine: readonly string[], whose: "your" | "their"): Point | null {
+  const played = new Chess(fenBefore).move(san), best = replayed(fenBefore, bestLine), reply = replayed(played.after, replyLine);
+  const [better, answer] = best, [first] = reply;
+  if (!better || better.lan === played.lan) return null;
+  const Whose = whose === "your" ? "Your" : "Their", mine = whose === "your" ? "their" : "your", us = played.color;
+  const was = `${better.san} was better${whose === "your" ? "" : " for them"}: `;
+  for (const at of [0, 2]) {
+    const check = reply[at];
+    if (played.piece === "k" || !check?.san.includes("+") || check.to === played.to) continue;
+    const board = new Chess(check.after), king = kingOf(board, us);
+    const from = board.attackers(king, check.color).find(square => between(square, king, played.from) && !between(square, king, played.to));
+    if (from) return { kind: "king-line", missed: false, at, text: `${Whose} ${NAME[played.piece]} opened the way to ${whose} king: ${at ? "soon " : ""}${mine} ${NAME[board.get(from)!.type]} checks on ${from}.`,
+      habit: played.piece === "p" ? "Before you move a pawn, look at the line it opens to your king." : "Before you move a piece, check what stands behind it." };
+  }
+  if (better.san.includes("+") && !played.san.includes("+")) {
+    const again = best[2];
+    if (again?.san.includes("+")) return { kind: "checks", missed: true, at: 2, habit: mateHabit(true), text: `${was}after ${answer!.san} ${whose === "your" ? "you check" : "they check"} again with ${again.san}.` };
+    const { k, q } = new Chess(better.after).getCastlingRights(answer?.color ?? us);
+    if (answer?.piece === "k" && (k || q) && new Chess(better.after).findPiece({ type: "q", color: us }).length) {
+      return { kind: "king-out", missed: true, at: 1, habit: mateHabit(true), text: `${was}after ${answer.san} ${whose === "your" ? "they" : "you"} can no longer castle.` };
+    }
+  }
+  // Left where it stands, the piece is lost, and the attacker cannot be taken for free.
+  const wins = (board: Chess | null, square: Square, from?: Square) => !!board?.moves({ verbose: true })
+    .some(m => m.captured && m.to === square && (!from || m.from === from) && captureExchange(board, m) >= 100);
+  const chased = better.san.includes("+") ? null : new Chess(better.after);
+  if (chased && answer && !answer.captured && better.piece !== "k" && VALUE[answer.piece] > VALUE[better.piece] &&
+    wins(passPosition(chased), answer.from, better.to) && !wins(chased, better.to)) {
+    return { kind: "chase", missed: true, at: 1, text: `${was}${whose} ${NAME[better.piece]} attacks ${mine} ${NAME[answer.piece]} and drives it to ${answer.to}.`,
+      habit: `Before ${played.captured ? "you take" : "a quiet move"}, look for a safe move that attacks a bigger piece.` };
+  }
+  if (played.san.includes("+") && !played.captured && !better.san.includes("+") && first && first.piece !== "k" && !first.captured) {
+    const hits = VALUE[first.piece] < VALUE[played.piece] && new Chess(first.after).attackers(played.to, first.color).includes(first.to);
+    return { kind: "blocked", missed: false, at: 0, attacks: hits, habit: "Before you give a check, see how they can stop it.",
+      text: `${Whose} check on ${played.to} wins nothing: ${mine} ${NAME[first.piece]} stops it on ${first.to}${hits ? ` and attacks ${whose} ${NAME[played.piece]}` : ""}.` };
   }
   return null;
 }

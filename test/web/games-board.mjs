@@ -99,7 +99,8 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const browser = await puppeteer.launch({ executablePath: chrome, headless: true });
 try {
   for (const [width, reduced] of [[1280, false], [390, true]]) {
-    const page = await browser.newPage();
+    const device = await browser.createBrowserContext();
+    const page = await device.newPage();
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: reduced ? "reduce" : "no-preference" }]);
@@ -171,7 +172,6 @@ try {
     assert.equal(page.url(), origin + "/games?game=fork&ply=0");
     assert.equal(await page.$eval(".rv-position strong", n => n.innerText), "Before your move · Black to play");
     assert(await page.$('.rv-caption a.button-primary[href$="moment=fork-m&game=fork&ply=0"]'));
-    assert(await page.$('.rv-caption a[href^="/analysis?"]'));
     const notes = () => page.$$eval(".rv-notes article p", nodes => nodes.map(n => n.textContent));
     const guarded = async () => {
       const said = await page.$eval("main", n => [n.innerText, ...Array.from(n.querySelectorAll("[aria-label]"), e => e.getAttribute("aria-label"))].join(" "));

@@ -70,7 +70,7 @@ export async function todayPlan(sql: RawAccess, bank: object, input: {
   // The newest loss whose turning point is still open. Without a new game the same board would be the lesson
   // every day. The one just answered stays, so the step can still offer its replay.
   const [lost] = rated.filter(g => g.loss).slice(0, 10).flatMap(loss => {
-    const turning = loss.items.find(i => i.primary) ?? loss.items.find(i => i.counted);
+    const turning = loss.items.find(i => i.primary && !i.hard) ?? loss.items.find(i => i.counted && !i.hard);
     const past = turning && history(turning.fen);
     return turning && (!past || isReady(past, now) || now - past.at < 6 * 3_600_000) ? [{ loss, turning }] : [];
   });

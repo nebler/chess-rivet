@@ -97,7 +97,7 @@ function guide() {
     el("p", "Win chance is the engine’s estimate of how likely you are to win. Accuracy measures how well your moves kept that chance."),
     el("p", "The number by the board counts in pawns. Plus means White is ahead, minus means Black is. M3 means White can force mate in 3, -M3 means Black can."),
     el("p", "“Show why” replays a mistake: your move, what it allowed, then the better move. While a position still waits for practice, the better move stays hidden. Green marks are yours, red ones theirs. A tilted piece is loose, a bar guards, and a broken bar no longer does. Drag a piece or tap two squares to try another move."),
-    el("p", "The graph numbers your mistakes in game order. A square marks the biggest drop. The mistake buttons include mistakes, blunders and missed wins, and skip inaccuracies."),
+    el("p", "The graph numbers your mistakes in game order. A square marks the biggest drop. The mistake buttons skip inaccuracies, and mistakes that are too hard to see to learn from."),
     el("p", "Select a move on the graph or use ← and → to step, Home and End to jump, M for your next mistake and Shift + M for the previous one.")));
   details.className = "rv-guide";
   details.name = "review-help";
@@ -157,7 +157,10 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
   let saved: GameReview | null = null;
   let chart: ReturnType<typeof advantage> | undefined;
   let notes: ReturnType<typeof gameNotes> | undefined;
+  /** The mistakes the buttons step through. */
   let moments: readonly number[] = [];
+  /** Mistakes without a reason a player could have seen: shown for what they are, but no lesson and no exercise. */
+  let hard: ReadonlySet<number> = new Set();
   const params = new URLSearchParams(location.search);
   const target = readPly(params.get("ply"));
   const requested = target !== undefined && target < moves.length ? target : undefined;
@@ -477,7 +480,12 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
     const savedMove = exercise?.moment;
     const cause = savedMove && info && marked(info.grade) ? gradedMistakeLabel(savedMove.kind, info.grade).split(" · ")[1] : undefined;
     const biggest = summary && summary.moves.length > 1 && current === summary.biggest;
-    const counter = summary ? mistakeCounter(summary.moves, current) + (biggest ? ", the biggest" : "") : "Checking moves…";
+    // The button passes over the hard ones, so the line above it names the one it really goes to.
+    const mistakes = summary?.moves ?? [], counted = mistakes.some(m => m.ply === current);
+    const ahead = mistakes.findIndex(m => m.ply > current && moments.includes(m.ply));
+    const counter = !summary ? "Checking moves…" : counted || ahead < 0
+      ? mistakeCounter(counted ? mistakes : mistakes.filter(m => m.ply <= current), current) + (biggest ? ", the biggest" : "")
+      : `Next mistake ${ahead + 1} of ${mistakes.length} · Move ${mistakes[ahead]!.moveNumber}`;
     const description = caption(moves[current], info, ownerColor, counter, said, cause);
     // A terminal draw note already explains how the game ended.
     const drawExplained = !conceal && game.result === "draw" && said && !info?.reply;
@@ -488,7 +496,7 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
       else description.append(el("p", result));
     }
     const drill = block("drill"), more = block("actions");
-    if (rank >= 0 || exercise?.moment || (!saved && raw?.lesson)) {
+    if (!hard.has(current) && (rank >= 0 || exercise?.moment || (!saved && raw?.lesson))) {
       const action = exercise?.action ?? button("Retry loading practice positions", () => location.reload());
       if (action instanceof HTMLAnchorElement) {
         const url = new URL(action.href);
@@ -523,10 +531,6 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
       }, "quiet"));
     }
     if (!new Chess(stage.fen).isGameOver()) more.append(tryMove);
-    if (game.result === "loss" && saved && info?.color === ownerColor && (rank >= 0 || exercise?.moment)) {
-      const query = new URLSearchParams({ view: "moment", game: game.gameId, ply: String(current), hash: saved.game.pgnHash });
-      more.append(link("Open lesson", "/analysis?" + query, "review-link"));
-    }
     if (more.childElementCount) description.append(more);
     text.replaceChildren(description);
     previous.disabled = current === -1;
@@ -623,12 +627,17 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
       above.update(result);
       below.update(result);
       help.lastElementChild!.before(ratingHelp(result.gameRatingFit));
-      moments = result.summary.moves.map(m => m.ply);
+      const counted = result.summary.moves.map(m => m.ply), clear = counted.filter(ply => {
+        const move = result.moves[ply]!, said = explain(move, ownerColor);
+        return said?.habit || said?.text === move.note;
+      });
+      hard = new Set(counted.filter(ply => !clear.includes(ply)));
+      moments = clear.length ? clear : counted;
       if (saved) {
         for (const m of saved.practiceMoments ?? saved.moments) {
           const move = result.moves[m.ply];
           if (move?.fenBefore !== m.fen || move.uci !== m.playedUci ||
-              saved.fixedPlies?.includes(m.ply) || !isTrainableMoment(m)) continue;
+              saved.fixedPlies?.includes(m.ply) || hard.has(m.ply) || !isTrainableMoment(m)) continue;
           const story = readStory(m, ownerColor);
           protectedMoves.set(m.ply, { best: m.bestSan, threat: story?.guarded ? story.reply?.san : undefined });
         }
@@ -639,13 +648,13 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
         // A missing or stale practice response must not expose the solution.
         // Grades still identify the bank lessons and scan-only mistakes.
         for (const move of result.moves) {
-          if (move.color !== ownerColor || (!move.lesson && !moments.includes(move.ply))) continue;
+          if (move.color !== ownerColor || hard.has(move.ply) || (!move.lesson && !moments.includes(move.ply))) continue;
           protectedMoves.set(move.ply, { best: move.best?.san ?? null, threat: move.reply?.san });
         }
       }
       labels.children[0]!.append(counts(result.white));
       labels.children[1]!.append(counts(result.black));
-      chart = advantage(result, go, revealBoard);
+      chart = advantage(result, go, revealBoard, hard);
       graph.replaceChildren(block("legend", el("b", vocab.winChance), chart.readout), chart.area);
       result.moves.forEach((move, i) => {
         const step = moveButtons[i]!;
@@ -660,8 +669,8 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
         .toSorted((a, b) => a.ply - b.ply)[Number(legacy[1]) - 1]?.ply : undefined;
       const lead = [result.summary.primary, ...result.summary.ranked].filter(ply => ply !== null);
       // A mistake with nothing to point at teaches nothing, so the biggest one with a reason goes first.
-      const told = () => lead.find(ply => explain(result.moves[ply]!, ownerColor)?.habit);
-      if (!navigated) current = start ? -1 : requested ?? oldMoment ?? told() ?? lead[0] ?? 0;
+      const told = lead.find(ply => !hard.has(ply));
+      if (!navigated) current = start ? -1 : requested ?? oldMoment ?? told ?? lead[0] ?? 0;
       if (!explore.active) present(undefined, navigated ? played : params.get("position") === "played");
       else chart.show(current, !played);
     },

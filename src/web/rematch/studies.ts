@@ -1,14 +1,13 @@
 import { gameUrl } from "../games/routes.ts";
 import { resultLabel } from "../games/copy.ts";
-import { vocab } from "../vocab.ts";
 import { Chess } from "chess.js";
 import { Stage } from "../analysis/shared/stage.ts";
 import type { Credentials } from "../games/api.ts";
 import { button, el, errorText, link, message } from "../games/dom.ts";
-import { focusName, focuses, type CoachingEntry, type StudyOrigin, type StudySummary, type StudyView } from "../../domain/study.ts";
+import { focusName, focuses, type CoachingEntry, type StudyOrigin, type StudyView } from "../../domain/study.ts";
 import type { MatchState } from "../../domain/types.ts";
 import { counters } from "./planCopy.ts";
-import { errorState, loadingState } from "../ui/state.ts";
+import { loadingState } from "../ui/state.ts";
 import "./studies.css";
 
 async function api<T>(owner: Credentials, path: string, body?: unknown): Promise<T> {
@@ -49,22 +48,6 @@ export async function playFromGame(owner: Credentials, { gameId, pgnHash, ply }:
 
 export function takeTurn(owner: Credentials, origin: StudyOrigin, label = "Take my turn") {
   return action(label, () => playFromGame(owner, origin));
-}
-
-export function recentStudies(owner: Credentials) {
-  const list = el("div");
-  const details = el("details", el("summary", "Saved lines"), list);
-  details.className = "study-recent";
-  details.ontoggle = async () => {
-    if (!details.open) return;
-    list.replaceChildren(loadingState());
-    try {
-      const studies = await api<StudySummary[]>(owner, "");
-      list.replaceChildren(...studies.map(s => link(`Move ${s.moveNumber} vs ${s.opponent} · ${s.original[0]}`, href(s.id, 0))));
-      if (!studies.length) list.append(el("p", "Open a loss in ", link(vocab.lessons, "/analysis"), " and choose Play Nemesis from here."));
-    } catch (e) { list.replaceChildren(errorState(e, () => { details.open = false; details.open = true; })); }
-  };
-  return details;
 }
 
 function comparison(view: StudyView, active: number) {

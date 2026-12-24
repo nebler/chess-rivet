@@ -24,10 +24,7 @@ export function withList(path: string, source: URLSearchParams) {
 export function canonicalRoute(url: URL) {
   const route = new URL(url);
   const params = route.searchParams;
-  if (route.pathname === "/nemesis") {
-    route.pathname = "/rematch";
-    route.hash = "profile";
-  }
+  if (route.pathname === "/nemesis") route.pathname = "/rematch";
   if (route.pathname === "/review" || route.pathname === "/timeline") route.pathname = "/games";
   if (route.pathname === "/games") {
     if (params.has("gameId")) {

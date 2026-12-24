@@ -52,25 +52,25 @@ try {
     p.on("pageerror", (e) => errors.push(e.message));
     p.setDefaultTimeout(6000);
     await p.setViewport({ width, height: width === 375 ? 667 : 844, hasTouch: true, isMobile: width < 500 });
+    const verdict = p.waitForResponse((r) => r.url().endsWith("/coach/verify"));
     await p.goto("http://127.0.0.1:" + server.address().port + "/drills?mode=coach");
-    await p.waitForFunction(
-      (m) => document.querySelector(".cs-check-note")?.textContent?.includes(m === "confirm" ? "1 confirmed miss" : "engine unavailable"),
-      {},
-      m,
-    );
-    const note = await p.$eval(".cs-check-note", (e) => e.textContent);
-    assert.match(note, m === "confirm" ? /Engine-checked 1 of 1 tactical positions · 1 confirmed miss$/ : /Engine-checked 0 of 1 .* engine unavailable/);
-    assert.deepEqual(posted.map((c) => [c.kind, c.played, c.proposed]), [["gain", "a2a3", "f3h4"]]);
+    // The goal counts only what the engine confirmed. Without it the position is only an example.
+    const goal = () => p.$eval('.cs-goal[data-goal="convert"] .cs-goal-games', (e) => e.innerText);
+    const confirmed = () => p.waitForFunction(() => /1 mistake/.test(document.querySelector(".cs-why")?.textContent ?? ""));
     if (m === "confirm") {
+      await confirmed();
       await p.reload();
-      await p.waitForFunction(() => document.querySelector(".cs-check-note")?.textContent?.endsWith("1 confirmed miss"));
-      assert.equal(posted.length, 1, "a reload reuses the saved engine verdict");
+      await confirmed();
+      assert.match(await goal(), /1 mistake/);
+    } else {
+      await verdict;
+      await p.waitForSelector(".cs-lead [data-act=walk]");
+      await new Promise((r) => setTimeout(r, 200));
+      assert.match(await goal(), /1 position/);
+      assert.doesNotMatch(await goal(), /mistake|missed/);
     }
-    await p.tap(".cs-personal > details > summary");
-    await p.tap(".cs-personal details details summary");
-    await p.waitForSelector(".cs-personal details details button");
-    const label = await p.$eval(".cs-personal details details button small", (e) => e.textContent);
-    assert.match(label, m === "confirm" ? /missed · engine-checked/ : /example/);
+    assert.deepEqual(posted.map((c) => [c.kind, c.played, c.proposed]), [["gain", "a2a3", "f3h4"]],
+      "one question to the engine, and a reload reuses the saved verdict");
     await p.waitForSelector('[data-act="walk"]');
     await p.tap('[data-act="walk"]');
     await p.waitForSelector(".cs-panel .cs-check");

@@ -12,7 +12,7 @@ it("keeps the game and zero-based ply across old timeline and review links", () 
   expect(route("/review?game=chesscom%3Alive%2F101&ply=12")).toBe(gameUrl(game, 12));
   expect(route("/review")).toBe("/games");
   expect(route("/timeline")).toBe("/games");
-  expect(route("/nemesis")).toBe("/rematch#profile");
+  expect(route("/nemesis")).toBe("/rematch");
 });
 
 it("returns to the same board state and offers a distinct next mistake only for this game and ply", () => {

@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
+import { Chess } from "chess.js";
 import type { RawAccess } from "rivetkit/db";
 import { buildGameSheet, type SheetInput } from "../../domain/game-sheet.ts";
 import { recallDelay } from "../../domain/recall.ts";
 import type { MomentRecord } from "../../domain/types.ts";
 import { hasPoint, isTrainableMoment } from "../../puzzles/eligibility.ts";
+import { explain } from "../../web/review/why.ts";
 import { practiceFromSheet } from "../../puzzles/sheet.ts";
 import { opportunities, type Chance, type Warm } from "../../progress/evidence.ts";
 import { momentFocus, type Focus } from "../../puzzles/match.ts";
@@ -39,8 +41,20 @@ type Item = Pick<MomentRecord, "momentId" | "revisionId" | "gameId" | "fen" | "d
   focus: Focus; primary: boolean; counted: boolean;
   /** The board can show why the move was wrong. */
   clear: boolean;
+  /** Not even the review has a reason for it: nobody at this level could have seen it, so it is no exercise. */
+  hard: boolean;
 };
 type Projection = { scanned: boolean; items: Item[]; chances: Chance[]; hanging: number; warm: Warm[] };
+
+/** The review and the practice queue have to agree on which mistakes teach something. */
+function isHard({ fen, playedSan, bestSan, evidence }: MomentRecord) {
+  try {
+    const move = new Chess(fen).move(playedSan), color = move.color === "w" ? "white" : "black";
+    const [best, reply] = [evidence.bestLine, evidence.punishLine];
+    return !explain({ color, san: playedSan, fenBefore: fen, fenAfter: move.after, note: "mistake",
+      best: best[0] && bestSan ? best[0] : null, bestLine: best.map(step => step.san), reply: reply[0] ?? null, replyLine: reply.map(step => step.san) }, color)?.habit;
+  } catch { return false; }
+}
 
 async function project(sql: RawAccess, gameId: string, profileId: string): Promise<Projection> {
   const input = await source(sql, gameId, profileId);
@@ -56,10 +70,10 @@ async function project(sql: RawAccess, gameId: string, profileId: string): Promi
   const items = positions.filter(isTrainableMoment).map(m => {
     const { momentId, revisionId, fen, ply, moveNumber, playedSan } = m;
     const move = sheet?.moves[ply];
-    const focus = momentFocus(m.kind, m, "");
+    const focus = momentFocus(m.kind, m, ""), hard = isHard(m);
     if (hangs.has(ply) && !focus.themes.includes("hangingPiece")) focus.themes = [...focus.themes, "hangingPiece"];
     return { momentId, revisionId, gameId, fen, ply, moveNumber, playedSan, focus,
-      primary: sheet?.summary.primary === ply, counted: !sheet || sheet.summary.ranked.includes(ply), clear: hasPoint(m),
+      primary: sheet?.summary.primary === ply, counted: !sheet || sheet.summary.ranked.includes(ply), clear: !hard && hasPoint(m), hard,
       drop: move?.loss ?? m.drop };
   }).sort((a, b) => b.drop - a.drop || a.ply - b.ply);
   return { scanned: !!sheet, items, chances, hanging: hangs.size, warm };
@@ -137,7 +151,7 @@ export async function practiceHistory(sql: RawAccess) {
 type Snapshot = Record<string, Projection>;
 // Bump only for changes to grades, practice positions or eligibility. Story copy
 // and analysis presentation are independent of this per-game projection.
-export const PRACTICE_VERSION = "practice-v6";
+export const PRACTICE_VERSION = "practice-v7";
 export interface PracticeCache {
   version: string;
   readCached(key: string): Promise<Snapshot | null>;
@@ -234,7 +248,9 @@ const FULL = 8;
 export function readyPositions(positions: Item[], history: Awaited<ReturnType<typeof practiceHistory>>, now: number) {
   const ready = positions.map(item => ({ item, state: history(item.fen) }))
     .filter(({ state }) => isReady(state, now)).map(({ item, state }) => ({ item, due: reviewAt(state), solved: !!state?.streak }));
-  const fresh = ready.filter(r => !r.due), back = ready.filter(r => r.due).sort((a,b) => a.due - b.due);
+  // A mistake nobody can explain waits until there is nothing else. One already tried keeps its promise to come back.
+  const teaches = positions.some(p => !p.hard);
+  const fresh = ready.filter(r => !r.due && !(teaches && r.item.hard)), back = ready.filter(r => r.due).sort((a,b) => a.due - b.due);
   const missed = back.filter(r => !r.solved), checks = back.filter(r => r.solved);
   const buried = missed.length > FULL;
   const queue = buried ? missed : [...missed, ...checks], between = buried ? [...checks, ...fresh] : fresh;
@@ -248,7 +264,7 @@ export function practiceQueue({ positions, recent }: Pick<PracticeIndex, "positi
   let retryAt = Infinity;
   // Count only what practice will really get to: recent mistakes, and those the board can explain if there are any.
   const untried = positions.filter(p => !history(p.fen) && recent.has(positionKey(p.fen)));
-  waiting += untried.filter(p => p.clear).length || untried.length;
+  waiting += untried.filter(p => p.clear).length || untried.filter(p => !p.hard).length || (positions.some(p => !p.hard) ? 0 : untried.length);
   for (const position of positions) {
     const state = history(position.fen);
     if (!state) continue;

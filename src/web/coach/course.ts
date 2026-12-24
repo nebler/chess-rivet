@@ -1,11 +1,8 @@
 export const topics = [
-  [
-    "When to push your pawns",
-    "Check the center first. What does another pawn push force? Which piece can use the open file?",
-  ],
-  ["Check before reacting", "Before chasing a passed pawn, check whether their king can escape."],
-  ["Bring the king", "Find the square their king needs. Can you get there first?"],
-  ["Keep the lead", "Before moving, check what you leave behind and what can take you."],
+  "When to push your pawns",
+  "Check before reacting",
+  "Bring the king",
+  "Keep the lead",
 ] as const;
 
 export interface Lesson {

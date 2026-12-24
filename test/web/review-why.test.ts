@@ -45,7 +45,7 @@ it("does not call a square safe when the piece can be taken there", () => {
 
 it("names the better move alone when nothing on the board can be shown", () => {
   const m = mistake("r2qkb1r/ppp2p1p/2np1np1/4p3/2B1P1b1/2NP2Q1/PPP2PPP/R1B1K1NR b KQkq - 2 7", "Qe7", "Nd4", ["Bg5", "Be6", "Bb5"]);
-  expect(why(m, "black")).toBe("Nd4 was better.");
+  expect(why(m, "black")).toBe("This one is hard to see. Nd4 was better.");
 });
 
 it("says the same thing whatever the server wrote, and nothing for a move that was no mistake", () => {
@@ -104,4 +104,18 @@ it("tells a slow opening move from a lost piece", () => {
   const m = known("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2", "h4", ["Nf3", "Nc6", "Bb5", "a6"], ["Nf6", "Nc3", "Bb4", "d3"]);
   expect(explain(m, "white")).toMatchObject({ text: expect.stringMatching(/^You moved a pawn on the side, but four of your knights and bishops are still at home\./),
     habit: "In the first moves, bring out a new piece before you move a pawn on the side." });
+});
+
+it("says so when a mistake is too hard to see, without a lesson for the next game", () => {
+  const m = known("r4rk1/p1pq1pp1/3p1n1p/1p6/3pP2P/3P1Q2/PPP2PP1/2KR1B1R w - - 0 15", "h5", ["g3", "Qg4", "Qxg4", "Nxg4", "Rd2", "a5"], ["b4", "g4", "Qxg4", "Qxg4", "Nxg4", "Rh4"]);
+  expect(explain(m, "white")).toEqual({ text: "This one is hard to see. g3 was better." });
+});
+
+it("keeps a chase that was missed for the practice, but tells what a check did", () => {
+  const hidden = (m: ReturnType<typeof known>) => teaser(m, { ...m, best: null, bestLine: [] }, m.color);
+  const chase = known("r1bq1rk1/1pp2ppp/1bn1pn2/p7/1P1P4/2PQ1N2/PB2BPPP/RN2K2R w KQ - 0 13", "bxa5", ["b5", "Ne7", "c4"], ["Rxa5", "O-O", "e5", "dxe5", "Qxd3", "Bxd3"]);
+  expect(explain(chase, "white")).toMatchObject({ habit: "Before you take, look for a safe move that attacks a bigger piece.", point: { kind: "chase" } });
+  expect(hidden(chase)?.text).toBe("You had a chance here and missed it. Can you find it?");
+  const check = known("r1b3nr/p4k1p/1p1P1qp1/4pp2/Q7/2NR4/PPP2PPP/2KR4 b - - 3 18", "Qg5+", ["Be6", "Nd5", "Bxd5"], ["f4", "Qxf4+", "Qxf4", "exf4", "d7", "Bxd7"]);
+  expect(hidden(check)).toEqual({ text: "Your check on g5 wins nothing: their pawn stops it on f4 and attacks your queen.", habit: "Before you give a check, see how they can stop it." });
 });

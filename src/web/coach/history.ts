@@ -52,8 +52,7 @@ export async function history(
               row.gameId === game.gameId &&
               row.result === game.result &&
               row.rated === game.rated &&
-              row.timeClass === game.timeClass &&
-              (!row.mate || typeof row.mate.fen === "string")
+              row.timeClass === game.timeClass
             ) {
               append(row);
               continue;

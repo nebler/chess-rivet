@@ -222,7 +222,7 @@ export function ratings(games: readonly ReviewIndexGame[]) {
   return { chart, update };
 }
 
-export function advantage(review: GameReviewResult, go: (index: number) => void, reveal: () => void) {
+export function advantage(review: GameReviewResult, go: (index: number) => void, reveal: () => void, hard: ReadonlySet<number> = new Set()) {
   const { moves, ownerColor } = review;
   const svg = plot();
   const area = block("chance", svg);
@@ -280,7 +280,8 @@ export function advantage(review: GameReviewResult, go: (index: number) => void,
       const lanes = [12, area.clientHeight / 2, area.clientHeight - 12];
       const lane = lanes.sort((a, b) => Math.abs(py - a) - Math.abs(py - b))
         .find(level => !placed.some(p => Math.abs(p.x - px) < 26 && Math.abs(p.y - level) < 24));
-      if (lane === undefined) {
+      // A mistake too hard to see is on the graph, but it asks for no attention.
+      if (lane === undefined || hard.has(Number(dot.dataset.ply))) {
         // Dense endgames can run out of lanes. Keep the point and its tooltip.
         dot.classList.add("compact");
         dot.style.setProperty("--shift", "0px");

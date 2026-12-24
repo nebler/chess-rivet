@@ -4,7 +4,7 @@
 .an-step-meta, .an-lesson-tools {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
 }
-.an-step-meta { font-size: var(--t-ui); color: var(--ink-2); font-variant-numeric: tabular-nums; min-height: 32px; }
+.an-step-meta { font-size: var(--t-small); color: var(--ink-2); font-variant-numeric: tabular-nums; min-height: 32px; }
 .an-notation { font-weight: var(--w-bold); color: var(--ink); }
 .an-film-cap { min-height: 148px; padding-block: 16px 8px; border-top: 1px solid var(--hair); text-wrap: pretty; }
 .an-film-cap h3 { font: var(--w-bold) var(--t-title)/1.13 var(--font); letter-spacing: -.025em; }
@@ -14,7 +14,7 @@
 .an-beats { grid-template-columns: 1fr 2fr; }
 .an-beats:has(.an-nudge:not([hidden])) { grid-template-columns: 1fr 1fr 1.4fr; }
 .an-beats button, .an-choices button { padding-inline: 8px; }
-.an-lesson-tools .control { font-size: var(--t-ui); font-weight: var(--w-medium); color: var(--ink-2); }
+.an-lesson-tools .control { font-size: var(--t-ui); font-weight: var(--w-medium); }
 .an-lesson-tools:not(:has(> button:not([hidden]))) { display: none; }
 .an-option {
   display: grid; grid-template-columns: auto 1fr; gap: 0 10px; align-items: center; text-align: left;
@@ -52,8 +52,7 @@
 
 /* ---------- Which line the board shows ---------- */
 .an-step-count { margin-left: auto; font-weight: var(--w-bold); color: var(--ink); font-variant-numeric: tabular-nums; }
-.an-step-count:empty { display: none; }
-.an-step-meta .an-notation { min-width: 3ch; text-align: right; }
+.an-step-count:empty, .an-notation:empty { display: none; }
 /* Keep source labels outside the 64 playable squares. */
 .an-film[data-line=better] .an-step-meta > :first-child { color: var(--good); font-weight: var(--w-bold); }
 .an-film-board[data-line=engine] .an-stage { box-shadow: var(--board-edge), 0 0 0 2px color-mix(in srgb, var(--ink-2) 55%, transparent); }
@@ -72,8 +71,7 @@
 
 /* Secondary tools read as links, so the primary step stays the only filled button. */
 .an-lesson-tools { justify-content: flex-start; gap: 4px 16px; }
-.an-lesson-tools .control { min-height: 44px; padding-inline: 0; background: none; box-shadow: none; text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--hair); }
-.an-lesson-tools .an-predict { color: var(--ink); text-decoration-color: currentColor; }
+.an-lesson-tools .control { min-height: 44px; padding-inline: 0; background: none; box-shadow: none; text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--ink-3); }
 
 /* Phones: board, step, caption and controls fit one screen, down to 390×667. */
 @media (max-width: 860px) {

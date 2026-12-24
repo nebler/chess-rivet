@@ -2,7 +2,7 @@ import { guides, frames, type Beat } from "../../src/web/coach/guides.ts";
 import { describe, it, expect } from "vitest";
 import { Chess } from "chess.js";
 import { course, matches } from "../../src/web/coach/course.ts";
-import { scan } from "../../src/web/coach/scan.ts";
+import { scan, type Evidence } from "../../src/web/coach/scan.ts";
 import { coachResult } from "../../src/domain/coach.ts";
 
 describe("Chess Sense", () => {
@@ -54,21 +54,14 @@ describe("Chess Sense", () => {
     opponent: "rival",
     rated: true,
   } as const;
+  const mates = (report: Evidence) => report.insights.filter((i) => i.concept === "mate-in-one");
   it("finds missed mates even in wins and draws, counting the first opportunity only", () => {
     for (const result of ["win", "draw", "loss"] as const) {
-      const report = scan({ ...game, result, pgn: "1. f3 e5 2. g4 Nc6 3. a3 Qh4#" });
-      expect(report.mate).toMatchObject({ found: false, solution: "Qh4#", played: "Nc6", ply: 3 });
+      expect(mates(scan({ ...game, result, pgn: "1. f3 e5 2. g4 Nc6 3. a3 Qh4#" })))
+        .toMatchObject([{ outcome: "missed", played: "Nc6", ply: 3, steps: [{ san: "Qh4#" }] }]);
     }
-    expect(scan({ ...game, pgn: "1. f3 e5 2. g4 Qh4#" }).mate?.found).toBe(true);
-  });
-  it("separates structural exposure from tactical errors", () => {
-    const pgn = "1. g4 e5 2. h4 d5";
-    expect(scan({ ...game, color: "white", pgn })).toMatchObject({ storm: 2, ending: null, mate: null });
-    expect(scan({ ...game, pgn }).storm).toBeNull();
-    expect(
-      scan({ ...game, pgn: '[SetUp "1"]\n[FEN "8/2k2p1p/K5p1/8/8/8/P4P1P/8 b - - 1 44"]\n\n44... Kc6' })
-        .ending,
-    ).toBe(0);
+    expect(mates(scan({ ...game, pgn: "1. f3 e5 2. g4 Qh4#" }))).toMatchObject([{ outcome: "found", ply: 3 }]);
+    expect(mates(scan({ ...game, color: "white", pgn: "1. g4 e5 2. h4 d5" }))).toEqual([]);
   });
   it("rejects malformed or oversized practice results", () => {
     const r = {

@@ -120,7 +120,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
   const notation = node("span", "an-notation");
   // Which step of which line: the one number that says where the player is.
   const count = node("span", "an-step-count");
-  meta.append(source, count, notation);
+  meta.append(source, notation, count);
   const caption = node("div", "an-film-cap");
   caption.setAttribute("role", "status");
   caption.setAttribute("aria-atomic", "true");
@@ -218,7 +218,7 @@ export function film(d: MomentReplay, options: FilmOptions) {
     side.append(tail);
   }
   const more = node("details", "an-more");
-  more.append(node("summary", "", "More ways to practice"));
+  more.append(node("summary", "", "Practice more or open the game"));
   side.append(more);
   el.append(board, side);
 

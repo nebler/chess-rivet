@@ -18,7 +18,7 @@ export interface AnalysisContext {
 }
 
 export interface AnalysisView<Context = AnalysisContext> {
-  readonly id: "streak" | "decided" | "moment";
+  readonly id: "streak" | "moment";
   readonly label: string;
   /** Render into `mount`. Return an optional cleanup run before the next view opens. */
   readonly open: (mount: HTMLElement, ctx: Context) => void | (() => void) | Promise<void | (() => void)>;

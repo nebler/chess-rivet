@@ -1,11 +1,10 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import type { GameSummary } from "../../src/domain/game-sheet.ts";
-import { MOMENT_MOTIFS, type MomentRecord } from "../../src/domain/types.ts";
+import type { MomentRecord } from "../../src/domain/types.ts";
 import { takeawayText } from "../../src/web/games/copy.ts";
 import { practiceReason, queueText } from "../../src/web/practice.ts";
 import { annotation } from "../../src/web/games/dom.ts";
-import { symbolFor, symbolLabel } from "../../src/web/symbols.ts";
 import { cause, gameMistakes, gradeMarks, gradeName, mistakeCounter, reviewMistakes, mistakeLabel, mistakeTheme, themeLabel, vocab } from "../../src/web/vocab.ts";
 
 it("keeps the static navigation in sync with the vocabulary", () => {
@@ -20,10 +19,6 @@ it("keeps the static navigation in sync with the vocabulary", () => {
 });
 
 it("uses the same words for themes in game lists and puzzle badges", () => {
-  for (const motif of MOMENT_MOTIFS) {
-    // Different endgames share one icon. Their names still distinguish the pieces.
-    if (symbolFor(motif) === motif) expect(symbolLabel[motif]).toBe(themeLabel(motif));
-  }
   expect(themeLabel("defensiveMove")).toBe("Stopping a threat");
   expect(mistakeTheme("defensiveMove")).toBe("Didn’t stop a threat");
   expect(["hangingPiece", "skewer", "deflection", "discoveredAttack"].map(themeLabel))

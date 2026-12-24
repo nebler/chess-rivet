@@ -1,8 +1,7 @@
 import { Chess } from "chess.js";
 import { describe, expect, it } from "vitest";
-import { analyseDecided, parseClocks, type DecidedResult } from "../../src/server/analysis/decided-analyse.ts";
+import { analyseDecided, parseClocks } from "../../src/server/analysis/decided-analyse.ts";
 import type { Line } from "../../src/server/analysis/engine.ts";
-import { answers, clockText, finding, lineText, moveText, tally, verdict } from "../../src/web/analysis/decided/copy.ts";
 
 const winChance = (cp: number) => Math.round(50 + 50 * (2 / (1 + Math.exp(-0.00368208 * Math.max(-1500, Math.min(1500, cp)))) - 1));
 
@@ -57,60 +56,5 @@ describe("decided analysis", () => {
   it("reads a Chess.com timeout as a loss on time", async () => {
     const r = await analyseDecided("g2", PGN, "black", "timeout", fakeEngine({}), winChance);
     expect(r.clock.lostOnTime).toBe(true);
-  });
-});
-
-describe("decided words", () => {
-  it("numbers moves as a book does", () => {
-    expect(moveText(23, "e4")).toBe("12.e4");
-    expect(moveText(24, "Nxf4")).toBe("12…Nxf4");
-    expect(lineText(24, ["Nxf4", "d5", "Nxd3"])).toBe("12…Nxf4 13.d5 Nxd3");
-    expect(clockText(400.6)).toBe("6:40");
-  });
-
-  const base: DecidedResult = {
-    gameId: "x", color: "white", plies: [], curve: [50, 50, 58, 11], turning: [3],
-    decisive: {
-      ply: 23, moveNumber: 12, san: "e4", uci: "e3e4", fenBefore: "", fenAfter: "", winBefore: 58, winAfter: 11,
-      bestSan: "Bg3", reply: ["Nxf4", "d5"], replyUci: ["d5f4", "d4d5"], actualReply: "Nxf4",
-      threat: { at: 0, from: "d5", to: "f4", attacker: "knight", target: "bishop", existedBefore: true, movedThere: false, defenders: 0, forks: [] },
-      materialLost: 3, mateIn: null, clockLeft: 411, spent: 30,
-    },
-    peak: { ply: 0, win: 58 },
-    clock: { has: true, base: 600, increment: 0, lostOnTime: false, lowest: 380, finalWin: 10 },
-    termination: "resigned", causes: ["threat"],
-  };
-
-  it("answers a wrong clock guess with the time that was left", () => {
-    expect(verdict("clock", base)).toEqual(["Not the clock. You had 6:51 left when it turned.", "It was move 12: their knight already attacked your bishop."]);
-  });
-
-  it("names the threat precisely", () => {
-    expect(finding(base.decisive!)).toBe("Their knight on d5 already attacked your bishop on f4. Nothing guarded it. You played 12.e4; 12…Nxf4 takes it.");
-  });
-
-  it("keeps an honest tally", () => {
-    expect(tally({ a: "clock", b: "clock" }, {})).toBeNull();
-    expect(tally({ a: "clock", b: "clock", c: "threat" }, { a: ["clock"], b: ["clock"], c: ["move"] })).toBeNull();
-    expect(tally({ a: "clock", b: "clock", c: "clock", d: "threat" }, { a: ["threat"], b: ["clock"], c: ["blunder"], d: ["threat"] }))
-      .toBe("Your first guess matched in 2 of 4 losses. Most common miss was guessing the clock (2).");
-  });
-});
-
-describe("a missed threat that takes a piece", () => {
-  const result = (fenBefore: string, san: string, from: string, to: string, causes: readonly string[] = ["threat"]) =>
-    ({ causes, decisive: { fenBefore, san, threat: { from, to, at: 0 } } }) as unknown as DecidedResult;
-
-  it("also accepts Hanging piece as the answer", () => {
-    // 12.Bxg7 leaves the queen on g4 to the bishop on c8.
-    const queen = "rnbq1b1r/p3k1pp/2p5/1p1pB3/6Q1/2NBP3/PPP2PPP/R3K2R w KQ - 4 12";
-    expect(answers(result(queen, "Bxg7", "c8", "g4"))).toEqual(["threat", "blunder"]);
-    expect(answers(result(queen, "Bxg7", "c8", "g4", ["slip"]))).toEqual(["slip"]);
-  });
-
-  it("does not when the capture is an even trade", () => {
-    // 21.cxb4 Bxg2 Rxg2 is bishop for bishop.
-    const trade = "r4bnr/3k4/2p1pp2/p2p4/1p1Pb1Pp/N1P1P2P/PP1NKPBB/6R1 w - - 0 21";
-    expect(answers(result(trade, "cxb4", "e4", "g2"))).toEqual(["threat"]);
   });
 });

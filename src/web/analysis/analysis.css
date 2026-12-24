@@ -8,7 +8,6 @@
 .an-losses:focus-visible, .an-tabs button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 /* The view tabs are the shared segmented control (ui/ui.css). */
 .an-view { min-width: 0; min-height: 480px; }
-.an-status { color: var(--ink-2); }
 
 /* At the starting position there is no earlier turn or played move to compare. */
 .an-view .an-beats:has(:disabled) { grid-template-columns: 1fr; }
@@ -61,6 +60,7 @@
 /* The rule and the next steps sit beside the board on wide screens instead of under it. */
 .an-film-tail { display: grid; gap: 16px; min-width: 0; }
 .an-film-tail .an-rule { margin: 8px 0 0; }
+.an-film-tail .review-link { font-size: var(--t-ui); }
 .an-film-tail .an-actions { margin-top: 0; gap: 8px 12px; }
 .an-film-tail .an-actions > * { flex: 1 1 auto; }
 .an-more summary { width: fit-content; padding-block: 12px; color: var(--ink-2); cursor: pointer; font-size: var(--t-ui); }

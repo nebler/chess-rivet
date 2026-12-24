@@ -1,8 +1,8 @@
 /**
  * The colour theme: light or dark (themes.css), chosen in the header and kept in localStorage.
  * With no saved choice it follows the system setting.
- * index.html applies the saved theme before first paint; this module draws the switcher,
- * keeps the browser's theme colour in step, and tells embedded views when the theme changes.
+ * index.html applies the saved theme before first paint; this module draws the switcher and
+ * keeps the browser's theme colour in step.
  */
 
 export const THEMES = [
@@ -30,21 +30,7 @@ export function setTheme(id: ThemeId) {
   document.documentElement.dataset.theme = id;
   try { localStorage.setItem(storageKey, id); } catch { /* The choice lasts for this page only. */ }
   syncThemeColor();
-  for (const frame of document.querySelectorAll<HTMLIFrameElement>("iframe.owner-frame")) themeFrame(frame);
   window.dispatchEvent(new CustomEvent(THEME_EVENT, { detail: id }));
-}
-
-/** Give an embedded view's markup the current theme, so it paints in it from the start. */
-export function withTheme(html: string): string {
-  return html.replace(/<html(\s|>)/i, `<html data-theme="${currentTheme()}"$1`);
-}
-
-/** Re-theme a same-origin embedded view in place. */
-export function themeFrame(frame: HTMLIFrameElement) {
-  try {
-    const root = frame.contentDocument?.documentElement;
-    if (root) root.dataset.theme = currentTheme();
-  } catch { /* Sandboxed without same-origin: it keeps the theme it was opened with. */ }
 }
 
 /** Two swatch radios: arrow keys move between them, the browser handles focus and checked state. */

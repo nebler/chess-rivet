@@ -1,7 +1,7 @@
 import type { MomentRecord } from "../domain/types.ts";
 import { MOVE_TOLERANCE } from "../domain/threats.ts";
 import { CONVERSION_WIN } from "../domain/classify-conversion.ts";
-import { costOf, missedBy } from "../domain/reason.ts";
+import { costOf, missedBy, pointOf } from "../domain/reason.ts";
 
 /** Grade the game move against the stored search, using the judge's tolerance.
  * A proven lost win and a newly allowed mate fail even at a small score change. */
@@ -26,7 +26,8 @@ export function wasWinning({ fen, playedSan, bestSan, evidence }: Pick<MomentRec
 export function hasPoint({ fen, playedSan, evidence }: Pick<MomentRecord, "fen" | "playedSan" | "evidence">) {
   const reply = evidence.punishLine.map(step => step.san), best = evidence.bestLine.map(step => step.san);
   if ([...reply, ...best].some(san => san.endsWith("#"))) return true;
-  try { return !!costOf(fen, playedSan, reply, "your") || !!missedBy(fen, playedSan, best, reply, "you"); }
+  try { return !!costOf(fen, playedSan, reply, "your") || !!missedBy(fen, playedSan, best, reply, "you") ||
+    !!pointOf(fen, playedSan, best, reply, "your")?.missed; }
   catch { return false; }
 }
 

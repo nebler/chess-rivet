@@ -160,10 +160,9 @@ try {
     assert.match(await page.$eval(".rv-play", n => n.innerText), /Bxg4/);
     for (const [path, container] of [
       ["/games?game=new&ply=3", ".rv-caption"], ["/timeline?gameId=new#ply-3", ".rv-caption"], ["/review?game=new", ".rv-caption"],
-      ["/analysis?view=moment", ".an-film-side"], ["/analysis?view=decided", ".an-film-side"], ["/analysis?view=streak", ".an-streak-side"],
+      ["/analysis?view=moment", ".an-film-side"], ["/analysis?view=streak", ".an-streak-side"],
     ]) {
       await page.goto(http.url + path);
-      if (path.endsWith("decided")) await page.locator(".an-decided-chips button:last-child").click();
       const selector = container + " a.button-primary";
       await page.waitForSelector(selector, { visible: true });
       assert.equal(await page.$eval(selector, a => new URL(a.href).searchParams.get("moment")), story.practiceId);

@@ -78,3 +78,12 @@ it("plays the second check when the king stands in the open", () => {
   expect(beats.map(beat => beat.move.san)).toEqual(["Kxc4", "Nxa5+", "Kb5", "Qd3+", "Qh8+"]);
   expect(beats[3]!.marks).toEqual([{ kind: "arrow", from: "d3", to: "b5", by: "them" }]);
 });
+
+it("plays the check that was stopped, and the chase that was missed", () => {
+  const check = mistakeStory(mistake("r1b3nr/p4k1p/1p1P1qp1/4pp2/Q7/2NR4/PPP2PPP/2KR4 b - - 3 18", "Qg5+", ["f4", "Qxf4+", "Qxf4", "exf4", "d7", "Bxd7"], ["Be6", "Nd5", "Bxd5"]))!;
+  expect(check.map(beat => beat.say)).toEqual(["Your queen goes to g5 with check.", "Their pawn goes to f4 and stops the check. Now it attacks your queen.", "Better: your bishop goes to e6."]);
+  expect(check[1]!.marks).toEqual([{ kind: "arrow", from: "f4", to: "g5", by: "them" }]);
+  const chase = mistakeStory(mistake("r1bq1rk1/1pp2ppp/1bn1pn2/p7/1P1P4/2PQ1N2/PB2BPPP/RN2K2R w KQ - 0 13", "bxa5", ["Rxa5", "O-O", "e5", "dxe5", "Qxd3", "Bxd3"], ["b5", "Ne7", "c4"]))!;
+  expect(chase.map(beat => beat.say)).toEqual(["Your pawn takes their pawn.", "Better: your pawn goes to b5 and attacks their knight.", "Their knight has to leave."]);
+  expect(chase[1]).toMatchObject({ better: true, marks: [{ kind: "arrow", from: "b5", to: "c6", by: "you" }] });
+});

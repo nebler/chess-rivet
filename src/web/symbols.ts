@@ -1,4 +1,3 @@
-import { cause, gradeName, themeName } from "./vocab.ts";
 /**
  * Pattern symbols: the "verdict disc" style from design/round5/symbols. A round disc in the
  * pattern's category colour with one chess mark inside, drawn as SVG on a 24-unit grid.
@@ -126,12 +125,6 @@ const DRAW: Partial<Record<SymbolKey, () => string>> = {
     + line("M14.4 5.6L19 10.2M19 5.6L14.4 10.2", C.on, 1.8),
   endgame: () => disc(12, 12, 11.2, C.phase) + piece("k", 9.4, 18, 11, C.on, C.phase) + piece("p", 16.2, 18, 6.6, C.on),
   timePressure: () => disc(12, 12, 11.2, C.phase) + mark("clock", 12, 12.6, 6.6, C.on),
-};
-
-export const symbolLabel: Record<SymbolKey, string> = {
-  ...themeName, check: "Checks", opening: "Opening",
-  allowedMate: cause.mate, missedMate: cause.missedMate, missedThreat: cause.threat, missedTactic: cause.tactic,
-  blunder: gradeName.blunder, mistake: gradeName.mistake, thrownWin: cause.slip, timePressure: cause.time,
 };
 
 /** Keys used in src/ (motifs, moment kinds, nemesis exploits, insight kinds) → symbol. */

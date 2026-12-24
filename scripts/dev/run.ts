@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
-import puppeteer, { type Page } from "puppeteer-core";
+import puppeteer from "puppeteer-core";
 import { importProfiles, makeFixtureClient, profiles } from "./server.ts";
 
 const started = performance.now();
@@ -182,9 +182,6 @@ try {
           await page.waitForSelector(".progress-grid");
           assert.match(await page.$eval(".trend-current-summary", (node) => node.textContent ?? ""), /Week to date.*reviewed.*mistakes?.*per game/);
           await capture("progress");
-          await open("/nemesis");
-          await waitForView(page);
-          await capture("nemesis");
         }
         const importTitles = {
           not_started: "Ready to import",
@@ -231,12 +228,4 @@ try {
 if (screenshotCount) {
   console.log(`Captured ${screenshotCount} screenshots in ${((performance.now() - started) / 1000).toFixed(1)} s.`);
   console.log(join(directory, "shots"));
-}
-
-async function waitForView(page: Page) {
-  const element = await page.waitForSelector(".owner-frame");
-  const frame = await element?.contentFrame();
-  await frame?.waitForSelector("main h1");
-  await page.waitForFunction(() => Number.parseFloat(document.querySelector<HTMLIFrameElement>(".owner-frame")?.style.height ?? "") > 0,
-    { polling: 50 });
 }

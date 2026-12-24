@@ -1,32 +1,4 @@
-/* "Your games" fold on the Coach home; the lead itself lives in coach.css. */
-.cs-personal {
-  overflow-wrap: anywhere;
-}
-.cs-personal > p {
-  font-size: var(--t-ui);
-  padding-block: 12px;
-}
-.cs-personal summary {
-  padding: 14px 0;
-  cursor: pointer;
-  font-weight: var(--w-bold);
-  min-height: 44px;
-}
-.cs-personal details details {
-  border-bottom: 1px solid var(--hair);
-}
-.cs-personal details p {
-  font-size: var(--t-ui);
-  margin-bottom: 8px;
-}
-.cs-personal details button {
-  width: 100%;
-  margin-bottom: 6px;
-  align-items: flex-start;
-  flex-direction: column;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
+/* A lesson from the player's own game. */
 .cs-personal-board .cs-panel {
   margin: 0;
 }
@@ -34,6 +6,10 @@
   display: flex;
   min-height: 44px;
   align-items: center;
+  align-self: flex-start;
+  color: var(--action-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .cs .cs-personal-board .cs-position {
   min-width: 0;
@@ -51,47 +27,7 @@
     font-size: var(--t-body);
   }
 }
-.cs-fold {
-  border-top: 1px solid var(--rule);
-  padding-block: 6px;
-}
-.cs-fold > summary {
-  cursor: pointer;
-  padding: 14px 0;
-  font-weight: var(--w-bold);
-}
-.cs-fold > summary::marker {
-  color: var(--muted);
-}
-.cs-fold[open] {
-  padding-bottom: 22px;
-}
-.cs-course .cs-list {
-  margin-top: 20px;
-}
-.cs-discovery a,
-.cs-evidence a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-}
-@media (min-width: 850px) {
-  .cs-course .cs-list {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 24px;
-  }
-  .cs-course .cs-list > .cs-tag {
-    grid-column: 1/-1;
-  }
-}
 /* Engine evidence for generated tactics: quiet, readable, never a raw score. */
-.cs-personal .cs-check-note {
-  display: block;
-  font-size: var(--t-small);
-  color: var(--ink-2);
-  margin-bottom: 10px;
-}
 .cs .cs-check {
   font-size: var(--t-ui);
   color: var(--ink-2);
