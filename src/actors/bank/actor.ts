@@ -35,9 +35,11 @@ import {
   getPlayerProgress, type ProgressSelection,
 } from "../../progress/query.ts";
 import { getImportProgress } from "../../progress/import.ts";
+import type { LineResult } from "../../domain/opening.ts";
 import { openings, type OpeningCache } from "../../progress/openings.ts";
 import { reviewRevision, scoresHash } from "../../domain/review-revision.ts";
 import { migrateBankSchema } from "./schema.ts";
+import { learnedLines, saveLine } from "./lines.ts";
 import { coachResult, extendsResult, modeOf, type CoachResult } from "../../domain/coach.ts";
 import {
   POLL_ACTION,
@@ -961,6 +963,11 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         const cfg = await ensurePlayerConfig(c);
         return openings(c.db, storeOf(c), { playerId: playerIdOf(c.key), profileId: cfg.profileId, selection: opts.selection },
           deps.practiceCache as OpeningCache | undefined);
+      },
+
+      openingLines: async (c, result?: LineResult) => {
+        if (result) await saveLine(c.db, result, now());
+        return { lines: await learnedLines(c.db, now()) };
       },
 
       getStatus: async (c) => {

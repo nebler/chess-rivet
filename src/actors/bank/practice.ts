@@ -85,7 +85,7 @@ async function project(sql: RawAccess, gameId: string, profileId: string): Promi
   }).sort((a, b) => b.drop - a.drop || a.ply - b.ply);
   return { scanned: !!sheet, items, chances, hanging: hangs.size };
 }
-type Status = { at: number; streak: number; solved: boolean };
+export type Status = { at: number; streak: number; solved: boolean };
 export const positionKey = (fen: string) => fen.split(" ").slice(0, 4).join(" ");
 
 // A miss or a hint brings the board back the next day. A solve rests three days, the next one a week,

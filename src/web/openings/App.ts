@@ -10,6 +10,7 @@ import { TIME_CONTROLS } from "../today/record.ts";
 import { uiLinkButton } from "../ui/button.ts";
 import { errorState, loadingState } from "../ui/state.ts";
 import { openingBoard } from "./focus.ts";
+import { linesAgain } from "./lines.ts";
 import { openingLibrary, plainClick } from "./library.ts";
 import { saveWorked, workedOn } from "./memory.ts";
 import { openingRows, score, verdict } from "./rows.ts";
@@ -52,6 +53,8 @@ export async function openOpenings(mount: HTMLElement, credentials: Credentials)
   document.querySelector(".page-heading")!.append(filter);
   mount.replaceChildren(page);
   page.append(own);
+  /** Lines learned here come back. They wait at the top of the list, not on the page of one opening. */
+  const again = linesAgain(credentials);
 
   let report: OpeningReport | undefined, turn = 0, way = 0, seen = new Set<string>();
   let index: Promise<ReviewIndex | null> | undefined;
@@ -114,6 +117,7 @@ export async function openOpenings(mount: HTMLElement, credentials: Credentials)
     own.replaceChildren(...nodes);
     if (alone()) return;
     if (!own.isConnected) page.prepend(own);
+    if (chosen()) again.remove(); else if (page.firstChild !== again) page.prepend(again);
     if (chosen()) library.el.remove(); else if (own.nextSibling !== library.el) own.after(library.el);
     find.hidden = !library.el.isConnected || !own.querySelector(".op-focus, .op-none");
   }

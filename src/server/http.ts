@@ -27,6 +27,7 @@ import { claimVerifier } from "./analysis/claims.ts";
 import { analysisEngine } from "./analysis/engine.ts";
 import { engineStamp, readCached, sheetOf, storeCached, withBankReview } from "./analysis/game-cache.ts";
 import { withoutUnprovenSlips } from "./analysis/lesson-fact.ts";
+import { readLineResult } from "../actors/bank/lines.ts";
 import { openingAt, openingFamilies, openingFamily } from "./openings.ts";
 import { MAX_CLAIMS, tacticClaim, type ClaimCheck, type TacticClaim } from "../domain/tactic-check.ts";
 
@@ -697,6 +698,14 @@ export function createBankHttpHandler(
       if (method === "GET" && rest === "practice/schedule") {
         const schedule = await client.mistakeBank.getOrCreate([playerId]).practiceSchedule();
         sendJson(res, 200, schedule, { "cache-control": "no-store" });
+        return;
+      }
+
+      if (rest === "openings/lines" && (method === "GET" || method === "POST")) {
+        const result = method === "POST" ? readLineResult(await readBoundedJsonBody(req, maxBodyBytes)) : undefined;
+        if (result === null) throw new HttpRequestError(400, "Invalid opening line");
+        const bank = client.mistakeBank.getOrCreate([playerId]);
+        sendJson(res, 200, await (result ? bank.openingLines(result) : bank.openingLines()), { "cache-control": "no-store" });
         return;
       }
 

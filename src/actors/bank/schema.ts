@@ -1,4 +1,5 @@
 import { migrateDrills } from "./drills.ts";
+import { migrateLines } from "./lines.ts";
 import type { RawAccess } from "rivetkit/db";
 import { coachResult, modeOf, type CoachResult } from "../../domain/coach.ts";
 
@@ -22,6 +23,7 @@ async function ensureColumn(
  */
 export async function migrateBankSchema(sql: RawAccess): Promise<void> {
   await migrateDrills(sql);
+  await migrateLines(sql);
   await sql.execute(`CREATE TABLE IF NOT EXISTS coach_results (
     lesson TEXT PRIMARY KEY, completed_at INTEGER NOT NULL, result TEXT NOT NULL
   )`);

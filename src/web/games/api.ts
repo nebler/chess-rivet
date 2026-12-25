@@ -52,10 +52,11 @@ export interface GameReview {
   timeline: TimelineRecord[];
 }
 
-export async function ownerJson<T>(credentials: Credentials, path: string, method = "GET"): Promise<T> {
+export async function ownerJson<T>(credentials: Credentials, path: string, method = "GET", body?: unknown): Promise<T> {
   const response = await fetch(`/api/players/${encodeURIComponent(credentials.player)}/${path}`, {
     method,
-    headers: { authorization: `Bearer ${credentials.token}` },
+    headers: { authorization: `Bearer ${credentials.token}`, ...(body !== undefined && { "content-type": "application/json" }) },
+    ...(body !== undefined && { body: JSON.stringify(body) }),
     cache: "no-store",
     signal: AbortSignal.timeout(PATIENCE_MS),
   });

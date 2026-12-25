@@ -5,6 +5,7 @@ import { gamePractice, isReady, positionKey, practiceHistory, practiceIndex, rea
 import { playedKinds, playerRating } from "../../progress/rating.ts";
 import { getPlayerProgress } from "../../progress/query.ts";
 import { coachRecalls } from "./recalls.ts";
+import { learnedLines } from "./lines.ts";
 
 // Belongs to a cached projection in practice.ts, which is replaced when its game is reviewed again.
 const boards = new WeakMap<object, Promise<readonly MomentRecord[]>>();
@@ -138,9 +139,10 @@ export async function todayPlan(sql: RawAccess, bank: object, input: {
   const attempts = await sql.execute(`SELECT DISTINCT CAST(committed_at/60000 AS INTEGER) AS minute FROM drill_attempts
     WHERE json_extract(receipt, '$.status') IN ('graded','puzzle-complete')`);
   const active = [...attempts.map(d => Number(d.minute) * 60000), ...(await coachRecalls(sql)).map(r => r.at)];
+  const lines = (await learnedLines(sql, now)).filter(line => line.due);
   // The next boards of one day. `due` counts them all.
   return { pending: false as const, queue: queue.slice(0, 200).map(r => r.item.momentId), due: queue.filter(r => r.due).length,
-    warm, lesson, cue, habit, active, ownPractice, recent: { count: fresh }, selection, kinds };
+    warm, lesson, lines, cue, habit, active, ownPractice, recent: { count: fresh }, selection, kinds };
 }
 
 export type TodayPlan = Extract<Awaited<ReturnType<typeof todayPlan>>, { pending: false }>;

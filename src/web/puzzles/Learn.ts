@@ -7,6 +7,7 @@ import type { Credentials } from "../games/api.ts";
 import { el } from "../games/dom.ts";
 import { PIECE } from "../moveCaption.ts";
 import { openingBook } from "../openings/book.ts";
+import { comesBack, findLine, saveLine } from "../openings/lines.ts";
 import { familyUrl, missedOnly, openingUrl, playUrl, side, standing } from "../openings/words.ts";
 import { boardFrame } from "../ui/board-frame.ts";
 import { uiButton, uiLinkButton } from "../ui/button.ts";
@@ -287,13 +288,28 @@ function learn(mount: HTMLElement, credentials: Credentials, { moves: given, col
     }
     playSound(right === own ? "correct" : "miss");
     const played = line.map(move => move.lan), white = book.known(played.join("."))?.eval;
-    const next = uiLinkButton("Play it against Nemesis", playUrl(played.slice(0, 40), color), right === own ? "primary" : "secondary");
+    const next = uiLinkButton("Play it against Nemesis", playUrl(played.slice(0, 40), color),
+      // In the daily session the way on is the session's own.
+      right === own && !document.querySelector(".today-bar") ? "primary" : "secondary");
     const again = uiButton("Once more", () => run(() => pass(true)), right === own ? "secondary" : "primary");
-    show(right === own ? own === 1 ? "You know the move" : `You know all ${own} moves` : `${right} of ${own} from memory`,
-      (white == null || new Chess(from(line.length)).isGameOver() ? "" : standing(white, color)),
+    const how = white == null || new Chess(from(line.length)).isGameOver() ? "" : standing(white, color);
+    show(right === own ? own === 1 ? "You know the move" : `You know all ${own} moves` : `${right} of ${own} from memory`, how,
       ...(right === own ? [next, again] : [again, uiButton("See the moves again", () => run(() => pass(false)), "quiet")]),
       ...(right === own && family ? [uiLinkButton("Puzzles from this opening", `/drills?opening=${family}&color=${color}`, "quiet"), uiLinkButton("All its lines", familyUrl(family), "quiet")] : []));
     if (keyboard) actions.querySelector<HTMLElement>("a, button")?.focus();
+    // Kept on the server, so it comes back on every device: tomorrow, after three days and after a week.
+    const heading = title.textContent;
+    void saveLine(credentials, { moves: played, color, clean: right === own }).then(lines => {
+      const left = lines.filter(l => l.due), mine = findLine(lines, { moves: played, color });
+      dispatchEvent(new CustomEvent("today:line-finished", { detail: { left: left.length } }));
+      if (!active() || title.textContent !== heading) return;
+      note.textContent = [how, mine ? `This line comes back ${comesBack(mine)}.` : "You kept it for a week. It won’t come back."].filter(Boolean).join(" ");
+      if (right !== own || !left[0]) return;
+      // The next one that waits comes before a game.
+      const forward = uiLinkButton("Next line: " + left[0].name, learnUrl(left[0].moves, left[0].color, true), "primary"), focused = next === document.activeElement;
+      next.replaceWith(forward, uiLinkButton(next.textContent!, next.getAttribute("href")!, "secondary"));
+      if (focused) forward.focus();
+    }, () => { /* Offline: the line was still played. */ });
   }
 
   void names(given.length);

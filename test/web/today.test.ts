@@ -20,6 +20,17 @@ it("keeps all 30 minutes when material is missing", () => {
     }
 });
 
+it("takes the time for an opening line from the mistakes, and leaves it to the game when the line was known", () => {
+  const blocks = schedule({ warm: 2, queue: true, loss: true, line: true });
+  expect(blocks.map(b => [b.phase, b.duration / minute])).toEqual([["warm", 2], ["queue", 7], ["loss", 5], ["line", 3], ["play", 13]]);
+  expect(schedule({ warm: 0, queue: false, loss: false, line: true }).reduce((sum, b) => sum + b.duration, 0)).toBe(30 * minute);
+  const session = { ...begin(blocks, 100), lines: 1 }, book: RecordBook = { days: [], session };
+  expect(validBook(book)).toBe(true);
+  expect(validBook({ days: [], session: { ...session, lines: -1 } })).toBe(false);
+  finish(book);
+  expect(book.last, "a line from memory is practice too").toBeDefined();
+});
+
 it("counts active seconds, persists a pause and moves on without charging the next segment", () => {
   const s = begin(schedule({ warm: 2, queue: true, loss: true }), 100);
   s.left = s.blocks[0]!.duration = 3 * minute;

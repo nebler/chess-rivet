@@ -1,8 +1,8 @@
 // The first real move comes after two minutes. A game against Nemesis needs the most time.
-export const minutes = { warm: 2, queue: 10, loss: 5, play: 13 };
+export const minutes = { warm: 2, queue: 10, loss: 5, line: 3, play: 13 };
 // A saved session may still hold a wrap-up (now the closing screen) or a guide (now only on its own page).
 export type Phase = keyof typeof minutes | "wrap" | "guide";
-export const names = { warm: "Warm-up", queue: "Your mistakes", loss: "Lost game", play: "Nemesis", wrap: "Wrap-up", guide: "Guide" };
+export const names = { warm: "Warm-up", queue: "Your mistakes", loss: "Lost game", line: "Opening line", play: "Nemesis", wrap: "Wrap-up", guide: "Guide" };
 export const minute = 60_000;
 // Civil dates for streaks and warm-up history, including DST transitions.
 // Recall intervals are elapsed time and remain independent of calendar days.
@@ -11,15 +11,16 @@ export function day(at = Date.now()) {
   return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
 }
 
-/** `warm` in minutes, 0 without a warm-up. A longer one takes its time from the game. */
-export function schedule(input: { warm: number; queue: boolean; loss: boolean }) {
-  const { warm, queue, loss } = input;
-  const budget = minutes.queue + (warm ? 0 : minutes.warm) + (loss ? 0 : minutes.loss);
+/** `warm` in minutes, 0 without a warm-up. A longer one takes its time from the game. An opening line that comes back takes it from the mistakes. */
+export function schedule(input: { warm: number; queue: boolean; loss: boolean; line?: boolean }) {
+  const { warm, queue, loss, line } = input;
+  const budget = minutes.queue + (warm ? 0 : minutes.warm) + (loss ? 0 : minutes.loss) - (line ? minutes.line : 0);
   const blocks: { phase: Phase; duration: number }[] = [];
   function add(phase: Phase, length: number) { blocks.push({ phase, duration: length * minute }); }
   if (warm) add("warm", warm);
   if (queue) add("queue", budget);
   if (loss) add("loss", minutes.loss);
+  if (line) add("line", minutes.line);
   add("play", minutes.play - (warm ? warm - minutes.warm : 0) + (queue ? 0 : budget));
   return blocks;
 }
@@ -27,7 +28,7 @@ export function schedule(input: { warm: number; queue: boolean; loss: boolean })
 export type Session = {
   blocks: ReturnType<typeof schedule>; index: number; left: number; paused: boolean; started: number;
   solved: number; missed: number; attempted: string[]; warmRight: number; warmDone: number; warmMs: number;
-  matchId?: string; finishedGame?: string; lessonDone?: boolean; current?: string; hinted?: string;
+  matchId?: string; finishedGame?: string; lessonDone?: boolean; lines?: number; current?: string; hinted?: string;
   study?: string; selection?: import("./record.ts").TimeControl;
 };
 

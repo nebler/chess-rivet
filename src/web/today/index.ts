@@ -6,6 +6,7 @@ import { ownerJson, type Credentials, type GameReview, type ImportProgress } fro
 import { el, link } from "../games/dom.ts";
 import { gameUrl } from "../games/routes.ts";
 import { practiceUrl } from "../practice.ts";
+import { learnUrl } from "../puzzles/line-lesson.ts";
 import { chosenTimeControl, saveTimeControl, type TimeControl } from "../time-control.ts";
 import { uiButton, uiLinkButton } from "../ui/button.ts";
 import { errorState, loadingState } from "../ui/state.ts";
@@ -52,6 +53,8 @@ function lookBack(credentials: Credentials, gameId: string) {
   return host;
 }
 
+/** The name of the opening is enough here. Its variation comes with the board. */
+const lineText = ([line, ...more]: TodayPlan["lines"]) => line!.name.split(":")[0] + (more.length ? ` and ${more.length} more` : "");
 const short = (): Session["blocks"] => [{ phase: "queue", duration: 10 * minute }];
 
 export async function mountToday(root: HTMLElement, credentials: Credentials) {
@@ -107,6 +110,19 @@ export async function mountToday(root: HTMLElement, credentials: Credentials) {
           if (!plan.lesson) { redistribute(s); controller.next(); break; }
           void duePosition(ctx, plan.lesson).catch(failed);
           break;
+        case "line": {
+          const [line] = plan.lines;
+          // Played on the Openings page since, or finished before the player came back.
+          if (!line) { redistribute(s); controller.next(); break; }
+          const url = learnUrl(line.moves, line.color, true);
+          if (!resumed) { location.assign(url); break; }
+          const { frame } = position(new Chess().fen()), prompt = el("div", el("small", "Opening line"), el("h2", line.name), uiLinkButton("Play it from memory", url, "primary"));
+          prompt.className = "today-prompt";
+          const layout = el("section", frame.el, prompt);
+          layout.className = "today-exercise";
+          root.replaceChildren(layout);
+          break;
+        }
         case "play": {
           // The game ended on its own page and the player came back without pressing Wrap up.
           if (s.finishedGame) { controller.next(); break; }
@@ -200,9 +216,9 @@ export async function mountToday(root: HTMLElement, credentials: Credentials) {
     if (root.isConnected && !book.session) home();
   }
   function home() {
-    if (!first && !plan.queue.length && !plan.lesson) { void empty(); return; }
+    if (!first && !plan.queue.length && !plan.lesson && !plan.lines.length) { void empty(); return; }
     const { step } = ladderOf(book, plan.warm.rating);
-    const blocks = schedule({ warm: first ? warmMinutes(step) : 0, queue: !!plan.queue.length, loss: !!plan.lesson });
+    const blocks = schedule({ warm: first ? warmMinutes(step) : 0, queue: !!plan.queue.length, loss: !!plan.lesson, line: !!plan.lines.length });
     const { frame } = first ? questionBoard(first) : position(plan.lesson?.fen ?? new Chess().fen());
     frame.el.inert = true;
     frame.el.setAttribute("aria-hidden", "true");
@@ -216,7 +232,7 @@ export async function mountToday(root: HTMLElement, credentials: Credentials) {
     steps.setAttribute("aria-label", "Today’s session");
     for (const b of blocks) {
       const extra = b.phase === "queue" ? (plan.due ? "Back again, and new ones" : "Find a better move") : b.phase === "loss" && plan.lesson ? "vs " + plan.lesson.opponent
-        : b.phase === "warm" ? stepText(step) : "A full game";
+        : b.phase === "warm" ? stepText(step) : b.phase === "line" ? lineText(plan.lines) : "A full game";
       steps.append(el("li", el("strong", names[b.phase]), el("span", extra), el("span", b.duration / minute + " min")));
     }
     const picker = timePicker(plan.kinds, plan.selection, value => {

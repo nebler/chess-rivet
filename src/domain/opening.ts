@@ -105,3 +105,9 @@ export interface OpeningPosition {
    */
   human: { level: number; moves: { uci: string; san: string; share: number; eval: number | null }[] }[];
 }
+
+/** A line played from memory: right at once in every move, or not. `stop`: it need not come back any more. */
+export interface LineResult { moves: string[]; color: Color; clean?: boolean; stop?: boolean }
+/** An opening line that comes back. `at` is when, `due` that it can be played now. */
+export interface LearnedLine { moves: string[]; color: Color; name: string; at: number; due: boolean }
+export interface LearnedLines { lines: LearnedLine[] }

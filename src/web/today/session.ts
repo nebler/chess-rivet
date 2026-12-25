@@ -19,6 +19,9 @@ export function clockText(ms: number) {
 /** A game to practise an opening. It is played next to the session, not as its last step. */
 const extraGame = () => new URLSearchParams(location.search).has("opening");
 
+/** An opening line, asked from memory or shown. */
+const onLine = () => location.pathname === "/drills" && new URLSearchParams(location.search).has("learn");
+
 /** Save remaining active time, not a deadline. Time away from the tab costs nothing. */
 export function sessionBar(player: string, book: RecordBook, onChange?: () => void) {
   const s = book.session!;
@@ -38,7 +41,7 @@ export function sessionBar(player: string, book: RecordBook, onChange?: () => vo
   main.before(bar);
   const other = !onChange;
   // The clock belongs to the step's own page. Looking something up elsewhere costs no time and never throws you out.
-  const away = other && !(location.pathname === "/rematch" && !extraGame() && ["play", "loss"].includes(phase(s)!));
+  const away = other && !(phase(s) === "line" ? onLine() : location.pathname === "/rematch" && !extraGame() && ["play", "loss"].includes(phase(s)!));
   // The game or replay on this page is over: its last position stays until the player moves on.
   let ended = false;
   // The time of this step is up. The board on screen stays until the player is done with it.
@@ -55,8 +58,8 @@ export function sessionBar(player: string, book: RecordBook, onChange?: () => vo
     }
     if (other) name.setAttribute("aria-label", names[step] + " · Back to Today");
     if (ended) {
-      bar.replaceChildren(el("strong", step === "loss" ? "Replay over" : "Game over"),
-        uiButton(step === "loss" ? "Next" : "Wrap up", next, "primary"));
+      bar.replaceChildren(el("strong", step === "loss" ? "Replay over" : step === "line" ? "Line done" : "Game over"),
+        uiButton(step === "play" ? "Wrap up" : "Next step", next, "primary"));
       return;
     }
     if (!other && !s.left) {
@@ -81,8 +84,8 @@ export function sessionBar(player: string, book: RecordBook, onChange?: () => vo
   }
   function next() {
     if (!phase(s)) return;
-    // A loss that was solved quickly leaves its time to the game.
-    if (phase(s) === "loss" && s.lessonDone) redistribute(s);
+    // A loss that was solved quickly, or a line that was known, leaves its time to the game.
+    if (phase(s) === "loss" && s.lessonDone || phase(s) === "line" && s.lines) redistribute(s);
     advance(s);
     last = performance.now();
     main.inert = false;
@@ -122,7 +125,7 @@ export function sessionBar(player: string, book: RecordBook, onChange?: () => vo
       if (clock.textContent !== "0:00") { paint(); save(); }
       skip.textContent = phase(s) === "play" ? "Wrap up" : "Next step";
       clock.textContent = "0:00";
-      total.textContent = "Finish your game";
+      total.textContent = phase(s) === "line" ? "Finish this line" : "Finish your game";
       return;
     }
     paint();
@@ -160,6 +163,12 @@ export async function resumeSessionBar(credentials: Credentials) {
     try { sessionStorage.setItem("chess-rivet:rematch:" + player, s.matchId); } catch { /* Browser storage disabled. */ }
   }
   const bar = sessionBar(player, book);
+  if (phase(s) === "line") window.addEventListener("today:line-finished", e => {
+    s.lines = (s.lines ?? 0) + 1;
+    markPractice(book);
+    // Another one is due: it is offered on the page.
+    if ((e as CustomEvent<{ left: number }>).detail.left) bar.save(); else bar.end();
+  });
   if (location.pathname !== "/rematch" || extraGame()) return;
   if (phase(s) === "loss" && /^\?study=[\w-]+&line=[012]$/.test(location.search)) {
     s.study = location.pathname + location.search;

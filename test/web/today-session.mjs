@@ -8,6 +8,7 @@ import { Chess } from "chess.js";
 import puppeteer from "puppeteer-core";
 import { captureExchange } from "../../src/domain/threats.ts";
 import { serveDrillWeb } from "../../src/web/serve.ts";
+import { book as openings } from "./openings-fixture.mjs";
 
 const output = process.env.TODAY_OUTPUT ?? "/tmp/chess-rivet-today";
 await mkdir(output, { recursive: true });
@@ -19,10 +20,12 @@ const session = left => ({ blocks, index: 0, left, paused: false, started: Date.
 // One game of the player's own. The warm-up finds its boards in it.
 const sans = "d4 d5 c4 e6 Nc3 Nf6 Bg5 Be7 e3 O-O Nf3 Nbd7 Rc1 c6 Bd3 dxc4 Bxc4 Nd5 Bxe7 Qxe7 O-O Nxc3 Rxc3 e5 dxe5 Nxe5 Nxe5 Qxe5 f4 Qe4 Qe2 Bf5 Bd3 Qd5 e4 Qd4+ Kh1 Rfe8 Rc4 Qd7 exf5 Rxe2 Bxe2 Re8 Bf3 Qd2".split(" ");
 const warm = { games: ["white", "black"].map(color => ({ color, sans })), avoid: [], rating: 1300 };
-const plan = { pending: false, selection: "blitz", kinds: ["blitz"], player: "fixture", warm, queue: [], lesson: null, cue: "hangingPiece",
+const plan = { pending: false, selection: "blitz", kinds: ["blitz"], player: "fixture", warm, queue: [], lesson: null, lines: [], cue: "hangingPiece",
   // The knight on c3 is under attack. Kf2 leaves it there.
   habit: { games: 3, of: 10, example: { gameId: "g", ply: 14, fen: "4k3/8/8/8/1b6/2N5/8/4K3 w - - 0 8", san: "Kf2", line: ["Bxc3"], moveNumber: 8, opponent: "rival", clear: 2 } }, due: 0, active: [],
   recent: { count: 0 }, ownPractice: null };
+// An opening line that comes back today.
+const line = { moves: ["e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "f8c5", "c2c3"], color: "white", name: "Italian Game: Classical Variation", at: Date.now() - 1000, due: true };
 let book, match;
 const reset = left => {
   book = { writer: "fixture", sequence: 1, base: "", value: { days: [], session: session(left) } };
@@ -34,12 +37,17 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost"), path = url.pathname.slice(api.length);
   const send = (value, status = 200) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
   if (req.method === "GET" && await serveDrillWeb(url.pathname === "/today" ? "/" : url.pathname, res)) return;
+  if (url.pathname.startsWith("/api/openings")) { const reply = openings(url); return reply ? send(reply) : send({}, 404); }
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   const input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null;
   if (path === "/today/state") {
     if (input?.book) book = input.book;
     return send({ book });
+  }
+  if (path === "/openings/lines") {
+    if (input) plan.lines = [];
+    return send({ lines: input ? [{ ...line, due: false, at: Date.now() + 3 * 86_400_000 }] : plan.lines });
   }
   if (path === "/today") return send(plan);
   if (path === "/matches/m1/resign") {
@@ -134,6 +142,32 @@ try {
     reset(1500);
     await page.evaluate(() => localStorage.clear());
 
+    // An opening line that comes back is a step of its own, on the page where lines are played.
+    plan.lines = [line];
+    reset(120 * 1000);
+    book.value.session.blocks = [{ phase: "line", duration: 3 * minute }, ...blocks];
+    delete book.value.session.matchId;
+    await page.goto(origin + "/today");
+    await page.waitForFunction(() => document.querySelector(".today-prompt h2")?.textContent === "Italian Game: Classical Variation");
+    await shot("line");
+    await Promise.all([page.waitForNavigation(), page.click(".today-prompt a")]);
+    await page.waitForSelector(".today-bar time");
+    assert.match(await text(".today-bar"), /^Opening line/);
+    for (const uci of ["e2e4", "g1f3", "f1c4", "c2c3"]) {
+      await page.waitForFunction(() => document.querySelector(".line-prompt h2")?.textContent === "What do you play?" && document.querySelector(".personal-board .an-key"));
+      for (const square of [uci.slice(0, 2), uci.slice(2)]) { await page.focus(`.personal-board .an-key[data-square="${square}"]`); await page.keyboard.press("Enter"); }
+      await page.waitForFunction(() => document.querySelector(".line-prompt h2")?.textContent !== "What do you play?");
+    }
+    await page.waitForFunction(() => document.querySelector(".today-bar strong")?.textContent === "Line done");
+    assert.match(await text(".line-prompt"), /comes back in 3 days/);
+    await shot("line-done");
+    await (await button("Next step")).click();
+    await page.waitForFunction(() => location.pathname === "/rematch");
+    assert.equal(book.value.session.lines, 1);
+    await page.goto(origin + "/progress");
+    reset(1500);
+    await page.evaluate(() => localStorage.clear());
+
     // The game ends: its last position stays until the player moves on.
     await page.evaluate(() => sessionStorage.setItem("chess-rivet:rematch:fixture", "m1"));
     await page.goto(origin + "/rematch");
@@ -173,3 +207,5 @@ try {
   server.closeAllConnections();
   server.close();
 }
+// A timer of the browser library would keep the process open for minutes.
+process.exit(0);

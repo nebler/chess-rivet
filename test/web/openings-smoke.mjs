@@ -16,6 +16,10 @@ const chrome = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Conte
 let answer = report, asked = [], chances = [];
 /** The book of all openings: how long it takes, and whether it is there at all. */
 let slow = 0, away = false;
+/** Learned lines that come back, and what the page saved about them. */
+const DAY = 86_400_000;
+const line = (moves, color, name, wait) => ({ moves: moves.split("."), color, name, at: Date.now() + wait * DAY, due: wait <= 0 });
+let learned = [], savedLines = [];
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
   const json = (value, status = 200) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
@@ -28,6 +32,16 @@ const server = createServer(async (req, res) => {
     asked.push(url.searchParams.get("selection"));
     const next = Array.isArray(answer) ? answer.length > 1 ? answer.shift() : answer[0] : answer;
     return next === "down" ? json({}, 500) : json(next);
+  }
+  if (url.pathname.endsWith("/openings/lines")) {
+    if (req.method === "POST") {
+      let body = ""; for await (const part of req) body += part;
+      const result = JSON.parse(body), key = result.moves.join(".");
+      savedLines.push(result);
+      learned = result.stop ? learned.filter(l => l.moves.join(".") !== key)
+        : learned.map(l => l.moves.join(".") === key ? { ...l, due: false, at: Date.now() + (result.clean ? 3 : 1) * DAY } : l);
+    }
+    return json({ lines: learned });
   }
   if (url.pathname.endsWith("/analysis/review/games")) return json(games);
   if (url.pathname.endsWith("/analysis/review/explore")) {
@@ -200,6 +214,52 @@ try {
     assert.match(await text(".lib-index"), /Grob Opening 1\. g4 risky/);
     await shot("library");
     await library({ page, phone, text, shot, still, errors });
+
+    // Lines played from memory come back: due ones first, above everything else.
+    answer = report;
+    savedLines = [];
+    const italian = "e2e4.e7e5.g1f3.b8c6.f1c4.f8c5.c2c3.g8f6", caro = "e2e4.c7c6.d2d4.d7d5.b1c3.d5e4.c3e4.c8f5";
+    learned = [line(italian, "white", "Italian Game: Classical Variation, Giuoco Pianissimo", -1), line(caro, "black", "Caro-Kann Defense: Classical Variation", 0),
+      line("d2d4.g8f6", "black", "Indian Defense", 0), line("c2c4", "white", "English Opening", 3)];
+    await still(true);
+    await page.goto(origin + path);
+    await page.waitForSelector(".op-again-row");
+    await page.waitForSelector(".op-focus");
+    assert.equal(await text(".op-page > :first-child h2"), "3 lines come back today");
+    assert.equal(await text(".op-again > .op-note"), "Later: English Opening in 3 days.");
+    await shot("openings-again");
+    await page.$$eval(".op-again-row button", all => all.at(-1).click());
+    await page.waitForFunction(() => document.querySelectorAll(".op-again-row").length === 2);
+    assert.deepEqual(savedLines, [{ moves: ["d2d4", "g8f6"], color: "black", stop: true }]);
+    const heading = words => page.waitForFunction(words => document.querySelector(".line-prompt h2")?.textContent.startsWith(words), { timeout: 15000 }, words);
+    const from = async (...moves) => {
+      for (const uci of moves) {
+        await page.waitForFunction(() => document.querySelector(".line-prompt h2")?.textContent === "What do you play?" && document.querySelector(".personal-board .an-key"), { timeout: 15000 });
+        for (const square of [uci.slice(0, 2), uci.slice(2)]) { await page.focus(`.personal-board .an-key[data-square="${square}"]`); await page.keyboard.press("Enter"); }
+        await page.waitForFunction(() => document.querySelector(".line-prompt h2")?.textContent !== "What do you play?");
+      }
+    };
+    await Promise.all([page.waitForNavigation(), page.click(".op-again-row a")]);
+    assert.equal(new URL(page.url()).search, `?learn=${italian}&color=white&again=1`);
+    await from("e2e4", "g1f3", "f1c4", "c2c3");
+    await heading("You know all 4 moves");
+    await page.waitForFunction(() => document.querySelector(".line-prompt h2 + p").textContent.endsWith("This line comes back in 3 days."));
+    assert.deepEqual(savedLines.at(-1), { moves: italian.split("."), color: "white", clean: true });
+    assert.deepEqual(await page.$eval(".line-actions a", a => [a.textContent, a.classList.contains("button-primary")]), ["Next line: Caro-Kann Defense: Classical Variation", true]);
+    assert.equal(await page.$$eval(".line-actions .button-primary", all => all.length), 1, "one way to go on");
+    await shot("openings-again-known");
+    // With a hint it was not from memory, so it is back tomorrow.
+    await Promise.all([page.waitForNavigation(), page.click(".line-actions a")]);
+    await page.waitForFunction(() => document.querySelector(".line-actions button")?.textContent === "Show hint");
+    await page.click(".line-actions button");
+    await from("c7c6", "d7d5", "d5e4", "c8f5");
+    await heading("3 of 4 from memory");
+    await page.waitForFunction(() => document.querySelector(".line-prompt h2 + p").textContent.endsWith("This line comes back tomorrow."));
+    assert.equal(savedLines.at(-1).clean, false);
+    await page.goto(origin + path);
+    await page.waitForSelector(".op-again > .op-note");
+    assert.match(await text(".op-again"), /^Coming back: .*Caro-Kann Defense: Classical Variation tomorrow/);
+    learned = [];
 
     if (phone) {
       answer = report;

@@ -25,7 +25,7 @@ export interface RecordBook {
 export function finish(book: RecordBook, now = Date.now()) {
   const s = book.session;
   delete book.session;
-  if (!s || !(s.warmDone || s.solved || s.missed || s.finishedGame || s.lessonDone)) return;
+  if (!s || !(s.warmDone || s.solved || s.missed || s.finishedGame || s.lessonDone || s.lines)) return;
   // Training more on the same day adds to that day.
   const before = book.last && book.since !== undefined && day(book.since) === day(s.started) ? book.last
     : { solved: 0, missed: 0, warmRight: 0, warmDone: 0 };
@@ -73,6 +73,7 @@ export function validBook(book: RecordBook) {
     Array.isArray(s.attempted) && s.attempted.every(id) &&
     [s.current,s.hinted,s.matchId,s.finishedGame].every(v => v === undefined || id(v)) &&
     (s.study === undefined || (id(s.study) && /^\/rematch\?study=[\w-]+&line=[012]$/.test(s.study))) &&
+    (s.lines === undefined || count(s.lines)) &&
     (s.lessonDone === undefined || typeof s.lessonDone === "boolean") &&
     (s.selection === undefined || isTimeControl(s.selection));
 }
