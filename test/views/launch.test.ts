@@ -77,7 +77,7 @@ describe("owner launch views", () => {
     } as unknown as Client<ChessRegistry>;
     return { client, getReview };
   };
-  const link = 'href="/analysis?game=chesscom%3Alive%2F123&amp;view=moment&amp;ply=34&amp;hash=revision"';
+  const link = 'href="/games?game=chesscom%3Alive%2F123&amp;ply=34"';
 
   it("shows the first plan with its own example and never gives away a move the player missed", async () => {
     const missed = {
@@ -126,7 +126,7 @@ describe("owner launch views", () => {
     const html = await renderNemesis(client, "player");
     expect(html).toContain("It likes to replay the early moves from your King’s Pawn games as white.");
     expect(html).toContain('data-color="white" data-move="1" data-threat=""');
-    expect(html).toContain("ply=0&amp;hash=revision");
+    expect(html).toContain("&amp;ply=0");
   });
 
   it("shows the latest game's stored events and move, pairing the account poll by import time", async () => {

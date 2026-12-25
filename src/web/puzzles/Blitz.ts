@@ -5,7 +5,7 @@ import { playSound } from "../boardTools.ts";
 import { blitzTurn, moveSeconds } from "../../puzzles/blitz-clock.ts";
 import { blitzRatings, startOf } from "../../puzzles/skill.ts";
 import { LEVEL_FROM } from "../../domain/level.ts";
-import { reportUrl } from "../games/copy.ts";
+import { gameUrl } from "../games/routes.ts";
 import { ownerJson, PATIENCE_MS, puzzleUnavailable, type Credentials } from "../games/api.ts";
 import { Stage, wait, pieceImage, type MoveRef } from "../analysis/shared/stage.ts";
 import { PIECE } from "../moveCaption.ts";
@@ -41,15 +41,8 @@ function sourceNote(puzzle: BlitzPuzzle) {
 type OwnPuzzle = Extract<BlitzPuzzle, { source: "own" }>;
 
 function reviewLink(puzzle: OwnPuzzle) {
-  if (puzzle.outcome !== "loss") {
-    const link = node("a", "review-link", vocab.mistakes);
-    link.href = `${reportUrl(puzzle.gameId)}#ply-${puzzle.ply}`;
-    return link;
-  }
-  const link = node("a", "review-link", vocab.lesson);
-  link.href = "/analysis?" + new URLSearchParams({
-    game: puzzle.gameId, view: "moment", hash: puzzle.pgnHash, ply: String(puzzle.ply),
-  });
+  const link = node("a", "review-link", "See the game");
+  link.href = gameUrl(puzzle.gameId, puzzle.ply);
   return link;
 }
 

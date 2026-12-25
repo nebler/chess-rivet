@@ -142,10 +142,10 @@ function parseFile<T>(content: string | null): T | null {
   catch { return null; }
 }
 
-type Example = { chess: Chess; color: Color; gameId: string; ply: number; hash: string; moveNumber: number; arrow?: string; caption?: string };
+type Example = { chess: Chess; color: Color; gameId: string; ply: number; moveNumber: number; arrow?: string; caption?: string };
 
-function analysisLink(gameId: string, ply: number, hash: string): string {
-  return `/analysis?game=${encodeURIComponent(gameId)}&amp;view=moment&amp;ply=${ply}&amp;hash=${encodeURIComponent(hash)}`;
+function gameLink(gameId: string, ply: number): string {
+  return `/games?game=${encodeURIComponent(gameId)}&amp;ply=${ply}`;
 }
 
 const pieceName = { p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king" };
@@ -184,8 +184,8 @@ const captionFor = ({ chess, color, arrow }: Pick<Example, "chess" | "arrow" | "
   arrow && chess.turn() !== color[0] ? replyText(chess, arrow, key) : missedQuestion[key] ?? "";
 
 /** The position the Nemesis page shows before a game. It reads the data attributes and draws its own board. */
-function exampleLink({ chess, color, gameId, moveNumber, arrow, ply, hash, caption = "" }: Example): string {
-  return `<a data-nemesis-example data-fen="${escapeHtml(chess.fen())}" data-color="${color}" data-move="${moveNumber}" data-threat="${arrow && chess.turn() !== color[0] ? arrow : ""}" href="${analysisLink(gameId, ply, hash)}">${escapeHtml(caption)}</a>`;
+function exampleLink({ chess, color, gameId, moveNumber, arrow, ply, caption = "" }: Example): string {
+  return `<a data-nemesis-example data-fen="${escapeHtml(chess.fen())}" data-color="${color}" data-move="${moveNumber}" data-threat="${arrow && chess.turn() !== color[0] ? arrow : ""}" href="${gameLink(gameId, ply)}">${escapeHtml(caption)}</a>`;
 }
 
 function examplePosition(moment: MomentRecord, key: Exploit): Pick<Example, "chess" | "arrow"> | null {
@@ -216,7 +216,7 @@ function openingPosition(game: GameRecord, opening: OpeningTarget): Example | nu
     const side = game.color === "white" ? "w" : "b";
     const ply = last.color === side ? index : moves[index + 1] ? index + 1 : index - 1;
     if (ply < 0) return null;
-    return { chess: new Chess(last.after), ply, hash: game.pgnHash, color: game.color, gameId: game.gameId,
+    return { chess: new Chess(last.after), ply, color: game.color, gameId: game.gameId,
       moveNumber: Number(moves[ply]!.before.split(" ")[5]) };
   } catch { return null; }
 }
@@ -285,7 +285,7 @@ export async function renderNemesis(client: Client<ChessRegistry>, player: strin
           (moment.kind === "allowed-mate" || (moment.evidence?.mateAfter ?? 0) < 0)) continue;
         const position = examplePosition(moment, key);
         if (!position) continue;
-        const example = { ...position, gameId, ply: moment.ply, hash: review.game.pgnHash, color: review.game.color,
+        const example = { ...position, gameId, ply: moment.ply, color: review.game.color,
           moveNumber: moment.moveNumber, caption: captionFor({ ...position, color: review.game.color }, key) };
         // The best example is one its lesson can practice: there the mistake really cost something.
         if (isTrainableMoment(moment)) return example;

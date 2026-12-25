@@ -1,4 +1,4 @@
-/* === Analysis: the shared board, the guided replay, and the few type styles every view uses. ===
+/* === The shared board, and the few type styles the page about losses uses. ===
    Motion here moves only translate, scale, rotate, opacity and clip-path. */
 
 /* ---------- The board ---------- */
@@ -35,13 +35,13 @@
 .an-coord.file { display: grid; place-items: end; padding: 0 .7cqw .6cqw 0; }
 .an-coord.rank { padding: .6cqw 0 0 .7cqw; }
 /* Keep edge labels readable beside a queen's crown and over square highlights. */
-:is(.an-film, .story) .an-coord {
+.story .an-coord {
   paint-order: stroke fill;
   -webkit-text-stroke: 2px var(--board-light);
 }
-:is(.an-film, .story) .an-coord.on-dark { -webkit-text-stroke-color: var(--board-dark); }
-:is(.an-film, .story) .an-coord.rank { padding: .2cqw 0 0 .32cqw; }
-:is(.an-film, .story) .an-coord.file { padding: 0 max(2px, .4cqw) max(2px, .4cqw) 0; }
+.story .an-coord.on-dark { -webkit-text-stroke-color: var(--board-dark); }
+.story .an-coord.rank { padding: .2cqw 0 0 .32cqw; }
+.story .an-coord.file { padding: 0 max(2px, .4cqw) max(2px, .4cqw) 0; }
 
 .rv-board .an-coord {
   font-size: clamp(9px, 2.2cqw, 14px); paint-order: stroke fill;
@@ -56,7 +56,6 @@
 .an-arrows .t-played { opacity: .9; }
 .an-arrows .t-good { fill: var(--arrow-best); }
 .an-arrows .t-threat { fill: var(--arrow-reply); }
-.an-stage.is-inspecting .an-arrows .an-pressure-mark { visibility: visible; }
 @media (prefers-reduced-motion: no-preference) {
   .an-arrows path {
     transition: opacity 180ms var(--ease-out);
@@ -93,30 +92,15 @@
   @starting-style { opacity: 0; }
 }
 
-/* Keep the board and controls aligned while the position changes. */
-.an-film {
-  --board-size: min(520px, max(260px, 100dvh - 220px));
-  display: grid; grid-template-columns: minmax(0, var(--board-size)) minmax(0, 400px);
-  gap: clamp(24px, 4vw, 56px); align-items: start; scroll-margin-top: 16px;
-}
-.an-film-board { width: min(100%, var(--board-size)); justify-self: center; }
-.an-film-side { display: grid; gap: 16px; align-content: start; min-width: 0; }
 /* ---------- Type shared by the views ---------- */
 .an-head { margin: 0 0 36px; max-width: 22ch; font-size: var(--t-title); line-height: 1.08; letter-spacing: -.025em; font-weight: var(--w-bold); text-wrap: balance; }
-.an-rule { margin: 24px 0 0; padding: 16px 0 0; border-top: 1px solid var(--hair); font-size: var(--t-body); font-weight: var(--w-bold); text-wrap: balance; }
-.an-rule small { display: block; margin-bottom: 4px; color: var(--ink-2); font-size: var(--t-small); font-weight: var(--w-medium); }
-.an-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 24px; }
 .an-note { margin: 0; color: var(--ink-2); font-size: var(--t-ui); }
 .an-loading { display: grid; gap: 10px; max-width: 320px; color: var(--ink-2); font-size: var(--t-ui); }
 .an-loading i { display: block; height: 3px; border-radius: var(--r); background: var(--ink); transform-origin: 0 50%; transition: transform 400ms var(--ease-out); }
 .an-loading span { display: block; height: 3px; border-radius: var(--r); background: var(--hair); overflow: hidden; }
 
 @media (max-width: 860px) {
-  .an-film { grid-template-columns: minmax(0, 1fr); gap: 8px; max-width: 520px; margin-inline: auto; }
-  .an-film-side { display: contents; }
-  .an-film-lead { order: -3; }
   .an-head { margin-bottom: 18px; }
-  .an-rule { font-size: var(--t-body); }
 }
 
 .an-mate-shade { background: color-mix(in srgb, var(--mistake) 40%, transparent); }

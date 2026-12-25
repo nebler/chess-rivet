@@ -90,7 +90,7 @@ function readPlan(html: string): PlanPreview {
     weakness: plan?.textContent ?? "",
     symbol: plan?.dataset.symbol || "mistake",
     counter: doc.querySelector("[data-nemesis-counter]")?.textContent ?? "",
-    example: fen && move && href?.startsWith("/analysis?")
+    example: fen && move && href?.startsWith("/games?")
       ? { fen, flipped: color === "black", move, href, caption: link?.textContent ?? "", arrow: threat ?? "" } : null,
   };
 }

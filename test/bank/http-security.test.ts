@@ -85,7 +85,7 @@ describe("a server that strangers can reach", () => {
       expect(searchable(fen)).toBeNull();
       for (const [path, body] of [
         ["drills/line", { fen }], ["drills/blitz/check", { fen, solution: "e1d1", move: "e1d1" }],
-        ["matches", { initialFen: fen }], ["analysis/moment/try", { fen, uci: "e1d1", owner: "white" }],
+        ["matches", { initialFen: fen }],
       ] as const) {
         const answer = await fetch(`${url}/api/players/anna/${path}`, { method: "POST", headers: bearer, body: JSON.stringify(body) });
         expect([path, answer.status]).toEqual([path, 400]);

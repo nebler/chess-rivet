@@ -48,9 +48,3 @@ export function historyOffset() {
 export function historyUrl(offset: number, gameId?: string) {
   return `/games${offset ? `?offset=${offset}` : ""}#${gameId ? `game-${encodeURIComponent(gameId)}` : "recent-games"}`;
 }
-
-export function reportUrl(gameId: string, offset = 0) {
-  const query = new URLSearchParams({ gameId });
-  if (offset) query.set("offset", String(offset));
-  return `/timeline?${query}`;
-}

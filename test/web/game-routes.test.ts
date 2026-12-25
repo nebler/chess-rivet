@@ -15,6 +15,13 @@ it("keeps the game and zero-based ply across old timeline and review links", () 
   expect(route("/nemesis")).toBe("/rematch");
 });
 
+it("opens the review for an old lesson address and keeps the page about all losses", () => {
+  expect(route("/analysis?view=moment&game=chesscom%3Alive%2F101&ply=12&hash=abc")).toBe(gameUrl(game, 12));
+  expect(route("/analysis?game=chesscom%3Alive%2F101")).toBe(gameUrl(game));
+  expect(route("/analysis")).toBe("/games");
+  expect(route("/analysis?view=streak")).toBe("/analysis?view=streak");
+});
+
 it("returns to the same board state and offers a distinct next mistake only for this game and ply", () => {
   const params = new URLSearchParams({ game, ply: "28", position: "played", nextPly: "0" });
   expect(practiceReturn(game, 28, params)).toEqual({ back: gameUrl(game, 28, true), next: gameUrl(game, 0) });

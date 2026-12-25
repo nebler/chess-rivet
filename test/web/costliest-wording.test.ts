@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { costliestMove, costliestNote, noMistakesFound, noTurningPoint, smallCost, vocab } from "../../src/web/vocab.ts";
+import { costliestMove, noTurningPoint, smallCost, vocab } from "../../src/web/vocab.ts";
 import { withoutUnprovenSlips } from "../../src/server/analysis/lesson-fact.ts";
 import type { GameSheet } from "../../src/domain/game-sheet.ts";
 import type { MomentRecord } from "../../src/domain/types.ts";
@@ -13,10 +13,7 @@ import type { MomentRecord } from "../../src/domain/types.ts";
 it("says a game has no turning point and that this is the costliest move, never that no mistake was found", () => {
   expect(noTurningPoint).toBe(`No ${vocab.turningPoint.toLowerCase()} in this game.`);
   expect(costliestMove).toBe("This is your costliest move.");
-  expect(costliestNote).toBe("No turning point in this game. This is your costliest move.");
-  for (const text of [noTurningPoint, costliestMove, costliestNote, noMistakesFound]) expect(text).not.toMatch(/confirmed|ungraded|·|→/i);
-  // Only a game with no counted move at all says so.
-  expect(noMistakesFound).toBe("No mistakes found in this game.");
+  for (const text of [noTurningPoint, costliestMove]) expect(text).not.toMatch(/confirmed|ungraded|·|→/i);
 });
 
 it("gives an uncounted move its two numbers in plain words, and only says it cost something when it did", () => {

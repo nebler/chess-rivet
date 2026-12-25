@@ -71,43 +71,14 @@ try{for(const [w,h] of vps) for (const scheme of ["light","dark"]) {
   await noSideScroll("the review");
   await p.screenshot({path:`${out}/2-review-${tag}.png`});
 
+  // Once the answer is known, the position can be held against Nemesis.
+  const from = await p.evaluate(() => { const all = [...document.querySelectorAll(".rv-caption button")];
+    all.find(b => b.textContent === "Show better move")?.click();
+    return [...document.querySelectorAll(".rv-actions .study-action button")].map(b => b.textContent); });
+  assert.deepEqual(from, ["Play Nemesis from here"]);
   await p.goto(origin + "/analysis?view=moment&game=review&ply=44&hash=sample");
-  await p.waitForSelector(".an-lesson"); await p.evaluate(() => document.fonts.ready);
-  assert.match(await p.$eval(".an-head", n => n.innerText), /g4/);
-  assert.match(await p.$eval(".an-step-meta", n => n.innerText), /Move 23 · Blunder · White to move/);
-  assert.match(await p.$eval(".an-losses", s => s.selectedOptions[0].text), /^vs Example · Nov 14/);
-  if (phone) {
-    // Picker, Options and the move jump share one row; the picker keeps most of it.
-    const row = await p.evaluate(() => [".an-losses", ".an-options", ".an-jump summary"].map(sel => document.querySelector(sel).getBoundingClientRect())
-      .map(r => ({ top: Math.round(r.top), width: Math.round(r.width), right: Math.round(r.right) })));
-    assert(row.every(r => Math.abs(r.top - row[0].top) <= 2), `analysis controls on one row at ${tag}: ${JSON.stringify(row)}`);
-    assert(row[0].width >= 180, `loss picker readable at ${tag}: ${JSON.stringify(row)}`);
-    assert(row.every(r => r.right <= w - 15), `controls inside the gutter at ${tag}`);
-    assert.equal(await p.$eval(".an-options", b => b.getAttribute("aria-label") ?? b.textContent), "Options");
-    assert.equal(await p.$eval(".an-jump summary", n => getComputedStyle(n).whiteSpace), "nowrap");
-    assert(await p.$eval(".an-jump summary", n => n.offsetHeight <= 48), "Move jump stays one line");
-    assert(await inView(".an-stage"), `board on screen at ${tag}`);
-    assert(await inView(".an-beats .button-primary"), `next step on screen at ${tag}`);
-  }
-  await noSideScroll("analysis");
-  await p.screenshot({path:`${out}/3-analysis-${tag}.png`});
-  if (phone) {
-    assert(await inView(".an-try-direct"));
-    await p.tap(".an-try-direct");
-    await p.waitForSelector(".an-beats.is-trying");
-    await p.tap(".an-beats button:first-child");
-    await p.tap('[data-square="g4"]');
-    await p.waitForFunction(()=>document.querySelector(".an-pressure")?.innerText.includes("c8"));
-    await p.tap(".an-beats .button-primary");
-    await p.tap(".an-compare-direct");
-    await p.waitForSelector(".an-pair:not([hidden])");
-    await p.tap(".an-jump summary");
-    await p.tap(".an-jump-list button");
-    await p.waitForFunction(()=>document.querySelector(".an-jump summary")?.innerText==="Move 20");
-    await p.goBack();
-    await p.waitForFunction(()=>document.querySelector(".an-jump summary")?.innerText==="Move 23");
-    assert.match(await p.$eval(".an-step-count", n=>n.innerText),/Step 2/);
-  }
+  await p.waitForSelector(".rv-caption");
+  assert.equal(new URL(p.url()).pathname + new URL(p.url()).search, "/games?game=review&ply=44");
   assert.deepEqual(errs, []);
   console.log(`Games journey passed at ${tag}.`);
   await p.close();

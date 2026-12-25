@@ -52,8 +52,6 @@ detail.finding.headline = "You missed Qh4#.";
 const story = { ...move, ...detail.finding, source: "review", practiceId: "new:ply:3", lesson: "missed-tactic",
   cost: detail.cost, focus: detail.focus };
 const analysis = {
-  "moment/scan": { state: "done", owner: game.color, moves: [move], decisivePly: 3 },
-  "moment/at": detail,
   "decided/game": { status: "done", result: { story, plies: [], causes: ["tactic"], decisive: { ply: 4 } } },
   "streak/set": { selection: {}, losses: [game], results: { new: { story, pgnHash: game.pgnHash,
     decisive: { ...move, bestSan: "Qh4#", uci: "b8c6", fen: detail.fenBefore, reply: ["e4"], classification: { cause: "other" } } } } },
@@ -160,7 +158,7 @@ try {
     assert.match(await page.$eval(".rv-play", n => n.innerText), /Bxg4/);
     for (const [path, container] of [
       ["/games?game=new&ply=3", ".rv-caption"], ["/timeline?gameId=new#ply-3", ".rv-caption"], ["/review?game=new", ".rv-caption"],
-      ["/analysis?view=moment", ".an-film-side"], ["/analysis?view=streak", ".an-streak-side"],
+      ["/analysis?view=streak", ".an-streak-side"],
     ]) {
       await page.goto(http.url + path);
       const selector = container + " a.button-primary";
@@ -200,16 +198,6 @@ try {
             await page.keyboard.press("m");
             await page.waitForSelector(selector);
           } else assert.deepEqual(box.between, [], path + " at " + w + " has text between the board and Practice");
-          if (path.endsWith("moment") && await page.$(".an-inspect")) {
-            // Asking who covers a square writes below Practice: the button stays where it was.
-            await page.$eval(".an-inspect", square => square.click());
-            await page.waitForSelector(".an-pressure:not(:empty)");
-            const asked = await page.$eval(selector, a => ({ top: a.getBoundingClientRect().top, bottom: a.getBoundingClientRect().bottom,
-              text: document.querySelector(".an-pressure").getBoundingClientRect().top }));
-            assert(Math.abs(asked.top - box.linkTop) < 1 && asked.text >= asked.bottom - 1,
-              "Inspecting a square must not move Practice at " + w + " " + JSON.stringify({ asked, box }));
-            await page.$eval(".an-inspect", square => square.click());
-          }
           if (w === 375) await page.screenshot({ path: join(output, path.split(/[=/]/).at(-1) + "-" + container.slice(1) + "-375-" + theme + ".png") });
         }
       }

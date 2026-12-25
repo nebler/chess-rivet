@@ -4,7 +4,6 @@ import { mistakeTheme, themeLabel, vocab } from "../vocab.ts";
 import type { PlayerProgress, ThemeRecurrence } from "../../progress/query.ts";
 import { showQueue } from "../practice.ts";
 import { PATIENCE_MS } from "../games/api.ts";
-import { recentAnalysisPractice } from "../analysisPractice.ts";
 import { Stage } from "../analysis/shared/stage.ts";
 import { symbolFor, symbolNode } from "../symbols.ts";
 import { compare, defaultPracticeTheme, groupGames, heroComparisonTheme, MIN_GAMES_PER_SIDE, topTheme } from "./summary.ts";
@@ -307,14 +306,6 @@ function puzzleResults(data: PlayerProgress) {
 }
 
 export async function openProgress(mount: HTMLElement, credentials: Credentials) {
-  // Session-only pointer to a recent Analysis defense; it does not depend on the filters below.
-  const analysis = recentAnalysisPractice(credentials.player, fen => {
-    const board = new Stage(fen.split(" ")[1] === "b" ? "black" : "white");
-    board.set(fen);
-    board.el.setAttribute("aria-hidden", "true");
-    board.el.inert = true;
-    return board.el;
-  });
   const selection = el("select");
   for (const type of ["rapid", "blitz", "bullet", "daily", "rematch"]) {
     selection.add(new Option(type === "rematch" ? vocab.nemesis : sentence(type), type));
@@ -335,7 +326,7 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
   queue.hidden = true;
   // Beside the two tabs, so the answer starts right under the header.
   document.querySelector(".page-heading")!.append(filter);
-  mount.replaceChildren(...analysis ? [analysis] : [], content);
+  mount.replaceChildren(content);
   const open: OpenState = new Map();
   function renderMore(data: PlayerProgress, previous?: string) {
     const more = el("div");

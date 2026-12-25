@@ -13,8 +13,6 @@ export const vocab = {
   review: "Review", // The page with every move, its grade and the graph for the game.
   winChance: "Win chance", // The engine’s estimate of how likely you are to win, as a percentage.
   replay: "Replay", // Watch the moves again on the board.
-  lessons: "Lessons", // Learn from your losses, one at a time or side by side.
-  lesson: "Lesson", // A step-by-step explanation of a move and what you could play instead.
   practice: "Practice", // Try to find a better move yourself.
   practiceThis: "Practice this", // Try this exact position again.
   waiting: "to solve", // Not yet solved without help.
@@ -125,15 +123,12 @@ export function mistakeCounter(moves: GameSummary["moves"], current: number) {
   return `Next mistake ${next + 1} of ${moves.length} · Move ${moves[next]!.moveNumber}`;
 }
 
-export const lessonLink = (move: number) => `${vocab.lesson} · Move ${move}`;
 export const mistakeCount = (n: number) => n ? `${n} ${(n === 1 ? vocab.mistake : vocab.mistakes).toLowerCase()}` : "No mistakes";
 
 // A game without a turning point still opens on a move: the counted mistake that lost the most
 // win chance. Say that plainly. It is a mistake, so never write that none was found or confirmed.
 export const noTurningPoint = `No ${vocab.turningPoint.toLowerCase()} in this game.`;
 export const costliestMove = "This is your costliest move.";
-export const costliestNote = `${noTurningPoint} ${costliestMove}`;
-export const noMistakesFound = "No mistakes found in this game.";
 export const noTurningPoints = `No ${vocab.turningPoint.toLowerCase()}s in these games.`;
 
 /** A move that is not counted as a mistake. Give its two numbers and never call it a lost win. */

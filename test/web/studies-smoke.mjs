@@ -47,9 +47,14 @@ try {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.screenshot({path:join(tmpdir(), "chess-study-"+width+".png"), fullPage:true});
   };
-  await page.goto(url + "/analysis?" + new URLSearchParams({ game: gameId, hash: pgnHash, view:"moment", ply:"7" }));
-  await page.waitForSelector(".an-actions .study-action button");
-  await page.click(".an-actions .study-action button");
+  const study = async origin => {
+    const response = await fetch(url + "/api/players/student/studies", {
+      method: "POST", headers: { authorization: "Bearer test-owner-token", "content-type": "application/json" }, body: JSON.stringify(origin),
+    });
+    assert(response.ok, "create a study from " + origin.gameId);
+    return url + "/rematch?study=" + (await response.json()).id + "&line=0";
+  };
+  await page.goto(await study({ gameId, pgnHash, ply: 7 }));
   await page.waitForSelector(".study-nav a");
   assert.equal(new URL(await page.$eval(".study-nav a", a => a.href)).pathname, "/games");
   await move("f6","g8");
@@ -90,12 +95,7 @@ try {
     result: "loss", termination: "resigned", rated: false, timeControl: "-", timeClass: null,
     playedAt: 124, myRating: 1300, opponentRating: 1450, opponent: "Nemesis", opening: "", url: "",
   }, "test-internal");
-  await page.goto(url + "/analysis?" + new URLSearchParams({ game: "rematch:old-fork", hash: oldHash, view:"moment", ply:"0" }));
-  // At phone widths the play-from-here action lives inside the lesson tools.
-  await page.waitForSelector(".an-more > summary", { visible: true });
-  await page.click(".an-more > summary");
-  await page.waitForSelector(".an-actions .study-action button", { visible: true });
-  await page.click(".an-actions .study-action button");
+  await page.goto(await study({ gameId: "rematch:old-fork", pgnHash: oldHash, ply: 0 }));
   await move("f1", "d3");
   await page.waitForSelector(".lab-nemesis-offer > button");
   await page.waitForSelector(".bd.playable");
@@ -127,13 +127,7 @@ try {
       result, termination: result === "draw" ? "agreed" : "resigned", rated: false, timeControl: "-", timeClass: null,
       playedAt: 125, myRating: 1300, opponentRating: 1450, opponent: "Nemesis", opening: "", url: "",
     }, "test-internal");
-    const response = await fetch(url + "/api/players/student/studies", {
-      method: "POST", headers: { authorization: "Bearer test-owner-token", "content-type": "application/json" },
-      body: JSON.stringify({gameId: id, pgnHash, ply: 7}),
-    });
-    assert(response.ok, "create a study from the " + result);
-    const study = await response.json();
-    await page.goto(url + "/rematch?study=" + study.id + "&line=0");
+    await page.goto(await study({ gameId: id, pgnHash, ply: 7 }));
     await page.waitForSelector(".study-nav a");
     const target = url + "/games?" + new URLSearchParams({game: id, ply: "7"});
     assert.equal(await page.$eval(".study-nav a", a => a.href), target);

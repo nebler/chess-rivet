@@ -21,6 +21,7 @@ import { positionUrl } from "../openings/words.ts";
 import { firstPly, thrownAway } from "./first.ts";
 import { explain, teaser, threat, type Explained } from "./why.ts";
 import { mistakeStory, quietStory, type Beat } from "../marks/story.ts";
+import { takeTurn } from "../rematch/studies.ts";
 import { levelOf } from "../../domain/level.ts";
 import { storyPlayer } from "../marks/player.ts";
 
@@ -554,8 +555,10 @@ export function gameView(body: HTMLElement, data: GameRecord | GameReviewResult,
       }, "quiet"));
     }
     if (!new Chess(stage.fen).isGameOver()) more.append(tryMove);
+    // The answer is known: now hold the position against somebody.
+    if (saved && rank >= 0 && !conceal) more.append(takeTurn(credentials, { gameId: game.gameId, pgnHash: saved.game.pgnHash, ply: current }, "Play Nemesis from here"));
     // Nothing left to look at: the next thing is a game.
-    if (report && !conceal && !lost && !moments.some(ply => ply > current)) more.append(uiLinkButton(game.gameId.startsWith("rematch:") ? "Play Nemesis again" : "Play Nemesis", "/rematch", "quiet"));
+    if (report && !conceal && !lost && !moments.some(ply => ply > current)) more.append(uiLinkButton("New game vs Nemesis", "/rematch", "quiet"));
     if (more.childElementCount) description.append(more);
     text.replaceChildren(description);
     previous.disabled = current === -1;

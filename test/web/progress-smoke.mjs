@@ -94,25 +94,8 @@ try {
       await page.waitForFunction(() => !document.querySelector(".progress-page > [data-state=loading]") && document.querySelector(".progress-hero, .progress-page .ui-state[data-state=empty]"));
     };
 
-    // The last Analysis try of this session, as the board stores it for a position still open for practice:
-    // no move. Seeded once, so a later reload can show an explicitly unprotected try.
-    await page.evaluateOnNewDocument(() => {
-      if (sessionStorage.getItem("smoke-seeded")) return;
-      sessionStorage.setItem("smoke-seeded", "1");
-      sessionStorage.setItem("chess-rivet:last-analysis:v3", JSON.stringify({
-        player: "fixture", game: "g1", hash: "rev", opponent: "AnExtremelyLongOpponentHandle42", ply: 27, number: 14,
-        san: null, hinted: true, verdict: "failed",
-      }));
-    });
     await page.goto(origin + "/progress");
     await page.waitForSelector(".progress-hero");
-
-    // The breadcrumb names the real verdict, says it is the last try and unscored, and links back to that moment,
-    // without the move that would answer the practice position anywhere in the page.
-    assert.equal(await text(".recent-analysis .recent-analysis-result"), "Last defense didn’t hold · Hint used · Excluded from stats");
-    assert.doesNotMatch(await page.$eval(".recent-analysis", n => n.outerHTML), /h1=|Last try:/);
-    assert.deepEqual(await page.$eval(".recent-analysis a", a => [a.textContent, a.getAttribute("href"), a.title]),
-      ["Lesson · Move 14 vs AnExtremelyLongOppone…", "/analysis?view=moment&game=g1&ply=27&hash=rev", "AnExtremelyLongOpponentHandle42"]);
 
     // The answer panel: top theme, real-game counts, one action that practices that theme.
     const hero = await text(".progress-hero");
@@ -225,21 +208,10 @@ try {
     await shot("progress-rematch");
 
     if (phone) {
-      // The smallest phones: the breadcrumb and filters wrap instead of overflowing.
+      // The smallest phones: the filters wrap instead of overflowing.
       await page.setViewport({ width: 320, height: 700, isMobile: true, hasTouch: true });
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "progress overflows at 320px");
-      const note = await page.$eval(".recent-analysis", n => n.getBoundingClientRect().right);
-      assert(note <= 320, `breadcrumb ends at ${note}px`);
     }
-
-    // A try on a position that is not a practice answer keeps its move.
-    await page.evaluate(() => sessionStorage.setItem("chess-rivet:last-analysis:v3", JSON.stringify({
-      player: "fixture", game: "g1", hash: "rev", opponent: "Marin", ply: 27, number: 14,
-      san: "h1=N", hinted: false, verdict: "failed",
-    })));
-    await page.reload();
-    await page.waitForSelector(".progress-hero");
-    assert.equal(await text(".recent-analysis .recent-analysis-result"), "Last try: h1=N didn’t hold · Excluded from stats");
 
     assert.deepEqual(errors, []);
     await page.close();

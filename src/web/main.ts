@@ -34,7 +34,7 @@ const routes = {
   "/drills": { title: vocab.practice, action: "Open practice", about: "Your own mistakes as puzzles, until you find the better move by yourself." },
   "/rematch": { title: vocab.nemesis, action: "Open Nemesis", about: "An opponent that learns from your games." },
   "/progress": { title: vocab.progress, action: "Open progress", about: "Which mistakes cost you the most games, and whether you make fewer of them." },
-  "/analysis": { title: vocab.lessons, action: "Open lessons", about: "What your losses have in common." },
+  "/analysis": { title: "Your losses", action: "Open your losses", about: "What your losses have in common." },
   "/wall": { title: vocab.wall, action: "Open every game", about: "" },
 };
 const pathname = location.pathname.replace(/\/+$/, "") || "/";
@@ -63,8 +63,7 @@ nameField(playerInput);
 const switchAccount = document.querySelector<HTMLButtonElement>("#switch-account")!;
 /** Set by "Change account" so the local machine's automatic sign-in doesn't log straight back in. */
 const signedOutKey = "chess-rivet:signed-out";
-switchAccount.addEventListener("click", async () => {
-  await import("./analysisPractice.ts").then(({ forgetAnalysisPractice }) => forgetAnalysisPractice(), () => {});
+switchAccount.addEventListener("click", () => {
   forgetSession();
   try {
     for (const key of Object.keys(sessionStorage)) if (key.startsWith("chess-rivet:daily-reviews:")) sessionStorage.removeItem(key);
@@ -180,8 +179,8 @@ async function loadPage(): Promise<OpenPage> {
     return (credentials, initial) => openReview(mount, credentials, initial);
   }
   if (path === "/analysis") {
-    const { openAnalysis } = await import("./analysis/App.ts");
-    return credentials => openAnalysis(mount, credentials);
+    const { openLosses } = await import("./analysis/streak/index.ts");
+    return credentials => openLosses(mount, credentials);
   }
   if (learning) {
     const { openLearn } = await import("./puzzles/Learn.ts");
@@ -244,13 +243,7 @@ async function openApp(credentials: Credentials, initial?: ImportProgress) {
   mount.replaceChildren(loadingState({ board: !["/", "/today", "/wall", "/progress"].includes(path) }));
   void opening.then(open => open(credentials, initial)).catch(error => { mount.replaceChildren(errorState(error)); });
   // Coach draws its own lessons and hides these tools, so they are never added there (no empty row to collapse).
-  if ((path === "/drills" && mode !== "coach") || path === "/rematch" || path === "/analysis") {
-    const heading = document.querySelector(".page-heading")!;
-    heading.append(boardTools());
-    // Lessons places these tools in its own bar once it has loaded. Until then the row takes no
-    // room, so the page does not jump up when they move.
-    if (path === "/analysis") heading.classList.add("sr");
-  }
+  if ((path === "/drills" && mode !== "coach") || path === "/rematch") document.querySelector(".page-heading")!.append(boardTools());
 }
 
 login.addEventListener("submit", (event) => {

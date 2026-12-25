@@ -3,21 +3,6 @@
 .progress-selection select, .progress-filter select { max-width: 100%; min-width: 0; cursor: pointer; }
 .progress-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; color: var(--ink-3); font-size: var(--t-ui); font-weight: var(--w-medium); }
 
-/* Session-only pointer back to a recent Analysis defense. Sits above the filters, apart from the stats. */
-.recent-analysis {
-  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: -4px 0 18px; padding: 10px 14px;
-  border-left: 3px solid var(--action-text); background: var(--surface, transparent); color: var(--ink-2); font-size: var(--t-ui); line-height: 1.4;
-}
-.recent-analysis span { min-width: 0; overflow-wrap: anywhere; color: var(--ink-3); font-size: var(--t-ui); }
-.recent-analysis:has(.an-stage) {
-  display: grid; grid-template-columns: clamp(68px, 22vw, 100px) minmax(0, 1fr);
-  align-items: center; grid-template-rows: 1fr auto auto 1fr; gap: 2px 12px;
-}
-.recent-analysis .an-stage { grid-column: 1; grid-row: 1 / -1; }
-.recent-analysis:has(.an-stage) a { grid-row: 2; justify-self: start; }
-.recent-analysis:has(.an-stage) .recent-analysis-result { grid-row: 3; }
-#app .recent-analysis a { color: var(--action-text); font-weight: var(--w-bold); text-underline-offset: 3px; overflow-wrap: anywhere; }
-
 /* The answer panel: a compact theme block with its action, then the real-game counts beside it. */
 .progress-hero.hero { padding: 32px 40px; }
 .progress-hero {

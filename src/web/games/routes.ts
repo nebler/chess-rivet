@@ -26,6 +26,11 @@ export function canonicalRoute(url: URL) {
   const params = route.searchParams;
   if (route.pathname === "/nemesis") route.pathname = "/rematch";
   if (route.pathname === "/review" || route.pathname === "/timeline") route.pathname = "/games";
+  // The lesson of one move is part of the review now. What the losses have in common keeps its address.
+  if (route.pathname === "/analysis" && params.get("view") !== "streak") {
+    route.pathname = "/games";
+    for (const key of ["view", "hash"]) params.delete(key);
+  }
   if (route.pathname === "/games") {
     if (params.has("gameId")) {
       params.set("game", params.get("gameId")!);

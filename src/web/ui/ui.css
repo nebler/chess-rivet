@@ -1,7 +1,7 @@
 /*
  * Chess Sense components: button, segmented control, board frame, page section and
  * loading / empty / error states. Built by the helpers in this folder; the older class names
- * (.button-primary, .control, .quiet, .puzzle-modes, .rv-tabs, .an-tabs) are the same components.
+ * (.button-primary, .control, .quiet, .puzzle-modes, .rv-tabs) are the same components.
  *
  * Rules under "#app" pin the parts no area may change: height, radius, type size and weight.
  */
@@ -51,11 +51,11 @@
 }
 
 /* === Segmented control: one look for tabs and mode switches. === */
-:is(.ui-seg, .puzzle-modes, .rv-tabs, .an-tabs) {
+:is(.ui-seg, .puzzle-modes, .rv-tabs) {
   display: inline-flex; align-items: stretch; gap: 2px; padding: 0 3px; margin: 0; border: 0;
   background: var(--surface); border-radius: var(--r);
 }
-:is(.ui-seg, .puzzle-modes, .rv-tabs, .an-tabs) > :is(a, button) {
+:is(.ui-seg, .puzzle-modes, .rv-tabs) > :is(a, button) {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   /* The whole 44px of the track is the tap target; the selected plate is drawn 3px inside it. */
   position: relative; isolation: isolate;
@@ -64,18 +64,18 @@
   font: var(--w-medium) var(--t-ui)/1.2 var(--font); font-variant-numeric: tabular-nums;
   text-decoration: none; white-space: nowrap; cursor: pointer;
 }
-#app :is(.ui-seg, .rv-tabs, .an-tabs) > :is(a, button):is([aria-current], [aria-pressed="true"], [aria-selected="true"]),
+#app :is(.ui-seg, .rv-tabs) > :is(a, button):is([aria-current], [aria-pressed="true"], [aria-selected="true"]),
 :is(.ui-seg, .puzzle-modes) > a[aria-current] {
   background: none; color: var(--ink); font-weight: var(--w-bold); box-shadow: none;
 }
-#app :is(.ui-seg, .rv-tabs, .an-tabs) > :is(a, button):is([aria-current], [aria-pressed="true"], [aria-selected="true"])::before,
+#app :is(.ui-seg, .rv-tabs) > :is(a, button):is([aria-current], [aria-pressed="true"], [aria-selected="true"])::before,
 :is(.ui-seg, .puzzle-modes) > a[aria-current]::before {
   content: ""; position: absolute; inset: 3px 0; z-index: -1; border-radius: var(--r);
   background: var(--page); box-shadow: inset 0 0 0 1px var(--ink);
 }
-:is(.ui-seg, .puzzle-modes, .rv-tabs, .an-tabs) svg { width: 17px; height: 17px; flex: none; }
+:is(.ui-seg, .puzzle-modes, .rv-tabs) svg { width: 17px; height: 17px; flex: none; }
 @media (hover: hover) and (pointer: fine) {
-  :is(.ui-seg, .puzzle-modes, .rv-tabs, .an-tabs) > :is(a, button):hover { color: var(--ink); }
+  :is(.ui-seg, .puzzle-modes, .rv-tabs) > :is(a, button):hover { color: var(--ink); }
 }
 
 /* === Board frame: every board sits on the same edge with the same corner. ===

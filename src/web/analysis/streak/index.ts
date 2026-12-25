@@ -5,11 +5,10 @@ import { costOf } from "../../../domain/reason.ts";
 import type { Story, StoryKind } from "../../../server/analysis/story.ts";
 import type { StreakGameResult } from "../../../server/analysis/streak-game.ts";
 import type { StreakLoss, StreakSelection } from "../../../server/analysis/streak.ts";
-import { loading } from "../moment/index.ts";
 import { alreadySafe, practiceHeadline, practiceLink, practiceNote } from "../../practice.ts";
 import { boardFrame } from "../../ui/board-frame.ts";
 import { Stage, wait } from "../shared/stage.ts";
-import type { AnalysisContext, AnalysisView } from "../types.ts";
+import { ownerJson, type Credentials } from "../../games/api.ts";
 import { CAUSE_ORDER, causeName, headline, pieceName, rule, type Decisive, type StreakCause } from "./copy.ts";
 import "./streak.css";
 
@@ -27,6 +26,15 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", tex
   const el = document.createElement(tag);
   if (className) el.className = className;
   if (text) el.textContent = text;
+  return el;
+}
+
+function loading(text: string, done = 0, total = 0) {
+  const el = node("div", "an-loading"), bar = node("span"), fill = node("i");
+  fill.style.transform = `scaleX(${total ? Math.max(0.03, done / total) : 0.03})`;
+  bar.append(fill);
+  el.append(node("p", "an-note", total ? `${text} ${done} of ${total}` : text), bar);
+  el.setAttribute("role", "status");
   return el;
 }
 
@@ -114,175 +122,170 @@ function groupOf(story: Story): Group {
   return "drop";
 }
 
-export const view: AnalysisView<Pick<AnalysisContext, "open" | "api">> = {
-  id: "streak",
-  label: "Compare losses",
-  open(mount, ctx) {
-    let alive = true;
-    let data: SetResponse | null = null;
-    const done = new Map<string, StreakGameResult | null>();
-    let selected = new URLSearchParams(location.search).get("game");
-    let expanded = false;
-    const root = node("div", "an-streak");
-    mount.replaceChildren(root);
+/** What the last losses have in common: one at a time, sorted by what went wrong. */
+export function openLosses(mount: HTMLElement, credentials: Credentials) {
+  let data: SetResponse | null = null;
+  const done = new Map<string, StreakGameResult | null>();
+  let selected = new URLSearchParams(location.search).get("game");
+  let expanded = false;
+  const root = node("div", "an-streak");
+  mount.replaceChildren(root);
 
-    function render() {
-      if (!data) return;
-      const all = data.losses;
-      const found = all.flatMap((loss) => {
-        const result = done.get(loss.gameId);
-        return result?.decisive ? [{ loss, d: result.decisive, story: result.story, hash: result.pgnHash }] : [];
-      });
-      const groups = new Map<StreakCause | Group, typeof found>();
-      for (const item of found) {
-        const cause = item.story ? groupOf(item.story) : item.d.classification.cause;
-        groups.set(cause, [...(groups.get(cause) ?? []), item]);
-      }
-      const order = [...Object.keys(storyGroup), ...CAUSE_ORDER];
-      const byCount = [...groups.entries()].sort((a, b) => b[1].length - a[1].length || order.indexOf(a[0]) - order.indexOf(b[0]));
-      const isPieceLoss = (entry: (typeof byCount)[number]) => PIECE_LOSS.includes(entry[0] as Group);
-      const pieceLosses = byCount.filter(isPieceLoss).reduce((sum, entry) => sum + entry[1].length, 0);
-      // When losing a piece in one move is the biggest family, its groups come first, side by side.
-      const pieceLed = pieceLosses >= 2 && pieceLosses >= (byCount[0]?.[1].length ?? 0);
-      const ranked = pieceLed ? [...byCount.filter(isPieceLoss), ...byCount.filter((entry) => !isPieceLoss(entry))] : byCount;
-      // Games with no confirmed turning point still belong in the denominator.
-      const analysed = [...done.values()].filter(Boolean).length;
-      const finished = done.size === all.length;
-      const top = ranked[0];
-
-      const s = data.selection;
-      const sample = s.rule === "peak" && s.peak
-        ? `Latest ${all.length} rated ${s.peak.timeClass} losses since your ${s.peak.rating} peak on ${day(s.peak.playedAt)}${s.latestRating ? ` · now ${s.latestRating}` : ""}`
-        : `Latest ${all.length} rated ${all.length === 1 ? "loss" : "losses"}`;
-      function summaryTitle() {
-        if (!top) {
-          if (!finished) return "Checking your losses…";
-          if (!all.length) return "No rated losses in recent games.";
-          return analysed ? noTurningPoints : "Couldn’t load the lessons.";
-        }
-        const [cause, positions] = top;
-        if (!positions[0]!.story) return headline(cause as StreakCause, positions.length, analysed, analysed === all.length);
-        if (pieceLed) return `A piece was left hanging in ${pieceLosses} of ${analysed} losses.`;
-        if (positions.length > 1) return `${storyGroup[cause as Group]} in ${positions.length} of ${analysed} losses`;
-        return found.length === 1 ? "One mistake to learn from" : `Mistakes in ${found.length} losses`;
-      }
-      const head = node("h2", "an-head", summaryTitle());
-
-      // The review shows the same mistake with the whole game around it.
-      const replayMove = ({ loss, d }: (typeof found)[number]) => location.assign(gameUrl(loss.gameId, d.ply));
-      const summary = node("div", "an-streak-summary"), back = node("a", "review-link an-back", "← Games");
-      back.href = "/games";
-      summary.append(back, head, node("p", "an-note", sample));
-      const active = document.activeElement;
-      const focus = active && root.contains(active) ? [...root.querySelectorAll("button, a, summary")].findIndex(x => x === active) : -1;
-      root.replaceChildren(summary);
-      const ordered = ranked.flatMap(([, list]) => list);
-      const current = ordered.find(item => item.loss.gameId === selected) ?? ordered[0];
-      if (current) {
-        if (!selected || !all.some(loss => loss.gameId === selected)) selected = current.loss.gameId;
-        const { loss, story, d } = current;
-        const index = ordered.indexOf(current);
-        const layout = node("div", "an-streak-focus");
-        const board = mini(loss, d, story, () => replayMove(current));
-        const side = node("div", "an-streak-side");
-        const controls = node("div", "an-step-controls");
-        const switchTo = (id: string, focus: string) => {
-          selected = id;
-          render();
-          root.querySelector<HTMLElement>(focus)?.focus({ preventScroll: true });
-        };
-        const arrow = (delta: number, label: string) => {
-          const button = node("button", "control", label);
-          button.onclick = () => switchTo(ordered[(index + delta + ordered.length) % ordered.length]!.loss.gameId,
-            delta === 1 ? ".an-step-controls button:last-child" : ".an-step-controls button:first-child");
-          return button;
-        };
-        if (ordered.length > 1) controls.append(arrow(-1, "← Previous"), node("span", "an-note", `${index + 1} of ${ordered.length}`), arrow(1, "Next →"));
-        const replay = node("button", story?.practiceId ? "control" : "button-primary", "See the game");
-        replay.onclick = () => replayMove(current);
-        const move = node("h3", "", `You played ${d.san}`);
-        const target = story?.focus.target;
-        const attacker = story?.focus.move?.from;
-        const piece = attacker && new Chess(d.fen).get(attacker);
-        // The review's words for the piece the board marks, so both pages tell one story.
-        const cost = story && costOf(d.fen, d.san, d.reply, "your");
-        const marked = story?.cost.piece?.square ?? target?.square;
-        const reason = cost && (!marked || cost.target === marked) ? cost.text : story?.focus.kind === "capture" && target && piece && story.cost.at === 0
-          ? `Their ${pieceName(piece.type)} on ${attacker} can take your ${pieceName(target.type)} on ${target.square}.`
-          : story ? practiceHeadline(story.headline, d.bestSan, d.san) : rule(d.classification.cause, d);
-        const label = story?.lesson ? mistakeLabel(story.lesson, story.ply, done.get(loss.gameId)?.summary) : story ? storyGroup[groupOf(story)] : causeName[d.classification.cause];
-        side.append(controls, node("p", "an-note", `Move ${d.moveNumber} vs ${loss.opponent} · ${label}`),
-          move, node("p", "an-reason", reason),
-          story?.practiceId ? practiceLink(story.practiceId) : story?.playedMovePasses ? node("small", "", alreadySafe) : practiceNote(),
-          node("p", "an-note", `${vocab.winChance} · ${d.before}% → ${d.after}%`), replay);
-        layout.append(board, side);
-        root.append(layout);
-        if (ordered.length > 1) {
-          const groups = node("details", "an-loss-list");
-          groups.open = expanded;
-          groups.ontoggle = () => { if (groups.isConnected) expanded = groups.open; };
-          groups.append(node("summary", "", "Browse by mistake type"));
-          for (const [cause, items] of ranked) {
-            groups.append(node("h3", "", items.some(i => i.story) ? storyGroup[cause as Group] : causeName[cause as StreakCause]));
-            for (const item of items) {
-              const pick = node("button", "control", `vs ${item.loss.opponent} · Move ${item.d.moveNumber} · ${item.d.san}`);
-              pick.setAttribute("aria-pressed", String(item === current));
-              pick.onclick = () => {
-                expanded = false;
-                switchTo(item.loss.gameId, ".an-mini");
-                root.scrollIntoView({ block: "start" });
-              };
-              groups.append(pick);
-            }
-          }
-          root.append(groups);
-        }
-      }
-      if (focus >= 0 && active) {
-        const match = [...root.querySelectorAll<HTMLElement>("button, a, summary")].find(x => x.className === active.className && x.textContent === active.textContent);
-        match?.focus({ preventScroll: true });
-      }
-      if (!finished) root.append(loading("Checking your losses:", done.size, all.length));
-      else if ([...done.values()].some(v => !v)) {
-        const retry = node("button", "control", "Retry failed games");
-        retry.onclick = () => { done.clear(); void load(); };
-        root.append(retry);
-      }
+  function render() {
+    if (!data) return;
+    const all = data.losses;
+    const found = all.flatMap((loss) => {
+      const result = done.get(loss.gameId);
+      return result?.decisive ? [{ loss, d: result.decisive, story: result.story, hash: result.pgnHash }] : [];
+    });
+    const groups = new Map<StreakCause | Group, typeof found>();
+    for (const item of found) {
+      const cause = item.story ? groupOf(item.story) : item.d.classification.cause;
+      groups.set(cause, [...(groups.get(cause) ?? []), item]);
     }
+    const order = [...Object.keys(storyGroup), ...CAUSE_ORDER];
+    const byCount = [...groups.entries()].sort((a, b) => b[1].length - a[1].length || order.indexOf(a[0]) - order.indexOf(b[0]));
+    const isPieceLoss = (entry: (typeof byCount)[number]) => PIECE_LOSS.includes(entry[0] as Group);
+    const pieceLosses = byCount.filter(isPieceLoss).reduce((sum, entry) => sum + entry[1].length, 0);
+    // When losing a piece in one move is the biggest family, its groups come first, side by side.
+    const pieceLed = pieceLosses >= 2 && pieceLosses >= (byCount[0]?.[1].length ?? 0);
+    const ranked = pieceLed ? [...byCount.filter(isPieceLoss), ...byCount.filter((entry) => !isPieceLoss(entry))] : byCount;
+    // Games with no confirmed turning point still belong in the denominator.
+    const analysed = [...done.values()].filter(Boolean).length;
+    const finished = done.size === all.length;
+    const top = ranked[0];
 
-    async function load() {
-      root.replaceChildren(loading("Finding the losses in your streak…"));
-      for (let attempt = 0; ; attempt++) {
-        try { data = await ctx.api<SetResponse>("streak/set"); break; }
-        catch {
-          if (!alive) return;
-          if (attempt >= 2) {
-            const again = node("button", "control", "Try again");
-            again.type = "button";
-            again.addEventListener("click", () => void load());
-            root.replaceChildren(node("p", "an-note", "Couldn't load your losses."), again);
-            return;
-          }
-          await wait(1500);
-        }
+    const s = data.selection;
+    const sample = s.rule === "peak" && s.peak
+      ? `Latest ${all.length} rated ${s.peak.timeClass} losses since your ${s.peak.rating} peak on ${day(s.peak.playedAt)}${s.latestRating ? ` · now ${s.latestRating}` : ""}`
+      : `Latest ${all.length} rated ${all.length === 1 ? "loss" : "losses"}`;
+    function summaryTitle() {
+      if (!top) {
+        if (!finished) return "Checking your losses…";
+        if (!all.length) return "No rated losses in recent games.";
+        return analysed ? noTurningPoints : "Couldn’t load the lessons.";
       }
-      if (!alive || !data) return;
-      for (const loss of data.losses) if (data.results[loss.gameId]) done.set(loss.gameId, data.results[loss.gameId]!);
-      render();
-      for (const loss of data.losses) {
-        if (done.has(loss.gameId)) continue;
-        let result: StreakGameResult | null = null;
-        for (let attempt = 0; attempt < 4 && alive; attempt++) {
-          try { result = await ctx.api<StreakGameResult>(`streak/game?${new URLSearchParams({ id: loss.gameId, ...(attempt ? { retry: "1" } : {}) })}`); break; }
-          catch { await wait(1500 * (attempt + 1)); }
-        }
-        if (!alive) return;
-        done.set(loss.gameId, result);
+      const [cause, positions] = top;
+      if (!positions[0]!.story) return headline(cause as StreakCause, positions.length, analysed, analysed === all.length);
+      if (pieceLed) return `A piece was left hanging in ${pieceLosses} of ${analysed} losses.`;
+      if (positions.length > 1) return `${storyGroup[cause as Group]} in ${positions.length} of ${analysed} losses`;
+      return found.length === 1 ? "One mistake to learn from" : `Mistakes in ${found.length} losses`;
+    }
+    const head = node("h2", "an-head", summaryTitle());
+
+    // The review shows the same mistake with the whole game around it.
+    const replayMove = ({ loss, d }: (typeof found)[number]) => location.assign(gameUrl(loss.gameId, d.ply));
+    const summary = node("div", "an-streak-summary"), back = node("a", "review-link an-back", "← Games");
+    back.href = "/games";
+    summary.append(back, head, node("p", "an-note", sample));
+    const active = document.activeElement;
+    const focus = active && root.contains(active) ? [...root.querySelectorAll("button, a, summary")].findIndex(x => x === active) : -1;
+    root.replaceChildren(summary);
+    const ordered = ranked.flatMap(([, list]) => list);
+    const current = ordered.find(item => item.loss.gameId === selected) ?? ordered[0];
+    if (current) {
+      if (!selected || !all.some(loss => loss.gameId === selected)) selected = current.loss.gameId;
+      const { loss, story, d } = current;
+      const index = ordered.indexOf(current);
+      const layout = node("div", "an-streak-focus");
+      const board = mini(loss, d, story, () => replayMove(current));
+      const side = node("div", "an-streak-side");
+      const controls = node("div", "an-step-controls");
+      const switchTo = (id: string, focus: string) => {
+        selected = id;
         render();
+        root.querySelector<HTMLElement>(focus)?.focus({ preventScroll: true });
+      };
+      const arrow = (delta: number, label: string) => {
+        const button = node("button", "control", label);
+        button.onclick = () => switchTo(ordered[(index + delta + ordered.length) % ordered.length]!.loss.gameId,
+          delta === 1 ? ".an-step-controls button:last-child" : ".an-step-controls button:first-child");
+        return button;
+      };
+      if (ordered.length > 1) controls.append(arrow(-1, "← Previous"), node("span", "an-note", `${index + 1} of ${ordered.length}`), arrow(1, "Next →"));
+      const replay = node("button", story?.practiceId ? "control" : "button-primary", "See the game");
+      replay.onclick = () => replayMove(current);
+      const move = node("h3", "", `You played ${d.san}`);
+      const target = story?.focus.target;
+      const attacker = story?.focus.move?.from;
+      const piece = attacker && new Chess(d.fen).get(attacker);
+      // The review's words for the piece the board marks, so both pages tell one story.
+      const cost = story && costOf(d.fen, d.san, d.reply, "your");
+      const marked = story?.cost.piece?.square ?? target?.square;
+      const reason = cost && (!marked || cost.target === marked) ? cost.text : story?.focus.kind === "capture" && target && piece && story.cost.at === 0
+        ? `Their ${pieceName(piece.type)} on ${attacker} can take your ${pieceName(target.type)} on ${target.square}.`
+        : story ? practiceHeadline(story.headline, d.bestSan, d.san) : rule(d.classification.cause, d);
+      const label = story?.lesson ? mistakeLabel(story.lesson, story.ply, done.get(loss.gameId)?.summary) : story ? storyGroup[groupOf(story)] : causeName[d.classification.cause];
+      side.append(controls, node("p", "an-note", `Move ${d.moveNumber} vs ${loss.opponent} · ${label}`),
+        move, node("p", "an-reason", reason),
+        story?.practiceId ? practiceLink(story.practiceId) : story?.playedMovePasses ? node("small", "", alreadySafe) : practiceNote(),
+        node("p", "an-note", `${vocab.winChance} · ${d.before}% → ${d.after}%`), replay);
+      layout.append(board, side);
+      root.append(layout);
+      if (ordered.length > 1) {
+        const groups = node("details", "an-loss-list");
+        groups.open = expanded;
+        groups.ontoggle = () => { if (groups.isConnected) expanded = groups.open; };
+        groups.append(node("summary", "", "Browse by mistake type"));
+        for (const [cause, items] of ranked) {
+          groups.append(node("h3", "", items.some(i => i.story) ? storyGroup[cause as Group] : causeName[cause as StreakCause]));
+          for (const item of items) {
+            const pick = node("button", "control", `vs ${item.loss.opponent} · Move ${item.d.moveNumber} · ${item.d.san}`);
+            pick.setAttribute("aria-pressed", String(item === current));
+            pick.onclick = () => {
+              expanded = false;
+              switchTo(item.loss.gameId, ".an-mini");
+              root.scrollIntoView({ block: "start" });
+            };
+            groups.append(pick);
+          }
+        }
+        root.append(groups);
       }
     }
+    if (focus >= 0 && active) {
+      const match = [...root.querySelectorAll<HTMLElement>("button, a, summary")].find(x => x.className === active.className && x.textContent === active.textContent);
+      match?.focus({ preventScroll: true });
+    }
+    if (!finished) root.append(loading("Checking your losses:", done.size, all.length));
+    else if ([...done.values()].some(v => !v)) {
+      const retry = node("button", "control", "Retry failed games");
+      retry.onclick = () => { done.clear(); void load(); };
+      root.append(retry);
+    }
+  }
 
-    void load();
-    return () => { alive = false; };
-  },
-};
+  async function load() {
+    root.replaceChildren(loading("Finding the losses in your streak…"));
+    for (let attempt = 0; ; attempt++) {
+      try { data = await ownerJson<SetResponse>(credentials, "analysis/streak/set"); break; }
+      catch {
+        if (!root.isConnected) return;
+        if (attempt >= 2) {
+          const again = node("button", "control", "Try again");
+          again.type = "button";
+          again.addEventListener("click", () => void load());
+          root.replaceChildren(node("p", "an-note", "Couldn't load your losses."), again);
+          return;
+        }
+        await wait(1500);
+      }
+    }
+    if (!root.isConnected || !data) return;
+    for (const loss of data.losses) if (data.results[loss.gameId]) done.set(loss.gameId, data.results[loss.gameId]!);
+    render();
+    for (const loss of data.losses) {
+      if (done.has(loss.gameId)) continue;
+      let result: StreakGameResult | null = null;
+      for (let attempt = 0; attempt < 4 && root.isConnected; attempt++) {
+        try { result = await ownerJson<StreakGameResult>(credentials, `analysis/streak/game?${new URLSearchParams({ id: loss.gameId, ...(attempt ? { retry: "1" } : {}) })}`); break; }
+        catch { await wait(1500 * (attempt + 1)); }
+      }
+      if (!root.isConnected) return;
+      done.set(loss.gameId, result);
+      render();
+    }
+  }
+
+  void load();
+}

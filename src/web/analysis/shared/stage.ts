@@ -7,9 +7,7 @@ import { travel } from "./step.ts";
 import { Chess, type Move, type Square } from "chess.js";
 import { attachMarks, buildArrow, pos } from "../../marks.ts";
 import { playSound } from "../../boardTools.ts";
-import { describePressure, pressure } from "./pressure.ts";
 import "./shared.css";
-import "./pressure.css";
 
 /**
  * The Analysis board. Pieces are their own elements, so a move slides and a capture fades;
@@ -59,9 +57,6 @@ export class Stage {
   readonly #over: HTMLElement;
   readonly #at = new Map<string, HTMLImageElement>();
   #fen = new Chess().fen();
-  #pressure: HTMLElement | null = null;
-  /** Where the inspection text goes instead of straight under the board, when a screen needs that place. */
-  pressureHost: (() => HTMLElement | null) | null = null;
   #play: PlayOptions | null = null;
   #selected: string | null = null;
   #targets = new Map<string, Destination>();
@@ -111,7 +106,6 @@ export class Stage {
   set(fen: string) {
     this.#settle?.();
     this.#endDrag(true);
-    this.inspectable(false);
     this.el.dispatchEvent(new Event("clear-marks"));
     this.#fen = fen;
     this.#selected = null;
@@ -151,7 +145,6 @@ export class Stage {
   async #travel(move: Move, reverse: boolean, ms: number) {
     this.#settle?.();
     this.#endDrag(true);
-    this.inspectable(false);
     this.el.dispatchEvent(new Event("clear-marks"));
     this.#select(null);
     const { slides, capture, promoteTo, fen } = travel(move, reverse);
@@ -322,7 +315,6 @@ export class Stage {
 
   /** Remove arrows, rings, tags and washes. */
   clear() {
-    this.#dismissPressure();
     for (const img of this.#at.values()) img.classList.remove("mk-loose");
     this.#under.replaceChildren();
     this.#arrows.replaceChildren();
@@ -345,50 +337,7 @@ export class Stage {
     this.#keys(null, pick);
   }
 
-  /** Opt in only on a revealed replay frame. Advancing or entering practice ends inspection. */
-  inspectable(enabled: boolean, history?: (square: Square) => string | undefined) {
-    if (this.#pressure) {
-      this.#dismissPressure();
-      this.#pressure.remove();
-      this.#pressure = null;
-      this.#clear(".an-inspect");
-      this.el.removeAttribute("aria-description");
-      this.el.setAttribute("role", "img");
-    }
-    if (!enabled || this.#play || this.el.querySelector(".an-key")) return;
-    const panel = this.#pressure = layer("an-pressure");
-    panel.setAttribute("role", "status");
-    const host = this.pressureHost?.();
-    if (host) host.replaceChildren(panel); else this.el.after(panel);
-    this.el.setAttribute("role", "group");
-    this.el.setAttribute("aria-description", "Select any square to see who covers it. Select again or press Escape to close.");
-    const board = new Chess(this.#fen);
-    this.#keys(null, square => {
-      const same = panel.dataset.square === square;
-      this.#dismissPressure();
-      if (same) return;
-      panel.dataset.square = square;
-      this.el.classList.add("is-inspecting");
-      this.#under.append(this.#cell("an-pressure-mark an-pressure-target", square));
-      const info = pressure(board, square);
-      for (const { squares, tone } of info.groups) for (const from of squares) {
-        this.#under.append(this.#cell("an-pressure-mark t-" + tone, from));
-        this.arrow(from, square, tone, { thin: true, stopShort: true })?.classList.add("an-pressure-mark");
-      }
-      describePressure(panel, info, history?.(square));
-    });
-  }
-
-  #dismissPressure() {
-    if (!this.#pressure?.dataset.square) return;
-    this.#clear(".an-pressure-mark");
-    this.el.classList.remove("is-inspecting");
-    delete this.#pressure.dataset.square;
-    this.#pressure.replaceChildren();
-  }
-
   playable(options: PlayOptions | null) {
-    this.inspectable(false);
     this.#endDrag(true);
     this.#clear(".an-key, .an-promote");
     this.el.setAttribute("role", options ? "group" : "img");
@@ -416,7 +365,7 @@ export class Stage {
       const piece = chess.get(square);
       button.dataset.square = square;
       if (piece?.color === color) button.setAttribute("aria-pressed", "false");
-      if (pick) button.classList.add(this.#pressure ? "an-inspect" : "an-pick");
+      if (pick) button.classList.add("an-pick");
       button.dataset.label = square + (piece ? ` ${piece.color === "w" ? "white" : "black"} ${names[piece.type]}` : " empty");
       button.setAttribute("aria-label", button.dataset.label);
       this.#place(button, square);
@@ -426,7 +375,7 @@ export class Stage {
         button.tabIndex = 0;
       };
       button.onkeydown = e => {
-        if (e.key === "Escape") { this.#dismissPressure(); this.#endDrag(true); this.#select(null); return; }
+        if (e.key === "Escape") { this.#endDrag(true); this.#select(null); return; }
         navigateBoard(e, keys, button, !!this.#drag);
       };
       button.onclick = e => {

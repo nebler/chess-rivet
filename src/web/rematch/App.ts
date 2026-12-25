@@ -15,7 +15,7 @@ import { planSymbol } from "../symbols.ts";
 import { SymbolMount } from "../symbolMount.ts";
 import { PATIENCE_MS } from "../games/api.ts";
 import { reviewReady } from "../games/copy.ts";
-import { gameUrl, readPly } from "../games/routes.ts";
+import { gameUrl } from "../games/routes.ts";
 import { earlyMistake, openingsUrl, openingUrl, unfinishedOpenings, type EarlyMistake, type Opening } from "./opening.ts";
 import { learnUrl } from "../puzzles/line-lesson.ts";
 import { moveNumber } from "../openings/words.ts";
@@ -77,11 +77,6 @@ const following = (match: MatchState) => match.status === "ongoing" ||
   match.importStatus?.state === "pending" || match.importStatus?.state === "retrying";
 const readyForReview = (match: MatchState) => !match.study && !following(match) &&
   match.importStatus?.state !== "failed" && match.history.length > 0;
-/** The example comes with the address of its lesson. The review shows the same mistake with the game around it. */
-const reviewOf = (href: string) => {
-  const at = new URL(href, location.origin).searchParams;
-  return gameUrl(at.get("game") ?? "", readPly(at.get("ply")));
-};
 /** The same move again: its id lets the server count it once, also when only the answer was lost. */
 const sendMove = (match: MatchState, sending: unknown, revision: number, again = false) =>
   request("move", matchPath(match) + "/moves", sending, again, revision);
@@ -476,7 +471,7 @@ export function rematchApp(credentials: Credentials, preview: SubscriptionRef.Su
               )),
           ) : pendingPlan ? h.div.class("plan plan-pending").attr("aria-hidden", "true") : null,
           h.div.class("board-col").children(pendingPlan ? h.p.class("example-source").attr("aria-hidden", "true").children("\u00a0") : example
-            ? h.p.class("example-source").children(`From your game · Move ${example.move}`, h.a.attr("href", reviewOf(example.href)).children("See the game"))
+            ? h.p.class("example-source").children(`From your game · Move ${example.move}`, h.a.attr("href", example.href).children("See the game"))
             : match ? seat("nemesis") : null, Board(h, {
             fen: shown?.fen ?? example?.fen ?? chess.fen(), flipped: example?.flipped ?? match?.ownerColor === "black", selected: model.selected,
             ...(model.selected ? { targets: legalTargets(chess, model.selected) } : {}),

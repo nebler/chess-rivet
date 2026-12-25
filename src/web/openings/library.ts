@@ -264,7 +264,7 @@ export function openingLibrary(credentials: Credentials, options: LibraryOptions
       choice.setAttribute("aria-pressed", String(of === color));
       return choice;
     }));
-    sides.className = "an-tabs lib-side";
+    sides.className = "ui-seg lib-side";
     sides.setAttribute("role", "group");
     sides.setAttribute("aria-label", "You play");
     const role = el("div", el("span", "You play"), sides);
