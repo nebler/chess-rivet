@@ -111,7 +111,7 @@ try {
     if (passed) await page.click(".line-again");
     await page.waitForSelector(".line-path button");
     assert((await page.$$eval(".line-path button", nodes => nodes.map(n => n.textContent.replace(/^\d+\. /, "")))).includes(passed ? san : "Qf8#"));
-    assert.match(await page.$eval(".line-due", n => n.textContent), passed ? /^Comes back in 3 days/ : /again tomorrow/);
+    assert.match(await page.$eval(".line-due", n => n.textContent), passed ? /^Comes back in 7 days/ : /again tomorrow/);
     assert.equal(await page.$$eval(".line-footer :is(button, a)", nodes => nodes.length), 1, "one way on");
     assert(await page.$eval(".line-footer .button-primary", n => n.getBoundingClientRect().bottom <= innerHeight));
     await page.screenshot({ path: join(output, `feedback-${width}.png`), fullPage: true });

@@ -34,10 +34,10 @@ it("returns the same receipt under concurrent retries and after reopening SQLite
     ]);
     expect(results[0]).toMatchObject({ status: "graded", clean: true });
     // The player is told when it comes back.
-    expect(results[0]).toMatchObject({ dueAt: 3 * 86_400_000 + 1 });
+    expect(results[0]).toMatchObject({ dueAt: 7 * 86_400_000 + 1 });
     expect(results[1]).toEqual(results[0]);
     expect(await sql.execute("SELECT streak, generation, due_at FROM drills"))
-      .toEqual([{ streak: 2, generation: 1, due_at: 1 }]);
+      .toEqual([{ streak: 3, generation: 1, due_at: 1 }]);
     expect(await sql.execute("SELECT id FROM drill_attempts")).toEqual([{ id: "attempt" }]);
     await sql.close();
     sql = open(file);

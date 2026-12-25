@@ -210,7 +210,7 @@ it("plans and grades scan-only boards through Daily, then shares the exact posit
     expect(await drills.submit(input, () => now, pos => judgeMove(pos, input, {
       defaultProfileFingerprint: "recorded", evaluate: async () => { throw Error("Stored solution"); },
     }))).toMatchObject({ status: "graded", clean: true });
-    expect((await progress()).ownPractice?.retryAt).toBe(now + 3 * DAY);
+    expect((await progress()).ownPractice?.retryAt, "solved at first sight: one check after a week").toBe(now + 7 * DAY);
     async function recall(at: number, extra = {}) {
       const lesson = "spot:left-hanging:abc123:0";
       const r = { id: lesson, of: lesson, at, seconds: 2, plan: false, move: true, finish: null, hint: false,
@@ -218,14 +218,12 @@ it("plans and grades scan-only boards through Daily, then shares the exact posit
           revealed: false, tries: 1 }], ...extra };
       await sql.execute("INSERT INTO coach_attempts VALUES (?, ?, ?, 'recall')", lesson, at, JSON.stringify(r));
     }
-    await recall(now + 3 * DAY, { pending: true });
-    expect((await progress(now + 3 * DAY)).ownPractice?.nextMomentId).toBe(id);
-    await recall(now + 3 * DAY + 1);
-    expect((await progress(now + 3 * DAY + 1)).ownPractice?.retryAt).toBe(now + 10 * DAY + 1);
-    await recall(now + 10 * DAY + 1);
-    const fixed = await progress(now + 10 * DAY + 1);
+    await recall(now + 7 * DAY, { pending: true });
+    expect((await progress(now + 7 * DAY)).ownPractice?.nextMomentId).toBe(id);
+    await recall(now + 7 * DAY + 1);
+    const fixed = await progress(now + 7 * DAY + 1);
     expect(fixed.ownPractice?.fixed).toBe(1);
-    expect(fixed.practiceByTheme).toContainEqual({ theme: "hangingPiece", attempts: 2, clean: 2 });
+    expect(fixed.practiceByTheme).toContainEqual({ theme: "hangingPiece", attempts: 1, clean: 1 });
     expect((await drills.next(now + 30 * DAY, "first")).due).toBe(0);
   } finally { await sql.close(); }
 });
@@ -311,9 +309,9 @@ it("keeps new mistakes coming between the ones that return, and lets misses go f
     const history = Object.assign((fen: string) => known.get(fen), { entries: known });
     return readyPositions(positions as never, history, now).map(r => r.item.momentId);
   };
-  expect(order(2, 5)).toEqual(["miss0", "miss1", "solve0", "new0", "solve1", "solve2", "solve3", "new1", "solve4", "new2"]);
+  expect(order(2, 5)).toEqual(["miss0", "miss1", "new0", "solve0", "solve1", "new1", "solve2", "solve3", "new2", "solve4"]);
   // Too many misses for one day: nothing new on top, but a solved one still gets its check.
-  expect(order(9, 1)).toEqual(["miss0", "miss1", "miss2", "solve0", "miss3", "miss4", "miss5", "new0", "miss6", "miss7", "miss8", "new1", "new2"]);
+  expect(order(9, 1)).toEqual(["miss0", "miss1", "solve0", "miss2", "miss3", "new0", "miss4", "miss5", "new1", "miss6", "miss7", "new2", "miss8"]);
 });
 
 it("leaves out a mistake nobody can explain, unless it was tried before or there is nothing else", () => {
@@ -354,7 +352,8 @@ it("does not bring the same loss back as the lesson every day", async () => {
     // All games start from one board, so none is new. It is a lesson again only when it is due and nothing new is left.
     expect(await lesson(now + 60_000)).toBeUndefined();
     expect(await lesson(now + DAY)).toBeUndefined();
-    expect(await lesson(now + 3 * DAY)).toBe("h4");
+    expect(await lesson(now + 3 * DAY)).toBeUndefined();
+    expect(await lesson(now + 7 * DAY)).toBe("h4");
   } finally { await sql.close(); }
 });
 

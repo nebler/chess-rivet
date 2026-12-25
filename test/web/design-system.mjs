@@ -39,7 +39,6 @@ const samples = `
   <button class="ui-button control quiet" data-kind="quiet" data-case="quiet">Compare moves</button>
   <nav class="ui-seg"><a href="#" aria-current="page" data-case="segment, selected">Daily</a><a href="#" data-case="segment">Blitz</a></nav>
   <div class="rv-tabs"><button aria-pressed="true" data-case="segment, selected (Review)">Rapid</button><button aria-pressed="false" data-case="segment (Review)">Blitz</button></div>
-  <div class="an-tabs"><button aria-selected="true" data-case="segment, selected (Lessons)">Lesson</button><button data-case="segment (Lessons)">Compare</button></div>
   <div class="rv-controls">
     <button class="control">‹</button><button class="control">›</button>
     <button class="ui-button control" data-kind="secondary">Previous mistake</button>
@@ -60,8 +59,6 @@ const expected = {
   "segment": { size: "15px", weight: "550" },
   "segment, selected (Review)": { size: "15px", weight: "650" },
   "segment (Review)": { size: "15px", weight: "550" },
-  "segment, selected (Lessons)": { size: "15px", weight: "650" },
-  "segment (Lessons)": { size: "15px", weight: "550" },
 };
 
 try {

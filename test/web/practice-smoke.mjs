@@ -260,13 +260,13 @@ try {
         return (await (await progress).json()).ownPractice;
       }
       const after = await solve();
-      assert.deepEqual(after, { waiting: 1, learning: 1, fixed: 0, nextMomentId: "older:ply:3", retryAt: now + 3 * DAY });
+      assert.deepEqual(after, { waiting: 1, learning: 1, fixed: 0, nextMomentId: "older:ply:3", retryAt: now + 7 * DAY });
       const next = '.line-footer a.button-primary[href^="/drills?moment="]';
       await page.waitForSelector(next);
       assert.equal(await page.$eval(next, a => new URL(a.href).searchParams.get("moment")), "older:ply:3");
       assert(await page.$('.line-footer a[href="/games?game=new&ply=3"]'));
       assert.equal(await page.$eval(".line-footer", n => n.innerText.includes("Next mistake")), false, "only one mistake in this game");
-      assert.equal(await page.$eval(".line-due", n => n.innerText), "Comes back in 3 days.");
+      assert.equal(await page.$eval(".line-due", n => n.innerText), "Comes back in 7 days.");
       assert.equal(await page.$$eval(".line-footer :is(a, button)", n => n.length), 2, "the way on and the way back");
       assert.equal(await page.$$eval(".line-footer .button-primary", n => n.length), 1);
       await shot("graded");
@@ -284,7 +284,7 @@ try {
       await page.click(".practice-queue a");
       await page.waitForSelector(".puzzle-board .board.playable");
       assert.match(await page.$eval("#app", n => n.innerText), /Find a better move/);
-      assert.deepEqual(await solve(["c8", "g4"]), { waiting: 0, learning: 2, fixed: 0, nextMomentId: null, retryAt: now + 3 * DAY });
+      assert.deepEqual(await solve(["c8", "g4"]), { waiting: 0, learning: 2, fixed: 0, nextMomentId: null, retryAt: now + 7 * DAY });
       await Promise.all([page.waitForNavigation(), page.locator('.line-footer a[href="/games?game=older&ply=3"]').click()]);
       await page.waitForSelector(".rv-moves [aria-current]");
       assert.equal(new URL(page.url()).searchParams.get("ply"), "3");
@@ -318,3 +318,5 @@ try {
   await sql.close();
   await rm(directory, { recursive: true, force: true });
 }
+// A timer of the browser library would keep the process open for minutes.
+process.exit(0);

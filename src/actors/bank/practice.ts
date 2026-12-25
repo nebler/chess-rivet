@@ -88,8 +88,8 @@ async function project(sql: RawAccess, gameId: string, profileId: string): Promi
 export type Status = { at: number; streak: number; solved: boolean };
 export const positionKey = (fen: string) => fen.split(" ").slice(0, 4).join(" ");
 
-// A miss or a hint brings the board back the next day. A solve rests three days, the next one a week,
-// and the third keeps it away. Step 1 is only found in older rows, which still get their check a day later.
+// A miss or a hint brings the board back the next day. A solve after that rests three days, the next one a week,
+// and the third keeps it away. Solved at first sight it goes straight to the check after a week. Step 1 is only found in older rows, which still get their check a day later.
 const intervals = [recallDelay.missed, recallDelay.missed, recallDelay.repeat, recallDelay.fresh];
 export const isFixed = (state?: Status) => !!state && state.streak >= intervals.length;
 export function reviewAt(state?: Status) {
@@ -107,8 +107,8 @@ export function isReady(state: Status | undefined, now: number) {
 export function nextReview(state: Status | undefined, clean: boolean, at: number): Status {
   if (!clean) return { at, streak: 0, solved: state?.solved ?? false };
   if (state?.streak && !isReady(state, at)) return state;
-  // Asking again a day after a solve took the time that new mistakes need.
-  return { at, streak: Math.max(2, (state?.streak ?? 0) + 1), solved: true };
+  // Asking again soon after a solve took the time that new mistakes need: four of five boards were repeats.
+  return { at, streak: state ? Math.max(2, state.streak + 1) : 3, solved: true };
 }
 
 // Modern receipts record clean directly. Older ones record each part of the answer.
@@ -266,7 +266,7 @@ export async function practiceIndex(sql: RawAccess, bank: object, playerId: stri
 
 export type PracticeIndex = NonNullable<Awaited<ReturnType<typeof practiceIndex>>>;
 /** Every so many boards something other than what comes back. */
-const CHANGE_EVERY = 4;
+const CHANGE_EVERY = 3;
 /** More misses than fit in one day. New mistakes would only bury them deeper. */
 const FULL = 8;
 /** The order of practice: yesterday's misses first, because they were promised, then the older solves to
