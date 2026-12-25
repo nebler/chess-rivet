@@ -1,7 +1,7 @@
-/* Coach has no use for the board tools on its home screen. Remove them outright, so they are
-   neither seen nor reachable by keyboard, and the heading row takes no room. */
-main:has(.cs) > .page-heading { min-height: 0; padding: 0; }
-main:has(.cs) > .page-heading .board-tools { display: none; }
+/* The practice tabs belong to the start of Guides. Inside a guide the way out is "← Guides",
+   and the heading row takes no room. */
+main:has(.cs):not(:has(.cs-tracks)) > .page-heading { min-height: 0; padding: 0; }
+main:has(.cs):not(:has(.cs-tracks)) > .page-heading .puzzle-modes { display: none; }
 .cs {
   margin: 0 0 80px;
   line-height: 1.45;

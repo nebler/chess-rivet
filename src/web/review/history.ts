@@ -5,7 +5,7 @@ import { button, el, link, message, resultMark } from "../games/dom.ts";
 import { resultLabel } from "../games/copy.ts";
 import { withList } from "../games/routes.ts";
 import { ratings } from "./graphs.ts";
-import { accuracy, block, delta, formatClass, listDate, ratingHelp, reviewUrl, title } from "./ui.ts";
+import { accuracy, block, delta, formatClass, listDate, reviewUrl, title } from "./ui.ts";
 
 /** Played in the last day and not checked yet, while checks are still running: the game somebody comes here for. */
 const beingChecked = (g: ReviewIndexGame, index: ReviewIndex) =>
@@ -32,17 +32,12 @@ function row(g: ReviewIndexGame, index: ReviewIndex) {
   result.setAttribute("role", "img");
   result.setAttribute("aria-label", resultLabel[g.result]);
   const score = el("span");
-  const estimate = el("span");
   const counts = el("span");
-  entry.append(result, opponent, time, el("span", practice ? "" : formatClass(g.timeClass)), rating, score, estimate, counts);
+  entry.append(result, opponent, time, el("span", practice ? "" : formatClass(g.timeClass)), rating, score, counts);
   function update(game: ReviewIndexGame, index: ReviewIndex) {
-    const error = index.gameRatingFit?.range;
     const ready = game.mistakes !== null;
     score.replaceChildren(ready ? accuracy(game.accuracy) : beingChecked(game, index) ? "Checking…" : "Not checked", el("small", ready ? "Accuracy" : ""));
     entry.dataset.ready = String(ready);
-    const value = game.gameRating == null || error == null ? el("b", "—") : el("b", String(game.gameRating), el("span", " ±" + error));
-    estimate.classList.toggle("rv-none", game.gameRating == null || error == null);
-    estimate.replaceChildren(value, el("small", "Game rating · est."));
     counts.replaceChildren(String(game.mistakes ?? "—"), el("small", game.mistakes === 1 ? "Mistake" : "Mistakes"));
     counts.classList.toggle("rv-minus", !!game.mistakes);
     counts.title = game.mistakes == null || game.blunders == null ? "" : reviewMistakes(game.mistakes, game.blunders);
@@ -77,9 +72,8 @@ export function historyView(body: HTMLElement, player: string) {
   const results = filter("All results", ["win", "loss", "draw"], () => renderList());
   const pageSize = 8;
   const pager = block("pager");
-  const help = block("about");
-  const ledger = block("ledger", block("filters", count, help, results, latest),
-    block("columns", ...["", "Opponent", "Date", "Speed", "Rating", "Accuracy", "Game rating · est.", "Mistakes"].map(s => el("span", s))), list, pager);
+  const ledger = block("ledger", block("filters", count, results, latest),
+    block("columns", ...["", "Opponent", "Date", "Speed", "Rating", "Accuracy", "Mistakes"].map(s => el("span", s))), list, pager);
   let games: readonly ReviewIndexGame[] = [];
   let chartable: string[] = [];
   let active = "";
@@ -171,9 +165,6 @@ export function historyView(body: HTMLElement, player: string) {
   }
 
   return (data: ReviewIndex) => {
-    const method = ratingHelp(data.gameRatingFit);
-    method.open = !!help.querySelector("details[open]");
-    help.replaceChildren(method);
     const next = data.games.toSorted((a, b) => b.playedAt - a.playedAt);
     const status = data.reviewed < data.total && data.waiting !== 0 ? `${data.reviewed} of ${data.total} checked` : "";
     if (status !== progress.textContent) progress.textContent = status;

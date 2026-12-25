@@ -85,7 +85,7 @@ try {
         await click(".site-menu-toggle");
         await page.waitForSelector("#site-menu:popover-open #switch-account", {visible: true});
         assert.deepEqual(await page.$$eval("#site-menu .app-nav a", links => links.map(a => a.textContent)),
-          ["Today", "Games", "Practice", "Guides", "Nemesis", "Progress"]);
+          ["Today", "Games", "Practice", "Openings", "Nemesis", "Progress"]);
         await page.screenshot({path:join(output,"menu-390.png"),fullPage:true});
         await page.keyboard.press("Escape");
         await page.waitForSelector("#site-menu", {hidden:true});

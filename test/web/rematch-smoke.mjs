@@ -366,7 +366,7 @@ try {
       await page.click(".site-menu-toggle");
       await page.waitForSelector("#site-menu:popover-open .app-nav", { visible: true });
       assert.deepEqual(await page.$$eval("#site-menu .app-nav a", links => links.map(a => a.textContent)),
-        ["Today", "Games", "Practice", "Guides", "Nemesis", "Progress"]);
+        ["Today", "Games", "Practice", "Openings", "Nemesis", "Progress"]);
     };
     const screenshot = async (name) => {
       const currentWidth = page.viewport().width;

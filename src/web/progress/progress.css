@@ -119,10 +119,6 @@ td.meter-win::before { background: var(--good); }
   .progress-focus > h2 { font-size: var(--t-title); }
 }
 @media (max-width: 460px) {
-  .page-heading:has(.progress-selection) { flex-wrap: nowrap; gap: 8px; }
-  .progress-selection { flex: 1; }
-  .progress-selection > span { display: none; }
-  .progress-selection select { width: 100%; }
   .progress-page table { font-size: var(--t-ui); line-height: 1.4; }
   .progress-page :is(th, td) { padding-inline: 4px; }
   .progress-page thead th { white-space: normal; text-wrap: balance; overflow-wrap: normal; }

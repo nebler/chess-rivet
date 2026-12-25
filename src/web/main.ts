@@ -11,7 +11,6 @@ import "./rematch/studies.css";
 import "./puzzles/blitz.css";
 import "./puzzles/puzzles.css";
 import { boardTools } from "./boardTools.ts";
-import { moveSeconds } from "../puzzles/blitz-clock.ts";
 import { canonicalRoute } from "./games/routes.ts";
 import { forgetSession, keepSession, ownerJson, savedSession, type Credentials, type ImportProgress } from "./games/api.ts";
 import { checkingNote } from "./games/checking.ts";
@@ -48,9 +47,9 @@ const openings = path === "/progress" && new URLSearchParams(location.search).ge
 const drilled = path === "/drills" && !mode ? new URLSearchParams(location.search) : null;
 const learning = !!drilled?.has("learn"), drilledOpening = !learning && drilled?.get("opening") || null;
 const route = learning ? { title: "Learn the moves", action: "Open practice" } : drilledOpening ? { title: "Puzzles", action: "Open practice" } : mode === "coach" ? { title: vocab.coach, action: "Open guides", about: "Short lessons on the board, picked by the mistakes in your games." } : blitz ? { title: `${vocab.practice} · Timed`, action: "Open the timed round" }
-  : lab ? { title: "Lab", action: "Open Lab" } : openings ? { title: "Openings", action: "Open openings", about: "How your openings go, and what to play instead." } : routes[path];
-// The menu marks the page that "← Openings" leads back to.
-const nav = learning || drilledOpening ? "/progress" : mode === "coach" || lab ? "/drills?mode=coach" : path === "/analysis" || path === "/wall" ? "/games" : path === "/today" ? "/" : path;
+  : lab ? { title: "Lab", action: "Open Lab" } : openings ? { title: vocab.openings, action: "Open openings", about: "How your openings go, and what to play instead." } : routes[path];
+// Learning a line and its puzzles belong to Openings, where "← Openings" leads back to.
+const nav = openings || learning || drilledOpening ? "/progress?view=openings" : path === "/analysis" || path === "/wall" ? "/games" : path === "/today" ? "/" : path;
 document.querySelector(`.app-nav a[href="${nav}"]`)?.setAttribute("aria-current", "page");
 document.title = `${route.title} · Chess Sense`;
 document.querySelector("h1")!.textContent = path === "/games" ? "Bring in your games" : route.title;
@@ -221,22 +220,19 @@ async function openApp(credentials: Credentials, initial?: ImportProgress) {
       // Back to the very position they came from.
       ...(learning && { moves: drilled!.get("learn")!, color: drilled!.get("color") ?? "white" }) });
     document.querySelector(".page-heading")!.append(link("← Openings", back, "review-link"));
-  } else if (path === "/drills" && mode !== "coach") {
+  } else if (path === "/drills") {
     const icons = {
       daily: '<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="2" y="4" width="16" height="14" rx="2"/><path d="M6 2v4m8-4v4M2 9h16M6 13l2 2 4-4"/></svg>',
       blitz: '<svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor"><path d="M12 0 3 11h6L8 20l9-12h-6z"/></svg>',
+      guides: '<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M10 5C8 3.5 5 3 2 3v13c3 0 6 .5 8 2 2-1.5 5-2 8-2V3c-3 0-6 .5-8 2zm0 0v13"/></svg>',
     };
     const modes = segmentedLinks("Practice mode", [
-      { label: "Puzzles", href: "/drills", current: !blitz && !lab, icon: icons.daily },
-      { label: `Timed · ${moveSeconds(credentials.player)}s`, href: "/drills?mode=blitz", current: blitz, icon: icons.blitz },
+      { label: "Puzzles", href: "/drills", current: !mode, icon: icons.daily },
+      { label: "Timed", href: "/drills?mode=blitz", current: blitz, icon: icons.blitz },
+      { label: vocab.coach, href: "/drills?mode=coach", current: mode === "coach", icon: icons.guides },
     ]);
     modes.classList.add("puzzle-modes");
     document.querySelector(".page-heading")!.append(modes);
-  } else if (path === "/progress") {
-    document.querySelector(".page-heading")!.append(segmentedLinks("Progress", [
-      { label: "Overview", href: "/progress", current: !openings },
-      { label: "Openings", href: "/progress?view=openings", current: openings },
-    ]));
   }
   // Games has the whole story and Today tells its own.
   // Three games fill a day's practice, and above that board every line counts.

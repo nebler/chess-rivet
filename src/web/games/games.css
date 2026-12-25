@@ -47,7 +47,6 @@ main:has(.games-banner) .page-lede { font-size: var(--t-ui); }
 .rv-last[hidden] { display: none; }
 #app .rv-last { padding-inline: 12px; }
 /* On a phone every value has its label, so "no estimate" would be a label and a dash on each game. */
-@media (max-width: 740px) { .rv-entry > .rv-none { display: none; } }
 .practice-queue small { margin-left: .6em; }
 .import-name { display: flex; flex: 1 0 100%; flex-wrap: wrap; gap: 10px; }
 .import-name input { flex: 1 1 180px; width: auto; min-width: 0; }

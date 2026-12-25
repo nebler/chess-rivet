@@ -20,6 +20,7 @@ export const vocab = {
   waiting: "to solve", // Not yet solved without help.
   learning: "coming back", // Solved without help at least once, still due for review.
   fixed: "fixed", // Solved without help, and again after 3 and 7 days.
+  openings: "Openings", // What to play, how it goes in your games, and every opening of the book.
   coach: "Guides", // Guides and exercises for your goals.
   guide: "Guide", // A Coach unit teaching a plan or tactic.
   memoryCheck: "Memory check", // Try an idea again after at least a day to see what you remember.

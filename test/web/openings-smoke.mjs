@@ -74,7 +74,7 @@ try {
     await says("^This is the Englund Gambit\\.");
     await says("^This is where it goes wrong\\. What would you play instead\\?");
     assert.equal(asked[calls], "blitz");
-    assert.equal(await text('nav[aria-label="Progress"] [aria-current]'), "Openings");
+    assert.equal(await text('.app-nav [aria-current]'), "Openings");
     const focus = await text(".op-focus");
     assert.match(focus, /Work on this now · as White Englund Gambit 3 won, 8 lost Goes wrong in the opening/);
     assert.match(focus, /6\. Bc3 your usual move, 5 of 7 times Your win chance drops by about \d+ points\. 6\. \? your turn/);

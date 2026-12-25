@@ -13,9 +13,9 @@ it("keeps the static navigation in sync with the vocabulary", () => {
   const labels = Object.fromEntries(links.map(([, href, label]) => [href, label]));
   expect(labels).toEqual({
     "/": vocab.today, "/games": vocab.games, "/drills": vocab.practice,
-    "/drills?mode=coach": vocab.coach, "/rematch": vocab.nemesis, "/progress": vocab.progress,
+    "/progress?view=openings": vocab.openings, "/rematch": vocab.nemesis, "/progress": vocab.progress,
   });
-  expect(Object.values(labels)).toEqual(["Today", "Games", "Practice", "Guides", "Nemesis", "Progress"]);
+  expect(Object.values(labels)).toEqual(["Today", "Games", "Practice", "Openings", "Nemesis", "Progress"]);
 });
 
 it("uses the same words for themes in game lists and puzzle badges", () => {
