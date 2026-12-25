@@ -64,3 +64,19 @@ polling in `discovering` and `index_error`.
 `empty` is the state for “No games found.” It requires a successful index
 lookup and a finished backfill. `complete` means discovery finished with games
 in the bank. Reviews can continue after discovery completes.
+
+## Openings
+
+`GET /api/players/:id/openings?selection=blitz|rapid|bullet|daily` returns an [`OpeningsReply`](../domain/opening.ts):
+the openings of the last 600 rated games of that kind, worst first. While new reviews are read it returns
+`{ pending, checked, total }`; ask again. [`openings.ts`](./openings.ts) says how an opening is told from another
+and when it is called weak.
+
+The named openings themselves, the same for everybody ([types](../domain/opening.ts), [`opening-book.ts`](../domain/opening-book.ts),
+[`server/openings.ts`](../server/openings.ts)). All win chances are White's, 0 to 100, from our own engine:
+
+- `GET /api/openings`: every opening with where it begins, who chooses it and what it is worth.
+- `GET /api/openings/:family`: all its named lines.
+- `GET /api/openings/at?moves=e2e4.c7c5`: any position. What is good there, and what a human-like model expects
+  players of 1100, 1500 and 1900 to play. That is a guess of a model, not a statistic. Positions of the book are prepared
+  in `opening-moves.json` (`scripts/openings/prepare.ts`), others are worked out when asked and kept.

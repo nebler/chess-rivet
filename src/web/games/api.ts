@@ -1,5 +1,6 @@
 import type { GameSummary } from "../../domain/game-sheet.ts";
 import type { GameInsight, GameRecord, MomentRecord, ReviewRecord, TimelineRecord } from "../../domain/types.ts";
+import { stateWords } from "../ui/state.ts";
 
 // What the player reads. The server's own 503 text keeps the operator hint (restart the server).
 export const puzzleUnavailable = "Puzzles are unavailable right now.";
@@ -62,9 +63,9 @@ export async function ownerJson<T>(credentials: Credentials, path: string, metho
   if (response.status === 401) {
     // A key that no longer works must not be tried again on every visit.
     forgetSession();
-    throw new Error("Check your owner token.");
+    throw new Error("This key doesn’t work. Check it and try again.");
   }
   if (response.status === 404 && path.startsWith("review?")) throw new Error("This game is unavailable.");
-  if (!response.ok) throw new Error("The server couldn't complete this request.");
+  if (!response.ok) throw new Error(stateWords.failed);
   return response.json();
 }

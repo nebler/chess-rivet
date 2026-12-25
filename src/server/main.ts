@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { availableParallelism, homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -91,6 +91,16 @@ export async function stopEmbeddedRivetEngines(
   }
 }
 
+/** A server that was killed leaves its engine running. After a change of the owner token that one would refuse us. */
+async function stopEngineWithOtherKey(endpoint: string, port: number, token: string) {
+  const pid = await engineOnPort(port);
+  if (!pid) return;
+  const answer = await fetch(endpoint + "/actors?namespace=default&name=mistakeBank&limit=1", {
+    headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(3_000),
+  }).catch(() => null);
+  if (answer?.status === 401) await stopEmbeddedRivetEngines([pid]);
+}
+
 export interface ProductionServerOptions {
   readonly defaultPlayer?: string;
   readonly httpHost?: string;
@@ -140,6 +150,13 @@ export async function startProductionServer(
       "CHESS_OWNER_TOKEN (or NEMESIS_OWNER_TOKEN) must be set when the server listens beyond this machine",
     );
   }
+  if (!isLoopbackHost(httpHost) && !options.defaultPlayer && !process.env.CHESS_PLAYER) {
+    throw new Error("Set CHESS_PLAYER to your Chess.com name, or this server collects somebody else's games");
+  }
+  // Strangers can try keys all day. A long random one can't be guessed, so nobody needs a limit on tries.
+  if (!isLoopbackHost(httpHost) && ownerToken.length < 24) {
+    throw new Error("CHESS_OWNER_TOKEN is too short for a server others can reach. Make one with: openssl rand -hex 32");
+  }
   // On this machine the browser signs in by itself; set CHESS_REQUIRE_LOGIN=1 to keep the login form.
   const localAutoLogin = isLoopbackHost(httpHost) && process.env.CHESS_REQUIRE_LOGIN !== "1";
 
@@ -152,10 +169,19 @@ export async function startProductionServer(
   const endpoint = externalEndpoint || `http://127.0.0.1:${enginePort}`;
   const startLocalEngine = !externalEndpoint;
   const storagePath = process.env.RIVETKIT_STORAGE_PATH || undefined;
+  // RivetKit's own key for a local engine is the word "default", and the engine answers every web page that asks.
+  // With that key any site open in a browser on this machine could read and change every player. This one stays
+  // the same across restarts, so an engine left over from a killed server is still ours.
+  const engineToken = startLocalEngine ? createHmac("sha256", ownerToken).update("rivet-engine").digest("hex") : undefined;
 
+  const reviewWorkers = process.env.CHESS_REVIEW_WORKERS ? Number(process.env.CHESS_REVIEW_WORKERS) : undefined;
   const engine = createEngineService({
     // A process only starts when an answer needs it, so one player still uses two.
-    lanes: { judge: { concurrency: Math.max(2, Math.min(4, availableParallelism())) } },
+    lanes: {
+      judge: { concurrency: Math.max(2, Math.min(4, availableParallelism())) },
+      // How many processor cores checking imported games may use. Unset: all but one, at most four.
+      ...(reviewWorkers !== undefined && { background: { concurrency: reviewWorkers } }),
+    },
     ...(options.stockfishPath ? { binaryPath: options.stockfishPath } : {}),
   });
   const effectiveProfile = engine.defaultProfile;
@@ -168,6 +194,7 @@ export async function startProductionServer(
     ...(startLocalEngine
       ? {
           startEngine: true,
+          token: engineToken!,
           startServices: false,
           // Keep the Rivet actor endpoint private on loopback only (P1-9).
           engineHost: "127.0.0.1",
@@ -188,6 +215,8 @@ export async function startProductionServer(
       engine,
       nemesisAuthToken: internalToken,
       defaultPollIntervalMs: pollIntervalMs,
+      // Many players share one line to Chess.com: whoever stays away is asked about less, after a month not at all.
+      ...(!isLoopbackHost(httpHost) && { idlePoll: { afterMs: 3_600_000, everyMs: 6 * 3_600_000, stopAfterMs: 30 * 86_400_000 } }),
       sliceSize,
       profile: {
         profileId: effectiveProfile.id,
@@ -203,7 +232,7 @@ export async function startProductionServer(
     const health = await response.json() as { runtime?: string; status?: string };
     return response.ok && health.runtime === "engine" && health.status === "ok";
   };
-  const client = createClient<ChessRegistry>({ endpoint });
+  const client = createClient<ChessRegistry>({ endpoint, ...(engineToken && { token: engineToken }) });
   const booted = Promise.withResolvers<void>();
   booted.promise.catch(() => {}); // Reported by the start below.
   let keeper: Awaited<ReturnType<typeof keepEngine>> | undefined;
@@ -235,12 +264,20 @@ export async function startProductionServer(
       // RivetKit would wait a minute and then report something else.
       if (free < ENGINE_LOG_BYTES) throw new Error(`Only ${(free / 1024 ** 3).toFixed(1)} GB is free on this disk. The Rivet engine needs 4 GB to start.`);
     }
+    if (startLocalEngine) await stopEngineWithOtherKey(endpoint, enginePort, engineToken!);
     // The engine loads the trusted certificates at its start. Out of the Mac's keychain that takes longer than
     // the rest of the start; the system's own file has them too. Certificates are still checked. Only the
     // engine gets this: the app takes it back once the engine runs.
     const fromFile = startLocalEngine && process.platform === "darwin" && !process.env.SSL_CERT_FILE && existsSync(CERTIFICATES);
     if (fromFile) process.env.SSL_CERT_FILE = CERTIFICATES;
-    await registry.startAndWait().finally(() => { if (fromFile) delete process.env.SSL_CERT_FILE; });
+    if (engineToken) process.env.RIVET__AUTH__ADMIN_TOKEN = engineToken;
+    // The engine sends its own errors to its maker (Sentry) unless it is told not to.
+    if (startLocalEngine) process.env.RIVET__TELEMETRY__ENABLED = "false";
+    await registry.startAndWait().finally(() => {
+      if (fromFile) delete process.env.SSL_CERT_FILE;
+      delete process.env.RIVET__AUTH__ADMIN_TOKEN;
+      delete process.env.RIVET__TELEMETRY__ENABLED;
+    });
     if (startLocalEngine) {
       initialEnginePids = await findEmbeddedRivetEnginePids(process.pid, storagePath);
       if (!initialEnginePids.length) {

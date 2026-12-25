@@ -99,7 +99,7 @@ main:has(.rv-shell) { padding-bottom: 12px; }
   column-gap: var(--space-5); grid-template-rows: auto auto auto min-content auto auto;
 }
 .rv-top { grid-column: 1; gap: 16px; min-height: 48px; }
-.rv-top a { display: flex; align-items: center; min-height: 44px; white-space: nowrap; font-weight: var(--w-bold); }
+.rv-top a { display: flex; align-items: center; min-height: 44px; white-space: nowrap; }
 .rv-top span { margin-left: auto; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: var(--ink-2); }
 .rv-top strong { flex: none; white-space: nowrap; }
 .rv-info { grid-column: 2; grid-row: 1; justify-content: flex-end; gap: var(--space-4); }
@@ -161,8 +161,8 @@ main:has(.rv-shell) { padding-bottom: 12px; }
 .rv-notes p, .rv-notes li { max-width: 68ch; color: var(--ink-2); }
 .rv-caption .rv-play, .rv-matched { color: var(--good); font-weight: var(--w-bold); }
 .rv-caption :is(.rv-play,.rv-cause) { background: var(--good-tint); padding-inline: 14px; font-weight: var(--w-bold); }
-.rv-caption .rv-cause { color: var(--mistake); background: var(--mistake-tint); }
-.rv-caption .rv-play[data-reply=true] { color: var(--mistake); background: var(--mistake-tint); }
+.rv-caption .rv-cause { color: var(--ink); background: none; box-shadow: inset 0 0 0 1px var(--ink); }
+.rv-caption .rv-play[data-reply=true] { color: var(--ink); background: none; box-shadow: inset 0 0 0 1px var(--ink); }
 .rv-variation { position: relative; display: flex; gap: 8px; min-width: 0; color: var(--ink-2); white-space: nowrap; overflow-x: auto; }
 .rv-variation:empty { display: none; }
 .rv-variation [aria-current] { color: var(--ink); font-weight: var(--w-bold); text-decoration: underline; text-underline-offset: 3px; }
@@ -178,7 +178,7 @@ main:has(.rv-shell) { padding-bottom: 12px; }
 .rv-even { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 3 4; }
 .rv-chance .rv-dot { z-index: 1; background: var(--grade); }
 .rv-chance .rv-dot.ranked { z-index: 2; margin-top: var(--shift, 0px); width: 20px; height: 20px; font: var(--w-bold) var(--t-small)/20px var(--font); text-align: center; color: var(--action-ink); }
-[data-theme=dark] .rv-chance .rv-dot.ranked { color: var(--ink); }
+[data-theme=dark] .rv-chance .rv-dot.ranked { color: white; }
 .rv-chance .ranked.biggest { border-radius: 30%; outline: 1px solid var(--ink); outline-offset: 2px; }
 .rv-chance .ranked.compact { width: 7px; height: 7px; font-size: 0; }
 .rv-chance .ranked.current { box-shadow: 0 0 0 2px var(--rv-paper), 0 0 0 3px var(--ink); }
@@ -322,3 +322,4 @@ main:has(.rv-shell) { padding-bottom: 12px; }
   .rv-advantage .rv-legend span { display: none; }
   .rv-intro h2 { font-size: var(--t-head); }
 }
+.rv-top span a { display: block; min-height: 0; padding-block: 12px; overflow: hidden; text-overflow: ellipsis; font-weight: var(--w-medium); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 6px; text-decoration-color: var(--ink-3); }

@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer, type Server } from "node:http";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -234,10 +234,15 @@ describe("P1-9 HTTP hardening & production server lifecycle", () => {
     } as unknown as Client<ChessRegistry>;
     const server = await startHttpServer(fakeClient, { port: 0, ownerToken: "test-owner", enableNemesisGit: false });
     try {
-      const badLevel = await fetch(`${server.url}/api/players/owner/drills/blitz?level=9999`, {
-        headers: { authorization: "Bearer test-owner" },
-      });
-      expect(badLevel.status).toBe(400);
+      for (const answers of [[], [{ puzzleId: "../x", clean: true }], [{ puzzleId: "abc", clean: 1 }]]) {
+        const bad = await fetch(`${server.url}/api/players/owner/drills/blitz`, {
+          method: "POST", headers: { authorization: "Bearer test-owner", "content-type": "application/json" },
+          body: JSON.stringify({ round: "one", answers }),
+        });
+        expect(bad.status).toBe(400);
+      }
+      const noKind = await fetch(`${server.url}/api/players/owner/openings?selection=correspondence`, { headers: { authorization: "Bearer test-owner" } });
+      expect(noKind.status).toBe(400);
       const check = (move: string) => fetch(`${server.url}/api/players/owner/drills/blitz/check`, {
         method: "POST",
         headers: { authorization: "Bearer test-owner", "content-type": "application/json" },
@@ -390,6 +395,16 @@ describe("P1-9 HTTP hardening & production server lifecycle", () => {
       const httpUrl = startedPayload!.httpUrl;
       const httpPort = new URL(httpUrl).port;
       expect((await fetch(httpUrl + "/health")).status).toBe(200);
+      // The engine answers any web page open on this machine, so RivetKit's well-known key must not open it.
+      const logs = join(storage, ".rivetkit/var/logs/rivet-engine");
+      const engineLog = (await Promise.all((await readdir(logs)).map((name) => readFile(join(logs, name), "utf8")))).join("");
+      expect(engineLog).toContain("Telemetry { enabled: false }");
+      for (const key of ["default", "", OWNER_TOKEN]) {
+        const list = await fetch(`http://127.0.0.1:${enginePort}/actors?namespace=default&name=mistakeBank`, {
+          headers: { authorization: `Bearer ${key}`, origin: "https://elsewhere.example" },
+        });
+        expect(list.status).toBe(401);
+      }
       const authHeaders = {
         authorization: `Bearer ${OWNER_TOKEN}`,
         "content-type": "application/json",
@@ -424,7 +439,7 @@ describe("P1-9 HTTP hardening & production server lifecycle", () => {
         "real Stockfish review to complete and commit to nemesis",
       );
 
-      const round = await fetch(`${httpUrl}/api/players/nebleroni/drills/blitz?level=1100`, { headers: authHeaders });
+      const round = await fetch(`${httpUrl}/api/players/nebleroni/drills/blitz`, { headers: authHeaders });
       expect(round.status).toBe(200);
       expect(await round.json()).toHaveLength(10);
 

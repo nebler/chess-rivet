@@ -77,7 +77,7 @@ try {
     await page.type("[name=token]", token);
     await page.click("#login button");
     await page.waitForSelector(".puzzle-board .board.playable");
-    assert.match(await page.$eval(".puzzle-instruction", (node) => node.textContent), /White to move.*Find a better move/);
+    assert.match(await page.$eval(".puzzle-instruction", (node) => node.textContent), /Your game vs \w+ · move \d+.*Find a better move/);
     const placement = await page.evaluate(() => {
       const prompt = document.querySelector(".puzzle-instruction").getBoundingClientRect();
       const board = document.querySelector(".puzzle-board").getBoundingClientRect();

@@ -43,7 +43,7 @@ describe("mistakeBank Step 1: idempotent polling, restart schedule re-arm, HTTP 
   beforeAll(async () => {
     mockServer = createServer((req, res) => {
       const url = req.url ?? "/";
-      if (url.endsWith("/games/archives")) {
+      if (url.endsWith("/player/nebleroni/games/archives")) {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(
           JSON.stringify({
@@ -98,6 +98,15 @@ describe("mistakeBank Step 1: idempotent polling, restart schedule re-arm, HTTP 
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));
     }
   }, 30_000);
+
+  it("asks once about a name Chess.com does not know, and again only on request", async () => {
+    const bank = client.mistakeBank.getOrCreate(["nobody-here"]);
+    const first = await bank.pollArchives({ force: true });
+    expect(first.indexError).toMatch(/^404/);
+    expect(first.nextPollAt).toBeNull();
+    const again = await bank.pollArchives({ force: true });
+    expect(again.nextPollAt).toBeNull();
+  });
 
   it("double poll inserts each game once and sends ETag for 304 on repeat", async () => {
     const bank = client.mistakeBank.getOrCreate(["nebleroni"]);

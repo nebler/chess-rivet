@@ -1,19 +1,20 @@
 import { coachResult } from "../domain/coach.ts";
-import { MAX_LEVEL, MIN_LEVEL, START_LEVEL } from "../puzzles/blitz-level.ts";
-import { serveDrillWeb } from "../web/serve.ts";
+import { validBlitz } from "../puzzles/skill.ts";
+import { sendPage, serveDrillWeb } from "../web/serve.ts";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { Chess } from "chess.js";
+import { searchable } from "../engines/position.ts";
 import { Studies, StudyError } from "./studies/index.ts";
 import type { Focus } from "../domain/study.ts";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { newer, validUpdate, version, type TodayState } from "../web/today/record.ts";
+import { isTimeControl, newer, validUpdate, version, type TodayState } from "../web/today/record.ts";
 import type { Client } from "rivetkit";
 import {
   createMountableNemesisGitHandler,
+  isNemesisGitRequest,
   type NemesisGitHandlerOptions,
 } from "../actors/nemesis/index.ts";
 import { MAX_PROGRESS_GAMES, MAX_PROGRESS_WEEKS } from "../progress/query.ts";
@@ -26,10 +27,13 @@ import { claimVerifier } from "./analysis/claims.ts";
 import { analysisEngine } from "./analysis/engine.ts";
 import { engineStamp, readCached, sheetOf, storeCached, withBankReview } from "./analysis/game-cache.ts";
 import { withoutUnprovenSlips } from "./analysis/lesson-fact.ts";
+import { openingAt, openingFamilies, openingFamily } from "./openings.ts";
 import { MAX_CLAIMS, tacticClaim, type ClaimCheck, type TacticClaim } from "../domain/tactic-check.ts";
 
 export const DEFAULT_MAX_JSON_BODY_BYTES = 64 * 1024;
 export const MAX_LIST_LIMIT = 500;
+/** Games come with all their moves and clocks, about 4 kB each, and one answer of an actor holds 1 MB. */
+export const MAX_GAMES_LIMIT = 200;
 export const MAX_LIST_OFFSET = 100_000;
 export const MAX_WORK_SLICES = 20;
 export const MAX_WORK_SLICE_SIZE = 25;
@@ -110,6 +114,14 @@ function extractBearerToken(req: IncomingMessage): string | null {
   return token.length > 0 ? token : null;
 }
 
+/** Git sends the key as the password of a Basic login. */
+function extractGitToken(req: IncomingMessage): string | null {
+  const [, basic] = /^Basic (.+)$/.exec(req.headers.authorization ?? "") ?? [];
+  if (!basic) return extractBearerToken(req);
+  const login = Buffer.from(basic, "base64").toString("utf8");
+  return login.slice(login.indexOf(":") + 1) || null;
+}
+
 function sendJson(
   res: ServerResponse,
   status: number,
@@ -120,6 +132,10 @@ function sendJson(
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "content-length": Buffer.byteLength(payload),
+    // Everything here is one person's: no proxy or browser keeps a copy, and no other site can include it.
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "cross-origin-resource-policy": "same-origin",
     ...extraHeaders,
   });
   res.end(payload);
@@ -264,10 +280,15 @@ export function createBankHttpHandler(
         return;
       }
 
-      // Read-only Nemesis Git smart-HTTP endpoint carries its own Basic/Bearer owner token
-      // validated inside nemesis.onRequest (and uses .get(), never creating actors on probe).
-      if (handleNemesisGit && (await handleNemesisGit(req, res))) {
-        return;
+      // Read-only Git copy of a Nemesis. The actor checks the key too, but a stranger must not get to wake
+      // actors, hold the few places for Git downloads or learn from the answer who plays here.
+      if (handleNemesisGit && isNemesisGitRequest(req.url)) {
+        const key = extractGitToken(req);
+        if (!expectedOwnerToken || !key || !tokensEqual(key, expectedOwnerToken)) {
+          res.writeHead(401, { "www-authenticate": 'Basic realm="nemesis"', "content-type": "text/plain", "cache-control": "no-store" }).end("Unauthorized\n");
+          return;
+        }
+        if (await handleNemesisGit(req, res)) return;
       }
 
       if ((method === "GET" || method === "HEAD") && path === "/favicon.ico") {
@@ -288,6 +309,12 @@ export function createBankHttpHandler(
         } else {
           sendJson(res, 404, { error: "Not found" });
         }
+        return;
+      }
+
+      // A mistyped or old address, opened by a person.
+      if (method === "GET" && path !== "/status" && !path.startsWith("/api/") && req.headers.accept?.includes("text/html")) {
+        sendPage(res, 404, "There is no page here", "The address may be old or mistyped.");
         return;
       }
 
@@ -321,6 +348,15 @@ export function createBankHttpHandler(
         }
         const status = await client.mistakeBank.getOrCreate([playerId]).getStatus();
         sendJson(res, 200, status);
+        return;
+      }
+
+      // Every named opening. The same for all players, so no actor is needed.
+      const openingPath = method === "GET" && /^\/api\/openings(?:\/([a-z0-9-]+))?$/.exec(path);
+      if (openingPath) {
+        const reply = !openingPath[1] ? openingFamilies() : openingPath[1] === "at" ? await openingAt(url.searchParams.get("moves") ?? "") : openingFamily(openingPath[1]);
+        if (!reply) throw new HttpRequestError(openingPath[1] === "at" ? 400 : 404, openingPath[1] === "at" ? "These moves are not legal" : "Unknown opening");
+        sendJson(res, 200, reply, { "cache-control": "private, max-age=3600" });
         return;
       }
 
@@ -434,9 +470,15 @@ export function createBankHttpHandler(
       }
 
       if (method === "GET" && rest === "drills/blitz") {
-        const level = parseBoundedIntParam("level", url.searchParams.get("level"), MIN_LEVEL, MAX_LEVEL) ?? START_LEVEL;
-        const round = await client.mistakeBank.getOrCreate([playerId]).nextBlitzRound(level);
+        const round = await client.mistakeBank.getOrCreate([playerId]).nextBlitzRound();
         sendJson(res, 200, round, { "cache-control": "no-store" });
+        return;
+      }
+
+      if (method === "POST" && rest === "drills/blitz") {
+        const body = await readBoundedJsonBody(req, maxBodyBytes);
+        if (!validBlitz(body)) throw new HttpRequestError(400, "Invalid Blitz answers");
+        sendJson(res, 200, await client.mistakeBank.getOrCreate([playerId]).blitzAnswers(body), { "cache-control": "no-store" });
         return;
       }
 
@@ -446,7 +488,8 @@ export function createBankHttpHandler(
           throw new HttpRequestError(400, "Invalid puzzle");
         }
         try {
-          const board = new Chess(fen);
+          const board = searchable(fen);
+          if (!board) throw Error();
           const legal = new Set(board.moves({ verbose: true }).map(m => m.lan));
           if (!legal.has(solution) || !legal.has(move)) throw Error();
         } catch { throw new HttpRequestError(400, "Invalid puzzle move"); }
@@ -458,6 +501,13 @@ export function createBankHttpHandler(
       if (method === "GET" && rest === "drills/next") {
         const momentId = parseBoundedString("momentId", url.searchParams.get("momentId"), MAX_GAME_ID_LENGTH + 24);
         const bank = client.mistakeBank.getOrCreate([playerId]);
+        const opening = parseBoundedString("opening", url.searchParams.get("opening"), 80), color = url.searchParams.get("color");
+        if (opening !== undefined) {
+          const queue = await bank.openingDrill({ opening, more: url.searchParams.has("more"), ...((color === "white" || color === "black") && { color }) });
+          if (!queue) throw new HttpRequestError(404, "Unknown opening");
+          sendJson(res, 200, queue, { "cache-control": "no-store" });
+          return;
+        }
         const queue = momentId === undefined ? await bank.nextDrill() : await bank.nextDrill({ momentId });
         sendJson(res, 200, queue, { "cache-control": "no-store" });
         return;
@@ -466,8 +516,8 @@ export function createBankHttpHandler(
       if (method === "POST" && rest === "drills/line") {
         const { fen, move } = await readBoundedJsonBody(req, maxBodyBytes) ?? {};
         try {
-          if (typeof fen !== "string" || fen.length > 128) throw Error();
-          const board = new Chess(fen);
+          const board = searchable(fen);
+          if (typeof fen !== "string" || !board) throw Error();
           if (move !== undefined && !board.moves({ verbose: true }).some(m => m.lan === move)) throw Error();
         } catch { throw new HttpRequestError(400, "Invalid continuation"); }
         const result = await client.mistakeBank.getOrCreate([playerId]).drillLine({ fen, ...(typeof move === "string" && { move }) });
@@ -521,7 +571,7 @@ export function createBankHttpHandler(
       }
 
       if (method === "GET" && rest === "games") {
-        const limit = parseBoundedIntParam("limit", url.searchParams.get("limit"), 1, MAX_LIST_LIMIT);
+        const limit = parseBoundedIntParam("limit", url.searchParams.get("limit"), 1, MAX_GAMES_LIMIT);
         const offset = parseBoundedIntParam(
           "offset",
           url.searchParams.get("offset"),
@@ -635,10 +685,11 @@ export function createBankHttpHandler(
       }
 
       if (method === "GET" && rest === "today") {
-        const selection = url.searchParams.get("selection") ?? "blitz";
-        if (selection !== "blitz" && selection !== "rapid") throw new HttpRequestError(400, "Invalid time control");
+        // Without a kind the bank takes the one this player plays most.
+        const selection = url.searchParams.get("selection") ?? undefined;
+        if (selection !== undefined && !isTimeControl(selection)) throw new HttpRequestError(400, "Invalid time control");
         const since = parseBoundedIntParam("since", url.searchParams.get("since"), 0, Number.MAX_SAFE_INTEGER) ?? 0;
-        const plan = await client.mistakeBank.getOrCreate([playerId]).getToday({ selection, since });
+        const plan = await client.mistakeBank.getOrCreate([playerId]).getToday({ ...(selection && { selection }), since });
         sendJson(res, 200, plan, { "cache-control": "no-store" });
         return;
       }
@@ -646,6 +697,16 @@ export function createBankHttpHandler(
       if (method === "GET" && rest === "practice/schedule") {
         const schedule = await client.mistakeBank.getOrCreate([playerId]).practiceSchedule();
         sendJson(res, 200, schedule, { "cache-control": "no-store" });
+        return;
+      }
+
+      if (method === "GET" && rest === "openings") {
+        const selection = url.searchParams.get("selection");
+        if (!isTimeControl(selection)) {
+          sendJson(res, 400, { error: "Choose blitz, rapid, bullet or daily games" });
+          return;
+        }
+        sendJson(res, 200, await client.mistakeBank.getOrCreate([playerId]).getOpenings({ selection }), { "cache-control": "no-store" });
         return;
       }
 
@@ -690,7 +751,12 @@ export function createBankHttpHandler(
         await delay(250); // It may still be exiting.
         if (await options.whenReady()) return handler(req, res, true);
       }
-      if (!res.destroyed) sendJson(res, 500, { error: "Internal server error" });
+      // Without this line nobody would ever learn why. The name of the player stays out of the log.
+      console.error(JSON.stringify({ event: "chess-rivet.request-failed", at: new Date().toISOString(), method,
+        route: (req.url ?? "").split("?")[0]!.replace(/^(\/api\/players\/)[^/]+/, "$1:id").replace(/(\/games\/).+(\/review)$/, "$1:game$2").slice(0, 200),
+        error: err instanceof Error ? `${err.name}: ${err.message}`.slice(0, 300) : "unknown" }));
+      if (res.headersSent) res.destroy();
+      else if (!res.destroyed) sendJson(res, 500, { error: "Internal server error" });
     }
   };
   return Object.assign(handler, { close: async () => studies?.close() });
@@ -699,8 +765,12 @@ export function createBankHttpHandler(
 const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
+/** What a proxy or tunnel adds. Its requests come from this machine, the people behind it do not. */
+const PROXY_HEADERS = ["forwarded", "via", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip"];
+
 /** Loopback socket and a loopback Host header (so a rebound DNS name cannot read the token). */
 function isSameMachineRequest(req: IncomingMessage): boolean {
+  if (PROXY_HEADERS.some(name => req.headers[name] !== undefined)) return false;
   if (!LOOPBACK_ADDRESSES.has(req.socket.remoteAddress ?? "")) return false;
   let hostname: string;
   try {
@@ -791,13 +861,12 @@ async function handleMatchRoute(
       }
       if (body.initialFen === null) throw new HttpRequestError(400, "Invalid initial FEN");
       const initialFen = parseBoundedString("initialFen", body.initialFen, 160);
-      try {
-        if (initialFen !== undefined) new Chess(initialFen);
-      } catch {
-        throw new HttpRequestError(400, "Invalid initial FEN");
-      }
+      const opening = body.opening;
+      if (opening !== undefined && (!Array.isArray(opening) || !opening.length || opening.length > 40 ||
+        opening.some(move => typeof move !== "string" || !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(move)))) throw new HttpRequestError(400, "Invalid opening");
+      if (initialFen !== undefined && !searchable(initialFen)) throw new HttpRequestError(400, "Invalid initial FEN");
       const state = await client.match.getOrCreate([randomUUID()]).start({
-        playerId, ownerColor, ...(focus && { focus }), ...(initialFen !== undefined ? { initialFen } : {}),
+        playerId, ownerColor, ...(focus && { focus }), ...(initialFen !== undefined ? { initialFen } : {}), ...(opening !== undefined ? { opening: opening as string[] } : {}),
       });
       sendJson(res, 201, state);
       return true;

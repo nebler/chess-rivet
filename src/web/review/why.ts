@@ -1,5 +1,6 @@
 import { Chess, type Move, type Square } from "chess.js";
 import { costOf, fallsAnyway, habit, mateHabit, look, missedBy, opening, outweighs, pointOf, preyOf, trapped, wonBack, type Point, type Reason } from "../../domain/reason.ts";
+import type { Level } from "../../domain/level.ts";
 import { captureExchange, passPosition } from "../../domain/threats.ts";
 import type { Color } from "../../domain/types.ts";
 import type { ReviewedMove } from "../../server/analysis/review-types.ts";
@@ -106,14 +107,34 @@ function checkmate(fen: string, line: readonly string[], who: "you" | "they", co
 const alert = (danger: string) => danger.includes("more checks follow") ? mateHabit(false)
   : danger.includes("at once") ? habit({ kind: "fork" } as Reason) : "Before you move, check what they could attack next.";
 
-export interface Explained { readonly text: string; readonly habit?: string; readonly point?: Point }
+export interface Explained {
+  readonly text: string; readonly habit?: string; readonly point?: Point;
+  /** There is no simple reason on the board. A beginner is spared it; a strong player gets both lines played out. */
+  readonly hard?: true;
+}
+
+/** What a player does without thinking from 1200 on, and from 1700 on. Being told so would only be an insult. */
+const KNOWN = [
+  /check (what can take it|which of your pieces|what they could take)|something (you can|better to) take|^In the first moves|^Bring out|^After a pawn|still have a move/,
+  /check what|every check they|attacks (something|a bigger)|hits two|in one line|^Castle|^Leave the pawns|trade pieces|near the last row|how they can stop/,
+];
+/** The same words for a stronger player: the reason stays, what they know long since goes. */
+function spoken<T extends Explained>(said: T | null, level: Level): T | null {
+  if (!said?.habit || !KNOWN.slice(0, Math.max(0, level - 1)).some(known => known.test(said.habit!))) return said;
+  const { habit: _known, ...rest } = said;
+  return rest as T;
+}
 
 /**
  * Why a mistake was one, in words the board can prove: how the reply wins something, or what the better
  * move would have won. With neither, it names a threat and what the better move does, and leaves the rest
  * to the board. A move without a note is no mistake and gets no sentence.
  */
-export function explain(m: Input, owner: Color): Explained | null {
+export function explain(m: Input, owner: Color, level: Level = 0): Explained | null {
+  return spoken(reasoned(m, owner, level), level);
+}
+
+function reasoned(m: Input, owner: Color, level: Level): Explained | null {
   if (!m.note) return null;
   if (KEEP.test(m.note)) return { text: m.note };
   const mine = m.color === owner;
@@ -139,14 +160,17 @@ export function explain(m: Input, owner: Color): Explained | null {
     const slow = open && opening(m.fenBefore, m.san, m.best!.san, whose);
     const first = cost?.text ?? danger ?? (slow ? slow.text : null);
     if (better && /trading queens/.test(better) && !first) return { text: better, habit: "When you are ahead, trade pieces, queens first." };
-    if (mine && !first && better && !wins && quiet(m)) return { text: `Nothing is lost at once, so this is hard to see. ${better}` };
-    if (mine && !first && better && !wins) return { text: `This one is hard to see. ${better}` };
+    if (mine && !first && better && !wins) {
+      const still = quiet(m);
+      return { hard: true, text: level > 1 ? (still ? "Nothing falls at once. " : "") + better
+        : `${still ? "Nothing is lost at once, so this is hard to see" : "This one is hard to see"}. ${better}` };
+    }
     // Once the cost is named, the better move needs a sentence only if it wins or saves something: it has its own button.
     const text = [first, first && !wins && !slow ? null : better].filter(Boolean).join(" ");
     const next = cost?.habit ?? (danger ? alert(danger) : slow ? slow.habit : !wins ? undefined
       : wins[1]!.startsWith("moves") ? "Before you move, check which of your pieces is under attack."
       : look(m.san, wins[1] === "takes"));
-    return text ? { text, ...(next && { habit: next }) } : null;
+    return text ? { text, ...(next ? { habit: next } : mine && { hard: true as const }) } : null;
   } catch { return { text: m.note }; }
 }
 
@@ -171,15 +195,33 @@ export function allowed(m: Input, owner: Color): Explained & { readonly reason?:
 
 /**
  * The same mistake while its better move still waits for practice. `m` is the whole move and `shown` what may
- * be seen of it. A chance that was missed is only said to exist: which one is the exercise.
+ * be seen of it. Of a chance that was missed only the size is said, which is the reason somebody lost: how is the exercise.
  */
-export function teaser(m: Input, shown: Input, owner: Color): Explained | null {
+export function teaser(m: Input, shown: Input, owner: Color, level: Level = 0): Explained | null {
+  return spoken(hinted(m, shown, owner), level);
+}
+
+/** What the missed chance would have won, without the move or the square. Null when they get as much back for it. */
+function prize(m: Input, missed: Reason): string | null {
+  const board = new Chess(m.fenBefore), takes = m.bestLine.slice(0, missed.at + 1).map(san => board.move(san)).at(-1)?.captured;
+  return takes && missed.gain * 2 > WORTH[takes] ? `You could have won ${takes === "q" ? "their queen" : "a " + PIECE[takes]} here. Can you find how?` : null;
+}
+
+function hinted(m: Input, shown: Input, owner: Color): Explained | null {
   const chance = { text: "You had a chance here and missed it. Can you find it?" };
   const cost = m.reply && !shown.reply ? null : allowed({ ...shown, bestLine: m.bestLine }, owner);
   if (cost?.final) return cost;
   try {
-    if (checkmate(m.fenBefore, m.bestLine, "you", true)) return chance;
-    if (outweighs(missedBy(m.fenBefore, m.san, m.bestLine, m.replyLine, "you"), cost?.reason)) return chance;
+    // What they were about to do is the exercise. Say how much there was to see, or the page gives no reason at all.
+    if (m.reply && !shown.reply) {
+      if (checkmate(m.fenAfter, m.replyLine, "they", false)) return { text: "After this move they can force checkmate. Can you see how?", habit: mateHabit(false) };
+      const lost = costOf(m.fenBefore, m.san, m.replyLine, "your");
+      return lost?.kind === "ignored"
+        ? { text: "One of your pieces was already under attack. Can you see which?", habit: habit(lost) } : { text: "They get something out of this move. Can you see what?" };
+    }
+    if (checkmate(m.fenBefore, m.bestLine, "you", true)) return { text: "You could have forced checkmate here. Can you find it?" };
+    const missedWin = missedBy(m.fenBefore, m.san, m.bestLine, m.replyLine, "you");
+    if (missedWin && outweighs(missedWin, cost?.reason)) return { text: prize(m, missedWin) ?? chance.text };
     if (cost) return cost;
     const danger = threat(shown, "your");
     if (danger) return { text: danger, habit: alert(danger) };

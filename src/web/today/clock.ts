@@ -11,15 +11,16 @@ export function day(at = Date.now()) {
   return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
 }
 
-export function schedule(input: { warm: boolean; queue: boolean; loss: boolean }) {
+/** `warm` in minutes, 0 without a warm-up. A longer one takes its time from the game. */
+export function schedule(input: { warm: number; queue: boolean; loss: boolean }) {
   const { warm, queue, loss } = input;
   const budget = minutes.queue + (warm ? 0 : minutes.warm) + (loss ? 0 : minutes.loss);
   const blocks: { phase: Phase; duration: number }[] = [];
   function add(phase: Phase, length: number) { blocks.push({ phase, duration: length * minute }); }
-  if (warm) add("warm", minutes.warm);
+  if (warm) add("warm", warm);
   if (queue) add("queue", budget);
   if (loss) add("loss", minutes.loss);
-  add("play", minutes.play + (queue ? 0 : budget));
+  add("play", minutes.play - (warm ? warm - minutes.warm : 0) + (queue ? 0 : budget));
   return blocks;
 }
 
@@ -27,7 +28,7 @@ export type Session = {
   blocks: ReturnType<typeof schedule>; index: number; left: number; paused: boolean; started: number;
   solved: number; missed: number; attempted: string[]; warmRight: number; warmDone: number; warmMs: number;
   matchId?: string; finishedGame?: string; lessonDone?: boolean; current?: string; hinted?: string;
-  study?: string; selection?: "blitz" | "rapid";
+  study?: string; selection?: import("./record.ts").TimeControl;
 };
 
 export function begin(blocks: Session["blocks"], started: number): Session {
@@ -62,7 +63,4 @@ export function tick(s: Session, elapsed: number) {
   const spent = Math.min(s.left, Math.max(0, elapsed));
   if (phase(s) === "warm") s.warmMs += spent;
   s.left -= spent;
-}
-export function speed(s: Session) {
-  return s.warmMs >= minute && s.warmDone ? (s.warmRight * minute / s.warmMs).toFixed(1) : null;
 }

@@ -47,8 +47,9 @@ export const counters: Record<Exploit, string> = {
 };
 
 export function openingCopy(behavior: string) {
+  if (behavior.startsWith("Heads for")) return { text: "It heads for a position where you went wrong before.", counter: "" };
   return {
-    text: behavior.replace(/^Replay /, "It replays ").replace(/[^.!?]$/, "$&."),
+    text: behavior.replace(/^Replay /, "It likes to replay ").replace(/[^.!?]$/, "$&."),
     counter: "Develop a piece and protect your king before repeating the line.",
   };
 }

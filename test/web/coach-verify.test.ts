@@ -43,7 +43,7 @@ describe("settling outcomes", () => {
   it("shows an unchecked tactical miss as a neutral example, and counts it only once the engine confirms it", () => {
     const pending = settleItem(free, new Map(), "checking");
     expect(pending).toMatchObject({ outcome: "example", title: "Spot a loose piece", check: { counted: false } });
-    expect(pending.check!.text).toMatch(/Not checked with the engine yet/);
+    expect(pending.check!.text).toBe("");
     expect(settleItem(free, new Map(), "unavailable").check!.text).toMatch(/isn’t available/);
     const confirmed = settleItem(free, new Map([[claimKey(claimOf(free)!), yes()]]), "ready");
     expect(confirmed).toMatchObject({ outcome: "missed", title: free.title, check: { counted: true } });

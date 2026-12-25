@@ -241,7 +241,7 @@ async function run(label, viewport) {
   assert.match(summary, /1 stalemate/);
   assert.match(summary, /Hints: 1/);
   await geometry("practice-mate");
-  await tap(".cs-guide-head button");
+  await tap(".cs-guide-head .cs-back");
   await p.waitForFunction(() => document.body.innerText.includes("Last mate on this device"));
   assert.equal(await p.$(".cs-queen-recall"), null);
   await p.evaluate(() => {
@@ -277,7 +277,7 @@ try {
   await page.waitForSelector(entry, {visible:true});
   await page.tap(entry);
   await page.waitForSelector(".cs-kq");
-  await page.tap(".cs-guide-head button");
+  await page.tap(".cs-guide-head .cs-back");
   await page.waitForSelector(entry);
   assert.deepEqual(posts, []);
   await page.close();

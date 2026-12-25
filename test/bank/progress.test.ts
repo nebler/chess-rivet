@@ -344,6 +344,28 @@ it("advances the first import deadline once and preserves a leased or completed 
   }
 });
 
+it("looks for new games at once when a player comes back, not on every visit", async () => {
+  const sql = openDatabase();
+  try {
+    await migrateBankSchema(sql);
+    const store = new BankStore(sql);
+    await store.ensureConfig({ account: "owner", profileId, pollIntervalMs: 60_000, now, autoReview: true });
+    const commit = (nextPollAt: number | null) => store.commitPollResult({
+      account: "owner", provider: "chesscom", profileId, now, nextPollAt, months: [],
+      monthNextPollAt: new Map(), indexError: null, archiveMonths: 0, backfillPending: false,
+    });
+    await commit(now + 60_000);
+    expect(await store.markUsed(now + 1)).toBe(false);
+    for (const later of [now + 6 * 3_600_000, null]) {
+      await commit(later);
+      expect(await store.markUsed(now + 2)).toBe(true);
+      expect(await store.getConfig()).toMatchObject({ nextPollAt: now + 2, usedAt: now + 2 });
+    }
+  } finally {
+    await sql.close();
+  }
+});
+
 it("distinguishes import discovery, retry, and a successfully empty archive", async () => {
   const sql = openDatabase();
   try {

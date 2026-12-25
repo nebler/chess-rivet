@@ -16,6 +16,8 @@ it("stops once the win is bigger than what they can take back", async () => {
   expect(await nextStep(owner, moves.slice(0, 2), steps.slice(2))).toEqual([]);
   expect(outcome(moves.slice(0, 2)).title).toBe("You win the knight");
   expect(outcome(moves.slice(0, 2)).text).toMatch(/Watch your pawn on a2/);
+  // From 1200 on a loose pawn needs no warning.
+  expect(outcome(moves.slice(0, 2), 2).text).not.toMatch(/Watch/);
 });
 
 it("does not stop an even trade while a knight still hangs", async () => {
@@ -27,6 +29,13 @@ it("does not stop an even trade while a knight still hangs", async () => {
   expect(outcome(hanging.moves.slice(0, 2)).title).toMatch(/so far/);
   expect(outcome(hanging.moves.slice(0, 2)).text).toMatch(/Watch your knight on f6/);
   expect(steps.length).toBe(7);
+});
+
+it("goes on for a strong player while the line still wins more", async () => {
+  // The rook wins the knight, and after a quiet move the bishop too.
+  const { moves, steps } = line("4k3/b7/8/3n4/8/8/8/3RK3 w - - 0 1", "Rxd5 Ke7 Ra5 Kd6 Rxa7");
+  expect(await nextStep(owner, moves.slice(0, 2), steps.slice(2))).toEqual([]);
+  expect((await nextStep(owner, moves.slice(0, 2), steps.slice(2), 2)).map(step => step.san)).toEqual(["Ra5", "Kd6", "Rxa7"]);
 });
 
 it("credits a saved piece even when it cost a pawn", () => {

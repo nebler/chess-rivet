@@ -1,6 +1,7 @@
 import type { GameSummary } from "../../domain/game-sheet.ts";
 import type { GameRecord, MomentRecord } from "../../domain/types.ts";
 import { symbolNode } from "../symbols.ts";
+import { stateWords } from "../ui/state.ts";
 import { gradeMarks, gradeName, mistakeLabel, savedGrade, vocab } from "../vocab.ts";
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, ...children: Array<Node | string>) {
@@ -32,8 +33,16 @@ export function message(text: string, role = "status") {
 
 export function errorText(error: unknown) {
   return error instanceof TypeError || error instanceof DOMException
-    ? "Could not reach the server."
-    : error instanceof Error ? error.message : "Something went wrong.";
+    ? stateWords.offline
+    : error instanceof Error ? error.message : stateWords.failed;
+}
+
+/** What people really put in: a phone's space behind the word, "@name", or the address of their profile. */
+export function nameField(input: HTMLInputElement) {
+  input.addEventListener("input", () => {
+    const name = input.value.replace(/^.*chess\.com\/(?:[a-z]{2}\/)?member\/([^/?#\s]*).*$/i, "$1").replace(/^[\s@]+|\s+$/g, "");
+    if (name !== input.value) input.value = name;
+  });
 }
 
 /** A square mark for a result, like a board square: W, L or D. */

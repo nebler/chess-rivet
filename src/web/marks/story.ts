@@ -15,6 +15,8 @@ export interface Beat {
   readonly say: string;
   /** From here on it is the move you could have played. */
   readonly better: boolean;
+  /** One move of a longer line, with nothing to point at: it is shown for a shorter time. */
+  readonly quick?: true;
 }
 type Input = Pick<ReviewedMove, "san" | "fenBefore" | "best" | "bestLine" | "replyLine">;
 
@@ -180,9 +182,10 @@ export function mistakeStory(m: Input): Beat[] | null {
 
 /**
  * The same three looks for a mistake with nothing to win or lose at once: your move, their answer, the
- * better move. `answer` is a sentence for their answer, when it threatens something.
+ * better move. `answer` is a sentence for their answer, when it threatens something. With `lines` both of them go
+ * on for a few moves, for a player who can see the difference at the end.
  */
-export function quietStory(m: Input, answer: string | null = null): Beat[] | null {
+export function quietStory(m: Input, answer: string | null = null, lines = false): Beat[] | null {
   try {
     const played = new Chess(m.fenBefore).move(m.san), best = m.best && new Chess(m.fenBefore).move(m.best.san);
     if (!best || best.lan === played.lan) return null;
@@ -193,12 +196,15 @@ export function quietStory(m: Input, answer: string | null = null): Beat[] | nul
       const { from = move.to, targets } = immediate(new Chess(move.after), move, move.color), prey = preyOf(move);
       return (targets.length || !prey ? targets : [prey]).map(to => ({ kind: "arrow", from, to, by }));
     };
+    const on = (moves: readonly Move[], first: Side, better: boolean) => !lines ? [] : moves.map((move, i): Beat => ({ move, better, marks: [], quick: true, say: plain(move, i % 2 ? other(first) : first) }));
     const board = new Chess(best.after), [prey] = [...immediate(board, best, best.color).targets, preyOf(best)];
     const caught = prey && board.get(prey)!.type !== "k" && !canTradeAttacker(board, best.to) && trapped(board, prey);
     return [{ move: played, better: false, marks: [], say: `${tell(played, "you")}.` },
       ...(reply ? [{ move: reply, better: false, marks: answer ? attacks(reply, "them") : [], say: answer ?? `Their best answer: ${lower(tell(reply, "them"))}.` }] : []),
       ...hunted.map((move, i): Beat => ({ move, better: false, marks: i ? attacks(move, "them") : [], say: plain(move, i ? "them" : "you") })),
+      ...on(replies.slice(1 + hunted.length, 5), "you", false),
       caught ? { move: best, better: true, marks: attacks(best, "you"), say: `${better(tell(best, "you"))} and attacks their ${PIECE[board.get(prey)!.type]}, which cannot get away.` }
-        : { move: best, better: true, ...repaired(best, played, null) }];
+        : { move: best, better: true, ...repaired(best, played, null) },
+      ...on(line(m.fenBefore, m.bestLine).moves.slice(1, 6), "them", true)];
   } catch { return null; }
 }

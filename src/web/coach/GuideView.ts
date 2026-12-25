@@ -30,6 +30,18 @@ export function tools(label: string, ...children: Node[]) {
   d.className = "cs-tools";
   return d;
 }
+/** The way back, as on every page: a plain link on the left. It stays on this page, so nothing is loaded again. */
+export function backLink(label: string, back: () => void) {
+  const node = el("a", "← " + label);
+  node.href = "/drills?mode=coach";
+  node.className = "review-link cs-back";
+  node.addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    back();
+  });
+  return node;
+}
 /** Back control plus a title and a live status line. The status line never wraps, so the board never moves. */
 export function lessonHead(back: HTMLElement, title: HTMLElement, meta: HTMLElement, ...cls: string[]) {
   meta.classList.add("cs-meta");
@@ -65,7 +77,7 @@ export function guideView(
   const chapter = chapters.find((c) => c.id === g.id)!;
   const title = el("h2", chapter.name);
   const meta = el("div");
-  const head = lessonHead(button("‹ Guides", back), title, meta, "cs-guide-head");
+  const head = lessonHead(backLink("Guides", back), title, meta, "cs-guide-head");
   const white = new Chess(lesson.fen).turn() === "w";
   const legend = row(el("span", "● Your plan"), el("span", "◆ Their idea"), el("span", "□ Key square"));
   legend.className = "cs-key";

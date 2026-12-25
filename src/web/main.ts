@@ -15,7 +15,7 @@ import { moveSeconds } from "../puzzles/blitz-clock.ts";
 import { canonicalRoute } from "./games/routes.ts";
 import { forgetSession, keepSession, ownerJson, savedSession, type Credentials, type ImportProgress } from "./games/api.ts";
 import { checkingNote } from "./games/checking.ts";
-import { errorText, link } from "./games/dom.ts";
+import { errorText, link, nameField } from "./games/dom.ts";
 import { mountThemeSwitch } from "./theme.ts";
 import { segmentedLinks } from "./ui/segmented.ts";
 import { errorState, loadingState } from "./ui/state.ts";
@@ -26,25 +26,31 @@ const login = document.querySelector<HTMLFormElement>("#login")!;
 const mount = document.querySelector<HTMLElement>("#app")!;
 const url = canonicalRoute(new URL(location.href));
 if (url.href !== location.href) history.replaceState(history.state, "", url);
-const today = { title: vocab.today, action: "Open Today" };
+// A signed-out visitor sees `about`: what the page is for.
+const today = { title: vocab.today, action: "Open Today", about: "" };
 const routes = {
   "/": today,
   "/today": today,
-  "/games": { title: vocab.games, action: "Import games" },
-  "/drills": { title: vocab.practice, action: "Open practice" },
-  "/rematch": { title: vocab.nemesis, action: "Open nemesis" },
-  "/progress": { title: vocab.progress, action: "Open progress" },
-  "/analysis": { title: vocab.lessons, action: "Open lessons" },
-  "/wall": { title: vocab.wall, action: "Open every game" },
+  "/games": { title: vocab.games, action: "Import games", about: "We look for the moves that cost you games, newest game first. The first one is ready in a minute or two." },
+  "/drills": { title: vocab.practice, action: "Open practice", about: "Your own mistakes as puzzles, until you find the better move by yourself." },
+  "/rematch": { title: vocab.nemesis, action: "Open Nemesis", about: "An opponent that learns from your games." },
+  "/progress": { title: vocab.progress, action: "Open progress", about: "Which mistakes cost you the most games, and whether you make fewer of them." },
+  "/analysis": { title: vocab.lessons, action: "Open lessons", about: "What your losses have in common." },
+  "/wall": { title: vocab.wall, action: "Open every game", about: "" },
 };
 const pathname = location.pathname.replace(/\/+$/, "") || "/";
 const path = (Object.hasOwn(routes, pathname) ? pathname : "/games") as keyof typeof routes;
 const mode = path === "/drills" ? new URLSearchParams(location.search).get("mode") : null;
 const blitz = mode === "blitz";
 const lab = mode === "lab";
-const route = mode === "coach" ? { title: vocab.coach, action: "Open guides" } : blitz ? { title: `${vocab.practice} · Blitz`, action: "Open Blitz" }
-  : lab ? { title: "Lab", action: "Open Lab" } : routes[path];
-const nav = mode === "coach" || lab ? "/drills?mode=coach" : path === "/analysis" || path === "/wall" ? "/games" : path === "/today" ? "/" : path;
+const openings = path === "/progress" && new URLSearchParams(location.search).get("view") === "openings";
+/** Practice that belongs to one opening: its puzzles, or its moves. */
+const drilled = path === "/drills" && !mode ? new URLSearchParams(location.search) : null;
+const learning = !!drilled?.has("learn"), drilledOpening = !learning && drilled?.get("opening") || null;
+const route = learning ? { title: "Learn the moves", action: "Open practice" } : drilledOpening ? { title: "Puzzles", action: "Open practice" } : mode === "coach" ? { title: vocab.coach, action: "Open guides", about: "Short lessons on the board, picked by the mistakes in your games." } : blitz ? { title: `${vocab.practice} · Timed`, action: "Open the timed round" }
+  : lab ? { title: "Lab", action: "Open Lab" } : openings ? { title: "Openings", action: "Open openings", about: "How your openings go, and what to play instead." } : routes[path];
+// The menu marks the page that "← Openings" leads back to.
+const nav = learning || drilledOpening ? "/progress" : mode === "coach" || lab ? "/drills?mode=coach" : path === "/analysis" || path === "/wall" ? "/games" : path === "/today" ? "/" : path;
 document.querySelector(`.app-nav a[href="${nav}"]`)?.setAttribute("aria-current", "page");
 document.title = `${route.title} · Chess Sense`;
 document.querySelector("h1")!.textContent = path === "/games" ? "Bring in your games" : route.title;
@@ -53,7 +59,8 @@ const loginError = document.querySelector<HTMLElement>("#login-error")!;
 const playerInput = login.querySelector<HTMLInputElement>("[name=player]")!;
 const tokenInput = login.querySelector<HTMLInputElement>("[name=token]")!;
 submit.textContent = route.action;
-document.querySelector<HTMLElement>("#login-intro")!.hidden = path !== "/games";
+document.querySelector("#login-intro")!.textContent = "about" in route ? route.about : routes[path].about;
+nameField(playerInput);
 const switchAccount = document.querySelector<HTMLButtonElement>("#switch-account")!;
 /** Set by "Change account" so the local machine's automatic sign-in doesn't log straight back in. */
 const signedOutKey = "chess-rivet:signed-out";
@@ -161,6 +168,10 @@ async function loadPage(): Promise<OpenPage> {
     const { openRematch } = await import("./rematch/open.ts");
     return credentials => openRematch(mount, credentials);
   }
+  if (openings) {
+    const { openOpenings } = await import("./openings/App.ts");
+    return credentials => openOpenings(mount, credentials);
+  }
   if (path === "/progress") {
     const { openProgress } = await import("./progress/App.ts");
     return credentials => openProgress(mount, credentials);
@@ -172,6 +183,10 @@ async function loadPage(): Promise<OpenPage> {
   if (path === "/analysis") {
     const { openAnalysis } = await import("./analysis/App.ts");
     return credentials => openAnalysis(mount, credentials);
+  }
+  if (learning) {
+    const { openLearn } = await import("./puzzles/Learn.ts");
+    return credentials => openLearn(mount, credentials);
   }
   if (blitz) {
     const { openBlitz } = await import("./puzzles/Blitz.ts");
@@ -201,21 +216,35 @@ async function openApp(credentials: Credentials, initial?: ImportProgress) {
   }
   // The Lab and /wall still open from a saved address; nothing links to them.
   if (lab) document.querySelector(".page-heading")!.append(link("← Guides", "/drills?mode=coach", "review-link"));
-  else if (path === "/drills" && mode !== "coach") {
+  else if (learning || drilledOpening) {
+    const back = "/progress?" + new URLSearchParams({ view: "openings", ...(drilledOpening && { family: drilledOpening }),
+      // Back to the very position they came from.
+      ...(learning && { moves: drilled!.get("learn")!, color: drilled!.get("color") ?? "white" }) });
+    document.querySelector(".page-heading")!.append(link("← Openings", back, "review-link"));
+  } else if (path === "/drills" && mode !== "coach") {
     const icons = {
       daily: '<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="2" y="4" width="16" height="14" rx="2"/><path d="M6 2v4m8-4v4M2 9h16M6 13l2 2 4-4"/></svg>',
       blitz: '<svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor"><path d="M12 0 3 11h6L8 20l9-12h-6z"/></svg>',
     };
     const modes = segmentedLinks("Practice mode", [
-      { label: "Daily", href: "/drills", current: !blitz && !lab, icon: icons.daily },
-      { label: `Blitz · ${moveSeconds(credentials.player)}s`, href: "/drills?mode=blitz", current: blitz, icon: icons.blitz },
+      { label: "Puzzles", href: "/drills", current: !blitz && !lab, icon: icons.daily },
+      { label: `Timed · ${moveSeconds(credentials.player)}s`, href: "/drills?mode=blitz", current: blitz, icon: icons.blitz },
     ]);
     modes.classList.add("puzzle-modes");
     document.querySelector(".page-heading")!.append(modes);
+  } else if (path === "/progress") {
+    document.querySelector(".page-heading")!.append(segmentedLinks("Progress", [
+      { label: "Overview", href: "/progress", current: !openings },
+      { label: "Openings", href: "/progress?view=openings", current: openings },
+    ]));
   }
   // Games has the whole story and Today tells its own.
   // Three games fill a day's practice, and above that board every line counts.
-  if (path === "/drills" || path === "/progress") checkingNote(mount, credentials, path === "/drills" && mode !== "coach" ? 3 : 30);
+  if (path === "/drills" && !learning && !drilledOpening || path === "/progress" && !openings) checkingNote(mount, credentials, path === "/drills" && mode !== "coach" ? 3 : 30);
+  // A game lost two minutes ago should be here on the next page. Games asks by itself; nobody's first import starts here.
+  if (!initial && ["/", "/today", "/drills", "/progress"].includes(path)) void ownerJson<ImportProgress>(credentials, "import-progress").then(async data => {
+    if (data.gamesFound) (await import("./review/fresh.ts")).askForNewGames(credentials);
+  }).catch(() => {});
   mount.replaceChildren(loadingState({ board: !["/", "/today", "/wall", "/progress"].includes(path) }));
   void opening.then(open => open(credentials, initial)).catch(error => { mount.replaceChildren(errorState(error)); });
   // Coach draws its own lessons and hides these tools, so they are never added there (no empty row to collapse).
@@ -249,10 +278,12 @@ async function connect() {
   submit.disabled = true;
   try {
     let progress: ImportProgress | undefined;
-    if (path === "/games" && !url.searchParams.has("game")) {
-      submit.textContent = "Starting import…";
-      progress = await ownerJson<ImportProgress>(credentials, "import", "POST");
-    }
+    submit.textContent = "Signing in…";
+    // From whatever page somebody signs in, their games come in. A wrong key is said here too.
+    progress = await ownerJson<ImportProgress>(credentials, "import", "POST").catch(error => {
+      if (path === "/games" || /key/.test(errorText(error))) throw error;
+      return undefined; // The page itself may still open.
+    });
     tokenInput.value = "";
     keepSession(credentials);
     await openApp(credentials, progress);
@@ -260,6 +291,8 @@ async function connect() {
   } catch (error) {
     loginError.textContent = errorText(error);
     loginError.hidden = false;
+    // The dots don't show what was wrong, so a new try starts with an empty field.
+    if (/key/.test(loginError.textContent)) { tokenInput.value = ""; tokenInput.focus(); }
   } finally {
     submit.disabled = false;
     submit.textContent = route.action;

@@ -51,6 +51,8 @@ export interface WorkerEvalRequest {
   readonly deadlineAt: number;
   readonly expectedProfileFingerprint?: string | undefined;
   readonly signal?: AbortSignal | undefined;
+  /** Goes before everything that waits without this. */
+  readonly first?: boolean | undefined;
 }
 
 export interface UciWorkerOptions {

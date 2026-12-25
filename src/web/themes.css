@@ -21,7 +21,7 @@
   --board-good: #24573a; --board-bad: #b8301f; --board-idea: #b85a14;
   --board-key: var(--board-ink);
   --arrow-best: #07944e; --arrow-reply: #e4392d; --arrow-played: #3a4c67;
-  --grade-inaccuracy: #a9680d; --grade-mistake: #d54e1e;
+  --grade-inaccuracy: #a4640c; --grade-mistake: #cc481a;
   --grade-blunder: #cb2937; --grade-missed: #7941ae;
 }
 

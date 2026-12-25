@@ -68,7 +68,7 @@ export function explain(item: Occurrence, claim: TacticClaim, check: ClaimCheck 
       ? "This shows a pattern in your game. The engine hasn’t checked whether the move was good."
       : state === "unavailable"
         ? "The engine check isn’t available right now, so this isn’t counted as a miss yet."
-        : "Not checked with the engine yet, so this isn’t counted as a miss yet.";
+        : "";
   if (claim.kind === "found" && check.holds)
     return check.reason === "best" ? "Stockfish also chose " + played + "." : "The engine found no clear improvement over " + played + ".";
   const better = san(item.fen, check.better) ?? "the engine’s move";

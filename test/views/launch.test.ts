@@ -124,7 +124,7 @@ describe("owner launch views", () => {
   it("shows where the opening it repeats went wrong when that is the plan", async () => {
     const { client } = planClient({ targetPatterns: [] }, {});
     const html = await renderNemesis(client, "player");
-    expect(html).toContain("It replays the early moves from your King’s Pawn games as white.");
+    expect(html).toContain("It likes to replay the early moves from your King’s Pawn games as white.");
     expect(html).toContain('data-color="white" data-move="1" data-threat=""');
     expect(html).toContain("ply=0&amp;hash=revision");
   });

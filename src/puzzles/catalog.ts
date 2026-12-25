@@ -42,6 +42,14 @@ export async function readCatalog(): Promise<Catalog> {
   }
 }
 
+const tops = new WeakMap<readonly CatalogPuzzle[], number>();
+/** The hardest rating a puzzle can be asked for. A catalog ends somewhere, and a strong player should not run past it. */
+export function hardest(puzzles: readonly CatalogPuzzle[]) {
+  let top = tops.get(puzzles);
+  if (top === undefined) tops.set(puzzles, top = puzzles.reduce((most, puzzle) => Math.max(most, puzzle.rating), 400) - 20);
+  return top;
+}
+
 export function positionKey(fen: string) {
   return fen.split(" ").slice(0, 4).join(" ");
 }

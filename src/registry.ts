@@ -17,6 +17,8 @@ export interface ChessRegistryOptions {
   readonly engineHost?: string;
   readonly enginePort?: number;
   readonly endpoint?: string;
+  /** Key of the Rivet engine. */
+  readonly token?: string;
   readonly noWelcome?: boolean;
   readonly shutdown?: {
     readonly disableSignalHandlers?: boolean;

@@ -46,6 +46,8 @@ export interface MonthPollResult {
   readonly retryAfterMs: number | null;
   readonly error: string | null;
   readonly games: ReadonlyArray<ImportedGame>;
+  /** Games that are not here, by kind: the rules of a variant, "unplayed" or "unreadable". Only for a month just read. */
+  readonly leftOut?: Readonly<Record<string, number>>;
 }
 
 export interface ChessComPollResult {
@@ -82,7 +84,10 @@ export interface ChessComImporterOptions {
   readonly cooldownPath?: string;
 }
 
-export const CHESSCOM_USER_AGENT = "chess-rivet/0.1";
+/** Chess.com asks for an address to write to before it blocks somebody. Whoever runs a public server gives theirs. */
+export const userAgent = (contact = process.env.CHESSCOM_CONTACT) =>
+  "chess-rivet/0.1" + (contact && /^[\x21-\x7e]{1,200}$/.test(contact) ? ` (+${contact})` : "");
+export const CHESSCOM_USER_AGENT = userAgent();
 const DEFAULT_BASE_URL = "https://api.chess.com/pub";
 const BACKFILL_MONTHS_PER_POLL = 5;
 const DEFAULT_REQUEST_INTERVAL_MS = 350;
@@ -170,9 +175,27 @@ export function computeBackoffMs(
   return bounded;
 }
 
+/**
+ * Why a game cannot come in: the name of its rules when it is not normal chess, "unplayed" when nobody made a move
+ * (it would count as a game without a mistake), "unreadable" when the moves, the players or the date are missing.
+ * Null for a game that can. A normal game from a set-up position can.
+ */
+export function whyLeftOut(username: string, g: ChessComRawGame): string | null {
+  const rules = String(g?.rules ?? "").toLowerCase();
+  const variant = /\[Variant "([^"]*)"\]/i.exec(g?.pgn ?? "")?.[1]?.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (rules && rules !== "chess") return rules;
+  if (variant && variant !== "standard" && variant !== "chess") return variant;
+  const names = [g?.white?.username, g?.black?.username].map(name => name?.toLowerCase());
+  if (!rules || !g.pgn || !g.url || !Number.isFinite(g.end_time) || !names.every(Boolean) || !names.includes(username.toLowerCase())) return "unreadable";
+  return /^\s*\d+\.+\s*\S*[a-hO]/m.test(g.pgn.replace(/^\s*\[.*\]\s*$/gm, "")) ? null : "unplayed";
+}
+
+/** 0 says "not known" everywhere: the bank has no empty rating. */
+const ratingOf = (player: ChessComPlayer) => Number.isFinite(player.rating) && player.rating > 0 ? player.rating : 0;
+
 /** Convert a Chess.com archive game object into our canonical ImportedGame. */
 export function parseChessComGame(username: string, g: ChessComRawGame): ImportedGame | null {
-  if (g.rules !== "chess" || !g.pgn) return null;
+  if (whyLeftOut(username, g) || !g.pgn) return null;
 
   const lower = username.toLowerCase();
   const isWhite = g.white.username.toLowerCase() === lower;
@@ -181,7 +204,7 @@ export function parseChessComGame(username: string, g: ChessComRawGame): Importe
   const opp = isWhite ? g.black : g.white;
   const result: GameOutcome =
     me.result === "win" ? "win" : DRAWS.has(me.result) ? "draw" : "loss";
-  const termination = result === "win" ? opp.result : me.result;
+  const termination = (result === "win" ? opp.result : me.result) ?? "unknown";
   const ecoUrl = g.eco ?? /\[ECOUrl "([^"]+)"\]/.exec(g.pgn)?.[1];
   const externalId = canonicalExternalId("chesscom", g.url);
   const gameId = makeGameId("chesscom", g.url);
@@ -198,10 +221,10 @@ export function parseChessComGame(username: string, g: ChessComRawGame): Importe
     result,
     termination,
     rated: g.rated ?? true,
-    timeControl: g.time_control,
+    timeControl: g.time_control ?? "-",
     timeClass: isTimeClass(g.time_class) ? g.time_class : null,
-    myRating: me.rating,
-    opponentRating: opp.rating,
+    myRating: ratingOf(me),
+    opponentRating: ratingOf(opp),
     opponent: opp.username,
     opening: openingName(ecoUrl),
     url: g.url,
@@ -483,9 +506,12 @@ export function createChessComImporter(opts: ChessComImporterOptions = {}): Ches
           const data = (await res.json()) as { games?: ReadonlyArray<ChessComRawGame> };
           const rawGames = Array.isArray(data.games) ? data.games : [];
           const parsed: ImportedGame[] = [];
+          const leftOut: Record<string, number> = {};
           for (const raw of rawGames) {
-            const game = parseChessComGame(key, raw);
+            // One game nobody can read must not keep the rest of the month away.
+            const why = whyLeftOut(key, raw), game = why ? null : parseChessComGame(key, raw);
             if (game) parsed.push(game);
+            else leftOut[why ?? "unreadable"] = (leftOut[why ?? "unreadable"] ?? 0) + 1;
           }
           parsed.sort((a, b) => b.playedAt - a.playedAt);
 
@@ -498,6 +524,7 @@ export function createChessComImporter(opts: ChessComImporterOptions = {}): Ches
             retryAfterMs: null,
             error: null,
             games: parsed,
+            leftOut,
           });
         } catch (err) {
           if (budgetController.signal.aborted) {

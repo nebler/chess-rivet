@@ -112,6 +112,8 @@ export interface EngineEvalRequest {
   readonly expectedProfileFingerprint?: string | undefined;
   readonly deadlineMs?: number;
   readonly signal?: AbortSignal;
+  /** Goes before everything in its lane that waits without this. */
+  readonly first?: boolean | undefined;
 }
 
 export interface EngineService {
@@ -260,6 +262,8 @@ export interface BotInput {
   fen: string;
   history: string[];
   targetElo: number;
+  /** The moves this game was started with. */
+  opening?: { moves: string[] };
   style: import("../actors/nemesis/update.ts").NemesisStyle;
   seed: string;
   deadlineMs: number;
@@ -286,6 +290,10 @@ export type MatchImportStatus =
 
 export interface MatchState {
   study?: { studyId: string; slot: number };
+  /** The opening chosen for this game. Its moves stand first in the history. */
+  opening?: { moves: string[]; name?: string };
+  /** Nemesis can’t go any further in this direction, so the game may not be an even one. */
+  limit?: "strongest" | "easiest";
   repetition?: true;
   matchId: string;
   playerId: string;

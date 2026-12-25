@@ -1,5 +1,6 @@
 .an-streak-summary { margin-bottom: 20px; }
 .an-streak .an-head { max-width: none; margin-bottom: 6px; font-size: var(--t-title); }
+.an-streak .an-back { display: inline-block; margin-bottom: 8px; }
 .an-streak .an-note { color: var(--ink-2); overflow-wrap: anywhere; }
 .an-streak-focus { display: grid; grid-template-columns: minmax(0, clamp(390px, 100dvh - 245px, 555px)) minmax(0, 1fr); align-items: start; gap: clamp(20px,4vw,48px); }
 .an-mini { all: unset; min-width: 0; cursor: pointer; display: block; width: 100%; }
@@ -25,10 +26,6 @@
   .an-streak-side { gap: 8px; padding: 10px 14px; }
   .an-streak-focus:has(.review-link) .an-mini { width: min(100%, max(240px, 100svh - 350px)); justify-self: center; }
   .an-streak-side > a.button-primary { order: -1; }
-  /* Board first on a mistake: the count across the losses follows the position it is about. */
-  .an-streak:has(.an-streak-side > a.button-primary) { display: grid; grid-template-columns: minmax(0, 1fr); }
-  .an-streak:has(.an-streak-side > a.button-primary) > .an-streak-summary { order: 1; margin: 20px 0 0; }
-  .an-streak:has(.an-streak-side > a.button-primary) > .an-loss-list { order: 2; }
   .an-streak-focus:has(.review-link) .an-streak-side { margin-top: -6px; padding-top: 0; background: none; box-shadow: none; padding-inline: 0; }
   .an-streak-summary { margin-bottom: 12px; }
   .an-step-controls { padding-bottom: 6px; }

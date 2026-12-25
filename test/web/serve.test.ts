@@ -68,3 +68,21 @@ test("a missing build file is an uncached 404 and other paths are left alone", a
   expect([gone.status, gone.headers["cache-control"]]).toEqual([404, "no-store"]);
   expect((await get("/drills/assets/../../package.json")).status).toBe(418);
 });
+
+test("without the built page a visitor reads plain words, not a command", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  await rm(join(directory, "index.html"));
+  const { status, headers, body } = await get("/games");
+  expect([status, headers["content-type"], headers["retry-after"]]).toEqual([503, "text/html; charset=utf-8", "60"]);
+  expect(body.toString()).toContain("try again in a minute");
+  expect(body.toString()).not.toContain("pnpm");
+  expect(log).toHaveBeenCalledWith(expect.stringContaining("pnpm build:web"));
+  log.mockRestore();
+});
+
+test("the credits name whose work this is, with the licences that ask to come along", async () => {
+  const { status, body } = await get("/credits");
+  expect(status).toBe(200);
+  for (const text of ["Stockfish", "Maia", "Lichess", "not made, checked or approved by Chess.com", "Colin M.L. Burnett",
+    "SIL OPEN FONT LICENSE", "Jeff Hlywa", "Effectful Technologies"]) expect(body.toString()).toContain(text);
+});

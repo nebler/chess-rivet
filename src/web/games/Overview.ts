@@ -1,12 +1,15 @@
 import { ownerJson, switchPlayer, type Credentials, type ImportProgress } from "./api.ts";
 import { formatCount } from "./copy.ts";
-import { button, el, errorText, link, message } from "./dom.ts";
+import { button, el, errorText, link, message, nameField } from "./dom.ts";
 import { suggestTimeControl } from "../time-control.ts";
 import { errorState } from "../ui/state.ts";
 import "./games.css";
 
 const reviewsPending = (progress: ImportProgress) =>
   progress.gamesReviewed + progress.gamesFailed < progress.gamesFound;
+/** One game just played is not worth a banner: its row in the list says that it is being checked. */
+const nearlyDone = (progress: ImportProgress) => progress.discoveryStatus === "complete" && progress.gamesReviewed > 0 &&
+  progress.gamesFound - progress.gamesReviewed - progress.gamesFailed < 5;
 const active = (progress: ImportProgress) => progress.discoveryStatus === "discovering" ||
   progress.discoveryStatus === "index_error" ||
   (progress.discoveryStatus === "complete" && reviewsPending(progress));
@@ -25,11 +28,14 @@ const unknownName = (data: ImportProgress) => data.discoveryStatus === "index_er
 const working = (data: ImportProgress): ImportProgress =>
   data.discoveryStatus === "index_error" && reviewsPending(data) ? { ...data, discoveryStatus: "complete" } : data;
 
-function summary(data: ImportProgress) {
+/** Many players at once make even the first game slow. Then "a minute or two" would be a broken promise. */
+const LATE = 120_000;
+
+function summary(data: ImportProgress, late: boolean) {
   const reviewing = data.discoveryStatus === "complete" && reviewsPending(data);
   const unknown = unknownName(data);
   const titles = {
-    not_started: "Ready to import",
+    not_started: "Bring in your games",
     discovering: "Getting your games from Chess.com",
     index_error: unknown ? "Chess.com doesn’t know this name" : "Chess.com isn’t answering",
     empty: "No games found",
@@ -54,16 +60,16 @@ function summary(data: ImportProgress) {
     section.append(bar);
     // How many are done stands above the list. Here: what the player can do now.
     if (!data.gamesReviewed) {
-      section.append(el("p", reviewing ? "Your newest game comes first. It’s ready in a minute or two." : "This takes a few seconds."),
+      section.append(el("p", reviewing ? late ? "This takes longer than usual. Your newest game still comes first." : "Your newest game comes first. It’s ready in a minute or two." : "This takes a few seconds."),
         el("p", "You can leave this page. We keep working."));
     } else {
       // The first few games say little about how long the rest takes.
-      const note = el("p", "Newest first, so you can start now", data.etaSeconds && data.gamesReviewed >= 5 ? ` · ${eta(data.etaSeconds)}` : "");
+      const note = el("p", "The first results are ready. The rest follows.", data.etaSeconds && data.gamesReviewed >= 5 ? ` · ${eta(data.etaSeconds)}` : "");
       note.className = "drill-meta";
       section.append(note);
     }
   } else if (data.discoveryStatus === "not_started") {
-    section.append(el("p", "Bring in your completed Chess.com games to see your mistakes and try a different move."));
+    section.append(el("p", "We look for the moves that cost you games, newest game first."));
   } else if (unknown) {
     section.append(el("p", "Check the spelling. It’s the name in your Chess.com profile, not your email address."));
   } else if (data.discoveryStatus === "index_error") {
@@ -84,7 +90,9 @@ function otherName(credentials: Credentials) {
   const input = el("input");
   Object.assign(input, { name: "player", required: true, pattern: "[a-zA-Z0-9._\\-]{1,64}", autocapitalize: "none", spellcheck: false });
   input.setAttribute("aria-label", "Chess.com username");
+  input.title = "The name in your Chess.com profile, not your email address.";
   input.value = credentials.player;
+  nameField(input);
   const go = el("button", "Import games");
   go.className = "button-primary";
   const form = el("form", input, go);
@@ -101,6 +109,7 @@ function otherName(credentials: Credentials) {
 /** Keep archive discovery and retry separate from the count of finished move grades. */
 export function importStatus(banner: HTMLElement, credentials: Credentials, initial: ImportProgress | undefined, refresh: () => void) {
   let timer: number | undefined;
+  const since = Date.now();
   async function update(action?: "import" | "poll") {
     clearTimeout(timer);
     try {
@@ -111,10 +120,10 @@ export function importStatus(banner: HTMLElement, credentials: Credentials, init
       initial = undefined;
       if (data.mostPlayed) suggestTimeControl(credentials.player, data.mostPlayed);
       if (!banner.isConnected) return;
-      const done = data.discoveryStatus === "complete" && !reviewsPending(data) && !data.gamesFailed;
+      const done = nearlyDone(data) && (reviewsPending(data) || !data.gamesFailed);
       if (done) banner.replaceChildren();
       else {
-        const section = summary(data);
+        const section = summary(data, Date.now() - since > LATE);
         const start = data.discoveryStatus === "not_started";
         if (unknownName(data)) {
           // Rebuilding the form would take away what is being typed.
@@ -125,16 +134,22 @@ export function importStatus(banner: HTMLElement, credentials: Credentials, init
             check.disabled = true;
             void update(start ? "import" : "poll");
           });
+          if (start) check.className = "button-primary";
           section.append(check);
         }
-        if (data.discoveryStatus === "empty") section.append(link("Play Nemesis", "/rematch", "review-link"));
+        // Without games there is one thing to do here. Asking again helps only after they have played.
+        if (data.discoveryStatus === "empty") section.querySelector("button")?.before(link("Play Nemesis", "/rematch", "button-primary"));
         else if (!data.gamesReviewed && !start && !unknownName(data)) section.append(link("Solve a puzzle meanwhile", "/drills", "review-link"));
         if (!section.isEqualNode(banner.firstChild)) banner.replaceChildren(section);
       }
       if (!first) refresh();
-      if (active(data)) timer = window.setTimeout(() => void update(), 5000);
+      // Somebody new is watching this until the first game is there.
+      if (active(data)) timer = window.setTimeout(() => void update(), data.gamesReviewed ? 5000 : 1500);
     } catch (error) {
-      banner.replaceChildren(errorState(error, () => void update(action)));
+      if (action) { banner.replaceChildren(errorState(error, () => void update(action))); return; }
+      // The list below says that the server is away. Once is enough.
+      banner.replaceChildren();
+      if (banner.isConnected) timer = window.setTimeout(() => void update(), 10_000);
     }
   }
   void update();

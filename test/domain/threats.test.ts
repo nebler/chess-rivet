@@ -2,7 +2,7 @@ import { Chess, type Move } from "chess.js";
 import { describe, expect, it } from "vitest";
 import { explainMove, lineMotifs } from "../../src/domain/motifs.ts";
 import {
-  CONFIRM_NODES, captureExchange, confirmThreat, passPosition, playLine, victimSquare,
+  CONFIRM_NODES, captureExchange, confirmThreat, copyPosition, passPosition, playLine, victimSquare,
   type ReviewSearch,
 } from "../../src/domain/threats.ts";
 import type { PositionEvaluation } from "../../src/domain/types.ts";
@@ -164,4 +164,23 @@ it("omits a hanging-piece tag when the line gives back the material", () => {
   expect(punished.steps).toHaveLength(4);
   expect(lineMotifs(board, profitable.steps)).toContain("hangingPiece");
   expect(lineMotifs(board, punished.steps)).not.toContain("hangingPiece");
+});
+
+describe("copyPosition", () => {
+  it("knows the same past as the board it copies and leaves that board alone", () => {
+    const board = new Chess();
+    for (const move of ["e4", "e5", "Nf3", "Nc6", "Ng1", "Nb8", "Nf3", "Nc6", "Ng1"]) board.move(move);
+    const copy = copyPosition(board);
+    expect(copy.fen()).toBe(board.fen());
+    expect(copy.history()).toEqual(board.history());
+    copy.move("Nb8");
+    expect(copy.isThreefoldRepetition()).toBe(true);
+    expect(board.isThreefoldRepetition()).toBe(false);
+    expect(board.history()).toHaveLength(9);
+    board.move("Nb8");
+    expect(board.fen()).toBe(copy.fen());
+    expect(board.isThreefoldRepetition()).toBe(true);
+    board.undo();
+    expect(copy.history()).toHaveLength(10);
+  });
 });

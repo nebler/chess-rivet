@@ -88,6 +88,8 @@ export interface OpeningTarget {
   readonly gamesSeen: number;
   readonly weight: number;
   readonly behavior: string;
+  /** Leads to a position where the player went wrong: played on purpose, like a line learned at home. */
+  readonly prepared?: boolean;
 }
 
 export function deriveOpeningTargets(samples: readonly OpeningSample[]): OpeningTarget[] {

@@ -153,6 +153,9 @@
 /* Draw, Clear and Sound act on a board. With no board on the page (a failed or pending load) they
    are not offered; they keep their room so nothing moves when the board arrives. */
 main:not(:has(.board.bd, .an-stage)) .board-tools { visibility: hidden; }
+/* One row on every page. The eraser comes with the first drawing, and in front, so the other two stay put. */
+.page-heading .board-tools button:nth-child(2) { order: -1; }
+main:not(:has(.bd-user)) .page-heading .board-tools button:nth-child(2) { display: none; }
 .board-tools [aria-pressed=true] .mute, .board-tools [aria-pressed=false] .waves { display: none; }
 .board-tools button:first-child[aria-pressed=true] { color: var(--action-ink); background: var(--action); }
 [data-drawing] :is(.bd, .bd .bd-sq, .an-stage) { cursor: crosshair; touch-action: none; }
@@ -162,9 +165,8 @@ main:not(:has(.board.bd, .an-stage)) .board-tools { visibility: hidden; }
 @media (max-width: 760px) {
   .page-heading:has(.board-tools) { gap: 6px; }
   .board-tools { gap: 0; }
-  .board-tools button { padding: 0 7px; }
   .page-heading .puzzle-modes a { padding-inline: 8px; }
-  .page-heading:has(.puzzle-modes) .board-tools button { font-size: 0; padding: 0; gap: 0; width: 40px; }
+  main .page-heading .board-tools button { width: 44px; padding: 0; gap: 0; font-size: 0; }
 }
 
 /* Stalemate has no check ray. Mark the empty squares the king cannot enter. */

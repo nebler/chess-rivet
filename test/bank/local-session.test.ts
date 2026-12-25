@@ -47,5 +47,7 @@ describe("local sign-in", () => {
     expect((await get(port, { host: "evil.example" })).status).toBe(404);
     expect((await get(port, { "sec-fetch-site": "cross-site" })).status).toBe(404);
     expect((await get(await serve(false))).status).toBe(404);
+    // A proxy or tunnel on this machine speaks for people who are not here.
+    for (const header of ["x-forwarded-for", "forwarded", "x-real-ip", "via"]) expect((await get(port, { [header]: "203.0.113.9" })).status).toBe(404);
   });
 });

@@ -1,4 +1,4 @@
-import { advance, day, names, phase, redistribute, speed, tick, type Session } from "./clock.ts";
+import { advance, day, names, phase, redistribute, tick, type Session } from "./clock.ts";
 import { el, link } from "../games/dom.ts";
 import { uiButton } from "../ui/button.ts";
 import type { Credentials } from "../games/api.ts";
@@ -15,6 +15,9 @@ export function clockText(ms: number) {
   const seconds = Math.ceil(ms / 1000);
   return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
 }
+
+/** A game to practise an opening. It is played next to the session, not as its last step. */
+const extraGame = () => new URLSearchParams(location.search).has("opening");
 
 /** Save remaining active time, not a deadline. Time away from the tab costs nothing. */
 export function sessionBar(player: string, book: RecordBook, onChange?: () => void) {
@@ -35,7 +38,7 @@ export function sessionBar(player: string, book: RecordBook, onChange?: () => vo
   main.before(bar);
   const other = !onChange;
   // The clock belongs to the step's own page. Looking something up elsewhere costs no time and never throws you out.
-  const away = other && !(location.pathname === "/rematch" && ["play", "loss"].includes(phase(s)!));
+  const away = other && !(location.pathname === "/rematch" && !extraGame() && ["play", "loss"].includes(phase(s)!));
   // The game or replay on this page is over: its last position stays until the player moves on.
   let ended = false;
   // The time of this step is up. The board on screen stays until the player is done with it.
@@ -78,7 +81,6 @@ export function sessionBar(player: string, book: RecordBook, onChange?: () => vo
   }
   function next() {
     if (!phase(s)) return;
-    if (phase(s) === "warm" && speed(s)) book.scores[day(s.started)] = speed(s)!;
     // A loss that was solved quickly leaves its time to the game.
     if (phase(s) === "loss" && s.lessonDone) redistribute(s);
     advance(s);
@@ -154,11 +156,11 @@ export async function resumeSessionBar(credentials: Credentials) {
   const s = book.session;
   if (!s || !phase(s)) return;
   // On another phone or computer this page doesn't know the game yet.
-  if (location.pathname === "/rematch" && phase(s) === "play" && s.matchId) {
+  if (location.pathname === "/rematch" && !extraGame() && phase(s) === "play" && s.matchId) {
     try { sessionStorage.setItem("chess-rivet:rematch:" + player, s.matchId); } catch { /* Browser storage disabled. */ }
   }
   const bar = sessionBar(player, book);
-  if (location.pathname !== "/rematch") return;
+  if (location.pathname !== "/rematch" || extraGame()) return;
   if (phase(s) === "loss" && /^\?study=[\w-]+&line=[012]$/.test(location.search)) {
     s.study = location.pathname + location.search;
     bar.save();

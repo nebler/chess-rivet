@@ -5,11 +5,16 @@ All routes require `Authorization: Bearer <owner token>`. Paths are relative to
 
 | Method and path | Request | Success |
 | --- | --- | --- |
-| `POST /` | `{ "ownerColor": "white" \| "black" \| "random", "initialFen"?: string }` | 201 with a new match |
+| `POST /` | `{ "ownerColor": "white" \| "black" \| "random", "initialFen"?: string, "opening"?: string[] }` | 201 with a new match |
 | `GET /:matchId` | | 200 with the current state |
 | `POST /:matchId/moves` | `{ "ply": 0, "uci": "e2e4", "clientMoveId": "<unique ID>" }` | 200 with committed state |
 | `POST /:matchId/resign` | | 200 with final state |
 | `GET /:matchId/events` | | 200 with a server-sent event stream |
+
+`opening` holds up to 40 UCI moves from the start. They stand first in `history`, and `opening.name` is the
+last name the opening book has on the way. A line that ends in mate starts where the player can still give it,
+or avoid it, so `opening.moves` can be shorter than what was sent. `limit` is present when Nemesis can’t get any
+stronger (`strongest`) or weaker (`easiest`).
 
 The default starting position is standard chess. The color defaults to
 `random`. The expected `ply` is the current `history.length`. A retry with the

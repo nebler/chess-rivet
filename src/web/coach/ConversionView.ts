@@ -1,7 +1,7 @@
 import { Chess, type Move, type Square } from "chess.js";
 import { Stage, wait } from "../analysis/shared/stage.ts";
 import { button, el } from "../games/dom.ts";
-import { actions, lessonHead, revealBoard, setMeta } from "./GuideView.ts";
+import { actions, backLink, lessonHead, revealBoard, setMeta } from "./GuideView.ts";
 import { askOnBoard, showPosition } from "./DecisionView.ts";
 import { headline, unaided, type Attempt, type MoveDecision } from "./decision.ts";
 import {
@@ -79,7 +79,7 @@ export function conversionLesson(o: ConversionOptions): Node[] {
   let bottom: "white" | "black" = "white";
   let board = new Stage(bottom, { coords: true });
   const meta = el("div");
-  const head = lessonHead(button("‹ " + (o.backLabel ?? "Guides"), o.back), el("h2", "Win with king and queen"), meta, "cs-guide-head");
+  const head = lessonHead(backLink(o.backLabel ?? "Guides", o.back), el("h2", "Win with king and queen"), meta, "cs-guide-head");
   const legend = box_("cs-key cs-kq-key");
   const position = box_("cs-position", board.el, legend);
   const panel = box_("cs-panel");
@@ -495,7 +495,7 @@ export function conversionLesson(o: ConversionOptions): Node[] {
         el("p", summary.join(" ")),
         el("p", "Your queen gives check and every escape is covered."),
         actions(button("Play again", () => practice(start, fromGame)), again),
-        quiet("‹ " + (o.backLabel ?? "Guides"), o.back),
+        backLink(o.backLabel ?? "Guides", o.back),
       );
       again.focus({ preventScroll: true });
     }

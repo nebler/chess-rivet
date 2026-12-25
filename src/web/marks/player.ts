@@ -5,7 +5,7 @@ import "./marks.css";
 
 export interface PlayerOptions {
   readonly stage: Stage;
-  /** Play, pause and play again. The player sets its label and its pressed state. */
+  /** Play, pause and play again. The player sets its label, which says what a press does now. */
   readonly play: HTMLButtonElement;
   /** Gets one button for every step. */
   readonly steps: HTMLElement;
@@ -19,7 +19,7 @@ export interface PlayerOptions {
 }
 
 /** Long enough to read the sentence and find it on the board. */
-const hold = (say: string) => Math.max(1800, 900 + say.length * 42);
+const hold = ({ say, quick }: Beat) => quick ? 1100 : Math.max(1800, 900 + say.length * 42);
 
 /** Plays the steps of a mistake (`mistakeStory`) on a board: move, marks, sentence, pause. */
 export function storyPlayer({ stage, play, steps, say, label = "▶ Show why", onStep, onStop }: PlayerOptions) {
@@ -30,7 +30,7 @@ export function storyPlayer({ stage, play, steps, say, label = "▶ Show why", o
     turn++;
     clearTimeout(timer);
     play.textContent = text;
-    play.setAttribute("aria-pressed", "false");
+    play.dataset.playing = "false";
   }
 
   /** Give it another mistake, or nothing. The board stays as it is. */
@@ -38,7 +38,6 @@ export function storyPlayer({ stage, play, steps, say, label = "▶ Show why", o
     beats = next ?? [];
     at = -1;
     halt(text);
-    if (!beats.length) play.removeAttribute("aria-pressed");
     steps.replaceChildren();
   }
 
@@ -60,7 +59,7 @@ export function storyPlayer({ stage, play, steps, say, label = "▶ Show why", o
     const mine = turn, current = () => mine === turn && stage.el.isConnected;
     if (!alone) {
       play.textContent = "Pause";
-      play.setAttribute("aria-pressed", "true");
+      play.dataset.playing = "true";
     }
     for (let i = index; i < beats.length; i++) {
       const step = beats[i]!, chip = steps.children[i] as HTMLElement;
@@ -83,7 +82,7 @@ export function storyPlayer({ stage, play, steps, say, label = "▶ Show why", o
       for (const mark of step.marks) stage.mark(mark);
       onStep?.(step, alone);
       if (alone) break;
-      await new Promise<void>(resolve => { timer = window.setTimeout(resolve, hold(step.say)); });
+      await new Promise<void>(resolve => { timer = window.setTimeout(resolve, hold(step)); });
       if (!current()) return;
     }
     const ended = !alone || at === beats.length - 1;
@@ -97,13 +96,13 @@ export function storyPlayer({ stage, play, steps, say, label = "▶ Show why", o
     load, show,
     /** Play from the start, pause, or go on. */
     toggle() {
-      if (play.getAttribute("aria-pressed") === "true") {
+      if (play.dataset.playing === "true") {
         halt("▶ Continue");
         onStop?.(false);
       } else void tell(at + 1 < beats.length ? at + 1 : 0, false);
     },
     stop() { halt("▶ Continue"); },
-    get running() { return play.getAttribute("aria-pressed") === "true"; },
+    get running() { return play.dataset.playing === "true"; },
     /** The step on the board, or -1 before the first. */
     get at() { return at; },
   };

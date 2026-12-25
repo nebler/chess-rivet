@@ -1,7 +1,8 @@
 import { Chess, type Move, type Square } from "chess.js";
 import type { Insight, Occurrence } from "./insight.ts";
 import type { Evidence } from "./scan.ts";
-import { evidenceOf, spotRank } from "./goals.ts";
+import type { Level } from "../../domain/level.ts";
+import { costly, spotRank } from "./goals.ts";
 /** Which positions the learner has opened before, tested or taught. */
 type Visited = { has(id: string): boolean };
 
@@ -92,7 +93,7 @@ const topics: Record<string, string> = {
 export const topic = (i: Insight) => topics[i.concept] ?? "Read the position";
 export type Spot = { game: Evidence; item: Occurrence };
 export const placement = (s: Spot) => s.item.fen.split(" ").slice(0, 4).join(" ");
-export function groupSpots(games: Evidence[], attempts: Visited) {
+export function groupSpots(games: Evidence[], attempts: Visited, level: Level = 0) {
   const groups = new Map<string, Spot[]>();
   for (const game of games)
     for (const item of game.insights) {
@@ -100,21 +101,21 @@ export function groupSpots(games: Evidence[], attempts: Visited) {
       group.push({ game, item });
       groups.set(item.concept, group);
     }
-  const rank = (s: Spot) => spotRank(s, attempts.has(s.item.id));
+  const rank = (s: Spot) => spotRank(s, attempts.has(s.item.id), level);
   // Rotate to a new topic once the learner has practised a group. A pattern missed in more than
   // one game is stronger evidence than a single miss.
   function priority(group: Spot[]) {
     const tried = group.filter((s) => attempts.has(s.item.id)).length;
-    const misses = group.filter((s) => s.item.outcome === "missed").length;
-    return rank(group[0]!) - Math.min(10, 3 * tried) + 2 * Math.min(3, Math.max(0, misses - 1));
+    const misses = group.filter((s) => level < 2 ? s.item.outcome === "missed" : costly(s, level)).length;
+    return rank(group[0]!) - Math.min(10, 3 * tried) + 2 * Math.min(level < 2 ? 3 : 6, Math.max(0, misses - 1));
   }
   return [...groups.values()]
     .map((group) => group.sort((a, b) => rank(b) - rank(a)))
     .sort(
       (a, b) =>
         // Rotate ideas within the same evidence tier. Keep an unseen proven miss ahead of examples.
-        Number(!attempts.has(b[0]!.item.id) && evidenceOf(b[0]!.item) === "confirmed") -
-          Number(!attempts.has(a[0]!.item.id) && evidenceOf(a[0]!.item) === "confirmed") ||
+        Number(!attempts.has(b[0]!.item.id) && costly(b[0]!, level)) -
+          Number(!attempts.has(a[0]!.item.id) && costly(a[0]!, level)) ||
         priority(b) - priority(a) ||
         b.filter((s) => s.item.outcome === "missed").length -
           a.filter((s) => s.item.outcome === "missed").length ||

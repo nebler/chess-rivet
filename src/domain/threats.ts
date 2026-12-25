@@ -13,11 +13,17 @@ export const RECHECK_MARGIN = 2;
 
 export type ReviewSearch = (board: Chess, nodes: number, move?: string) => Promise<PositionEvaluation>;
 
+/**
+ * The same position with the same past, so repetitions and the fifty moves still count. Copies the fields instead of
+ * playing the game again: that took 15 seconds for a game of 200 moves, on the thread that also answers every page.
+ */
 export function copyPosition(board: Chess): Chess {
-  const history = board.history({ verbose: true });
-  const copy = new Chess(history[0]?.before ?? board.fen());
-  for (const move of history) copy.move(move);
-  return copy;
+  const copy = Object.create(Chess.prototype) as Record<string, unknown>;
+  for (const [key, value] of Object.entries(board) as [string, unknown][]) {
+    copy[key] = Array.isArray(value) ? value.slice() : value instanceof Map ? new Map(value)
+      : value && typeof value === "object" ? { ...value } : value;
+  }
+  return copy as unknown as Chess;
 }
 
 export function terminalScore(board: Chess): PositionEvaluation | null {

@@ -1,7 +1,7 @@
 import { Chess } from "chess.js";
 import { Effect } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
-import { chooseMove, humanMove, makeMoveChooser, type BotInput } from "../../src/bot/index.ts";
+import { chooseMove, humanModel, humanMove, makeMoveChooser, seesMistake, type BotInput } from "../../src/bot/index.ts";
 import { maiaWeights } from "../../src/engines/maia.ts";
 import type { EvaluateRequest } from "../../src/engines/service.ts";
 import { escapeMove, exposedKingFen, exposedKingHistory, matingMistake } from "./fixtures/mate-in-five.ts";
@@ -50,6 +50,80 @@ it("draws the human move with the model's own chances, mistakes included", () =>
   expect(first).toBeGreaterThan(0.5);
   expect(first).toBeLessThan(0.63);
   expect(spread).not.toContain("h2h4");
+  // Above the strongest model the favourite is played more often, and the mistakes stay possible.
+  const strong = Array.from({ length: 4000 }, (_, i) => humanMove("match:" + i, moves, 2_200));
+  expect(strong.filter(move => move === "e2e4").length / strong.length).toBeGreaterThan(0.85);
+  expect(strong).toContain("g2g4");
+  const strongest = Array.from({ length: 4000 }, (_, i) => humanMove("match:" + i, moves, 9_000));
+  expect(strongest).toContain("g2g4");
+});
+
+it("takes the human model of the same strength and mixes the two nearest", () => {
+  const share = (elo: number, model: number) =>
+    Array.from({ length: 2000 }, (_, i) => humanModel("match:" + i, elo)).filter(chosen => chosen === model).length / 2000;
+  expect(share(200, 1100)).toBe(1);
+  expect(share(600, 1100)).toBe(1);
+  expect(share(700, 1100)).toBeCloseTo(0.5, 1);
+  expect(share(700, 1200)).toBeCloseTo(0.5, 1);
+  expect(share(1400, 1500)).toBe(1);
+  expect(share(1900, 1900)).toBe(1);
+  expect(share(2500, 1900)).toBe(1);
+});
+
+it("plays a line prepared against the player instead of its own mistake, unless the line loses", async () => {
+  const history = ["d2d4"];
+  const board = new Chess();
+  board.move("d2d4");
+  const line = { name: "Englund Gambit", color: "white" as const, moves: ["d2d4", "e7e5"], weight: 0.5, gamesSeen: 3,
+    behavior: "Heads for a position where you went wrong before", prepared: true };
+  const human = async () => new Map([["g7g5", 0.99], ["d7d5", 0.01]]);
+  const reply = (cost: number) => Effect.runPromise(makeMoveChooser({
+    evaluate: fixedEvaluation(["d7d5"], uci => uci === "d7d5" ? -20 : uci === "e7e5" ? -20 - cost : -400),
+  }, human)({ ...input(board.fen()), history, style: { ...style, openingTargets: [line] } }));
+  expect(await reply(110)).toMatchObject({ san: "e5", planId: "opening", reason: line.behavior });
+  expect((await reply(300)).san).not.toBe("e5");
+});
+
+it("sees more of its mistakes the further it is above the strongest model, never all of them", () => {
+  const share = (elo: number) => Array.from({ length: 2000 }, (_, i) => seesMistake("match:" + i, elo)).filter(Boolean).length / 2000;
+  expect(share(1_900)).toBe(0);
+  expect(share(2_200)).toBeCloseTo(0.4, 1);
+  expect(share(2_500)).toBeCloseTo(0.8, 1);
+  expect(share(9_000)).toBeLessThan(0.85);
+});
+
+it("plays what the human model draws, and in a chosen opening leaves out what hardly anybody plays there", async () => {
+  const human = async () => new Map([["e7e5", 0.5], ["c7c5", 0.3], ["e7e6", 0.17], ["a7a6", 0.03]]);
+  const board = new Chess();
+  board.move("e2e4");
+  const chooser = makeMoveChooser({ evaluate: fixedEvaluation(["d7d5"], () => -20) }, human);
+  const replies = async (overrides: Partial<BotInput>) => {
+    const count = new Map<string, number>();
+    for (let i = 0; i < 300; i++) {
+      const { uci } = await Effect.runPromise(chooser({ ...input(board.fen()), history: ["e2e4"], seed: "match:" + i, ...overrides }));
+      count.set(uci, (count.get(uci) ?? 0) + 1);
+    }
+    return (uci: string) => (count.get(uci) ?? 0) / 300;
+  };
+  const anybody = await replies({});
+  expect(anybody("e7e5")).toBeCloseTo(0.5, 1);
+  expect(anybody("c7c5")).toBeCloseTo(0.3, 1);
+  expect(anybody("a7a6")).toBeGreaterThan(0);
+  // Nobody of this strength thinks of the engine's favourite.
+  expect(anybody("d7d5")).toBe(0);
+  const opening = { moves: ["e2e4"] };
+  expect((await replies({ opening }))("a7a6")).toBe(0);
+  expect((await replies({ opening, targetElo: 500 }))("a7a6")).toBeGreaterThan(0);
+});
+
+it("does not leave the opening for a move at your weak spot that hardly anybody would play", async () => {
+  const board = new Chess();
+  const history = ["e4", "c5", "Nf3", "Nc6", "Bc4"].map((san) => board.move(san).lan);
+  const targetPatterns = [{ kind: "blunder" as const, patternKey: "win-drop:blunder", weight: 1, gamesSeen: 2, occurrences: 2 }];
+  const reply = (share: number) => Effect.runPromise(makeMoveChooser({ evaluate: fixedEvaluation(["e7e5"]) },
+    async () => new Map([["e7e6", 1 - share], ["g8f6", share]]))({ ...input(board.fen()), history, style: { ...style, targetPatterns } }));
+  expect((await reply(0.2)).san).toBe("Nf6");
+  expect((await reply(0.02)).san).toBe("e6");
 });
 
 it("filters a queen sacrifice and prefers a safe missed-threat motif", async () => {

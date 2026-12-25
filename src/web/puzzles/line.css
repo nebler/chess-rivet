@@ -23,6 +23,9 @@
   .line-prompt { gap:9px; }
   .line-prompt h2 { font-size:var(--t-head); }
   .line-prompt p { font-size:var(--t-ui); }
+  /* The way on stays above the browser's own bar: nobody scrolls after every board. */
+  .line-prompt > :is(.line-actions,.line-footer):not(:empty) { position:sticky; bottom:0; z-index:1; width:100%; padding-block:8px max(8px, env(safe-area-inset-bottom)); background:var(--page); }
+  .today-prompt.line-prompt > :is(.line-actions,.line-footer) { background:var(--panel); }
 }
 .line-footer { display:grid; justify-items:start; gap:10px; width:100%; }
 .line-footer:empty { display:none; }

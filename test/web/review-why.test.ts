@@ -62,11 +62,14 @@ it("names a checkmate in words", () => {
 it("tells what a move allowed before the practice, but never the better move", () => {
   const m = mistake("rnbq1b1r/p3k1pp/2p5/1p1pB3/6Q1/2NBP3/PPP2PPP/R3K2R w KQ - 4 12", "Bxg7", "Qg5+", ["Bxg4", "Bxh8", "Kf7"]);
   expect(teaser(m, { ...m, best: null, bestLine: [] }, "white")?.text).toBe("Your queen on g4 was already under attack. Their bishop takes it.");
-  // A free piece that was not taken: that there was one is the exercise.
+  // A free piece that was not taken: what was lost may be said, the move and the square not.
   const missed = mistake("rnbq1b1r/ppp1pQpp/8/2kB4/3p4/P7/3B1PPP/RN2K1NR b KQ - 0 13", "c6", "Qxd5", ["Be4"]);
-  expect(teaser(missed, { ...missed, best: null, bestLine: [] }, "black")?.text).toBe("You had a chance here and missed it. Can you find it?");
-  // The threat itself is the exercise: nothing is said about it.
-  expect(teaser(m, { ...m, best: null, bestLine: [], reply: null, replyLine: [] }, "white")).toBeNull();
+  expect(teaser(missed, { ...missed, best: null, bestLine: [] }, "black")?.text).toBe("You could have won a bishop here. Can you find how?");
+  // The threat itself is the exercise: only that there was one is said.
+  expect(teaser(m, { ...m, best: null, bestLine: [], reply: null, replyLine: [] }, "white"))
+    .toEqual({ text: "One of your pieces was already under attack. Can you see which?", habit: "Before you move, check which of your pieces is under attack." });
+  const mate = mistake("rnbqkbnr/pppp1ppp/8/4p3/8/5P2/PPPPP1PP/RNBQKBNR w KQkq - 0 2", "g4", "e4", ["Qh4#"]);
+  expect(teaser(mate, { ...mate, best: null, bestLine: [], reply: null, replyLine: [] }, "white")?.text).toBe("After this move they can force checkmate. Can you see how?");
 });
 
 it("names the checkmate when the line stops on a piece given up to delay it", () => {
@@ -108,7 +111,24 @@ it("tells a slow opening move from a lost piece", () => {
 
 it("says so when a mistake is too hard to see, without a lesson for the next game", () => {
   const m = known("r4rk1/p1pq1pp1/3p1n1p/1p6/3pP2P/3P1Q2/PPP2PP1/2KR1B1R w - - 0 15", "h5", ["g3", "Qg4", "Qxg4", "Nxg4", "Rd2", "a5"], ["b4", "g4", "Qxg4", "Qxg4", "Nxg4", "Rh4"]);
-  expect(explain(m, "white")).toEqual({ text: "This one is hard to see. g3 was better." });
+  expect(explain(m, "white")).toEqual({ hard: true, text: "This one is hard to see. g3 was better." });
+  // A strong player gets both lines played out instead of an excuse.
+  expect(explain(m, "white", 2)).toEqual({ hard: true, text: "g3 was better." });
+});
+
+it("does not tell a strong player what they do without thinking", () => {
+  const loose = known("r1b1kbnr/pppp1ppp/2n5/4P3/5B1q/8/PPP1PPPP/RN1QKBNR w KQkq - 3 4", "Nf3", ["e3", "Qe7", "Nf3"], ["Qxf4", "e3", "Qb4+", "Nbd2"]);
+  const slow = known("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2", "h4", ["Nf3", "Nc6", "Bb5", "a6"], ["Nf6", "Nc3", "Bb4", "d3"]);
+  const check = known("r1b3nr/p4k1p/1p1P1qp1/4pp2/Q7/2NR4/PPP2PPP/2KR4 b - - 3 18", "Qg5+", ["Be6", "Nd5", "Bxd5"], ["f4", "Qxf4+", "Qxf4", "exf4", "d7", "Bxd7"]);
+  for (const m of [loose, slow]) {
+    const first = explain(m, "white")!;
+    expect(first.habit).toBeTruthy();
+    expect(explain(m, "white", 1)).toEqual(first);
+    expect(explain(m, "white", 2)).toEqual({ ...first, habit: undefined });
+  }
+  // What a 1400 still forgets stays until 1700.
+  expect(explain(check, "black", 2)?.habit).toBe("Before you give a check, see how they can stop it.");
+  expect(explain(check, "black", 3)?.habit).toBeUndefined();
 });
 
 it("keeps a chase that was missed for the practice, but tells what a check did", () => {

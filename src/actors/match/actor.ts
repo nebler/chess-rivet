@@ -2,7 +2,10 @@ import { randomInt } from "node:crypto";
 import { createBotSession } from "../../bot/index.ts";
 import type { Focus, Takeover } from "../../domain/study.ts";
 import { practiceStyle, matchPlan, resolveMatchStyle, type PinnedStyle } from "./style.ts";
-import { loadMatchStrength, type ListStrengthGames } from "./strength.ts";
+import { loadMatchStrength, strengthLimit, type ListStrengthGames } from "./strength.ts";
+import { chosenOpening, movesOf, ON_PURPOSE, openingForToday, OPENING_PLIES, preparedLines, reportedMistakes, type ChosenOpening, type OpeningMistake } from "./opening.ts";
+import type { OpeningsReply } from "../../domain/opening.ts";
+import type { NemesisWeaknesses } from "../nemesis/update.ts";
 import { Chess } from "chess.js";
 import { actor, UserError, type ActorSchedule } from "rivetkit";
 import { db, type RawAccess } from "rivetkit/db";
@@ -17,11 +20,13 @@ export interface MatchDeps {
   importRematch?: (game: ImportedGame, send: (game: ImportedGame) => Promise<void>) => Promise<void>;
 }
 
-type PinnedBotInput = PinnedStyle & { takeover?: Takeover; targetElo: number; ownerRating?: number };
+type PinnedBotInput = PinnedStyle & { takeover?: Takeover; opening?: ChosenOpening; targetElo: number; ownerRating?: number };
 
 type Lookup = { matchId: string; playerId?: string };
 type MoveInput = Lookup & { ply: number; uci: string; clientMoveId: string };
 type StartInput = { playerId: string; ownerColor: Color | "random"; initialFen?: string; focus?: Focus;
+  /** The game starts with these moves (UCI) already on the board. */
+  opening?: string[];
   study?: { takeover: Takeover; opponent: Opponent };
 };
 export type Opponent = { nemesisCommit: string | null; botInput: PinnedBotInput };
@@ -35,6 +40,7 @@ type Context = {
     mistakeBank: { getOrCreate: (key: string[]) => {
       importRematch: (game: ImportedGame, token: string) => Promise<void>;
       listGames: ListStrengthGames & ((input: { limit: number }) => Promise<{ games: ImportedGame[] }>);
+      getOpenings?: (input: { selection: "rapid" | "blitz" | "bullet" | "daily" }) => Promise<OpeningsReply>;
     } };
     nemesis: { getOrCreate: (key: string[]) => {
       log: (limit: number) => Promise<NemesisCommitInfo[]>;
@@ -43,7 +49,36 @@ type Context = {
   };
 };
 
-export async function pinOpponent(client: ReturnType<Context["client"]>, playerId: string, focus?: Focus): Promise<Opponent> {
+/** Where the player went wrong after these moves: saved reviews, and the opening report when it is already there. */
+async function openingLines(client: ReturnType<Context["client"]>, playerId: string, opening: Pick<ChosenOpening, "moves">, color: Color, weaknesses: NemesisWeaknesses | null) {
+  const bank = client.mistakeBank.getOrCreate([playerId]);
+  const reviewed: OpeningMistake[] = Object.values(weaknesses?.patterns ?? {})
+    .flatMap(({ recent }) => recent.map(({ gameId, ply }) => ({ gameId, ply, times: 1 })));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>(resolve => { timer = setTimeout(resolve, 1_500, null); });
+  try {
+    const reports = await Promise.all((["rapid", "blitz", "bullet", "daily"] as const).map(selection =>
+      Promise.race([Promise.resolve(bank.getOpenings?.({ selection }) ?? null).catch(() => null), late])));
+    const mistakes = [...reports.flatMap(report => reportedMistakes(report, color)), ...reviewed];
+    if (!mistakes.length) return [];
+    const wanted = new Set(mistakes.filter(({ moves }) => !moves).map(({ gameId }) => gameId));
+    const { games } = wanted.size ? await bank.listGames({ limit: 500 }) : { games: [] };
+    return preparedLines(opening, color, mistakes, games.filter(({ gameId }) => wanted.has(gameId)));
+  } catch {
+    return []; // The opening can be played without knowing the player.
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** How the latest games against Nemesis with this colour began. */
+async function lastStarts(client: ReturnType<Context["client"]>, playerId: string, color: Color): Promise<string[][]> {
+  const { games } = await client.mistakeBank.getOrCreate([playerId]).listGames({ selection: "rematch", limit: 8 });
+  return games.filter(game => game.color === color).slice(0, 2).map(({ pgn }) => movesOf(pgn, 40));
+}
+
+export async function pinOpponent(client: ReturnType<Context["client"]>, playerId: string, focus?: Focus,
+  start?: { color: Color; opening?: ChosenOpening | null }): Promise<Opponent> {
   const nemesis = client.nemesis.getOrCreate([playerId]);
   const bank = client.mistakeBank.getOrCreate([playerId]);
   const [[tip], recent, strength] = await Promise.all([
@@ -58,13 +93,20 @@ export async function pinOpponent(client: ReturnType<Context["client"]>, playerI
         nemesis.readFile("weaknesses.json", nemesisCommit),
       ])
     : [null, null];
+  const weaknesses: NemesisWeaknesses | null = weaknessesFile ? JSON.parse(weaknessesFile) : null;
   const resolved = resolveMatchStyle({
     style: styleFile ? JSON.parse(styleFile) : null,
-    weaknesses: weaknessesFile ? JSON.parse(weaknessesFile) : null,
+    weaknesses,
     bankGames: recent.games,
   });
   const botInput: PinnedBotInput = { ...strength, ...resolved };
-  return { nemesisCommit, botInput: practiceStyle(botInput, focus) };
+  const practiced = practiceStyle(botInput, focus);
+  if (!start || (focus && !start.opening)) return { nemesisCommit, botInput: practiced };
+  const { color, opening } = start;
+  const known = () => openingLines(client, playerId, opening ?? { moves: [] }, color, weaknesses);
+  const openingTargets = opening ? await known() : Math.random() >= ON_PURPOSE ? []
+    : openingForToday([...await known(), ...practiced.style.openingTargets ?? []], color, await lastStarts(client, playerId, color));
+  return { nemesisCommit, botInput: { ...practiced, ...(opening ? { opening } : {}), style: { ...practiced.style, openingTargets } } };
 }
 
 function play(chess: Chess, uci: string) {
@@ -115,10 +157,13 @@ async function load(sql: RawAccess, matchId: string) {
   const importStatus: MatchImportStatus = row.imported ? { state: "imported" }
     : row.import_retry_at ? { state: "retrying", failures: Number(row.import_failures), retryAt: Number(row.import_retry_at) }
     : row.import_failures ? { state: "failed" } : { state: "pending" };
+  const limit = strengthLimit(botInput.targetElo);
   const state: MatchState = {
     plan: matchPlan(botInput, ownerColor),
     matchId, playerId: String(row.player_id), ownerColor, fen: chess.fen(), history, status,
     ...(status === "draw" && chess.isThreefoldRepetition() ? { repetition: true as const } : {}),
+    ...(botInput.opening ? { opening: botInput.opening } : {}),
+    ...(limit ? { limit } : {}),
     ...(takeover ? { study: { studyId: takeover.studyId, slot: takeover.slot } } : {}),
     ...(row.result && !takeover ? { importStatus } : {}),
     ...(row.result ? { result: row.result as NonNullable<MatchState["result"]> } : {}),
@@ -181,7 +226,8 @@ export function createMatchActor(deps: MatchDeps = {}) {
         const choose = deps.choose ?? (bot ??= createBotSession()).choose;
         reply = await choose({
           ...botInput, fen: state.fen, history, seed,
-          deadlineMs: Date.now() + 8_000,
+          // Mostly spent waiting when many people play at once. A late answer is better than a failed one.
+          deadlineMs: Date.now() + 15_000,
         });
         play(match.chess, reply.uci);
       } catch {
@@ -221,10 +267,18 @@ export function createMatchActor(deps: MatchDeps = {}) {
     }
 
     const { state, chess, finishedAt, botInput } = match;
+    // Given up before a move of your own: not a game to learn from. A dozen of them would push everything Nemesis
+    // knows about you out of its window.
+    if (!state.history.slice(botInput.opening?.moves.length ?? 0).some(({ by }) => by === "owner")) {
+      await c.db.execute("UPDATE matches SET imported = 1 WHERE id = ?", matchId);
+      c.broadcast("state", { ...state, importStatus: { state: "imported" } });
+      return;
+    }
     const externalId = state.matchId;
     chess.setHeader("White", state.ownerColor === "white" ? state.playerId : "Nemesis");
     chess.setHeader("Black", state.ownerColor === "black" ? state.playerId : "Nemesis");
     chess.setHeader("Result", state.result!);
+    if (botInput.opening) chess.setHeader(OPENING_PLIES, String(botInput.opening.moves.length));
     const pgn = chess.pgn();
     const game: ImportedGame = {
       gameId: makeGameId("rematch", externalId), provider: "rematch", externalId, pgn, pgnHash: hashPgn(pgn),
@@ -325,7 +379,12 @@ export function createMatchActor(deps: MatchDeps = {}) {
         const existing = await load(c.db, matchId);
         if (existing) return (await requireMatch(c, c.db, { matchId, playerId: input.playerId })).state;
         const ownerColor = input.ownerColor === "random" ? (randomInt(2) ? "white" : "black") : input.ownerColor;
-        const { nemesisCommit, botInput: pinned } = input.study?.opponent ?? await pinOpponent(c.client(), input.playerId, input.focus);
+        const opening = input.opening === undefined ? null : chosenOpening(input.opening, ownerColor);
+        if (input.opening !== undefined && (!opening || input.study || input.initialFen !== undefined)) {
+          throw new UserError("These opening moves can’t be played", { code: "invalid_match" });
+        }
+        const { nemesisCommit, botInput: pinned } = input.study?.opponent ??
+          await pinOpponent(c.client(), input.playerId, input.focus, { color: ownerColor, opening });
         const botInput = input.study ? { ...pinned, takeover: input.study.takeover } : pinned;
         const initialFen = chess.fen();
         if (input.study) {
@@ -347,6 +406,10 @@ export function createMatchActor(deps: MatchDeps = {}) {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, matchId, input.playerId, ownerColor, initialFen,
             JSON.stringify(botInput), outcome.status, outcome.result ?? null, outcome.result ? Date.now() : null,
             nemesisCommit);
+          for (const [ply, uci] of (opening?.moves ?? []).entries()) {
+            const side = (ply % 2 ? "black" : "white") === ownerColor ? "owner" : "bot";
+            await tx.execute("INSERT INTO moves (ply, uci, side, at) VALUES (?, ?, ?, ?)", ply, uci, side, Date.now());
+          }
           return { state: (await requireMatch(c, tx, { matchId })).state, created: true };
         });
         if (created) {

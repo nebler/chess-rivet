@@ -1,4 +1,5 @@
 import type { RawAccess } from "rivetkit/db";
+import { playedKinds } from "./rating.ts";
 
 export type ImportDiscoveryStatus = "not_started" | "discovering" | "index_error" | "empty" | "complete";
 
@@ -14,14 +15,15 @@ export async function getImportProgress(sql: RawAccess, input: {
   const [counts] = await sql.execute(
     `SELECT COUNT(*) AS found,
             COUNT(r.review_committed_at) AS reviewed,
-            COUNT(CASE WHEN r.phase = 'failed' AND r.review_committed_at IS NULL THEN 1 END) AS failed,
-            COUNT(CASE WHEN g.time_class = 'blitz' THEN 1 END) AS blitz,
-            COUNT(CASE WHEN g.time_class = 'rapid' THEN 1 END) AS rapid
+            COUNT(CASE WHEN r.phase = 'failed' AND r.review_committed_at IS NULL THEN 1 END) AS failed
      FROM games g
      LEFT JOIN reviews r ON r.game_id = g.game_id AND r.pgn_hash = g.pgn_hash AND r.profile_id = ?
      WHERE g.provider = 'chesscom'`,
     input.profileId,
   );
+  const left = await sql.execute(
+    `SELECT kind.key AS kind, SUM(kind.value) AS games FROM imports, json_each(imports.left_out) kind
+     WHERE imports.provider = 'chesscom' GROUP BY kind.key ORDER BY games DESC, kind.key`);
   const gamesFound = Number(counts?.found ?? 0);
   const gamesReviewed = Number(counts?.reviewed ?? 0);
   const gamesFailed = Number(counts?.failed ?? 0);
@@ -56,7 +58,9 @@ export async function getImportProgress(sql: RawAccess, input: {
     gamesReviewed,
     gamesFailed,
     /** The speed whose pages have something to show. */
-    mostPlayed: Number(counts?.rapid ?? 0) > Number(counts?.blitz ?? 0) ? "rapid" as const : Number(counts?.blitz ?? 0) ? "blitz" as const : null,
+    mostPlayed: (await playedKinds(sql))[0] ?? null,
+    /** Games of other kinds of chess, which cannot be checked, and games Chess.com sent without moves. */
+    leftOut: left.map(row => ({ kind: String(row.kind), games: Number(row.games) })),
     archivesFound: input.archivesFound,
     backfillPending: input.backfillPending,
     discoveryStatus,

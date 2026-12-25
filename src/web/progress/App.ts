@@ -1,14 +1,14 @@
-import { readTimeControl, saveTimeControl } from "../time-control.ts";
+import { chosenTimeControl, readTimeControl, saveTimeControl } from "../time-control.ts";
 import { evidencePanel } from "./evidence.ts";
 import { mistakeTheme, themeLabel, vocab } from "../vocab.ts";
 import type { PlayerProgress, ThemeRecurrence } from "../../progress/query.ts";
-import { practiceQueue, showQueue } from "../practice.ts";
+import { showQueue } from "../practice.ts";
 import { PATIENCE_MS } from "../games/api.ts";
 import { recentAnalysisPractice } from "../analysisPractice.ts";
 import { Stage } from "../analysis/shared/stage.ts";
 import { symbolFor, symbolNode } from "../symbols.ts";
 import { compare, defaultPracticeTheme, groupGames, heroComparisonTheme, MIN_GAMES_PER_SIDE, topTheme } from "./summary.ts";
-import { errorState, loadingState } from "../ui/state.ts";
+import { emptyState, errorState, loadingState, stateWords } from "../ui/state.ts";
 import "./progress.css";
 
 type Credentials = { player: string; token: string };
@@ -111,7 +111,7 @@ function comparisonNodes(row: ThemeRecurrence, limit: number, group: string, ope
   const result = compare(row);
   const theme = themeLabel(row.theme);
   const date = new Date(row.startedAt).toLocaleDateString(undefined, { dateStyle: "medium" });
-  const start = `graded ${theme} practice on ${date}`;
+  const start = `your first ${theme} practice on ${date}`;
   if (result.kind === "waiting") {
     return [
       el("p", result.availableAfter < MIN_GAMES_PER_SIDE
@@ -192,23 +192,41 @@ function ratingLine(ratings: readonly number[]) {
   return svg;
 }
 
-/** What you miss most, the one thing to do about it, then whether it shows up less after practice. */
-function summaryPanel(data: PlayerProgress, selection: string, open: OpenState) {
+/** Do they stick? Every saved mistake is in one of three places, the last one being where it should end up. */
+function mistakesPanel(data: PlayerProgress["ownPractice"]) {
+  const all = data ? data.fixed + data.learning + data.waiting : 0;
+  if (!data || !all) return [];
+  const parts = [["fixed", data.fixed, vocab.fixed], ["learning", data.learning, vocab.learning], ["waiting", data.waiting, vocab.waiting]] as const;
+  const bar = el("div", ...parts.filter(([, count]) => count).map(([kind, count]) => {
+    const part = el("i");
+    part.dataset.kind = kind;
+    part.style.flexGrow = String(count);
+    return part;
+  }));
+  bar.className = "progress-stack";
+  bar.setAttribute("aria-hidden", "true");
+  const list = el("ul", ...parts.map(([kind, count, name]) => {
+    const item = el("li", el("strong", number.format(count)), " " + name);
+    item.dataset.kind = kind;
+    return item;
+  }));
+  list.className = "progress-counts";
+  return [el("h3", "All your mistakes"), bar, list,
+    el("p", data.fixed ? "Fixed means you still knew it days later." : "Solve one again after 3 and 7 days and it is fixed.")];
+}
+
+/** What you miss most, the one thing to do about it, then whether your mistakes stick and show up less. */
+function summaryPanel(data: PlayerProgress, selection: string, open: OpenState, mistakes: HTMLElement) {
   const hero = el("section");
   hero.className = "progress-hero hero";
   hero.setAttribute("aria-labelledby", "progress-hero-title");
   const totals = data.totals;
   const group = groupGames(selection);
-  if (!totals.gamesReviewed) {
-    const title = el("h2", "No games checked yet");
-    title.id = "progress-hero-title";
-    const intro = el("p", `Once Chess Sense checks a finished game, its mistakes will appear here. Try another group above.`);
-    intro.className = "progress-intro";
-    const action = puzzleLink();
-    action.className = "button-primary progress-action";
-    hero.append(title, intro, action);
-    return hero;
-  }
+  if (!totals.gamesReviewed) return emptyState(selection === "rematch"
+    ? { title: "No Nemesis games yet", text: "Finish one and its mistakes appear here.", action: { label: "Play Nemesis", href: "/rematch" } }
+    // The rating above comes from the same games, so they are here and only wait for their check.
+    : data.ratings?.length ? { text: "Your most common mistake appears here once your games are checked.", action: { label: "See your games", href: "/games" } }
+    : { title: `No ${group} yet`, text: "Only rated games count here. You can choose another kind above.", action: { label: "See your games", href: "/games" } });
   const top = topTheme(totals);
   const games = `${number.format(totals.gamesReviewed)} ${totals.gamesReviewed === 1 ? group.replace(/games$/, "game") : group}`;
   const focus = el("div");
@@ -238,19 +256,12 @@ function summaryPanel(data: PlayerProgress, selection: string, open: OpenState) 
   focus.append(action);
   hero.append(focus);
 
-  if (top && data.recurrence) {
-    const effect = el("div");
-    effect.className = "progress-effect";
-    const row = data.recurrence.find(r => r.theme === top.theme);
-    effect.append(el("h3", "In your games after practice"));
-    if (row) effect.append(...comparisonNodes(row, data.lastGames.limit, group, open, "method-top"));
-    else effect.append(el("p", `No graded ${themeLabel(top.theme)} puzzles yet. After your first one, later ${group} are compared with earlier ones.`));
-    hero.append(effect);
-  } else if (top && selection === "rematch") {
-    const note = el("p", "Puzzle practice is compared with rated games only, so Nemesis practice games have no before and after view.");
-    note.className = "progress-effect progress-effect-note";
-    hero.append(note);
-  }
+  const effect = el("div", mistakes);
+  effect.className = "progress-effect";
+  // Before and after practice only once there are games on both sides. Until then there is nothing to see.
+  const row = data.recurrence?.find(r => r.theme === heroComparisonTheme(data));
+  if (row) effect.append(el("h3", `${label(row.theme)}, before and after you practiced it`), ...comparisonNodes(row, data.lastGames.limit, group, open, "method-top"));
+  hero.append(effect);
   return hero;
 }
 
@@ -306,10 +317,10 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
   });
   const selection = el("select");
   for (const type of ["rapid", "blitz", "bullet", "daily", "rematch"]) {
-    selection.add(new Option(type === "rematch" ? "Nemesis practice" : `Rated ${type}`, type));
+    selection.add(new Option(type === "rematch" ? vocab.nemesis : sentence(type), type));
   }
   selection.className = "control";
-  const filter = el("label", "Games ", selection);
+  const filter = el("label", el("span", "Games"), selection);
   filter.className = "progress-selection";
   selection.value = readTimeControl(credentials.player);
   selection.onchange = () => {
@@ -319,13 +330,18 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
   let pending: AbortController | undefined;
   const content = el("div");
   content.className = "progress-page";
-  const queue = practiceQueue();
-  mount.replaceChildren(...analysis ? [analysis] : [], filter, content, queue);
+  const queue = el("section");
+  queue.className = "progress-mistakes practice-queue";
+  queue.hidden = true;
+  // Beside the two tabs, so the answer starts right under the header.
+  document.querySelector(".page-heading")!.append(filter);
+  mount.replaceChildren(...analysis ? [analysis] : [], content);
   const open: OpenState = new Map();
   function renderMore(data: PlayerProgress, previous?: string) {
     const more = el("div");
     more.className = "progress-more";
-    const rows = data.recurrence ?? [];
+    // A mistake with no games after practice yet has nothing to compare.
+    const rows = (data.recurrence ?? []).filter(row => compare(row).kind !== "waiting");
     // The hero shows the leading theme's comparison; a list holding only that theme would repeat it.
     const shown = heroComparisonTheme(data);
     if (data.totals.gamesReviewed && rows.some(row => row.theme !== shown)) {
@@ -350,15 +366,23 @@ export async function openProgress(mount: HTMLElement, credentials: Credentials)
         headers: { authorization: `Bearer ${credentials.token}` },
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(PATIENCE_MS)]),
       });
-      if (!response.ok) throw new Error(response.status === 401 ? "Check your owner token." : "Could not load progress.");
+      if (!response.ok) throw new Error(response.status === 401 ? "Check your owner token." : stateWords.failed);
       const data: PlayerProgress = await response.json();
       if (controller.signal.aborted) return;
-      void showQueue(queue, credentials, data).then(result => {
-        if (result && data.practicePending && !controller.signal.aborted) void load(false);
-      });
+      if (!data.totals.gamesReviewed && !data.ratings?.length && !chosenTimeControl(credentials.player)) {
+        // Nobody's games yet: choosing a kind of game would only lead to the next empty page.
+        filter.hidden = true;
+        content.replaceChildren(emptyState({ title: "Are you getting better?", text: "Your games will show it. Bring them in first.", action: { label: "Bring in your games", href: "/games" } }));
+        return;
+      }
+      filter.hidden = false;
       const theme = content.querySelector<HTMLSelectElement>(".practice-effect select")?.value;
       const answer = answerPanel(data, selection.value);
-      content.replaceChildren(...answer ? [answer] : [], summaryPanel(data, selection.value, open), renderMore(data, theme));
+      content.replaceChildren(...answer ? [answer] : [], summaryPanel(data, selection.value, open, queue), renderMore(data, theme));
+      // The panel is on the page now, which is what the counting below waits for.
+      void showQueue(queue, credentials, data, mistakesPanel).then(result => {
+        if (result && data.practicePending && !controller.signal.aborted) void load(false);
+      });
     } catch (error) {
       // A page that already shows an answer keeps it; only the first load has nothing to show.
       if (controller.signal.aborted || !first) return;

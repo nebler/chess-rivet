@@ -35,7 +35,13 @@ pnpm dev
 Open http://localhost:3001. On your own machine you are signed in automatically: the server keeps a private
 owner token in `~/.local/share/chess-rivet/owner-token` (override with `CHESS_OWNER_TOKEN` or
 `CHESS_OWNER_TOKEN_FILE`) and hands it only to browsers on this machine. Set `CHESS_REQUIRE_LOGIN=1` to keep the
-login form. A server that listens beyond this machine (`HOST=0.0.0.0`) requires `CHESS_OWNER_TOKEN` and never
+login login form. A server that listens beyond this machine (`HOST=0.0.0.0`) requires `CHESS_OWNER_TOKEN` (24 characters
+or more) and `CHESS_PLAYER`, and never signs anyone in automatically. Behind a proxy or tunnel on the same machine,
+always set `CHESS_REQUIRE_LOGIN=1`: some proxies don't say that a visitor comes from outside.
+
+[What is missing before strangers can use it](docs/going-live.md) · A `Dockerfile` for a Linux server is included,
+but nobody has built it yet.
+ that listens beyond this machine (`HOST=0.0.0.0`) requires `CHESS_OWNER_TOKEN` and never
 signs anyone in automatically.
 
 Or run once without watch mode:
@@ -59,6 +65,10 @@ On `SIGINT` or `SIGTERM`, the server gracefully closes the HTTP listener, shuts 
 - `GET/POST /nemesis/:id.git/...` — read-only Git smart-HTTP clone endpoint (`git clone http://x:$CHESS_OWNER_TOKEN@127.0.0.1:3001/nemesis/<playerId>.git`)
 
 The Rivet Engine actor endpoint itself binds strictly to loopback (`127.0.0.1`) and is not proxied on the HTTP server.
+Its key is made from the owner token, because RivetKit's own key for local engines is known to everybody and the engine answers any web page.
+Its error reports to Rivet (Sentry) are switched off.
+
+`GET /credits` names the projects the app stands on, with their licences.
 
 ## Environment Variables
 
@@ -73,7 +83,10 @@ The Rivet Engine actor endpoint itself binds strictly to loopback (`127.0.0.1`) 
 | `RIVET_ENGINE_PORT` | `26420` | Loopback port for the embedded local Rivet Engine. |
 | `RIVET_ENDPOINT` | *(unset → starts embedded engine)* | Optional external Rivet Engine URL; when set, skips starting an embedded engine. |
 | `RIVETKIT_STORAGE_PATH` | `~/.local/share/chess-rivet/rivet` | Directory for persisted Rivet actor SQLite databases and engine state. Rivet's own default, `~/.rivetkit`, is shared with every other Rivet project, and one with a newer version makes the data unreadable here. |
+| `CHESSCOM_CONTACT` | — | An address where Chess.com can reach you, sent with every request to them. Set it on a server for others. |
 | `CHESS_POLL_INTERVAL_MS` | `300000` (5 min) | Chess.com archive polling interval in milliseconds. |
+| `CHESS_REVIEW_WORKERS` | all cores but one, at most 4 | How many processor cores checking imported games may use. |
+| `CHESS_REQUIRE_LOGIN` | — | `1` keeps the login form on this machine too. Needed behind a proxy or tunnel. |
 | `CHESS_REVIEW_SLICE_SIZE` | `12` | Positions evaluated per resumable review slice. |
 | `CHESSCOM_BASE_URL` | `https://api.chess.com/pub` | Override Chess.com PubAPI base URL (useful in tests). |
 | `STOCKFISH_PATH` | `stockfish` (resolved to realpath) | Path to the pinned Stockfish binary. |

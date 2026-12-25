@@ -272,7 +272,8 @@ export async function reviewGame(game: ImportedGame, sheet: GameSheet, options: 
     const board = ply === history.length - 1 ? pgn : new Chess(move.after);
     const after = position(board, sheet.positions[ply + 1]!);
     const color = scored.color;
-    const best = before.line[0]!;
+    // None where the rules say draw (fifty moves, too few pieces) and the two played on.
+    const best = before.line[0];
     const { matched, loss, missedMate } = scored;
     // Every marked move shows what came next: any grade below good, and any move chosen for practice.
     const reply = scored.grade !== "ok" || scored.practice ? after.line[0] : undefined;
@@ -295,7 +296,7 @@ export async function reviewGame(game: ImportedGame, sheet: GameSheet, options: 
     const moveGrade = grade(scored, forced, book.length > 0);
     let explanation: string | null = null;
     let cost: MaterialFact | null | undefined;
-    if (moveGrade === "mistake" || moveGrade === "blunder" || moveGrade === "missed-win") {
+    if (best && (moveGrade === "mistake" || moveGrade === "blunder" || moveGrade === "missed-win")) {
       const ownerChance = (p: Position) => game.color === "white" ? p.white : 100 - p.white;
       const fallback = `Your win chance was ${ownerChance(before)}% with ${best.san} and ${ownerChance(after)}% after ${move.san}.`;
       cost = sheetMaterial(sheet, ply);
@@ -305,7 +306,7 @@ export async function reviewGame(game: ImportedGame, sheet: GameSheet, options: 
         else if (explanation !== fallback) explanation = fallback;
         else explanation = `${best.san} was best, with ${ownerChance(before)}% for you instead of ${ownerChance(after)}%.`;
       }
-    } else {
+    } else if (best) {
       // Chosen for practice without being a counted mistake. Say what the better move did.
       const fact = moveFact(sheet, ply);
       if (fact) explanation = factNote(fact, { moveNumber: scored.moveNumber, san: move.san, best: best.san, before: scored.before, after: scored.after });
@@ -315,7 +316,7 @@ export async function reviewGame(game: ImportedGame, sheet: GameSheet, options: 
       from: move.from, to: move.to, fenBefore: move.before, fenAfter: move.after,
       whiteBefore: before.white, whiteAfter: after.white, evalAfter: after.label, loss,
       grade: moveGrade,
-      best: matched ? null : { san: best.san, uci: best.lan, from: best.from, to: best.to },
+      best: matched || !best ? null : { san: best.san, uci: best.lan, from: best.from, to: best.to },
       bestLine: before.line.map(m => m.san),
       reply: reply ? { san: reply.san, uci: reply.lan, from: reply.from, to: reply.to } : null,
       replyLine: reply ? after.line.map(m => m.san) : [],

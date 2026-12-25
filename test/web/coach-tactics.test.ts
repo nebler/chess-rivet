@@ -87,7 +87,7 @@ describe("coach tactics", () => {
       outcome: "missed",
       answers: ["a5"],
     });
-    expect(missed!.why).toContain("Possible");
+    expect(missed!.why).toContain("was possible");
     expect(consistent(fen, ["Rxa5"])[0]).toMatchObject({
       concept: "free-piece",
       outcome: "found",

@@ -10,7 +10,7 @@ import { Stage, wait, type MoveRef } from "../analysis/shared/stage.ts";
 import { playSound } from "../boardTools.ts";
 import type { Credentials } from "../games/api.ts";
 import { el } from "../games/dom.ts";
-import { mistakeStory, type Beat } from "../marks/story.ts";
+import { mistakeStory, quietStory, type Beat } from "../marks/story.ts";
 import { PIECE } from "../moveCaption.ts";
 import { boardFrame } from "../ui/board-frame.ts";
 import { uiButton } from "../ui/button.ts";
@@ -34,6 +34,8 @@ export function position(fen: string, evaluation?: OwnAssignment["evaluation"]) 
   evaluate();
   return { stage, frame, evaluate };
 }
+
+const quietAhead = (made: Move, rest: readonly LineStep[]) => !/[x+=]/.test(made.san) && !rest.slice(0, 4).some(step => /[x+=#]/.test(step.san));
 
 type Options = {
   /** What was already answered on another board: the square in danger, the move, or both. */
@@ -60,6 +62,7 @@ const MISTAKE = 10;
  * immediately. Practice after that is local and never consumes a second turn. */
 export function solvePersonal(options: Options) {
   const { owner, assignment: a, board: { stage, frame, evaluate }, prompt, skip } = options;
+  const level = a.level ?? 0;
   const root = new Chess(a.fen), us = root.turn();
   const side = us === "w" ? "White" : "Black";
   const title = el("h2"), note = el("p"), card = el("div"), due = el("small"), actions = el("div"), footer = el("div");
@@ -74,6 +77,8 @@ export function solvePersonal(options: Options) {
   prompt.replaceChildren(origin, title, note, card, due, actions, footer);
   const history = a.context.leadIn;
   let hinted = options.hinted;
+  /** The first hint of a strong player says what kind of move it is. Only the second one names the piece. */
+  let nudged = level < 2;
   let square: string | null = null;
   let input: Submission | undefined;
   let receipt: Receipt | undefined;
@@ -149,13 +154,14 @@ export function solvePersonal(options: Options) {
     // The answer is only offered after a try.
     const help = uiButton("Show hint", () => {
       hint();
+      if (!nudged) { nudged = true; note.textContent = a.hints.threat; return; }
       help.remove();
       const from = a.hints.square as Square | null, piece = from && root.get(from);
       if (!piece) { note.textContent = a.hints.threat; return; }
       stage.ring(from, "good");
       note.textContent = (a.needsSquare && !square ? "Look at your " : "Move your ") + PIECE[piece.type] + " on " + from + ".";
     });
-    const again = uiButton("Replay the last moves", () => run(start), "quiet");
+    const again = uiButton("Last moves", () => run(start), "quiet");
     const controls = [help, ...(tried ? [uiButton("Show answer", () => run(answer), "quiet")] : skip ? [skip] : []),
       ...(history?.moves.length && !tried ? [again] : [])];
     // A board that returns says so, or it looks as if nothing was remembered.
@@ -200,7 +206,7 @@ export function solvePersonal(options: Options) {
       title.textContent = (board.isCheckmate() ? "Checkmate" : "Stalemate") + " · " + made.san;
       note.textContent = markMove(stage, made, us);
     });
-    if (!input) input = { assignmentId: a.id, attemptId: crypto.randomUUID(), square, move: made.lan };
+    if (!input) input = { assignmentId: a.id, attemptId: crypto.randomUUID(), square: square ?? a.danger ?? null, move: made.lan };
     run(async () => {
       let passed: boolean;
       let branch: readonly LineStep[];
@@ -275,7 +281,7 @@ export function solvePersonal(options: Options) {
       return verdict && !repeat && !chance && verdict.drop < MISTAKE
         ? { title: close, text: "You lose nothing, so this try doesn’t count. Look once more." }
         : { title: "There is something better", text: chance || smallCost(made, line) };
-    });
+    }, level);
     await saved;
   }
 
@@ -286,14 +292,14 @@ export function solvePersonal(options: Options) {
     // Nothing was held against the player so far. Reading the answer counts as help.
     if (!input) {
       hint();
-      input = { assignmentId: a.id, attemptId: crypto.randomUUID(), square: a.needsSquare ? a.hints.square : square, move: new Chess(a.fen).move(a.hints.answer!).lan };
+      input = { assignmentId: a.id, attemptId: crypto.randomUUID(), square: a.needsSquare ? a.hints.square : square ?? a.danger ?? null, move: new Chess(a.fen).move(a.hints.answer!).lan };
     }
     if (!await commit() || !receipt) return;
     const from = played.at(-1)?.after ?? a.fen;
     if (!rest.length) rest = receipt.bestLine;
     const moves: Move[] = [];
     const board = new Chess(from);
-    while (rest.length && !(moves.length > 1 && settledLine([...played, ...moves], rest))) { moves.push(board.move(rest[0]!.uci)); rest = rest.slice(1); }
+    while (rest.length && !(moves.length > 1 && settledLine([...played, ...moves], rest, level))) { moves.push(board.move(rest[0]!.uci)); rest = rest.slice(1); }
     // The mistake was just told. Show only the move that was better.
     const better = played.length ? null : compared(moves[0]!, receipt.bestLine, receipt)?.beats.filter(beat => beat.better)
       .map(beat => ({ ...beat, say: beat.say.replace(/^This time (.)/, (_, first) => first.toUpperCase()) }));
@@ -308,7 +314,8 @@ export function solvePersonal(options: Options) {
     const mine = line.map(step => step.san), reply = punishLine.slice(1).map(step => step.san), game = a.context.playedSan;
     if (mine.some(san => san.endsWith("#")) || missedBy(a.fen, game, mine, reply, "you")) return null;
     const both = { san: game, fenBefore: a.fen, best: step(made), bestLine: mine, replyLine: reply };
-    const story = mistakeStory(both);
+    // No simple reason for the move: a strong player sees both lines, unless the better one is worth finding move by move.
+    const story = mistakeStory(both) ?? (level > 1 && quietAhead(made, line.slice(1)) ? quietStory(both, null, true) : null);
     if (!story) return null;
     const cost = costOf(a.fen, game, reply, "your"), end = story.at(-1)!.say;
     const lost = cost && cost.kind !== "castling" && story[cost.at + 1]?.move.captured;
@@ -324,8 +331,7 @@ export function solvePersonal(options: Options) {
     return {
       title: stopped ? "You stop the checkmate"
         : held ? "You keep your " + PIECE[lost] : "Good move · " + made.san,
-      beats: story.map((beat, i) => ({ ...beat, say: !i ? "In the game: " + beat.say.replace(/^./, c => c.toLowerCase())
-        : beat.better ? beat.say.replace(/^Better: (castle|take)?/, (_, verb) => "This time " + (verb ? "you " + verb : "")) +
+      beats: story.map(beat => ({ ...beat, say: beat.better ? beat.say.replace(/^Better: (castle|take)?/, (_, verb) => "This time " + (verb ? "you " + verb : "")) +
           (stopped ? " They have no checkmate now." : "") : beat.say })).map((beat, i, all) =>
         // The move itself says nothing of why. That nothing falls any more is the point.
         i === all.length - 1 && point && / goes to \w\d\.$/.test(beat.say) ? { ...beat, say: beat.say.slice(0, -1) + ", and " + point + "." } : beat),
@@ -344,7 +350,13 @@ export function solvePersonal(options: Options) {
   async function present(beats: Beat[], heading: string) {
     show(heading, "");
     playSound("correct");
-    const replay = resultCard(stage, beats, card, sentence => { note.textContent = sentence; });
+    // First what the game move led to, then the move just found. The title says which of the two is on the board.
+    const before = "In the game: " + a.context.playedSan;
+    const replay = resultCard(stage, beats, card, (sentence, beat) => {
+      note.textContent = sentence;
+      const now = !beat || beat.better ? heading : before;
+      if (title.textContent !== now) title.textContent = now;
+    });
     finish();
     if (keyboard) footer.querySelector<HTMLElement>("button, a")?.focus({ preventScroll: true });
     replay.toggle();
@@ -354,12 +366,11 @@ export function solvePersonal(options: Options) {
     // Long enough to read "Good move" before their reply takes its place.
     const pause = wait(rest.length > 1 ? 900 : 300);
     // A quiet move is the whole answer. Guessing the next quiet move would only punish a good one.
-    const quiet = played.length === 1 && !/[x+=]/.test(played[0]!.san) && !rest.slice(0, 4).some(step => /[x+=#]/.test(step.san));
-    rest = quiet ? [] : await nextStep(owner, played, rest);
+    rest = played.length === 1 && quietAhead(played[0]!, rest) ? [] : await nextStep(owner, played, rest, level);
     if (!stage.el.isConnected) return;
     if (!rest.length) {
       // What happened on the board is known. Show it while the attempt is saved.
-      const result = outcome(played), game = a.context.playedSan;
+      const result = outcome(played, level), game = a.context.playedSan;
       const text = result.quiet ? "It wins nothing yet, but it is better than " + game + ", your move in the game."
         : result.text + " In the game you played " + game + ".";
       show(result.title, text);
@@ -430,8 +441,8 @@ export function reviewCatalog({ owner, assignment: a, receipt, board: { stage },
   next: HTMLElement;
   keyboard: boolean;
 }) {
-  const us = new Chess(a.fen).turn();
-  const origin = el("small", "Lichess puzzle"), title = el("h2"), note = el("p"), card = el("div"), actions = el("div"), footer = el("div");
+  const us = new Chess(a.fen).turn(), level = a.level ?? 0;
+  const origin = el("small", a.opening ?? "Lichess puzzle"), title = el("h2"), note = el("p"), card = el("div"), actions = el("div"), footer = el("div");
   origin.className = "line-origin";
   card.className = "line-result";
   actions.className = "line-actions";
@@ -455,7 +466,7 @@ export function reviewCatalog({ owner, assignment: a, receipt, board: { stage },
   async function settle(moves: Move[], rest: readonly LineStep[], shown: boolean) {
     for (;;) {
       // Without an engine the known moves are still worth showing.
-      rest = await nextStep(owner, moves, rest).catch(() => []);
+      rest = await nextStep(owner, moves, rest, level).catch(() => []);
       if (!rest.length || !active()) return;
       const move = new Chess(moves.at(-1)!.after).move(rest[0]!.uci);
       if (shown) {
@@ -480,7 +491,7 @@ export function reviewCatalog({ owner, assignment: a, receipt, board: { stage },
     show("Good move · " + moves.at(-1)!.san, "");
     await settle(moves, rest, true);
     if (!active()) return;
-    const result = outcome(moves), beats = lineBeats(moves);
+    const result = outcome(moves, level), beats = lineBeats(moves);
     show(result.title, result.text);
     stage.clear();
     if (result.mate) markMove(stage, moves.at(-1)!, us);
@@ -495,7 +506,7 @@ export function reviewCatalog({ owner, assignment: a, receipt, board: { stage },
       if (keyboard) again.focus();
     };
     await punish(stage, owner, made, [], active, told, line => ({ title: "There is something better",
-      text: receipt.line.some(step => step.san.endsWith("#")) ? "You had a checkmate here." : smallCost(made, line) }))
+      text: receipt.line.some(step => step.san.endsWith("#")) ? "You had a checkmate here." : smallCost(made, line) }), level)
       .catch(() => { if (active()) told("There is something better", "", true); });
   }
   function retry() {

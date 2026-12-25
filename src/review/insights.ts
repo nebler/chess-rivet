@@ -4,8 +4,9 @@ import { winPercentOfCp } from "../domain/threats.ts";
 import { endingTheme, motifLabel, nonPawnPieces } from "../domain/motifs.ts";
 import type { GameInsight, GameRecord, MomentRecord, PositionEvaluation } from "../domain/types.ts";
 
-/** 2, 3: a thrown win is reported only where a move cost enough to count as a mistake, or the tablebase proves it. */
-export const GAME_INSIGHTS_VERSION = 3;
+/** 2, 3: a thrown win is reported only where a move cost enough to count as a mistake, or the tablebase proves it.
+ * 4: "too fast" is measured against the time control. */
+export const GAME_INSIGHTS_VERSION = 4;
 
 export type InsightMoment = Pick<MomentRecord, "ply" | "playedSan" | "moveNumber" | "kind"> &
   Partial<Pick<MomentRecord, "beforeWin" | "afterWin">> & {
@@ -20,6 +21,11 @@ export function clockSeconds(comment: string): number | undefined {
   return hours * 3600 + minutes * 60 + seconds;
 }
 
+const timeText = (seconds: number) => {
+  const s = Math.round(seconds);
+  return s >= 120 ? `${Math.floor(s / 60)} minutes` : s === 1 ? "1 second" : `${s} seconds`;
+};
+
 function clockInsights(
   game: GameRecord, moves: ReadonlyArray<Move>, moments: ReadonlyArray<InsightMoment>,
   clocks: ReadonlyArray<number | undefined>,
@@ -29,6 +35,10 @@ function clockInsights(
   const base = Number(control[1]);
   const increment = Number(control[2] ?? 0);
   const low = Math.max(10, Math.min(30, base * 0.05), 2 * increment);
+  // What one move may take in a game of 40. In bullet everybody moves within three seconds and has to, so
+  // there it is no advice. With ten minutes and more, five seconds on a move that lost the game are few too.
+  const pace = base / 40 + increment;
+  const hasty = pace < 3 ? 0 : pace < 15 ? 3 : 5;
   const insights: GameInsight[] = [];
   for (const { ply, playedSan, moveNumber } of moments) {
     const prior = ply >= 2 ? clocks[ply - 2] : Number(moves[ply]!.before.split(" ")[5]) === 1 ? base : undefined;
@@ -38,10 +48,10 @@ function clockInsights(
     if (elapsed < 0 || elapsed > prior + increment) continue;
     if (prior <= low || remaining - increment <= low) {
       insights.push({ kind: "time-pressure", ply,
-        explanation: `You had ${Math.round(remaining)} seconds left after ${moveNumber}. ${playedSan}. Look at the tactic and practice spotting it with time on the clock.` });
-    } else if (elapsed <= 3) {
+        explanation: `You had ${timeText(remaining)} left after ${moveNumber}. ${playedSan}. Look at the tactic and practice spotting it with time on the clock.` });
+    } else if (elapsed <= hasty) {
       insights.push({ kind: "too-fast", ply,
-        explanation: `You spent ${Math.round(elapsed)} seconds on ${moveNumber}. ${playedSan} with ${Math.round(prior)} seconds available. Pause to check both sides' checks and captures before moving.` });
+        explanation: `You spent ${timeText(elapsed)} on ${moveNumber}. ${playedSan} with ${timeText(prior)} available. Pause to check both sides' checks and captures before moving.` });
     }
   }
   return insights;
@@ -74,7 +84,8 @@ export function buildGameInsights(input: {
         explanation: "You resigned with a position that was still playable. In a similar position, look for a forcing move or a way to trade pieces before giving up." });
     } else if (/timeout|time forfeit|flag|on time/i.test(game.termination)) {
       gameInsights.push({ kind: "flag-in-non-lost",
-        explanation: "You ran out of time while the position was still playable. Check where you spent the most time so you can keep a reserve for the last moves." });
+        explanation: "You ran out of time while the position was still playable." +
+          (game.timeClass === "daily" ? "" : " Check where you spent the most time so you can keep a reserve for the last moves.") });
     }
   }
 

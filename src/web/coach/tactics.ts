@@ -280,7 +280,7 @@ export function candidates(moves: Move[], color: Color): Insight[] {
         const owe =
           outcome === "found"
             ? `In the game you played ${m.san}.`
-            : `Possible: ${c.san} was there. In the game you played ${m.san}.`;
+            : `In the game you played ${m.san}. ${c.san} was possible.`;
         let title: string;
         let why: string;
         let text: string;
@@ -385,7 +385,7 @@ export function candidates(moves: Move[], color: Color): Insight[] {
               ? inGame
                 ? `In the game you played it and ${Opp} answered ${l.reply.san}.`
                 : `In the game you played ${m.san}.`
-              : `Possible: ${l.check.san} was there. In the game you played ${m.san}.`),
+              : `In the game you played ${m.san}. ${l.check.san} was possible.`),
           habit: "Look at every check, even ones that look harmless. Ask what else that piece hits.",
           steps: [
             {

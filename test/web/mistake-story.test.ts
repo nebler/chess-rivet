@@ -34,6 +34,10 @@ it("has nothing to tell when the board shows no reason", () => {
   expect(mistakeStory(m)).toBeNull();
   // The review still shows the moves themselves, without claiming a reason.
   expect(quietStory(m)!.map(beat => beat.say)).toEqual(["Your pawn goes to e3.", "Their best answer: their king goes to e7.", "Better: your pawn goes to e4."]);
+  // For a strong player both lines go on.
+  const both = quietStory({ ...m, replyLine: ["Ke7", "e4", "Ke6"] }, null, true)!;
+  expect(both.map(beat => [beat.move.san, beat.better, !!beat.quick])).toEqual([["e3", false, false], ["Ke7", false, false], ["e4", false, true], ["Ke6", false, true],
+    ["e4", true, false], ["Ke7", true, true]]);
 });
 
 it("plays each step from where the last one of its side ended, in every direction", () => {

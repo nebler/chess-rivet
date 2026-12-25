@@ -75,6 +75,8 @@ export async function migrateBankSchema(sql: RawAccess): Promise<void> {
   await ensureColumn(sql, "bank_config", "archive_months", "INTEGER");
   await ensureColumn(sql, "bank_config", "discovery_started", "INTEGER NOT NULL DEFAULT 0");
   await ensureColumn(sql, "bank_config", "backfill_pending", "INTEGER NOT NULL DEFAULT 0");
+  // When a page last asked for something. A player who stays away is not asked about on Chess.com every few minutes.
+  await ensureColumn(sql, "bank_config", "used_at", "INTEGER");
 
   await sql.execute(`
     CREATE TABLE IF NOT EXISTS imports (
@@ -116,6 +118,8 @@ export async function migrateBankSchema(sql: RawAccess): Promise<void> {
   `);
 
   await ensureColumn(sql, "games", "nemesis_commit", "TEXT");
+  // How many games of a month are not in `games`, by the name of their rules, as JSON. Empty until the month is read again.
+  await ensureColumn(sql, "imports", "left_out", "TEXT");
 
   await sql.execute(`
     CREATE INDEX IF NOT EXISTS idx_games_played

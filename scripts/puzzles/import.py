@@ -19,7 +19,15 @@ queenRookEndgame bishopEndgame knightEndgame endgame attraction deflection inter
 intermezzo clearance capturingDefender sacrifice xRayAttack exposedKing quietMove
 """.split())
 FIELDS = {"PuzzleId", "FEN", "Moves", "Rating", "Popularity", "Themes", "OpeningTags"}
+LEAST, MOST = 400, 2600
 QUOTA = 100
+# Few players need these, and they make the file big.
+HARD, HARD_QUOTA = 2000, 40
+# Every opening tag gets its own sample, so that the rare openings are not left to chance:
+# this many for each 200 rating points and each side to move, and fewer for one line of it.
+OPENING_QUOTA, LINE_QUOTA = 4, 1
+# An opening with fewer good puzzles than this also takes less popular ones, of any theme and rating.
+OPENING_LEAST = 40
 
 
 def download(target, refresh):
@@ -40,38 +48,70 @@ def download(target, refresh):
             temporary.unlink(missing_ok=True)
 
 
+def keep(heap, quota, order, puzzle):
+    """Hold on to the `quota` puzzles with the highest order."""
+    entry = (order, puzzle["id"], puzzle)
+    if len(heap) < quota:
+        heapq.heappush(heap, entry)
+    elif entry[:2] > heap[0][:2]:
+        heapq.heapreplace(heap, entry)
+
+
 def select(stream, min_popularity):
     reader = csv.DictReader(stream)
     if not FIELDS.issubset(reader.fieldnames or []):
         raise ValueError("Missing columns in Lichess puzzle CSV")
     samples = {}
+    # By opening tag: how many good puzzles there are, and the others that can fill up a rare one.
+    supply, spare = {}, {}
     scanned = 0
     eligible = 0
     for row in reader:
         scanned += 1
         rating, popularity = int(row["Rating"]), int(row["Popularity"])
-        if not (400 <= rating <= 2000 and popularity >= min_popularity):
+        openings = row["OpeningTags"].split()
+        good = LEAST <= rating <= MOST and popularity >= min_popularity
+        if not good and not openings:
             continue
         themes = row["Themes"].split()
         relevant = THEMES.intersection(themes)
         moves = row["Moves"].split()
-        if not relevant or len(moves) < 2:
+        if len(moves) < 2:
             continue
-        eligible += 1
+        good = good and bool(relevant)
+        # "Other variations" only repeats the opening.
+        tags = {tag for tag in openings if not tag.endswith("_Other_variations")}
+        if not good and (popularity < 0 or all(supply.get(tag, 0) >= OPENING_LEAST for tag in tags)):
+            continue
         puzzle_id = row["PuzzleId"]
-        openings = row["OpeningTags"].split()
         puzzle = {"id": puzzle_id, "fen": row["FEN"], "moves": moves, "rating": rating,
                   "popularity": popularity, "themes": themes, "openings": openings}
-        rank = int.from_bytes(hashlib.blake2s(puzzle_id.encode(), digest_size=8).digest(), "big")
+        rank = -int.from_bytes(hashlib.blake2s(puzzle_id.encode(), digest_size=8).digest(), "big")
+        if not good:
+            for tag in tags:
+                keep(spare.setdefault(tag, []), OPENING_LEAST, (popularity, rank), puzzle)
+            continue
+        eligible += 1
         # Give each theme and 100-point band its own sample. Keep opening-tagged puzzles
         # in a second sample so common middlegame positions don't crowd them out.
         for theme in relevant:
             for tagged in (False, True) if openings else (False,):
-                heap = samples.setdefault((theme, rating // 100, tagged), [])
-                if len(heap) < QUOTA:
-                    heapq.heappush(heap, (-rank, puzzle_id, puzzle))
-                elif -rank > heap[0][0]:
-                    heapq.heapreplace(heap, (-rank, puzzle_id, puzzle))
+                keep(samples.setdefault((theme, rating // 100, tagged), []), HARD_QUOTA if rating > HARD else QUOTA, rank, puzzle)
+        side = row["FEN"].split()[1]
+        for tag in tags:
+            supply[tag] = supply.get(tag, 0) + 1
+            keep(samples.setdefault((tag, rating // 200, side), []),
+                 OPENING_QUOTA if tag == openings[0] else LINE_QUOTA, rank, puzzle)
+            # What a small opening has beside those quotas.
+            if supply[tag] <= OPENING_LEAST:
+                samples.setdefault((tag, "first"), []).append((rank, puzzle_id, puzzle))
+            else:
+                samples.pop((tag, "first"), None)
+                spare.pop(tag, None)
+    for tag, heap in spare.items():
+        missing = OPENING_LEAST - supply.get(tag, 0)
+        if missing > 0:
+            samples[(tag, "spare")] = heapq.nlargest(missing, heap)
     puzzles = {puzzle_id: puzzle for heap in samples.values() for _, puzzle_id, puzzle in heap}
     return scanned, eligible, sorted(puzzles.values(), key=lambda p: p["id"])
 

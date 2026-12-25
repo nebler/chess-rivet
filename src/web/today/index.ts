@@ -6,25 +6,28 @@ import { ownerJson, type Credentials, type GameReview, type ImportProgress } fro
 import { el, link } from "../games/dom.ts";
 import { gameUrl } from "../games/routes.ts";
 import { practiceUrl } from "../practice.ts";
-import { readTimeControl, saveTimeControl, type TimeControl } from "../time-control.ts";
+import { chosenTimeControl, saveTimeControl, type TimeControl } from "../time-control.ts";
 import { uiButton, uiLinkButton } from "../ui/button.ts";
 import { errorState, loadingState } from "../ui/state.ts";
 import { themeLabel } from "../vocab.ts";
-import { duePosition, position, warmItem, warmup } from "./board.ts";
+import { duePosition, position } from "./board.ts";
 import { begin, day, minute, names, phase, redistribute, schedule, type Session } from "./clock.ts";
 import { exampleBoard, nextTime } from "./recap.ts";
 import { closed } from "./record.ts";
+import { warmMinutes } from "./ladder.ts";
+import { Questions, type Question } from "./questions.ts";
 import { sessionBar } from "./session.ts";
 import { loadBook, saveBook } from "./sync.ts";
+import { firstQuestion, ladderOf, questionBoard, stepText, warmup } from "./warmup.ts";
 import "./today.css";
 
-function timePicker(current: TimeControl, change: (choice: TimeControl) => void) {
+function timePicker(kinds: readonly TimeControl[], current: TimeControl | null, change: (choice: TimeControl) => void) {
   const picker = el("div");
   picker.className = "ui-seg";
   picker.setAttribute("role", "group");
-  picker.setAttribute("aria-label", "Train on your blitz or rapid games");
-  for (const kind of ["blitz", "rapid"] as const) {
-    const control = uiButton(kind === "blitz" ? "Blitz" : "Rapid", () => { if (kind !== current) change(kind); });
+  picker.setAttribute("aria-label", "The games to train on");
+  for (const kind of kinds) {
+    const control = uiButton(kind[0]!.toUpperCase() + kind.slice(1), () => { if (kind !== current) change(kind); });
     control.setAttribute("aria-pressed", String(current === kind));
     picker.append(control);
   }
@@ -54,8 +57,11 @@ const short = (): Session["blocks"] => [{ phase: "queue", duration: 10 * minute 
 export async function mountToday(root: HTMLElement, credentials: Credentials) {
   const { player } = credentials;
   const book = await loadBook(credentials);
-  let selection = book.session?.selection ?? readTimeControl(player);
+  let selection = book.session?.selection ?? chosenTimeControl(player);
   let plan: TodayPlan;
+  let questions: Questions;
+  /** The first board of the warm-up. Without one there is no warm-up. */
+  let first: Question | undefined;
   let controller: ReturnType<typeof sessionBar>;
   // Positions of a session that ended on this page. The plan was made before them, so more training leaves them out.
   let tried: string[] = [];
@@ -80,16 +86,15 @@ export async function mountToday(root: HTMLElement, credentials: Credentials) {
       const keyboard = !!root.querySelector(":focus-visible");
       // The time ran out while the last board was still open, or is about to. A new board needs more than a few seconds.
       if (s.left < (resumed ? 1 : minute / 2) && (phase(s) === "warm" || phase(s) === "queue")) { controller.next(); return; }
-      const ctx = { credentials, root, s, plan, book, save, redraw, next: controller.next, keyboard };
+      const ctx = { credentials, root, s, plan, questions, book, save, redraw, next: controller.next, keyboard };
       const step = s.index;
       const failed = (error: unknown) => {
         if (step === s.index) root.replaceChildren(errorState(error, redraw));
       };
       switch (phase(s)) {
-        case "warm": warmup(ctx); break;
+        case "warm": void warmup(ctx).catch(failed); break;
         case "queue": void duePosition(ctx).catch(failed); break;
         case "loss":
-          if (!plan.lesson) { if (!s.lessonDone) redistribute(s); controller.next(); break; }
           if (s.lessonDone) {
             // Solved before this page was opened again. Only a replay that was started is still worth a stop.
             if (!s.study) { controller.next(); break; }
@@ -99,6 +104,7 @@ export async function mountToday(root: HTMLElement, credentials: Credentials) {
             root.replaceChildren(review);
             break;
           }
+          if (!plan.lesson) { redistribute(s); controller.next(); break; }
           void duePosition(ctx, plan.lesson).catch(failed);
           break;
         case "play": {
@@ -121,7 +127,7 @@ export async function mountToday(root: HTMLElement, credentials: Credentials) {
           root.replaceChildren(layout);
           break;
         }
-        case undefined: tried = s.attempted; home(); break;
+        case undefined: tried = s.attempted; void open().catch(failed); break;
       }
     }
     redraw();
@@ -129,13 +135,15 @@ export async function mountToday(root: HTMLElement, credentials: Credentials) {
   }
   function startSession(blocks: Session["blocks"]) {
     // More training after a session that ran past midnight still belongs to that evening.
-    book.session = { ...begin(blocks, closed(book) && book.since || Date.now()), attempted: [...tried], selection };
+    book.session = { ...begin(blocks, closed(book) && book.since || Date.now()), attempted: [...tried], ...(selection && { selection }) };
     save();
     run(book.session);
   }
   /** Today's session is over: one thing for the next game, shown on the board. More training is a choice. */
   function done() {
     const { example, games, of } = plan.habit, { last } = book;
+    const habit = nextTime(plan.cue, example);
+    if (last && last.habit !== habit) { last.habit = habit; save(); }
     const board = example && exampleBoard(example);
     const today = last && [
       !last.solved && !last.missed && last.warmDone && "Warm-up " + last.warmRight + " of " + last.warmDone,
@@ -149,10 +157,10 @@ export async function mountToday(root: HTMLElement, credentials: Credentials) {
     actions.className = "today-actions";
     const finished = el("div", el("strong", "Done for today"), el("span", today || ""));
     finished.className = "today-done";
-    const prompt = el("div", el("small", "For your next game"), el("h2", nextTime(plan.cue, example)));
+    const prompt = el("div", el("small", "For your next game"), el("h2", habit));
     if (board && example) {
       prompt.append(board.note, board.again, el("small", "Your game vs " + example.opponent + " · move " + example.moveNumber +
-        (games > 1 ? ". The same kind of mistake cost you in " + games + " of your last " + of + " " + selection + " games." : "")));
+        (games > 1 ? ". The same kind of mistake cost you in " + games + " of your last " + of + " " + (plan.selection ? plan.selection + " " : "") + "games." : "")));
     }
     prompt.className = "today-prompt";
     const lesson = el("section", ...(board ? [board.frame.el] : []), prompt);
@@ -185,54 +193,64 @@ export async function mountToday(root: HTMLElement, credentials: Credentials) {
     await wait(10_000);
     if (hero.isConnected) void load(true);
   }
-  function home() {
+  async function open() {
     if (closed(book)) { done(); return; }
-    if (!plan.warm.length && !plan.queue.length && !plan.lesson) { void empty(); return; }
-    const blocks = schedule({ warm: !!plan.warm.length, queue: !!plan.queue.length, loss: !!plan.lesson });
-    const first = warmItem(plan, 0);
-    const { frame, stage } = position(first?.fen ?? plan.lesson?.fen ?? new Chess().fen());
+    // Shown on the start screen, and kept as the first one of the session.
+    first = await firstQuestion(questions, ladderOf(book, plan.warm.rating));
+    if (root.isConnected && !book.session) home();
+  }
+  function home() {
+    if (!first && !plan.queue.length && !plan.lesson) { void empty(); return; }
+    const { step } = ladderOf(book, plan.warm.rating);
+    const blocks = schedule({ warm: first ? warmMinutes(step) : 0, queue: !!plan.queue.length, loss: !!plan.lesson });
+    const { frame } = first ? questionBoard(first) : position(plan.lesson?.fen ?? new Chess().fen());
     frame.el.inert = true;
     frame.el.setAttribute("aria-hidden", "true");
-    if (first) { stage.set(first.start); void stage.play(first); }
     const total = blocks.reduce((sum, block) => sum + block.duration, 0) / minute;
-    const start = uiButton("Start " + total + " minutes", () => startSession(blocks), "primary");
+    // Half an hour is a lot to ask of somebody who has never seen a board of it. They start with the ten minutes the app is for.
+    const newHere = book.since === undefined && !book.days.length && !!plan.queue.length;
+    const start = uiButton(newHere ? "Or all " + total + " minutes" : "Start " + total + " minutes", () => startSession(blocks), newHere ? "quiet" : "primary");
     // A tired day still counts. Ten minutes go straight to the player's own mistakes.
-    const brief = uiButton("Only 10 minutes today", () => startSession(short()), "quiet");
+    const brief = uiButton(newHere ? "Start 10 minutes" : "Only 10 minutes today", () => startSession(short()), newHere ? "primary" : "quiet");
     const steps = el("ol");
     steps.setAttribute("aria-label", "Today’s session");
     for (const b of blocks) {
-      const extra = b.phase === "queue" ? (plan.due ? plan.due + " to see again" : "Find a better move") : b.phase === "loss" && plan.lesson ? "vs " + plan.lesson.opponent
-        : b.phase === "warm" ? "What do they attack?" : "A full game";
+      const extra = b.phase === "queue" ? (plan.due ? "Back again, and new ones" : "Find a better move") : b.phase === "loss" && plan.lesson ? "vs " + plan.lesson.opponent
+        : b.phase === "warm" ? stepText(step) : "A full game";
       steps.append(el("li", el("strong", names[b.phase]), el("span", extra), el("span", b.duration / minute + " min")));
     }
-    const picker = timePicker(selection, value => {
+    const picker = timePicker(plan.kinds, plan.selection, value => {
       selection = value;
       saveTimeControl(player, value);
       void load();
     });
     const top = week();
     top.className = "today-top";
-    const focus = el("div", el("h2", first ? "Spot the threat" : plan.queue.length ? "Fix your mistakes" : "Train with Nemesis"),
-      el("p", first ? "Then solve your own mistakes and play Nemesis." : nextTime(plan.cue, plan.habit.example)));
+    // The one thing from the last closing screen, before the next games are played.
+    const reminder = book.last?.habit;
+    const focus = el("div", el("h2", newHere ? "Fix your mistakes" : first ? step > 1 ? "Look ahead" : "Spot the threat" : plan.queue.length ? "Fix your mistakes" : "Train with Nemesis"),
+      el("p", newHere ? "Moves that went wrong in your own games. Find a better one." : reminder ? "From last time: " + reminder[0]!.toLowerCase() + reminder.slice(1)
+        : nextTime(plan.cue, plan.habit.example)));
     focus.className = "today-focus";
-    const go = el("div", start, ...(plan.queue.length ? [brief] : []));
+    const go = el("div", ...(newHere ? [brief, start] : plan.queue.length ? [start, brief] : [start]));
     go.className = "today-go";
-    const hero = el("section", top, focus, frame.el, steps, go);
+    const hero = el("section", ...(newHere ? [] : [top]), focus, frame.el, ...(newHere ? [] : [steps]), go);
     hero.className = "hero today-hero";
     root.replaceChildren(hero);
     // Below the session only what has changed. Numbers about getting better are on Progress.
     const { count } = plan.recent, own = plan.ownPractice, news = el("section");
     if (count) news.append(link(count + (count === 1 ? " new game" : " new games") + " checked since last time", "/games", "review-link"));
     if (own?.fixed || own?.learning) news.append(el("p", [own.fixed && own.fixed + (own.fixed === 1 ? " mistake" : " mistakes") + " fixed",
-      own.learning && own.learning + " solved and coming back to check"].filter(Boolean).join(" · ")));
-    const choice = el("div", "Train on your games in", picker), source = el("div", ...(news.childElementCount ? [news] : []), choice);
+      own.learning && own.learning + (own.fixed ? "" : own.learning === 1 ? " solved mistake" : " solved mistakes") + " coming back"].filter(Boolean).join(" · ")));
+    // Nothing to choose for somebody who plays one kind of game.
+    const source = el("div", ...(news.childElementCount ? [news] : []), ...(plan.kinds.length > 1 ? [el("div", "Train on your games in", picker)] : []));
     source.className = "today-source";
-    root.append(source);
+    if (source.childElementCount) root.append(source);
   }
   async function load(quiet = false) {
     if (!quiet) root.replaceChildren(loadingState({ label: "Preparing today’s positions", board: true }));
     try {
-      const path = "today?" + new URLSearchParams({ selection, since: String(book.since ?? 0) });
+      const path = "today?" + new URLSearchParams({ ...(selection && { selection }), since: String(book.since ?? 0) });
       for (;;) {
         const response = await ownerJson<TodayPlan | { pending: true; checked: number; total: number }>(credentials, path);
         if (!root.isConnected) return;
@@ -242,10 +260,13 @@ export async function mountToday(root: HTMLElement, credentials: Credentials) {
           continue;
         }
         plan = response;
+        // Nothing chosen yet, or a kind that is never played: the other pages follow what is shown here.
+        if (plan.selection && plan.selection !== selection) saveTimeControl(player, selection = plan.selection);
         break;
       }
+      questions = new Questions(plan.warm, day());
       if (book.session && phase(book.session)) run(book.session, true);
-      else home();
+      else await open();
     } catch (error) { root.replaceChildren(errorState(error, () => void load())); }
   }
   await load();

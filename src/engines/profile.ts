@@ -77,7 +77,7 @@ export function resolvePinnedBinaryPath(explicitPath?: string): string {
   if (hasPathSep) {
     if (!isExecutableFile(requested)) {
       throw new EngineProvenanceError(
-        `Pinned engine binary is missing or not executable: ${requested}`,
+        `Pinned engine binary is missing or not executable: ${requested}. Install Stockfish 19 or set STOCKFISH_PATH.`,
       );
     }
     try {

@@ -62,7 +62,7 @@ describe("hangingTrend", () => {
 
 describe("groupGames", () => {
   it("never calls Nemesis practice games rated", () => {
-    expect(groupGames("rematch")).toBe("Nemesis practice games");
+    expect(groupGames("rematch")).toBe("Nemesis games");
     expect(groupGames("blitz")).toBe("rated blitz games");
   });
 });

@@ -9,7 +9,7 @@ import { cause, gameMistakes, gradeMarks, gradeName, mistakeCounter, reviewMista
 
 it("keeps the static navigation in sync with the vocabulary", () => {
   const page = readFileSync(new URL("../../src/web/index.html", import.meta.url), "utf8");
-  const links = [...page.matchAll(/<a href="([^"]+)">([^<]+)<\/a>/g)];
+  const links = [...page.match(/<nav[\s\S]*?<\/nav>/)![0].matchAll(/<a href="([^"]+)">([^<]+)<\/a>/g)];
   const labels = Object.fromEntries(links.map(([, href, label]) => [href, label]));
   expect(labels).toEqual({
     "/": vocab.today, "/games": vocab.games, "/drills": vocab.practice,
@@ -72,8 +72,8 @@ it("distinguishes a subset of mistakes from the practice queue", () => {
   expect(reviewMistakes(1, 1)).toBe("1 mistake, a blunder");
   expect(reviewMistakes(2, 0)).toBe("2 mistakes");
   expect(reviewMistakes(0, 0)).toBe("No mistakes");
-  expect(queueText({ waiting: 2, learning: 3, fixed: 1, nextMomentId: null, retryAt: Date.now() + 1000 })).toBe("2 waiting · 3 learning · 1 fixed");
-  expect(queueText({ waiting: 0, learning: 1, fixed: 0, nextMomentId: null })).toBe("0 waiting · 1 learning · 0 fixed");
+  expect(queueText({ waiting: 2, learning: 3, fixed: 1, nextMomentId: null, retryAt: Date.now() + 1000 })).toBe("2 to solve · 3 coming back · 1 fixed");
+  expect(queueText({ waiting: 0, learning: 1, fixed: 0, nextMomentId: null })).toBe("1 coming back");
 });
 
 it("explains why a position has no alternative to practise", () => {

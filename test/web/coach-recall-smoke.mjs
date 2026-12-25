@@ -110,7 +110,8 @@ try {
     const a = await open(early, width, 20 * H);
     const before = await lead(a.p);
     assert.notEqual(before.act, "recall", "no recall before a day has passed");
-    assert.match(before.note, /Next memory check · Close every escape in \d+ hours?, on a position from another game/);
+    // Nor is it announced: the dates are checked in test/bank/coach-recall.test.ts.
+    assert.doesNotMatch(before.note, /Next memory check/);
     assert.deepEqual(a.errors, []);
     await early.close();
 
@@ -140,7 +141,7 @@ try {
     assert.equal(width1, false, width + ": horizontal scroll in recall");
 
     // Home again, then a reload: the recall is reported, not offered again, and the first test is untouched.
-    await p.tap(".cs-guide-head button");
+    await p.tap(".cs-guide-head .cs-back");
     await p.waitForSelector(".cs-lead");
     for (const pass of ["home", "reload"]) {
       if (pass === "reload") {
@@ -155,7 +156,7 @@ try {
       assert.equal(after.primaries, 1, pass + ": one main action");
       assert.match(after.note, /On your first memory check, you remembered 1 of 1 idea/);
       assert.match(after.note, /1 idea tried on a new position from another game/);
-      assert.match(after.note, /Next memory check · Close every escape in 7 days, the same position/);
+      assert.doesNotMatch(after.note, /Next memory check/);
       assert.match(
         await p.$eval(".cs-personal-count", (c) => c.textContent),
         /1\/1 first tries without help/,
@@ -179,7 +180,7 @@ try {
     await until(() => posted.filter((r) => r.mode === "recall").length >= 2);
     const shown = posted.filter((r) => r.mode === "recall").at(-1);
     assert.equal(shown.steps[0].first, "none");
-    await c.p.tap(".cs-guide-head button");
+    await c.p.tap(".cs-guide-head .cs-back");
     await c.p.waitForFunction(() => /shown before answering, not graded/.test(document.querySelector(".cs-recall-note")?.innerText ?? ""));
     assert.doesNotMatch((await lead(c.p)).note, /0 of 0/);
     assert.deepEqual(c.errors, []);
@@ -197,7 +198,7 @@ try {
   await hintPage.waitForSelector(".cs-panel .cs-actions button");
   await hintPage.tap(".cs-panel .cs-actions button");
   await until(() => posted.some((r) => r.mode === "study" && r.hint));
-  await hintPage.tap(".cs-guide-head button");
+  await hintPage.tap(".cs-guide-head .cs-back");
   await hintPage.waitForSelector(".cs-lead");
   assert.notEqual((await lead(hintPage)).act, "recall");
   await stale.p.bringToFront();
@@ -226,7 +227,7 @@ try {
   await s.p.tap(".cs-panel .cs-choices button:nth-child(" + (wrong + 1) + ")");
   await until(() => posted.some((r) => r.id === "race" && r.mode === "recall" && r.pending));
   assert.equal(posted.at(-1).steps[0].first, "wrong");
-  await s.p.tap(".cs-top button");
+  await s.p.tap(".cs-top .cs-back");
   await s.p.waitForSelector(".cs-lead");
   assert.notEqual((await lead(s.p)).act, "recall", "an interrupted recall is not offered again at once");
   // A day after that contact, the recall comes back and is played to the end with the plan found

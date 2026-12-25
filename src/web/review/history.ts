@@ -5,9 +5,13 @@ import { button, el, link, message, resultMark } from "../games/dom.ts";
 import { resultLabel } from "../games/copy.ts";
 import { withList } from "../games/routes.ts";
 import { ratings } from "./graphs.ts";
-import { accuracy, block, date, delta, formatClass, ratingHelp, reviewUrl, title } from "./ui.ts";
+import { accuracy, block, delta, formatClass, listDate, ratingHelp, reviewUrl, title } from "./ui.ts";
 
-function row(g: ReviewIndexGame, range?: number) {
+/** Played in the last day and not checked yet, while checks are still running: the game somebody comes here for. */
+const beingChecked = (g: ReviewIndexGame, index: ReviewIndex) =>
+  g.mistakes === null && (index.waiting ?? 0) > 0 && g.playedAt > Date.now() / 1000 - 86_400;
+
+function row(g: ReviewIndexGame, index: ReviewIndex) {
   const entry = link("", reviewUrl(g), "rv-entry");
   // A practice game has no rating to win or lose.
   const practice = g.gameId.startsWith("rematch:");
@@ -17,12 +21,12 @@ function row(g: ReviewIndexGame, range?: number) {
     opening.className = "rv-opening";
     opponent.append(opening);
   }
-  const time = el("time", date.format(g.playedAt * 1000));
+  const time = el("time", listDate(g.playedAt));
   time.dateTime = new Date(g.playedAt * 1000).toISOString();
   time.title = new Date(g.playedAt * 1000).toUTCString();
   // A rise after a loss means games in between are missing here, so the change is not from this game.
   const change = g.result === "loss" && g.ratingDelta! > 0 || g.result === "win" && g.ratingDelta! < 0 ? null : g.ratingDelta;
-  const rating = practice ? el("span") : el("span", String(g.myRating ?? "—"), " ", change === null ? "" : delta(change));
+  const rating = practice ? el("span") : el("span", String(g.myRating ?? "—"), " ", !change ? "" : delta(change));
   const result = resultMark(g.result);
   result.removeAttribute("aria-hidden");
   result.setAttribute("role", "img");
@@ -30,10 +34,11 @@ function row(g: ReviewIndexGame, range?: number) {
   const score = el("span");
   const estimate = el("span");
   const counts = el("span");
-  entry.append(result, opponent, time, el("span", formatClass(g.timeClass)), rating, score, estimate, counts);
-  function update(game: ReviewIndexGame, error?: number) {
-    const ready = game.accuracy !== null;
-    score.replaceChildren(ready ? accuracy(game.accuracy) : "Not checked", el("small", ready ? "Accuracy" : ""));
+  entry.append(result, opponent, time, el("span", practice ? "" : formatClass(g.timeClass)), rating, score, estimate, counts);
+  function update(game: ReviewIndexGame, index: ReviewIndex) {
+    const error = index.gameRatingFit?.range;
+    const ready = game.mistakes !== null;
+    score.replaceChildren(ready ? accuracy(game.accuracy) : beingChecked(game, index) ? "Checking…" : "Not checked", el("small", ready ? "Accuracy" : ""));
     entry.dataset.ready = String(ready);
     const value = game.gameRating == null || error == null ? el("b", "—") : el("b", String(game.gameRating), el("span", " ±" + error));
     estimate.classList.toggle("rv-none", game.gameRating == null || error == null);
@@ -42,7 +47,7 @@ function row(g: ReviewIndexGame, range?: number) {
     counts.classList.toggle("rv-minus", !!game.mistakes);
     counts.title = game.mistakes == null || game.blunders == null ? "" : reviewMistakes(game.mistakes, game.blunders);
   }
-  update(g, range);
+  update(g, index);
   return { entry, update };
 }
 
@@ -108,8 +113,9 @@ export function historyView(body: HTMLElement, player: string) {
     if (results.value) filters.set("result", results.value);
     if (selectedClass !== title(readTimeControl(player))) filters.set("time", selectedClass);
     pick = () => {
-      // A loss has the most to teach, so it is the next thing to do whatever was played since. Only a checked game can teach yet.
-      const checked = games.filter(g => g.accuracy !== null && shown(g));
+      // A loss has the most to teach, so it is the next thing to do whatever was played since. Only a checked game can
+      // teach. But the one just lost opens at once, and says its reason as soon as it is there.
+      const checked = games.filter(g => shown(g) && (g.accuracy !== null || beingChecked(g, index)));
       const next = checked.find(g => g.result === "loss") ?? checked[0];
       latest.hidden = !next;
       if (next) latest.href = withList(reviewUrl(next), filters);
@@ -117,7 +123,7 @@ export function historyView(body: HTMLElement, player: string) {
     };
     pick();
     list.replaceChildren(...filtered.slice(start, start + pageSize).map(game => {
-      const item = row(game, index.gameRatingFit?.range);
+      const item = row(game, index);
       item.entry.href = withList(reviewUrl(game), filters);
       rows.set(game.gameId, item);
       return item.entry;
@@ -169,31 +175,35 @@ export function historyView(body: HTMLElement, player: string) {
     method.open = !!help.querySelector("details[open]");
     help.replaceChildren(method);
     const next = data.games.toSorted((a, b) => b.playedAt - a.playedAt);
-    const status = data.reviewed < data.total ? `${data.reviewed} of ${data.total} checked` : "";
+    const status = data.reviewed < data.total && data.waiting !== 0 ? `${data.reviewed} of ${data.total} checked` : "";
     if (status !== progress.textContent) progress.textContent = status;
     if (index && next.length === games.length && next.every((g, i) =>
       g.gameId === games[i]!.gameId && g.myRating === games[i]!.myRating && g.timeClass === games[i]!.timeClass)) {
-      next.forEach(g => rows.get(g.gameId)?.update(g, data.gameRatingFit?.range));
+      next.forEach(g => rows.get(g.gameId)?.update(g, data));
       games = next;
+      index = data;
       pick();
       chart?.update(series());
-      index = data;
       return;
     }
     const state = history.state;
     const params = new URLSearchParams(location.search);
+    const arrived = !!index && next[0]?.gameId !== games[0]?.gameId;
     const selected = state?.time ?? params.get("time") ?? title(readTimeControl(player));
     results.value = state?.result ?? params.get("result") ?? "";
     if (results.selectedIndex < 0) results.value = "";
     index = data;
     games = next;
     if (!games.length) {
-      body.replaceChildren(block("intro", heading), message("Games will appear here as they’re imported."));
+      // The import above says what is going on.
+      body.replaceChildren(block("intro", heading));
       return;
     }
     tabs.replaceChildren();
     const byClass = Map.groupBy(games, g => formatClass(g.timeClass));
-    const classes = [...byClass.keys()].sort((a, b) => byClass.get(b)!.length - byClass.get(a)!.length);
+    const speeds = ["Rapid", "Blitz", "Bullet", "Daily"], place = (name: string) => (speeds.indexOf(name) + 1 || 5) + (name === "Nemesis" ? 1 : 0);
+    const classes = [...byClass.keys()].sort((a, b) => place(a) - place(b));
+    const most = classes.reduce((a, b) => byClass.get(b)!.length > byClass.get(a)!.length ? b : a);
     chartable = classes.filter(name => byClass.get(name)!.filter(g => g.myRating !== null).length >= 5);
     tabs.hidden = classes.length < 2;
     for (const name of ["", ...classes]) {
@@ -202,6 +212,8 @@ export function historyView(body: HTMLElement, player: string) {
     body.replaceChildren(block("intro", heading, progress, tabs), block("history", ledger, trends,
       ...(games.some(g => g.result === "loss") ? [block("more", link("What your losses have in common", "/analysis?view=streak", "review-link"))] : [])));
     const page = state?.page ?? Math.floor(Number(params.get("offset")) / pageSize);
-    selectClass(classes.includes(selected) ? selected : selected ? classes[0]! : "", false, Number.isSafeInteger(page) && page > 0 ? page : 0);
+    // The game of a moment ago must be in sight, also when it was not the usual speed.
+    const last = games[0]!, hidden = (!state || arrived) && !params.has("time") && last.playedAt > Date.now() / 1000 - 86_400 && formatClass(last.timeClass) !== selected;
+    selectClass(hidden ? "" : classes.includes(selected) ? selected : selected ? most : "", false, Number.isSafeInteger(page) && page > 0 ? page : 0);
   };
 }

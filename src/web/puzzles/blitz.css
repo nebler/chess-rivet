@@ -1,9 +1,6 @@
 .page-heading:has(.puzzle-modes) { display: flex; align-items: center; justify-content: flex-start; gap: 12px; }
 /* The mode switch is the shared segmented control (ui/ui.css). */
 @media (max-width: 480px) { .puzzle-modes svg { display: none; } }
-/* Put Clear on the inside so adding a mark never shifts Draw or Sound. */
-.page-heading:has(.puzzle-modes) .board-tools button:nth-child(2) { order: -1; }
-main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nth-child(2) { display: none; }
 .blitz {
   display: grid; grid-template-columns: minmax(0, min(600px, max(380px, 100dvh - 190px))) minmax(260px, 380px);
   grid-template-areas: "board clock" "board panel" "board progress";
@@ -254,7 +251,6 @@ main:not(:has(.bd-user)) .page-heading:has(.puzzle-modes) .board-tools button:nt
 }
 @media (max-width: 359px) {
   main .puzzle-modes a { padding-inline: 5px; }
-  main .page-heading:has(.puzzle-modes) .board-tools button:first-child { font-size: 0; gap: 0; width: 40px; }
 }
 @media(max-width:760px) {
   /* Keep Next puzzle in reach even when the replay spans several rows. */

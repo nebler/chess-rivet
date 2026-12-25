@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { RawAccess } from "rivetkit/db";
+import type { Level } from "../domain/level.ts";
 import type { LineStep } from "../domain/types.ts";
 import type { Catalog } from "./catalog.ts";
-import { positionKey, preparePuzzle } from "./catalog.ts";
-import type { Focus, ThemeResults } from "./match.ts";
-import { rankPuzzles, targetRating } from "./match.ts";
+import { hardest, positionKey, preparePuzzle } from "./catalog.ts";
+import type { Focus, Wanted } from "./match.ts";
+import { forLevel, rankPuzzles } from "./match.ts";
+import { dailyRating, migrateSkill, startOf, type Skill } from "./skill.ts";
 import type { CatalogAssignment, Hints } from "./types.ts";
 
 type Sql = Pick<RawAccess, "execute">;
@@ -13,6 +15,11 @@ export type OwnEntry = { source: "own"; momentId: string; revisionId: string; fe
 export type CatalogEntry = {
   source: "lichess"; puzzleId: string; theme: string; defense: boolean;
   fen: string; trigger: LineStep; line: LineStep[];
+  /** Missing in days made before results moved the difficulty. */
+  rating?: number;
+  level?: Level;
+  /** The opening line it comes from, when it was chosen for that. */
+  opening?: string;
 };
 export type DailyEntry = OwnEntry | CatalogEntry;
 
@@ -34,6 +41,7 @@ export async function migratePuzzles(sql: Sql) {
   )`);
   await sql.execute(`CREATE INDEX IF NOT EXISTS puzzle_results_recent
     ON puzzle_results (profile_id, theme, committed_at DESC)`);
+  await migrateSkill(sql);
 }
 
 export async function recordResult(
@@ -50,7 +58,7 @@ export async function recordResult(
 // Fall back lazily if the tier runs out (including malformed/seen boards).
 type Pool = Catalog["puzzles"];
 const pools = new WeakMap<Pool, Map<string, Pool>>();
-function matching(catalog: Pool, focus: Focus, results: ThemeResults) {
+function matching(catalog: Pool, focus: Focus, { rating }: Wanted) {
   let index = pools.get(catalog);
   if (!index) {
     index = new Map();
@@ -68,10 +76,7 @@ function matching(catalog: Pool, focus: Focus, results: ThemeResults) {
   const pool = new Set<Pool[number]>();
   for (const side of focus.side ? [focus.side] : ["attack", "defend"]) {
     for (const theme of themes.length ? themes : ["*"]) {
-      const targets = theme === "*" ? [950, ...[...results.keys()].map(t => targetRating(t, results))]
-        : [targetRating(theme, results)];
-      const low = Math.floor((Math.min(...targets) - 300) / 100);
-      const high = Math.floor((Math.max(...targets) + 300) / 100);
+      const low = Math.floor((rating - 300) / 100), high = Math.floor((rating + 300) / 100);
       for (let bucket = low; bucket <= high; bucket++) {
         for (const row of index.get(side + ":" + theme + ":" + bucket) ?? []) pool.add(row);
       }
@@ -80,29 +85,33 @@ function matching(catalog: Pool, focus: Focus, results: ThemeResults) {
   return [...pool];
 }
 
-function* candidates(catalog: Pool, source: Focus, results: ThemeResults, openings: readonly string[], seed: string, unavailable: Set<string>) {
+function* candidates(catalog: Pool, source: Focus, wanted: Wanted, openings: readonly string[], seed: string, unavailable: Set<string>) {
   for (const broad of [false, true]) {
-    const pool = broad ? catalog : matching(catalog, source, results);
-    yield* rankPuzzles(pool.filter(p => !unavailable.has(p.id)), source, results, openings, seed);
+    const pool = broad ? catalog : matching(catalog, source, wanted);
+    yield* rankPuzzles(pool.filter(p => !unavailable.has(p.id)), source, wanted, openings, seed);
   }
 }
 
+/** How much a puzzle is easier or harder than the player's usual one, from the first of the day to the last. */
+export const RISE = 150;
+
 export function buildDailySet(
-  catalog: Catalog["puzzles"], own: OwnEntry[], focus: Focus[], results: ThemeResults,
+  catalog: Catalog["puzzles"], own: OwnEntry[], focus: Focus[], { points, level }: Skill,
   openings: readonly string[], seed: string, usedIds: Set<string>, usedPositions: Set<string>,
 ): DailyEntry[] {
   if (own.length >= 8 || !catalog.length) return own.slice(0, 8);
   const sources = [...own.map((item) => item.focus), ...focus].slice(0, 4);
   if (!sources.length) sources.push({ themes: ["advantage", "hangingPiece", "mateIn1"], side: null });
   const unavailable = new Set(usedIds);
-  const ranked = sources.map(source => candidates(catalog, source, results, openings, seed, unavailable));
   const seen = new Set(usedPositions);
   for (const item of own) seen.add(positionKey(item.fen));
   const selected: DailyEntry[] = [];
   for (let index = 0; index < 6; index++) {
     if (own[index]) selected.push(own[index]!);
     if (index >= 8 - own.length) continue;
-    const list = ranked[index % ranked.length]!;
+    const last = Math.min(6, 8 - own.length) - 1, rise = last ? RISE * (2 * index / last - 1) : 0;
+    const wanted = { rating: Math.min(dailyRating(points), hardest(catalog)) + rise, level, quiet: level === 3 ? index % 2 === 1 : level === 2 && index % 3 === 2 };
+    const list = candidates(catalog, forLevel(sources[index % sources.length]!, level), wanted, openings, seed, unavailable);
     for (let next = list.next(); !next.done; next = list.next()) {
       const { puzzle, theme } = next.value;
       if (unavailable.has(puzzle.id)) continue;
@@ -112,7 +121,7 @@ export function buildDailySet(
         const key = positionKey(prepared.fen);
         if (seen.has(key)) continue;
         seen.add(key);
-        selected.push({ ...prepared, source: "lichess", puzzleId: puzzle.id,
+        selected.push({ ...prepared, source: "lichess", puzzleId: puzzle.id, rating: puzzle.rating, level,
           defense: puzzle.themes.includes("defensiveMove"), theme });
         break;
       } catch {
@@ -125,23 +134,19 @@ export function buildDailySet(
 
 export async function saveDailySet(
   sql: Sql, profileId: string, day: string, catalog: Catalog, own: OwnEntry[],
-  focus: Focus[], openings: string[], offset: number,
+  focus: Focus[], openings: string[], offset: number, skill: Skill = { points: startOf(null), level: 0 },
 ) {
   const prior = await sql.execute(`SELECT puzzle_id, position_key FROM puzzle_daily_items
     WHERE profile_id=? AND (source='lichess' OR day=?)`, profileId, day);
-  const history = await sql.execute(`SELECT theme, COUNT(*) AS attempts, SUM(clean) AS clean FROM (
-    SELECT r.theme, r.clean, ROW_NUMBER() OVER (
-      PARTITION BY r.theme ORDER BY r.committed_at DESC, r.attempt_id DESC
-    ) AS rank
-    FROM puzzle_results r JOIN drill_attempts a ON a.id=r.attempt_id
-    JOIN puzzle_daily_items i ON i.assignment_id=a.assignment_id AND i.profile_id=r.profile_id
-    WHERE r.profile_id=? AND i.source='lichess' AND i.clean IS NOT NULL AND r.committed_at>=?
-  ) WHERE rank <= 30 GROUP BY theme`, profileId, Date.parse(day) - 90 * 86_400_000);
-  const results: ThemeResults = new Map(history.map((row) =>
-    [String(row.theme), { attempts: Number(row.attempts), clean: Number(row.clean) }]));
-  const plan = buildDailySet(catalog.puzzles, own, focus, results, openings, day,
+  const plan = buildDailySet(catalog.puzzles, own, focus, skill, openings, day,
     new Set(prior.flatMap((row) => row.puzzle_id ? [String(row.puzzle_id)] : [])),
     new Set(prior.map((row) => String(row.position_key))));
+  await saveItems(sql, profileId, day, plan, offset);
+  await sql.execute(`INSERT INTO puzzle_days (profile_id, day, catalog) VALUES (?, ?, ?)
+    ON CONFLICT (profile_id, day) DO UPDATE SET catalog=excluded.catalog`, profileId, day, catalog.status);
+}
+
+export async function saveItems(sql: Sql, profileId: string, day: string, plan: readonly DailyEntry[], offset = 0) {
   for (const [index, item] of plan.entries()) {
     const id = randomUUID();
     await sql.execute(`INSERT INTO puzzle_daily_items
@@ -150,8 +155,6 @@ export async function saveDailySet(
       item.source === "lichess" ? item.puzzleId : null, positionKey(item.fen), JSON.stringify(item),
       item.source === "lichess" ? id : null);
   }
-  await sql.execute(`INSERT INTO puzzle_days (profile_id, day, catalog) VALUES (?, ?, ?)
-    ON CONFLICT (profile_id, day) DO UPDATE SET catalog=excluded.catalog`, profileId, day, catalog.status);
 }
 
 export function lineHints(answer: LineStep | undefined, threat: string, threatenedSquare?: string): Hints {
@@ -167,7 +170,7 @@ export function catalogAssignment(id: string, entry: CatalogEntry, cursor: numbe
     : answer.san.includes("x") ? "Look for a capture that changes the position."
     : "Look for a move that creates a threat the opponent has to answer.";
   return {
-    id, source: "lichess", kind: entry.defense ? "defend" : "attack", step: cursor, hinted,
+    id, source: "lichess", ...(entry.opening && { opening: entry.opening }), ...(entry.level !== undefined && { level: entry.level }), kind: entry.defense ? "defend" : "attack", step: cursor, hinted,
     fen: lastMove.fen, lastMove, hints: lineHints(answer, threat),
   };
 }

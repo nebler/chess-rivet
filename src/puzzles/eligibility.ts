@@ -1,7 +1,8 @@
+import type { Level } from "../domain/level.ts";
 import type { MomentRecord } from "../domain/types.ts";
 import { MOVE_TOLERANCE } from "../domain/threats.ts";
 import { CONVERSION_WIN } from "../domain/classify-conversion.ts";
-import { costOf, missedBy, pointOf } from "../domain/reason.ts";
+import { costOf, missedBy, outweighs, pointOf } from "../domain/reason.ts";
 
 /** Grade the game move against the stored search, using the judge's tolerance.
  * A proven lost win and a newly allowed mate fail even at a small score change. */
@@ -29,6 +30,21 @@ export function hasPoint({ fen, playedSan, evidence }: Pick<MomentRecord, "fen" 
   try { return !!costOf(fen, playedSan, reply, "your") || !!missedBy(fen, playedSan, best, reply, "you") ||
     !!pointOf(fen, playedSan, best, reply, "your")?.missed; }
   catch { return false; }
+}
+
+/** A mistake without a simple reason on the board is no lesson for a beginner. It is one for a strong player when the game
+ * was still open and the move changed it: then both lines are played out. */
+export const teaches = (hard: boolean, before: number, drop: number, level: Level) => !hard || level > 1 && before >= 30 && drop >= 12;
+
+/** One look is enough: a piece that could simply be taken, now by them or before by you, or a checkmate on the board. */
+export function isPlain({ fen, playedSan, evidence }: Pick<MomentRecord, "fen" | "playedSan" | "evidence">) {
+  const reply = evidence.punishLine.map(step => step.san), best = evidence.bestLine.map(step => step.san);
+  if (reply[0]?.endsWith("#") || best[0]?.endsWith("#")) return true;
+  try {
+    const cost = costOf(fen, playedSan, reply, "your"), missed = missedBy(fen, playedSan, best, reply, "you");
+    const lesson = outweighs(missed, cost) ? missed : cost;
+    return !!lesson && lesson.at === 0 && !lesson.mate && (lesson.end === 0 || lesson.end === 1 && lesson.kind === "taken") && ["taken", "moved-into", "ignored"].includes(lesson.kind);
+  } catch { return false; }
 }
 
 export function isTrainableMoment(moment: MomentRecord): boolean {

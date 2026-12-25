@@ -11,8 +11,7 @@ export type Chance = {
 
 // Use only positions with direct evidence on the board. A clean game alone
 // never implies that the player saw a threat. Keep attack and defence apart.
-export type Warm = { start: string; fen: string; from: string; to: string; san: string; targets: string[] };
-export function opportunities(sheet: GameSheet, warm: Warm[] = [], hangs = new Set<number>()): Chance[] {
+export function opportunities(sheet: GameSheet, hangs = new Set<number>()): Chance[] {
   const chances: Chance[] = [];
   const us = sheet.owner === "white" ? "w" : "b";
   const them = us === "w" ? "b" : "w";
@@ -27,12 +26,6 @@ export function opportunities(sheet: GameSheet, warm: Warm[] = [], hangs = new S
     if (san.endsWith("#") || (before.mate === 1 && missed)) add("mate", san.endsWith("#"));
     const root = new Chess(before.fen);
     const last = sheet.moves[ply - 1];
-    if (last && warm.length < 3 && !root.inCheck()) {
-      const to = last.uci.slice(2, 4) as Square;
-      const targets = (["n", "b", "r", "q"] as const).flatMap(type => root.findPiece({ color: us, type }))
-        .filter(square => root.attackers(square, them).includes(to));
-      if (targets.length) warm.push({ start: sheet.positions[ply - 1]!.fen, fen: before.fen, from: last.uci.slice(0, 2), to, san: last.san, targets });
-    }
     const loose = (board: Chess, target: Square, side: "w" | "b") => {
       const victim = board.get(target);
       return victim?.color === side && "nbrq".includes(victim.type) && !board.isAttacked(target, side);

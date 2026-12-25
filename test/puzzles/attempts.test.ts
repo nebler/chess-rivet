@@ -2,6 +2,7 @@ import { Chess } from "chess.js";
 import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
 import { open } from "../drill/sqlite.ts";
+import { readSkill } from "../../src/puzzles/skill.ts";
 import { DrillStore } from "../../src/actors/bank/drills.ts";
 import { preparePuzzle } from "../../src/puzzles/catalog.ts";
 import { saveDailySet } from "../../src/puzzles/daily.ts";
@@ -203,31 +204,34 @@ it("rejects a malformed promotion and accepts a canonical underpromotion", async
   }
 });
 
-it("adjusts the rating band using only recent finalized catalog attempts", async () => {
-  const sql = open(":memory:");
-  const day = "2026-12-02";
+it("adjusts the difficulty using only recent finalized catalog attempts", async () => {
+  const day = "2026-12-02", now = Date.parse(day) + 1;
   const puzzle = { id: "target", fen: "4k3/P7/8/8/8/8/8/4K3 b - - 0 1",
-    moves: ["e8f7", "a7a8r"], rating: 1300, popularity: 100, themes: ["promotion"], openings: [] };
-  try {
-    await migrateBankSchema(sql);
-    for (const [profile, source, date] of [
-      ["own", "own", day], ["stale", "lichess", "2026-05-01"], ["fresh", "lichess", day],
-    ] as const) {
+    moves: ["e8f7", "a7a8r"], rating: 1650, popularity: 100, themes: ["promotion"], openings: [] };
+  for (const [kind, source, date, status, chosen] of [
+    ["own", "own", day, "puzzle-complete", []], ["stale", "lichess", "2026-05-01", "puzzle-complete", []],
+    ["unfinished", "lichess", day, "puzzle-step", []], ["fresh", "lichess", day, "puzzle-complete", [{ day: "2026-12-03" }]],
+  ] as const) {
+    const sql = open(":memory:");
+    try {
+      await migrateBankSchema(sql);
+      const start = await readSkill(sql, now);
       for (let index = 0; index < 8; index++) {
-        const id = `${profile}-${index}`;
+        const id = `${kind}-${index}`;
         await sql.execute(`INSERT INTO puzzle_daily_items
           (id, profile_id, day, ordinal, source, position_key, position, assignment_id, clean)
-          VALUES (?, ?, ?, ?, ?, ?, '{}', ?, 1)`, id, profile, date, index, source, id, id);
-        await sql.execute("INSERT INTO drill_attempts VALUES (?, ?, '[]', '{}', ?)", id, id, Date.parse(date));
-        await sql.execute("INSERT INTO puzzle_results VALUES (?, 'promotion', 1, ?, ?)", id, Date.parse(date), profile);
+          VALUES (?, 'p', ?, ?, ?, ?, '{"rating":1300}', ?, 1)`, id, date, index, source, id, id);
+        await sql.execute("INSERT INTO drill_attempts VALUES (?, ?, '[]', ?, ?)", id, id, JSON.stringify({ status }), Date.parse(date));
       }
-      await saveDailySet(sql, profile, day, { status: "ready", puzzles: [puzzle] }, [],
-        [{ themes: ["promotion"], side: "attack" }], [], 8);
+      const skill = await readSkill(sql, now);
+      if (chosen.length) expect(skill.points).toBeGreaterThan(start.points + 250);
+      else expect(skill).toEqual(start);
+      await saveDailySet(sql, "p", "2026-12-03", { status: "ready", puzzles: [puzzle] }, [],
+        [{ themes: ["promotion"], side: "attack" }], [], 0, skill);
+      expect(await sql.execute("SELECT day FROM puzzle_daily_items WHERE puzzle_id='target'")).toEqual(chosen);
+    } finally {
+      await sql.close();
     }
-    expect(await sql.execute("SELECT profile_id FROM puzzle_daily_items WHERE puzzle_id='target'"))
-      .toEqual([{ profile_id: "fresh" }]);
-  } finally {
-    await sql.close();
   }
 });
 

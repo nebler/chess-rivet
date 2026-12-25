@@ -113,7 +113,7 @@ try {
 
     await page.waitForSelector(".rv-entry");
     await page.waitForSelector(".practice-queue a");
-    assert.match(await page.$eval(".practice-queue", n => n.innerText), /^Practice your mistakes\s*1 waiting · 1 learning · 0 fixed$/);
+    assert.match(await page.$eval(".practice-queue", n => n.innerText), /^Practice your mistakes\s*1 to solve · 1 coming back$/);
     assert.equal(await page.$eval(".rv-entry", n => new URL(n.href).searchParams.get("game")), "capture");
     assert.equal(await page.$eval(".rv-trends", n => n.open), false);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll on Games");
@@ -129,7 +129,7 @@ try {
     // The mistake is told as a short replay: what it left loose, the punishment, the better move.
     const told = () => page.$eval(".rv-position strong", n => n.innerText);
     assert.equal(await page.$eval(".rv-play", n => n.innerText), "▶ Show why");
-    assert.match(await page.$eval(".rv-caption", n => n.innerText), /You took a pawn, but their pawn takes your knight\.[^]*Next game: before you let go/);
+    assert.match(await page.$eval(".rv-caption", n => n.innerText), /You took a pawn, but their pawn takes your knight\.(?![^]*Next game)/);
     assert(await page.$(".rv-board .an-arrow.t-threat"));
     const score = await page.$eval(".an-evaluation b", n => n.innerText);
     assert((await page.$eval(".rv-legend strong", n => n.innerText)).includes(score));

@@ -14,9 +14,9 @@ export const chapters: Chapter[] = [
     id: "rook-lift",
     piece: "wR",
     name: "When to stop pushing",
-    concept: "Files and support",
+    concept: "Keep the way open for your rook",
     intro:
-      "A file is a column, and rooks need an empty path up it. In this London game a pawn and a rook can both capture on the same square. You’ll choose, then see what each capture leaves behind.",
+      "A file is a column, and rooks need an empty path up it. In this game a pawn and a rook can both capture on the same square. You’ll choose, then see what each capture leaves behind.",
     game: "gxh6 Kh7 b3 Qa3+",
     event: "White won a pawn but blocked the rook. Three moves later Black was the one giving check.",
     lesson: "Both captures win a pawn. The difference is who gets to make the next threat.",
@@ -25,7 +25,7 @@ export const chapters: Chapter[] = [
     id: "push",
     piece: "wP",
     name: "When to push again",
-    concept: "Checks and time",
+    concept: "Give check first",
     intro:
       "A check forces an answer. When two rooks share a file, the back rook can take over the front rook’s job. That frees one piece to work elsewhere.",
     game: "h7+ Kh8 exf6 Rxf6",
@@ -38,7 +38,7 @@ export const chapters: Chapter[] = [
     id: "pause",
     piece: "bN",
     name: "What can hit back?",
-    concept: "Central breaks",
+    concept: "Before you take in the middle",
     intro:
       "A pawn break attacks another pawn to change the structure. Here Black also attacks a bishop. Follow the pieces that can replace the pawn on e5.",
     game: "dxe5 fxe5 Bg5 Nxg5 Nxg5",
@@ -51,7 +51,7 @@ export const chapters: Chapter[] = [
     id: "entry",
     piece: "bK",
     name: "When the king can stop reacting",
-    concept: "Opposition and majorities",
+    concept: "King against king with pawns left",
     intro:
       "Your king can build a wall because the other king may never stand next to it. Your extra kingside pawn only matters if that wall holds.",
     game: "f5 Kb5 h6 a4",
@@ -63,7 +63,7 @@ export const chapters: Chapter[] = [
     id: "race",
     piece: "bP",
     name: "Will the king catch it?",
-    concept: "Counting moves",
+    concept: "Count to the last row",
     intro:
       "A passed pawn has no enemy pawn ahead on its file or the two neighboring files that can stop it. A king still can. Count moves to the promotion square, even if a queen appears.",
     game: "",
@@ -76,7 +76,7 @@ export const chapters: Chapter[] = [
     id: "back-rank",
     piece: "bR",
     name: "When the pawns don’t matter",
-    concept: "Checkmate and escape squares",
+    concept: "Mate before you take a pawn",
     intro:
       "A mating net needs a check, no safe king move, no way to block, and no way to capture the checker. The king can quietly do half the work.",
     game: "Kxf3 Rc6 Ke4 b6",
@@ -88,7 +88,7 @@ export const chapters: Chapter[] = [
     id: "tempo",
     piece: "wK",
     name: "Leave the guard at home",
-    concept: "Deflection and time",
+    concept: "Don’t move a piece that is needed",
     intro:
       "Imagine your piece missing from its square. What could they take now? Gain time by attacking a piece while keeping a needed guard in place.",
     game: "e4 Rxf4 e5 Re4+",
@@ -101,7 +101,7 @@ export const chapters: Chapter[] = [
     id: "block",
     piece: "wQ",
     name: "Close the last exit",
-    concept: "Forcing moves",
+    concept: "Which check leads to mate",
     intro:
       "A forcing move limits the opponent’s choices. Compare two checks. Only one forces their rook to stand where their king wants to go.",
     game: "Qh7+ Kf7 Qh5+ Kg8 Rd4",
@@ -112,9 +112,9 @@ export const chapters: Chapter[] = [
     id: "clearance",
     piece: "wQ",
     name: "Look through the king",
-    concept: "Skewers",
+    concept: "Win the piece behind the king",
     intro:
-      "A skewer attacks the front piece to expose the piece behind it. This is the same game as the previous guide. The old mate is gone. Look for a new target.",
+      "A skewer attacks the front piece to expose the piece behind it. It is the game of “Close the last exit”, a little later. That mate is gone. Look for a new target.",
     game: "Rg4 Bxg4",
     event: "White tried to add a rook to the attack. Black’s bishop took it and White resigned.",
     lesson: "The rook move lost material. Checking first moved the last blocker and won the queen.",

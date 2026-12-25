@@ -38,30 +38,31 @@
     <div class="page-heading"><h1>Games</h1></div>
     <section id="welcome" hidden aria-labelledby="welcome-title">
       <div class="welcome-copy">
-        <p class="welcome-kicker">Chess Sense &nbsp; / &nbsp; Practice</p>
         <h1 id="welcome-title">See the move <br>you <em>missed.</em></h1>
-        <p class="welcome-lede">We check your Chess.com games, show you your mistakes on the board, and bring them back until you get them right.</p>
+        <p class="welcome-lede">Type your Chess.com name. We find the moves that cost you games, show you why on the board, and bring them back until you get them right.</p>
         <a class="welcome-link" href="/games">Bring in my games <span aria-hidden="true">→</span></a>
-        <p class="welcome-help">Or try the example here first.</p>
+        <p class="welcome-help">You practice your own mistakes, so it fits your level.</p>
+        <p class="welcome-credits">Not connected with Chess.com. <a href="/credits">Credits</a></p>
       </div>
       <section class="welcome-demo" aria-label="Interactive example">
-        <div class="demo-meta"><span>Try a position &nbsp; / &nbsp; Move 20</span><button type="button" class="demo-reset" disabled>↺ Reset</button></div>
+        <div class="demo-meta"><span>How it works</span><button type="button" class="demo-reset" disabled>↺ Reset</button></div>
         <div class="welcome-position"></div>
         <div class="demo-copy" aria-live="polite"><h3 class="demo-title"></h3><p class="demo-note"></p></div>
         <div class="demo-options"></div>
       </section>
     </section>
     <form id="login" class="access-form" hidden>
-      <p id="login-intro" hidden>We check your games for mistakes, newest first. The first one is ready in a minute or two.</p>
-      <label>Chess.com username <input name="player" required pattern="[a-zA-Z0-9._\-]{1,64}" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
-      <label>Owner token <input name="token" type="password" required autocomplete="off"></label>
-      <details class="token-help"><summary>What is this?</summary>
-        <p>The key to this copy of Chess Sense. Whoever set it up can give it to you. It is not your Chess.com password. Never enter that here.</p>
-        <p>You stay signed in on this device until you choose Change account.</p>
-        <p>You set it up yourself? The key is in <code>~/.local/share/chess-rivet/owner-token</code>.</p>
-      </details>
+      <p id="login-intro"></p>
+      <label>Chess.com username <input name="player" required pattern="[a-zA-Z0-9._\-]{1,64}" title="The name in your Chess.com profile, not your email address." autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+      <div class="login-key">
+        <label>Key <input name="token" type="password" required autocomplete="off" aria-describedby="key-help"></label>
+        <p id="key-help">You get it from whoever runs this copy of Chess Sense. Not your Chess.com password.</p>
+        <details class="token-help"><summary>I run it myself</summary>
+          <p>The key is in <code>~/.local/share/chess-rivet/owner-token</code>.</p>
+        </details>
+      </div>
       <button type="submit">Import games</button>
-      <a href="/?sample" class="demo-link">Try a sample position first →</a>
+      <a href="/?sample" class="demo-link">See an example first →</a>
       <p id="login-error" role="alert" hidden></p>
     </form>
     <div id="app" tabindex="-1"></div>

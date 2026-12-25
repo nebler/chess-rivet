@@ -22,6 +22,6 @@ describe("Nemesis plan coaching", () => {
   it("keeps the pinned opening and colour in the headline", () => {
     const behavior = "Replay the early moves from your Italian games as black";
     expect(matchCopy({ id: "opening", behavior })).toMatchObject(openingCopy(behavior));
-    expect(openingCopy(behavior).text).toBe("It replays the early moves from your Italian games as black.");
+    expect(openingCopy(behavior).text).toBe("It likes to replay the early moves from your Italian games as black.");
   });
 });

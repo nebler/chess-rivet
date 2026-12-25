@@ -115,7 +115,7 @@ export const course: Lesson[] = [
     topic: 0,
     game: "189814105462",
     fen: "r2qr1k1/ppp3pp/2n2p2/3pp3/3PnBPP/P3PN2/1PP2P2/2KRQ2R w - - 0 14",
-    question: "You pushed h4. Black replied …e5. What comes first now?",
+    question: "White pushed h4. Black replied …e5. What comes first now?",
     plans: [
       [
         "Deal with the central break",

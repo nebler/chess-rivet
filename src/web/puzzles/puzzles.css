@@ -117,7 +117,7 @@ main:has(.puzzle-modes) { padding-bottom: 36px; }
 }
 @media (max-width: 760px) {
   .puzzle-layout, .personal-board, .puzzle-finish.with-diagram {
-    grid-template-columns: minmax(0, clamp(310px, 100dvh - 398px, 530px));
+    grid-template-columns: minmax(0, min(100%, max(310px, 52svh), 530px)); justify-content: center;
   }
   .puzzle-layout {
     /* The board comes first, so it stays under the same finger when the line takes over. */
@@ -141,7 +141,6 @@ main:has(.puzzle-modes) { padding-bottom: 36px; }
 .bd-guard { fill: none; stroke: var(--board-ink); stroke-width: .045; stroke-dasharray: .06 .09; stroke-linecap: round; }
 .puzzle-board:has(.playable) .bd-arrow { opacity: .9; }
 @media (max-width: 760px) {
-  .page-heading:has(.puzzle-modes) .board-tools button:first-child { font-size: var(--t-small); width: auto; gap: 3px; padding-inline: 5px; }
   .puzzle-board .bd-file { right: 2%; bottom: 1%; }
   :is(.puzzle-board, .result-diagram) .bd-rank { left: 3%; top: 2%; }
   .blitz-board .an-coord.file { font-size: var(--t-small); padding: 0 .25cqw .15cqw 0; }
@@ -171,11 +170,6 @@ main:has(.puzzle-modes) { padding-bottom: 36px; }
   .puzzle-eyebrow { gap: 6px; font-size: var(--t-small); white-space: nowrap; }
   .puzzle-instruction { container-type: inline-size; margin-bottom: 8px; }
 
-}
-@media (min-width: 360px) and (max-width: 760px) {
-  .page-heading:has(.puzzle-modes) .board-tools button { width: auto; font-size: var(--t-small); padding-inline: 5px; }
-  .page-heading:has(.puzzle-modes) .board-tools button:nth-child(2) svg { display: none; }
-  .page-heading:has(.puzzle-modes) .board-tools button:last-child { font-size: 0; width: 44px; }
 }
 
 .puzzle-promote { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
@@ -230,4 +224,4 @@ main:has(.puzzle-modes) { padding-bottom: 36px; }
   .result-options > button { flex: 1; }
   .result-description { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; width: 100%; }
 }
-.puzzle-eyebrow.puzzle-origin { display:flex; white-space:normal; flex-wrap:wrap; justify-content:start; }
+.puzzle-eyebrow.puzzle-origin { display:flex; white-space:normal; }

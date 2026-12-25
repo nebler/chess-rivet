@@ -52,6 +52,8 @@ export interface BankConfig {
   readonly profileId: string;
   readonly autoReview: boolean;
   readonly createdAt: number;
+  /** When a page last asked for something. */
+  readonly usedAt: number;
 }
 
 export type ClaimPollResult =
@@ -69,7 +71,7 @@ export interface UpsertPollInput {
   readonly account: string;
   readonly profileId: string;
   readonly now: number;
-  readonly nextPollAt: number;
+  readonly nextPollAt: number | null;
   readonly months: ReadonlyArray<MonthPollResult>;
   readonly monthNextPollAt: ReadonlyMap<string, number>;
   readonly indexError: string | null;
@@ -96,7 +98,7 @@ export interface UpsertPollOutput {
   readonly enqueuedReviews: number;
   readonly totalGames: number;
   readonly pollGeneration: number;
-  readonly nextPollAt: number;
+  readonly nextPollAt: number | null;
   readonly chunksCommitted?: number;
 }
 
@@ -151,6 +153,7 @@ function mapConfig(row: Record<string, unknown>): BankConfig {
     profileId: str(row.profile_id, DEFAULT_ANALYSIS_PROFILE.profileId),
     autoReview: num(row.auto_review, 1) !== 0,
     createdAt: num(row.created_at),
+    usedAt: num(row.used_at, num(row.created_at)),
   };
 }
 
@@ -436,9 +439,19 @@ export class BankStore {
        SET discovery_started = 1,
            next_poll_at = MIN(COALESCE(next_poll_at, ?), ?),
            poll_generation = poll_generation + (next_poll_at IS NULL OR next_poll_at > ?)
-       WHERE id = 1 AND archive_months IS NULL AND last_poll_at IS NULL AND poll_lease_until <= ?`,
+       WHERE id = 1 AND archive_months IS NULL AND (last_poll_at IS NULL OR next_poll_at IS NULL) AND poll_lease_until <= ?`,
       now, now, now, now,
     );
+  }
+
+  /** Somebody is here. If the next look at Chess.com is far away or not planned, it is due now. True when that changed. */
+  async markUsed(now: number): Promise<boolean> {
+    await this.#sql.execute("UPDATE bank_config SET used_at = ? WHERE id = 1", now);
+    const rows = await this.#sql.execute(
+      `UPDATE bank_config SET next_poll_at = ?, poll_generation = poll_generation + 1
+       WHERE id = 1 AND (index_failures = 0 OR (next_poll_at IS NULL AND archive_months IS NOT NULL)) AND last_poll_at IS NOT NULL AND poll_lease_until <= ?
+         AND (next_poll_at IS NULL OR next_poll_at > ? + poll_interval_ms) RETURNING id`, now, now, now);
+    return rows.length > 0;
   }
 
   /**
@@ -649,20 +662,21 @@ export class BankStore {
         );
         const prevFailures = existingImportRows[0] ? num(existingImportRows[0].failures, 0) : 0;
         const nextFailures = m.status === "ok" || m.status === "not_modified" ? 0 : prevFailures + 1;
-        const monthNext = input.monthNextPollAt.get(m.month) ?? input.nextPollAt;
+        const monthNext = input.monthNextPollAt.get(m.month) ?? input.nextPollAt ?? input.now;
 
         await tx.execute(
           `INSERT INTO imports (
             provider, account, month, etag, last_modified,
-            next_poll_at, last_poll_at, failures, last_error
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            next_poll_at, last_poll_at, failures, last_error, left_out
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT (provider, account, month) DO UPDATE SET
             etag = excluded.etag,
             last_modified = excluded.last_modified,
             next_poll_at = excluded.next_poll_at,
             last_poll_at = excluded.last_poll_at,
             failures = excluded.failures,
-            last_error = excluded.last_error`,
+            last_error = excluded.last_error,
+            left_out = COALESCE(excluded.left_out, left_out)`,
           input.provider,
           acct,
           m.month,
@@ -672,6 +686,7 @@ export class BankStore {
           input.now,
           nextFailures,
           m.error,
+          m.leftOut ? JSON.stringify(m.leftOut) : null,
         );
       }
 
@@ -687,7 +702,7 @@ export class BankStore {
         nextIndexLastError = null;
       } else if (indexStatus === "rate_limited" || indexStatus === "error") {
         nextIndexFailures = cfg.indexFailures + 1;
-        nextIndexPollAt = input.indexNextPollAt ?? input.nextPollAt;
+        nextIndexPollAt = input.indexNextPollAt ?? input.nextPollAt ?? 0;
         nextIndexLastError = input.indexError;
       }
       // If indexStatus === "backed_off", keep existing index retry state untouched.

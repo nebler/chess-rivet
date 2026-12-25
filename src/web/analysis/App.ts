@@ -5,7 +5,7 @@ import { ownerJson, type Credentials, type GameReview } from "../games/api.ts";
 import { view as moment } from "./moment/index.ts";
 import { view as streak } from "./streak/index.ts";
 import type { AnalysisContext, AnalysisView } from "./types.ts";
-import { emptyState, errorState, loadingState } from "../ui/state.ts";
+import { emptyState, errorState, loadingState, stateWords } from "../ui/state.ts";
 import { guard, versionOf } from "./shared/revision.ts";
 import "./analysis.css";
 
@@ -16,7 +16,7 @@ export async function openAnalysis(mount: HTMLElement, credentials: Credentials)
   mount.replaceChildren(loadingState({ board: true }));
   let losses: GameRecord[];
   try {
-    const { games } = await ownerJson<{ games: GameRecord[] }>(credentials, "games?limit=300");
+    const { games } = await ownerJson<{ games: GameRecord[] }>(credentials, "games?limit=100");
     losses = games.filter((g) => g.result === "loss");
     const requested = new URLSearchParams(location.search).get("game");
     if (requested && !losses.length) {
@@ -96,7 +96,7 @@ export async function openAnalysis(mount: HTMLElement, credentials: Credentials)
       ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
       cache: "no-store", signal: AbortSignal.timeout(45_000),
     });
-    if (!response.ok) throw new Error(response.status === 401 ? "Check your owner token." : "The server couldn't complete this request.");
+    if (!response.ok) throw new Error(response.status === 401 ? "Check your owner token." : stateWords.failed);
     return response.json();
   };
 
@@ -106,7 +106,7 @@ export async function openAnalysis(mount: HTMLElement, credentials: Credentials)
   function addLoss(g: GameRecord) {
     const when = g.playedAt * 1000;
     const short = `vs ${g.opponent || "unknown opponent"} · ${day.format(when)}`;
-    const detail = `${short} · ${g.timeClass ?? "Practice"} · ${time.format(when)}`;
+    const detail = `${short} · ${g.timeClass ?? "Nemesis"} · ${time.format(when)}`;
     const option = new Option(detail, g.gameId);
     option.title = detail;
     option.dataset.short = short;

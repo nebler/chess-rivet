@@ -74,13 +74,13 @@ export function hangingTrend(windows: Windows): HangingTrend {
 
 /** What the games in a group are called. Only Chess.com groups are rated; Nemesis practice never is. */
 export function groupGames(selection: string): string {
-  return selection === "rematch" ? "Nemesis practice games" : `rated ${selection} games`;
+  return selection === "rematch" ? "Nemesis games" : `rated ${selection} games`;
 }
 
-/** The theme whose before/after comparison the hero already shows, if any. */
+/** The theme whose before/after comparison the hero already shows, if there are games on both sides. */
 export function heroComparisonTheme(data: Pick<PlayerProgress, "totals" | "recurrence">): string | undefined {
   const top = topTheme(data.totals);
-  return top && data.recurrence?.some(row => row.theme === top.theme) ? top.theme : undefined;
+  return top && data.recurrence?.some(row => row.theme === top.theme && compare(row).kind !== "waiting") ? top.theme : undefined;
 }
 
 /** The before/after details open on a theme the hero is not already showing, when there is one. */

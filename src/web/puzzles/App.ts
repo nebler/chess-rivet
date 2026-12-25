@@ -22,7 +22,7 @@ import "./puzzles.css";
 
 const Message = UiSchema.TaggedEnum({
   SelectResult: { at: Schema.Number },
-  ToggleOriginal: {}, Next: {}, Review: { at: Schema.Number, solution: Schema.Boolean }, Summary: {}, Submit: {}, Defer: {}, Hint: {}, Changed: { event: Schema.Unknown },
+  ToggleOriginal: {}, Next: {}, More: {}, Review: { at: Schema.Number, solution: Schema.Boolean }, Summary: {}, Submit: {}, Defer: {}, Hint: {}, Changed: { event: Schema.Unknown },
   Received: { value: Schema.Unknown }, Promote: { piece: Schema.String },
   Preview: { index: Schema.Number },
   Arrival: { index: Schema.Number }, Step: { delta: Schema.Number }, ToggleLeadIn: {},
@@ -68,6 +68,10 @@ function savedReviews(player: string, day: string): Reviewed[] {
   return [];
 }
 
+/** Practice for one opening instead of today's puzzles. */
+const openingId = new URLSearchParams(location.search).get("opening");
+const noOpening = "There is no opening with this address.";
+
 class Request extends Command.Service<Request>()("puzzles/Request", {
   args: { submission: Schema.Unknown }, success: Message,
 }) {}
@@ -82,7 +86,7 @@ const fresh = {
 function submissionFor(model: { queue: unknown; square: string | null; hint: number }, move: string, attemptId: string) {
   const assignment = (model.queue as DailyQueue | null)?.assignment;
   if (!assignment) return null;
-  const submission: Submission = { assignmentId: assignment.id, attemptId, move, square: model.square,
+  const submission: Submission = { assignmentId: assignment.id, attemptId, move, square: model.square ?? (assignment.source === "own" ? assignment.danger ?? null : null),
     ...(model.hint > 0 ? { hinted: true } : {}),
     ...(assignment.source === "lichess" ? { step: assignment.step } : {}),
   };
@@ -114,6 +118,8 @@ function previewStep(model: { queue: unknown; preview: number }, moves?: number)
   const length = moves ?? (assignment?.source === "own" ? assignment.context.leadIn?.moves.length ?? 0 : 0);
   return model.preview < 0 ? length : model.preview;
 }
+
+const hintsFor = (assignment: NonNullable<DailyQueue["assignment"]>) => (assignment.level ?? 0) > 1 ? 2 : 1;
 
 function hintKey(assignment: NonNullable<DailyQueue["assignment"]>) {
   return `puzzle-hint:${assignment.id}:${assignment.source === "lichess" ? assignment.step : "own"}`;
@@ -189,13 +195,13 @@ const personalMount = (owner: Credentials, refresh: () => Promise<PlayerProgress
 const catalogMount = (owner: Credentials) =>
   Mount.makeStream("CatalogResult", { args: { queue: Schema.Unknown, receipt: Schema.Unknown, open: Schema.String, summary: Schema.Boolean } },
     (node: HTMLElement, args) => Stream.callback<typeof Message.Type>(events => Effect.sync(() => {
-      const { assignment, completed, total } = args.queue as DailyQueue, receipt = args.receipt as Reviewed["receipt"];
+      const { assignment, completed, total, opening } = args.queue as DailyQueue, receipt = args.receipt as Reviewed["receipt"];
       if (assignment?.source !== "lichess" || receipt.status !== "puzzle-complete") return;
       const board = position(assignment.fen), prompt = el("div");
       node.replaceChildren(board.frame.el, prompt);
       reviewCatalog({ owner, assignment, receipt, board, prompt, keyboard: byKey, open: args.open as "result" | "retry" | "answer",
-        next: args.summary ? uiButton("Back to today’s result", () => Queue.offerUnsafe(events, Message.Summary()), "primary")
-          : uiButton(completed + 1 === total ? "See today’s result" : "Next", () => Queue.offerUnsafe(events, Message.Next()), "primary") });
+        next: args.summary ? uiButton(opening ? "Back to the result" : "Back to today’s result", () => Queue.offerUnsafe(events, Message.Summary()), "primary")
+          : uiButton(completed + 1 < total ? "Next" : opening ? "See the result" : "See today’s result", () => Queue.offerUnsafe(events, Message.Next()), "primary") });
     })));
 
 const makeApp = (Personal: ReturnType<typeof personalMount>, Catalog: ReturnType<typeof catalogMount>) => Def.make({
@@ -215,6 +221,8 @@ const makeApp = (Personal: ReturnType<typeof personalMount>, Catalog: ReturnType
     Summary: ($) => $.evolve({ ...fresh, queue: $.model.summary, receipt: null, summary: null }),
     Next: ($) => $.model.busy ? $.model : $.evolve({ ...fresh, busy: true, receipt: null, queue: null })
       .run(Request.make({ submission: null })),
+    More: ($) => $.model.busy ? $.model : $.evolve({ ...fresh, busy: true, receipt: null, queue: null, history: [], resultAt: -1 })
+      .run(Request.make({ submission: "more" })),
     Received: ($, { value }) => {
       const reply = value as Reply;
       if ("queue" in reply) return $.evolve({
@@ -256,8 +264,8 @@ const makeApp = (Personal: ReturnType<typeof personalMount>, Catalog: ReturnType
     Hint: ($) => {
       const assignment = ($.model.queue as DailyQueue | null)?.assignment;
       if (!assignment || $.model.busy) return $.model;
-      // One hint. The answer is only offered after a try.
-      const hint = 1;
+      // One hint, or two for a strong player: what kind of move it is, then the piece. The answer is only offered after a try.
+      const hint = Math.min($.model.hint + 1, hintsFor(assignment));
       try {
         sessionStorage.setItem(hintKey(assignment), String(hint));
       } catch { /* The active model still tracks hints when tab storage is unavailable. */ }
@@ -353,16 +361,18 @@ const makeApp = (Personal: ReturnType<typeof personalMount>, Catalog: ReturnType
     const gameId = practice?.gameId ?? (practice && !assignment ? params.get("game") : null);
     const links = gameId ? practiceReturn(gameId, origin?.ply, params) : null;
     const back = practice ? h.div.class("puzzle-actions").children(
+      assignment ? null : h.a.class("button-primary").attr("href", "/drills").children("Practice your mistakes"),
       h.a.class("review-link").attr("href", links?.back ?? "/games").children(links ? "Back to game" : "Back to games"),
       links?.next ? h.a.class("review-link").attr("href", links.next).children("Next mistake") : null,
     ) : null;
+    const opening = queue?.opening;
     const catalogMessage = queue?.catalog === "missing" ? "Load the Lichess catalog to add matched puzzles."
       : queue?.catalog === "error" ? "Could not read the Lichess catalog. Check the catalog file and try again." : "";
     if (!assignment && !queue && model.busy && !practice) {
       // Hold the puzzle's geometry while it loads: an empty board where the board will be.
       return h.section.class("puzzle-layout puzzle-loading").attr("aria-busy", "true").children(
         h.div.class("puzzle-instruction").children(
-          h.p.class("puzzle-meta puzzle-eyebrow").children("Today’s puzzles"),
+          h.p.class("puzzle-meta puzzle-eyebrow").children(openingId ? "Puzzles from this opening" : "Today’s puzzles"),
           // The shared loading state (ui/state.ts loadingState), written in this view's own DOM builder.
           h.div.class("ui-state").attr("data-state", "loading").attr("role", "status").children(
             h.p.class("ui-state-text").children(stateWords.loading,
@@ -379,14 +389,16 @@ const makeApp = (Personal: ReturnType<typeof personalMount>, Catalog: ReturnType
       // A failed load is the shared error state (ui/state.ts errorState): one sentence and "Try again".
       return h.div.class("ui-state").attr("data-state", "error").attr("role", "alert").children(
         h.p.class("ui-state-text").children(model.error),
-        h.button.attr("type", "button").class("ui-button control").attr("data-kind", "secondary")
-          .on("click", () => Message.Next()).children(stateWords.tryAgain),
+        model.error === noOpening ? h.a.class("ui-button control").attr("data-kind", "secondary").attr("href", "/progress?view=openings").children("All openings")
+          : h.button.attr("type", "button").class("ui-button control").attr("data-kind", "secondary")
+            .on("click", () => Message.Next()).children(stateWords.tryAgain),
       );
     }
     if (!assignment || !queue) {
-      const heading = model.busy ? "Loading today’s puzzles…" : model.error ? "Could not load puzzles"
-        : practice ? "This move no longer has a saved puzzle."
-        : queue?.completed ? "Done for today" : "No puzzles available";
+      const heading = model.busy ? openingId ? "Loading the puzzles…" : "Loading today’s puzzles…" : model.error ? "Could not load puzzles"
+        : practice ? "This move is no longer a puzzle"
+        : opening ? queue.completed ? opening.name : `No puzzles from the ${opening.name}`
+        : queue?.completed ? "Puzzles done" : "No puzzles available";
       // Open the first miss. Returning from a replay preserves the selected position.
       const at = history[model.resultAt] ? model.resultAt : Math.max(0, history.findIndex(item => !solved(item)));
       const item = !practice && queue?.completed ? history[at] : undefined;
@@ -394,7 +406,8 @@ const makeApp = (Personal: ReturnType<typeof personalMount>, Catalog: ReturnType
       const result = item?.receipt;
       const played = result?.status === "graded" ? result.candidateLine[0] : result?.candidate;
       const retry = result?.status === "puzzle-complete" && !result.solved;
-      const source = decision?.source === "own" ? `vs ${decision.context.opponent} · Move ${decision.context.moveNumber}` : "Lichess";
+      const source = decision?.source === "own" ? `vs ${decision.context.opponent} · Move ${decision.context.moveNumber}` : opening ? "Puzzles" : "Lichess";
+      const learn = opening && `/drills?learn=${opening.moves.join(".")}&color=${opening.color}`;
       return h.section.class(decision ? "puzzle-finish with-diagram" : "puzzle-finish hero").attr("aria-busy", model.busy ? "true" : "false").children(
         item ? h.div.class("puzzle-instruction").children(
           h.p.class("puzzle-meta puzzle-eyebrow").children(
@@ -410,6 +423,8 @@ const makeApp = (Personal: ReturnType<typeof personalMount>, Catalog: ReturnType
             : `${queue.again} of the others ${queue.again === 1 ? "comes" : "come"}`} back tomorrow.` : "",
         ) : null,
         !practice && catalogMessage ? h.p.children(catalogMessage) : null, error,
+        opening && !catalogMessage ? h.p.children(!opening.puzzles ? "Lichess has none that start from it. You can still learn its moves."
+          : opening.unseen ? "" : `That was every puzzle from this opening${opening.puzzles < 20 ? `. There ${opening.puzzles === 1 ? "is only one" : `are only ${opening.puzzles}`}` : ""}.`) : null,
         item && history.length > 1 ? h.div.class("result-strip").attr("role", "group").attr("aria-label", "Session results").children(
           ...history.map((entry, index) => h.button.attr("type", "button")
             .attr("aria-pressed", index === at ? "true" : "false")
@@ -442,12 +457,17 @@ const makeApp = (Personal: ReturnType<typeof personalMount>, Catalog: ReturnType
             ],
           ),
         ) : null,
-        !practice && !model.error ? h.div.class("puzzle-actions").children(
-          h.a.class("review-link").attr("href","/drills?mode=blitz").children("Play Blitz"),
+        opening && !model.error ? h.div.class("puzzle-actions").children(
+          opening.puzzles ? button(opening.unseen ? `${Math.min(8, opening.unseen)} more` : "Again", Message.More(), "button-primary") : null,
+          h.a.class(opening.puzzles ? "review-link" : "button-primary").attr("href", learn!).children("Learn the moves"),
+          opening.instead ? h.a.class("review-link").attr("href", `/drills?${new URLSearchParams({ opening: opening.instead.id, color: opening.color })}`).children(`Puzzles from the ${opening.instead.name}`) : null,
+          h.a.class("review-link").attr("href", `/rematch?opening=${opening.moves.join(".")}&color=${opening.color}`).children("Play it against Nemesis"),
+        ) : !practice && !model.error ? h.div.class("puzzle-actions").children(
+          h.a.class("review-link").attr("href","/drills?mode=blitz").children("Timed puzzles"),
           h.a.class("review-link").attr("href","/rematch").children("Play Nemesis"),
         ) : null,
-        back || (!model.busy && !queue?.completed) ? h.div.class("puzzle-actions").children(
-          back, model.busy ? null : button(model.error ? "Try again" : "Check again", Message.Next()),
+        back || (!model.busy && !queue?.completed && (!opening || catalogMessage)) ? h.div.class("puzzle-actions").children(
+          back, model.busy || practice && !model.error ? null : button(model.error ? "Try again" : "Check again", Message.Next()),
         ) : null,
       );
     }
@@ -495,7 +515,7 @@ const makeApp = (Personal: ReturnType<typeof personalMount>, Catalog: ReturnType
       : naming ? "What are they attacking?"
       : assignment.source === "own" ? (assignment.clearAnswer ? "Find the best move" : "Find a better move")
       : assignment.kind === "defend" ? "Find a defense" : "Find the best move";
-    const hintPiece = assignment.hints.square ? root.get(assignment.hints.square as Square) : undefined;
+    const hintPiece = assignment.hints.square && model.hint === hintsFor(assignment) ? root.get(assignment.hints.square as Square) : undefined;
     const played = model.original && context && previewing < 0 && !model.selected && !chosen && !model.hint && !naming
       ? root.moves({ verbose: true }).find(m => m.san === context.playedSan) : null;
     const promotion = model.promotion ? h.div.class("puzzle-actions puzzle-promote").attr("role", "group")
@@ -508,8 +528,9 @@ const makeApp = (Personal: ReturnType<typeof personalMount>, Catalog: ReturnType
       h.div.class("puzzle-instruction").children(
         arriving ? h.span.attr("hidden", "").onMount(Arrival({ length: leadSteps }).pipe(Mount.map(index => Message.Arrival({ index })))) : null,
         h.p.class("puzzle-meta puzzle-eyebrow" + (context ? " puzzle-origin" : "")).children(
-          context ? gameLabel(context) : "Lichess puzzle",
-          previewing >= 0 ? " · Game moves" : ` · ${root.turn() === "b" ? "Black" : "White"} to move`,
+          context ? gameLabel(context) : opening?.name ?? "Lichess puzzle",
+          // In your own game you are the side at the bottom.
+          previewing >= 0 || context ? "" : ` · ${root.turn() === "b" ? "Black" : "White"} to move`,
           queue.total > 1 ? h.span.class("set-n").children(
             `${Math.min(queue.total, queue.completed + 1)} of ${queue.total}`,
           ) : null),
@@ -550,7 +571,7 @@ const makeApp = (Personal: ReturnType<typeof personalMount>, Catalog: ReturnType
       h.div.key("panel").class("puzzle-panel").attr("aria-busy", model.busy ? "true" : "false").children(
         model.feedback ? h.p.key(model.feedback).class("puzzle-feedback").attr("role", "status").children(model.feedback) : null,
         promotion,
-        leadIn?.moves.length ? h.div.class(`puzzle-leadin${model.leadInOpen ? " is-open" : ""}`).children(
+        leadIn?.moves.length && !arriving ? h.div.class(`puzzle-leadin${model.leadInOpen ? " is-open" : ""}`).children(
           h.button.attr("type", "button").class("puzzle-leadin-toggle").attr("aria-expanded", model.leadInOpen ? "true" : "false")
             .attr("aria-controls", "puzzle-leadin-moves").on("click", () => Message.ToggleLeadIn())
             .children(h.span.class("chev").attr("aria-hidden", "true"), "The moves before this"),
@@ -561,8 +582,8 @@ const makeApp = (Personal: ReturnType<typeof personalMount>, Catalog: ReturnType
           ) : null,
         ) : null,
         model.busy ? h.p.class("puzzle-meta puzzle-checking").attr("role", "status").children("Checking your move…") : null,
-        !arriving && !model.busy && !model.hint ? h.div.class("puzzle-actions").children(
-          context && !naming && previewing < 0 ? h.button.attr("type", "button").class("puzzle-original")
+        !arriving && !model.busy && model.hint < hintsFor(assignment) ? h.div.class("puzzle-actions").children(
+          context && !naming && previewing < 0 && !model.hint ? h.button.attr("type", "button").class("puzzle-original")
             .attr("aria-pressed", model.original ? "true" : "false").on("click", () => Message.ToggleOriginal())
             .attr("title", "Show it on the board").children("You played " + context.playedSan) : null,
           button("Show hint", Message.Hint(), "puzzle-quiet"),
@@ -580,17 +601,21 @@ const makeApp = (Personal: ReturnType<typeof personalMount>, Catalog: ReturnType
 
 export function puzzlesApp(credentials: Credentials, refresh: () => Promise<PlayerProgress["ownPractice"]>) {
   const momentId = new URLSearchParams(location.search).get("moment");
-  const nextPath = momentId ? `/next?${new URLSearchParams({ momentId })}` : "/next";
-  const request = Request.toLayer(({ submission }) => Effect.promise(async () => {
+  const color = new URLSearchParams(location.search).get("color");
+  const nextPath = momentId ? `/next?${new URLSearchParams({ momentId })}`
+    : openingId ? `/next?${new URLSearchParams({ opening: openingId, ...(color && { color }) })}` : "/next";
+  const request = Request.toLayer(({ submission: sent }) => Effect.promise(async () => {
+    const more = sent === "more", submission = more ? null : sent;
     try {
       const base = `/api/players/${encodeURIComponent(credentials.player)}/drills`;
-      const response = await fetch(base + (submission ? "/attempts" : nextPath), {
+      const response = await fetch(base + (submission ? "/attempts" : nextPath + (more ? "&more" : "")), {
         method: submission ? "POST" : "GET",
         headers: { authorization: `Bearer ${credentials.token}`, "content-type": "application/json" },
         ...(submission ? { body: JSON.stringify(submission) } : {}),
         signal: AbortSignal.timeout(PATIENCE_MS),
       });
       if (response.status === 503) throw new Error(puzzleUnavailable);
+      if (response.status === 404 && openingId) throw new Error(noOpening);
       if (!response.ok) throw new Error(response.status === 401 ? "Check your owner token." : stateWords.failed);
       const result = await response.json();
       if (!submission) return Message.Received({ value: { queue: result, player: credentials.player } });

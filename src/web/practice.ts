@@ -53,14 +53,22 @@ export function practiceNote(moment?: MomentRecord | null) {
 type Queue = PlayerProgress["ownPractice"];
 
 export function queueText(data: Queue) {
-  if (!data || !data.waiting && !data.learning && !data.fixed) return "";
-  return `${data.waiting.toLocaleString()} ${vocab.waiting} · ${data.learning.toLocaleString()} ${vocab.learning} · ${data.fixed.toLocaleString()} ${vocab.fixed}`;
+  return !data ? "" : ([[data.waiting, vocab.waiting], [data.learning, vocab.learning], [data.fixed, vocab.fixed]] as const)
+    .filter(([count]) => count).map(([count, name]) => `${count.toLocaleString()} ${name}`).join(" · ");
 }
 
 const queueRequests = new WeakMap<HTMLElement, object>();
 
-/** Finish a cold index in small requests while the rest of the page stays usable. */
-export async function showQueue(node: HTMLElement, credentials: Credentials, initial?: PlayerProgress | null) {
+/** What a list page says about your mistakes: one line, with the way to practice first. */
+function queueLine(data: Queue) {
+  const counts = queueText(data);
+  return !counts ? [] : data?.nextMomentId
+    // Say what it is for before the numbers, or they read like an error count.
+    ? [link("Practice your mistakes", practiceUrl(data.nextMomentId), "review-link"), el("small", counts)] : [el("span", counts)];
+}
+
+/** Finish a cold index in small requests while the rest of the page stays usable. `draw` returns nothing when there is nothing to say. */
+export async function showQueue(node: HTMLElement, credentials: Credentials, initial?: PlayerProgress | null, draw: (data: Queue) => HTMLElement[] = queueLine) {
   const request = {};
   queueRequests.set(node, request);
   let progress = initial;
@@ -72,11 +80,9 @@ export async function showQueue(node: HTMLElement, credentials: Credentials, ini
   }
   delete node.dataset.pending;
   const data = progress?.ownPractice;
-  const counts = queueText(data);
-  node.hidden = !counts;
-  if (!counts) return data;
-  // Say what it is for before the numbers, or they read like an error count.
-  const items = data?.nextMomentId ? [link("Practice your mistakes", practiceUrl(data.nextMomentId), "review-link"), el("small", counts)] : [el("span", counts)];
+  const items = draw(data);
+  node.hidden = !items.length;
+  if (!items.length) return data;
   if (items.length !== node.children.length || items.some((item, i) => !item.isEqualNode(node.children[i]!))) node.replaceChildren(...items);
   return data;
 }

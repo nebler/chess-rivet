@@ -17,8 +17,8 @@ export const vocab = {
   lesson: "Lesson", // A step-by-step explanation of a move and what you could play instead.
   practice: "Practice", // Try to find a better move yourself.
   practiceThis: "Practice this", // Try this exact position again.
-  waiting: "waiting", // Not yet solved without help.
-  learning: "learning", // Solved without help at least once, still due for review.
+  waiting: "to solve", // Not yet solved without help.
+  learning: "coming back", // Solved without help at least once, still due for review.
   fixed: "fixed", // Solved without help, and again after 3 and 7 days.
   coach: "Guides", // Guides and exercises for your goals.
   guide: "Guide", // A Coach unit teaching a plan or tactic.

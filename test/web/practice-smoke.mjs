@@ -248,12 +248,12 @@ try {
       await page.waitForSelector(".puzzle-board .board.playable");
     }
     await page.goto(http.url + "/progress");
-    await page.waitForSelector(".practice-queue a");
-    assert.match(await page.$eval(".practice-queue", n => n.innerText), /2 waiting · 0 learning · 0 fixed/);
+    await page.waitForSelector(".progress-counts");
+    assert.match(await page.$eval(".progress-counts", n => n.innerText.replace(/\s+/g, " ")), /^0 fixed 0 coming back 2 to solve$/);
     await shot("progress");
     await page.goto(http.url + "/games");
     await page.waitForSelector(".practice-queue a");
-    assert.match(await page.$eval(".practice-queue", n => n.innerText), /2 waiting · 0 learning · 0 fixed/);
+    assert.match(await page.$eval(".practice-queue", n => n.innerText), /2 to solve$/);
     if (width === 390 && theme === "dark") {
       // The scheduler prioritises threats. Choose the mate fixture explicitly from Games.
       await page.locator('.rv-entry[href="/games?game=new"]').click();
@@ -291,7 +291,7 @@ try {
       assert.match(await page.$eval(".puzzle-eyebrow", n => n.textContent), /Rival older/);
       await page.goto(http.url + "/games");
       await page.waitForSelector(".practice-queue a");
-      assert.match(await page.$eval(".practice-queue", n => n.innerText), /1 waiting · 1 learning · 0 fixed/);
+      assert.match(await page.$eval(".practice-queue", n => n.innerText), /1 to solve · 1 coming back$/);
       await shot("queue-after");
       await page.click(".practice-queue a");
       await page.waitForSelector(".puzzle-board .board.playable");
@@ -302,7 +302,7 @@ try {
       assert.equal(new URL(page.url()).searchParams.get("ply"), "3");
       await page.goto(http.url + "/games");
       await page.waitForSelector(".practice-queue span");
-      assert.match(await page.$eval(".practice-queue", n => n.innerText), /0 waiting · 2 learning · 0 fixed/);
+      assert.match(await page.$eval(".practice-queue", n => n.innerText), /2 coming back$/);
       assert.equal(await page.$(".practice-queue a"), null);
       await shot("queue-done");
       await page.goto(http.url + "/review?game=new");

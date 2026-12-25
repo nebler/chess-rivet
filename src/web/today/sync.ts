@@ -1,6 +1,6 @@
 import type { Credentials } from "../games/api.ts";
 import { phase, skipRetired, stale } from "./clock.ts";
-import { finish, newer, validBook, validUpdate, version, type Checkpoint, type RecordBook, type TodayState } from "./record.ts";
+import { finish, isTimeControl, newer, validBook, validUpdate, version, type Checkpoint, type RecordBook, type TodayState } from "./record.ts";
 
 const writer = crypto.randomUUID();
 let sequence = 0;
@@ -73,7 +73,7 @@ function createStore(credentials: Credentials) {
             if (validBook(book)) save("book", book);
           } else {
             const choice = localStorage.getItem("chess-sense:time:" + player);
-            if (choice === "blitz" || choice === "rapid") save("selection", choice);
+            if (isTimeControl(choice)) save("selection", choice);
           }
         } catch { /* No legacy data. */ }
       }
@@ -90,7 +90,9 @@ export async function loadBook(credentials: Credentials): Promise<RecordBook> {
   const store = storeFor(credentials.player) ?? createStore(credentials);
   stores.set(credentials.player.toLowerCase(), store);
   await store.ready;
-  const book: RecordBook = structuredClone(store.state.book?.value ?? { days: [], scores: {} });
+  const book: RecordBook = structuredClone(store.state.book?.value ?? { days: [] });
+  // Answers per minute, from when every board asked the same. They mean nothing next to the steps of today.
+  delete (book as { scores?: unknown }).scores;
   if (book.session) skipRetired(book.session);
   // An old session ended when it was left, not now: today is still open.
   if (book.session && stale(book.session)) finish(book, book.session.started);

@@ -284,6 +284,18 @@ describe("SupervisedEngineService", () => {
     expect(pidAfter).not.toBe(pidBefore);
   }, 30_000);
 
+  it("takes a newcomer's first games before games that wait longer, also when the line is full", async () => {
+    const engine = makeService({ lanes: { background: { concurrency: 1, maxQueue: 2 } } });
+    const order: string[] = [];
+    const ask = (name: string, first?: boolean) => engine.evaluate({
+      fen: OPEN_GAME_FEN, profile: { ...DEFAULT_PINNED_PROFILE, nodes: 60_000 }, deadline: Date.now() + 60_000, lane: "background", first,
+    }).then(() => order.push(name));
+    const all = [ask("running"), ask("old 1"), ask("old 2"), ask("new 1", true), ask("new 2", true)];
+    await expect(ask("old 3")).rejects.toBeInstanceOf(EngineBusyError);
+    await Promise.all(all);
+    expect(order).toEqual(["running", "new 1", "new 2", "old 1", "old 2"]);
+  }, 60_000);
+
   it("enforces bounded per-lane queues with retryable EngineBusyError and isolates judge from background", async () => {
     const engine = makeService({
       lanes: {

@@ -38,6 +38,12 @@
 .today-foot { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--space-3) var(--space-5); padding-top:var(--space-5); }
 .today-summary { max-width:var(--page-read); margin-inline:auto; }
 .today-actions { display:flex; flex-wrap:wrap; gap:var(--space-4); align-items:center; }
+/* Moves that are only named: the board stands still. */
+.today-line { display:flex; flex-wrap:wrap; gap:var(--space-2); }
+.today-line li { padding:var(--space-1) var(--space-3); border:1px solid var(--ink); border-radius:6px; font-size:var(--t-head); font-weight:var(--w-bold); line-height:1.4; }
+.today-line li[data-color=w] { background:#fff; color:#17202b; }
+.today-line li[data-color=b] { background:#17202b; color:#fff; }
+.today-line li[aria-current] { outline:3px solid var(--action); outline-offset:1px; }
 .today .review-link { color:var(--action-text); text-underline-offset:3px; text-decoration:underline; }
 .today .study-action p:empty { display:none; }
 @media(max-width:940px) {
@@ -58,6 +64,9 @@
   .today-hero li { grid-template-columns:7em minmax(0,1fr) auto; }
   .today-prompt { padding-inline:var(--space-4); gap:var(--space-3); }
   .today-exercise .ui-board { width:min(100%,52svh); justify-self:center; }
-  .today-prompt { padding-block:var(--space-4); }
+  .today-prompt { padding-block:var(--space-3); gap:var(--space-2); }
+  .today-exercise { gap:var(--space-3); }
+  /* The way on stays above the browser's own bar: nobody scrolls after every board. */
+  .today-exercise .today-prompt > .today-actions { position:sticky; bottom:0; z-index:1; width:100%; padding-block:var(--space-2) max(var(--space-2), env(safe-area-inset-bottom)); background:var(--panel); }
   .today-top small { font-size:var(--t-small); }
 }

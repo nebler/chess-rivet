@@ -15,7 +15,8 @@ import type { RecallKind } from "../../domain/recall.ts";
 import { Stage } from "../analysis/shared/stage.ts";
 import { loadingState } from "../ui/state.ts";
 import { button, el, link } from "../games/dom.ts";
-import { paintMarks, actions, lessonHead, setMeta, revealBoard } from "./GuideView.ts";
+import { paintMarks, actions, backLink, lessonHead, setMeta, revealBoard } from "./GuideView.ts";
+import type { Level } from "../../domain/level.ts";
 import { topic, another, groupSpots, type Spot } from "./personal.ts";
 import { whyLine } from "./goals.ts";
 import type { Evidence } from "./scan.ts";
@@ -102,14 +103,15 @@ export function personalLead(
   attempts: Map<string, CoachLedger>,
   launch: (s: Spot, group: Spot[], test: boolean) => void,
   fresh: boolean,
+  level: Level = 0,
 ) {
-  const group = groupSpots(games, attempts)[0];
+  const group = groupSpots(games, attempts, level)[0];
   const spot = group?.[0];
   if (!group || !spot || (fresh && attempts.has(spot.item.id))) return null;
   const { item } = spot;
   const others = group.length - 1;
   return lead({
-    kicker: "From your games · " + (attempts.has(item.id) ? "Revisit" : "New"),
+    kicker: attempts.has(item.id) ? "From your games, again" : "From your games",
     title: topic(item),
     context:
       capital(context(spot)) +
@@ -118,7 +120,7 @@ export function personalLead(
       (others ? " · " + others + (others === 1 ? " more game" : " more games") + " with this idea" : ""),
     fen: item.fen,
     label: "Position before move " + item.fen.split(" ")[5] + " · " + toMove(item.fen),
-    why: whyLine(group),
+    why: whyLine(group, level),
     primary: ["Test myself", () => launch(spot, group, true), "test"],
     secondary: ["Walk me through it", () => launch(spot, group, false), "walk"],
   });
@@ -175,7 +177,7 @@ export function personalLesson(
   const board = new Stage(side === "White" ? "white" : "black", { coords: true });
   const meta = box("cs-meta");
   const head = lessonHead(
-    button("‹ Guides", home),
+    backLink("Guides", home),
     el("h2", test ? "Read the board" : topic(item)),
     meta,
     "cs-guide-head",
@@ -544,7 +546,8 @@ export function personalLesson(
         else board.arrow(last.from, last.to, tone);
       }
       paintMarks(board, pos, stepData.marks);
-    } else if (!item.drill) {
+    } else if (!item.drill || item.steps[0]!.san !== item.played) {
+      // What the sentence says, on the board. A played mistake is never drawn as the good move.
       const firstMove = new Chess(item.fen).move(item.steps[0]!.san);
       if (item.answers.includes(firstMove.to)) {
         if (firstMove.piece === "n") board.knightArrow(firstMove.from, firstMove.to, "good");
@@ -565,24 +568,19 @@ export function personalLesson(
     const title =
       label ?? (i === 0 ? item.title : i <= item.recorded ? "In your game" : "One possible continuation");
     const controls = actions(...(i ? [back] : []), next);
-    panel.replaceChildren(el("h3", title), el("p", stepData?.text ?? item.why));
+    // The way on stands right under the sentence. What else there is to know comes after it.
+    panel.replaceChildren(el("h3", title), el("p", stepData?.text ?? item.why), controls);
     if (!i && item.drill) {
-      panel.append(el("small", "You played " + item.played + ". Step through the line, or play both sides yourself."));
+      if (!item.why.includes(item.played)) panel.append(el("small", "You played " + item.played + "."));
       const play = button("Play it on the board", () => drillAsk(item.drill!, null));
       play.classList.add("quiet");
       panel.append(play);
-    } else if (!i)
-      panel.append(
-        el(
-          "small",
-          (!item.why.includes(item.played) ? "You played " + item.played + ". " : "") +
-            (wrong ? "The red square was your first choice. " : "") +
-            "Green marks " +
-            (item.answers.length === 1 ? "the answer." : "the possible answers."),
-        ),
-      );
+    } else if (!i) {
+      const more = (!item.why.includes(item.played) ? "You played " + item.played + ". " : "") + (wrong ? "The red square was your first choice." : "");
+      if (more) panel.append(el("small", more));
+    }
     // The engine evidence names the move, so it appears only once the answer is on the board.
-    if (!i && item.check) {
+    if (!i && item.check?.text) {
       const note = el("p", item.check.text);
       note.className = "cs-check" + (item.check.counted ? "" : " is-uncounted");
       panel.append(note);
@@ -613,7 +611,6 @@ export function personalLesson(
       compare.classList.add("quiet");
       panel.append(compare);
     }
-    panel.append(controls);
     if (final) panel.append(...winLink(), box("cs-rule", el("strong", "Before your next move"), el("p", item.habit)));
     if (final) {
       panel.append(sync, review);

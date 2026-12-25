@@ -2,7 +2,7 @@ import { Chess, type Color, type Move, type PieceSymbol, type Square } from "che
 import type { Branch, MoveDecision } from "./decision.ts";
 import type { DrillStep, Insight } from "./insight.ts";
 
-// Central counterplay while the player pushes a wing pawn (London-type set-ups).
+// Central counterplay while the player pushes a wing pawn, in any opening.
 // Engine-free and conservative: a strike counts only when it is a legal central pawn push that
 // creates a new capture threat worth more than a pawn, and the pushed pawn cannot simply be won.
 // A reply counts as sound when a short count of captures, one square at a time, finds no material
@@ -21,7 +21,6 @@ const SIDE: Record<Color, string> = { w: "White", b: "Black" };
 const other = (c: Color): Color => (c === "w" ? "b" : "w");
 const bare = (san: string) => san.replace(/[+#]+$/, "");
 const LAST_PLY = 55;
-const SETUP_PLY = 23;
 /** Below this net gain a threat is a pawn trade, not a hit on a piece. */
 const REAL = 2;
 
@@ -459,21 +458,11 @@ function drill(
 /** One lesson per wing push, at most two per game. */
 export function centralBreaks(moves: Move[], color: Color): Insight[] {
   const out: Insight[] = [];
-  const home = color === "w" ? { bishop: "f4", pawn: "d4" } : { bishop: "f5", pawn: "d5" };
-  let london = false;
   for (const [ply, m] of moves.entries()) {
     if (ply > LAST_PLY || out.length >= 2) break;
     if (m.color !== color) continue;
     const before = new Chess(m.before);
-    if (
-      ply < SETUP_PLY &&
-      before.get(home.bishop as Square)?.type === "b" &&
-      before.get(home.bishop as Square)?.color === color &&
-      before.get(home.pawn as Square)?.type === "p" &&
-      before.get(home.pawn as Square)?.color === color
-    )
-      london = true;
-    if (!london || m.piece !== "p" || m.captured || !/^[gh]/.test(m.from)) continue;
+    if (m.piece !== "p" || m.captured || !/^[gh]/.test(m.from)) continue;
     if (color === "w" ? +m.to[1]! < 4 : +m.to[1]! > 5) continue;
     const pos = new Chess(m.after);
     const found = strikes(pos);

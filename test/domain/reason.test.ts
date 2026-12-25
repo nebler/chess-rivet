@@ -124,3 +124,22 @@ it("knows the slow opening moves of a beginner", () => {
   expect(opening("rnbqkbnr/ppp2ppp/8/3p4/1P2p3/P3P3/1BPP1PPP/RN1QKBNR b KQkq - 1 4", "Nh6", "Nf6", "your")?.text).toBe("At the edge your knight reaches 4 squares. On f6 it would reach 8.");
   expect(opening("rn1qk1nr/2p2ppp/1p1pp3/p7/P1PP4/2P1PQP1/5P1P/R1B1KB1R b KQkq - 0 9", "Ra6", "Nd7", "your")?.text).toBe("You moved a rook, but two of your knights and bishops are still at home.");
 });
+
+// Found in strong games: what the line shows is not always what the move cost.
+it("does not call a piece won that its owner gives up in the engine's line", () => {
+  const line = "g5 Rxa7+ Kxa7 Qxc6 Rxh2 Qxd7+".split(" ");
+  expect(costOf("7r/pk1n1p2/2p1p1p1/8/3P1qp1/2P1R1Nr/1PQ2P1P/R5K1 w - - 0 25", "Qe4", line, "your")?.kind).not.toBe("later");
+});
+it("does not call a pawn lost that can be taken back", () => {
+  const fen = "8/1p2rpk1/r2p1p1p/2PQb3/p7/P5P1/1P2P2P/1K1R4 w - - 1 27";
+  expect(costOf(fen, "Rd3", "dxc5 Qf3 Ra8 Qg4+ Kf8 Qh5".split(" "), "your")).toBeNull();
+  expect(missedBy("8/1p2rpk1/r2p1p1p/2PQb3/p7/P2R2P1/1P2P2P/1K6 b - - 2 27", "Re6", "dxc5 Qxc5 Ree6 Qc4".split(" "), ["Qxb7"], "you")).toBeNull();
+});
+it("says what is taken for a piece on another square", () => {
+  expect(costOf("3r4/pk4pp/1pp5/4BN2/4n3/1B6/PR2KP1P/6r1 w - - 13 28", "Ng3", "Re8 f4 Rg2+ Ke3 Rxb2 Nxe4".split(" "), "your")?.text)
+    .toBe("They win your rook on b2: first their rook goes to e8, then their rook takes it. You only get a knight for it.");
+});
+it("names the piece that threatens checkmate, not the one that steps aside", () => {
+  expect(costOf("7r/1k1n1p2/4p3/R2p2p1/5qp1/2PQR1N1/1P3P1r/6K1 w - - 0 29", "Qa6+", ["Kc7", "Qa7+", "Kd8", "Qxd7+", "Kxd7"], "your")?.text)
+    .toContain("Their king goes to c7, and their queen threatens checkmate on f2.");
+});

@@ -1,5 +1,6 @@
 import { Chess, type Move } from "chess.js";
 import { costOf } from "../../domain/reason.ts";
+import type { Level } from "../../domain/level.ts";
 import { captureExchange, passPosition } from "../../domain/threats.ts";
 import type { LineStep } from "../../domain/types.ts";
 import type { GameContext } from "../../puzzles/types.ts";
@@ -52,13 +53,8 @@ function lineFrom(owner: Credentials, fen: string) {
   return line;
 }
 
-export function gameLabel(context: Pick<GameContext, "opponent" | "moveNumber" | "timeClass" | "timeControl">) {
-  const { timeClass, timeControl } = context;
-  const clock = timeControl?.match(/^(\d+)(?:\+(\d+))?$/);
-  const control = timeControl === "-" ? "Untimed" : clock ? (Number(clock[1]) % 60 ? clock[1] + "s" : Number(clock[1]) / 60 + (clock[2] ? "" : " min")) +
-    (clock[2] ? "+" + clock[2] : "") : timeControl;
-  const group = timeClass && timeClass[0]!.toUpperCase() + timeClass.slice(1);
-  return ["Your game vs " + context.opponent, "move " + context.moveNumber, [group, control].filter(Boolean).join(" ")].filter(Boolean).join(" · ");
+export function gameLabel({ opponent, moveNumber, timeClass }: Pick<GameContext, "opponent" | "moveNumber" | "timeClass">) {
+  return ["Your game vs " + opponent, "move " + moveNumber, timeClass && timeClass[0]!.toUpperCase() + timeClass.slice(1)].filter(Boolean).join(" · ");
 }
 
 export function highlight(stage: Stage, last?: LineStep) {
@@ -203,7 +199,7 @@ export function smallCost(made: Move, [reply]: readonly LineStep[]) {
 /** Play the punishment of a wrong move. `say` gets the verdict at once and each step as it is shown:
  * the player knows what went wrong and may go on before the rest has played. */
 export async function punish(stage: Stage, owner: Credentials, made: Move, known: readonly LineStep[] = [], active = () => stage.el.isConnected,
-  say: (title: string, text: string, first: boolean) => void = () => {}, quiet?: (line: readonly LineStep[]) => { title: string; text: string }) {
+  say: (title: string, text: string, first: boolean) => void = () => {}, quiet?: (line: readonly LineStep[]) => { title: string; text: string }, level: Level = 0) {
   const board = new Chess(made.after);
   if (board.isGameOver()) {
     say(board.isStalemate() ? "Stalemate" : "Game over", board.isStalemate() ? (markMove(stage, made, made.color, true), "They have no move left, so it is a draw.") : "The game ends after " + made.san + ".", true);
@@ -224,6 +220,12 @@ export async function punish(stage: Stage, owner: Credentials, made: Move, known
   if (!active()) return;
   stage.clear();
   await stage.play(reply);
+  // Nothing falls that a sentence could name. A strong player sees more in the next moves than in words.
+  for (const { uci } of level > 1 ? line.slice(1, 5) : []) {
+    await wait(900);
+    if (!active()) return;
+    await stage.play(new Chess(stage.fen).move(uci), true, 360);
+  }
 }
 
 // Track a saved piece through the actual moves, including a retreat. Only
@@ -248,7 +250,7 @@ export function savedPiece(played: Move[], board: Chess, paid: number) {
   }
 }
 
-export function outcome(played: Move[]) {
+export function outcome(played: Move[], level: Level = 0) {
   const first = played[0]!, last = played.at(-1)!;
   const board = new Chess(last.after);
   const delta = gain(first.before, board);
@@ -268,31 +270,36 @@ export function outcome(played: Move[]) {
   const key = (delta > 0 ? taken.findLast(m => m.color === first.color) : null) ?? first;
   const exchange = promotions || taken.length < 2 ? null
     : won.length && lost.length ? "You traded " + pieces(lost) + " for " + pieces(won) + "."
-    : won.length ? "You end up with " + pieces(won) + "."
+    : won.length ? title.endsWith(" " + single) ? "The other captures are an even trade." : "You end up with " + pieces(won) + "."
     : lost.length ? "It cost you " + pieces(lost) + "."
     : "Both sides took " + pieces(taken.flatMap(m => m.color === first.color && m.captured ? [PIECE[m.captured]] : [])) + ".";
   const story = saved ? saved.text + (lost.length && !won.length ? " It cost " + pieces(lost) + "." : "") : delta < 0 && !unsettled
     ? (exchange ?? (lost.length ? "It cost you " + pieces(lost) + "." : moveCaption(key, first.color))) + " There was nothing better."
     : exchange ?? moveCaption(key, first.color);
-  const text = story + (risk.target && !saved ? " Watch your " + PIECE[risk.target.captured!] + " on " + risk.target.to + ". They can win it next." : "");
+  const text = story + (risk.target && !saved && (level < 2 || risk.cost > 2) ? " Watch your " + PIECE[risk.target.captured!] + " on " + risk.target.to + ". They can win it next." : "");
   return { delta, title, text: mate?.text ?? text, mate: !!mate, quiet: title === "Good move" && !risk.target };
 }
 
 /** The way to see a finished line again, step by step. The board keeps the end of it until then. */
-export function resultCard(stage: Stage, beats: readonly Beat[], host: HTMLElement, say: (sentence: string) => void) {
+export function resultCard(stage: Stage, beats: readonly Beat[], host: HTMLElement, say: (sentence: string, beat?: Beat) => void) {
   const steps = el("div");
   steps.className = "line-path";
   const play = uiButton("", () => player.toggle(), "quiet");
   play.classList.add("line-again");
-  const player = storyPlayer({ stage, play, steps, say, label: "▶ Show again" });
+  const player = storyPlayer({ stage, play, steps, say: sentence => say(sentence, beats[player.at]), label: "▶ Show again" });
   player.load(beats);
   host.replaceChildren(play, steps);
   return player;
 }
 
-export function finished(played: Move[], rest: readonly LineStep[]) {
+/** Is the point of the line made? A strong player goes on as long as the line still wins more, also through a quiet move. */
+export function finished(played: Move[], rest: readonly LineStep[], level: Level = 0) {
   const last = played.at(-1)!, us = played[0]!.color;
   const board = new Chess(last.after);
+  if (level > 1 && rest.length > 1 && played.length < 10 && !board.isGameOver()) {
+    const end = new Chess(rest.at(-1)!.fen), now = gain(played[0]!.before, board);
+    if (!exposure(end, us).cost && gain(played[0]!.before, end) - now >= 1) return false;
+  }
   if (!board.isGameOver() && !board.isCheck() && played.length > 1 && !rest.some(m => m.san.endsWith("#"))) {
     // A check alone is no reason to go on. Finding quiet checks after the win is a new puzzle.
     const forcing = !!rest[0] && /[x=]/.test(rest[0].san);
@@ -309,12 +316,12 @@ export function finished(played: Move[], rest: readonly LineStep[]) {
 
 /** A stored line may end right on the capture. Get the reply before
  * presenting a material balance. Bound engine work on long positional lines. */
-export async function nextStep(owner: Credentials, played: Move[], rest: readonly LineStep[]) {
-  if (finished(played, rest)) return [];
+export async function nextStep(owner: Credentials, played: Move[], rest: readonly LineStep[], level: Level = 0) {
+  if (finished(played, rest, level)) return [];
   if (rest.length === 1) {
     // The known line runs out after this move. Look past it before it is played.
     const next = new Chess(played.at(-1)!.after).move(rest[0]!.uci);
-    if (!finished([...played, next], [])) void lineFrom(owner, next.after);
+    if (!finished([...played, next], [], level)) void lineFrom(owner, next.after);
   }
   if (rest.length) return rest;
   const more = await lineFrom(owner, played.at(-1)!.after);

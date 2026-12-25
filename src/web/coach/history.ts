@@ -8,6 +8,8 @@ export async function history(
   credentials: Credentials,
   progress: (n: number) => void,
   preview: (first: Evidence[]) => void = () => {},
+  /** The newest rated game's rating, known before any game is read. */
+  onRating: (rating: number) => void = () => {},
 ) {
   const games: Evidence[] = [];
   const seen = new Set<string>();
@@ -40,6 +42,8 @@ export async function history(
     for (let offset = 0; ; offset += 100) {
       const page = await ownerJson<{ games: GameRecord[] }>(credentials, "games?limit=100&offset=" + offset);
       const pending: GameRecord[] = [];
+      const rated = offset ? undefined : page.games.find(game => game.provider === "chesscom" && game.rated && game.myRating > 0);
+      if (rated) onRating(rated.myRating);
       for (const game of page.games) {
         if (game.provider !== "chesscom" || seen.has(game.gameId)) continue;
         seen.add(game.gameId);

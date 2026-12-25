@@ -1,12 +1,15 @@
 import { ownerJson, type Credentials, type GameReview, type ImportProgress } from "../games/api.ts";
 import { practiceQueue, showQueue } from "../practice.ts";
 import type { PlayerProgress } from "../../progress/query.ts";
+import { link } from "../games/dom.ts";
 import { importStatus } from "../games/Overview.ts";
+import { openingPointer } from "../games/opening-pointer.ts";
 import { loadingState } from "../ui/state.ts";
 import type { ReviewIndex, ReviewState } from "../../server/analysis/review-types.ts";
+import { askForNewGames } from "./fresh.ts";
 import { gameView } from "./game.ts";
 import { historyView } from "./history.ts";
-import { block, failure } from "./ui.ts";
+import { block, failure, leftOutNote } from "./ui.ts";
 import "./review.css";
 
 export function openReview(mount: HTMLElement, credentials: Credentials, initial?: ImportProgress) {
@@ -26,6 +29,8 @@ export function openReview(mount: HTMLElement, credentials: Credentials, initial
       if (view) view.graph.replaceChildren(status);
       else body.before(status);
       failure(status, error, () => void poll(update, delay, true));
+      // Without a board there is no way back on the page either, and a game that is gone stays gone.
+      if (!view) status.append(link("← Games", "/games", "review-link"));
     }
   }
 
@@ -51,10 +56,16 @@ export function openReview(mount: HTMLElement, credentials: Credentials, initial
         // After the first list, or it shows under the header and is pushed below the games.
         if (!queue.isConnected) {
           body.after(queue);
+          void ownerJson<ImportProgress>(credentials, "import-progress").then(data => {
+            const note = leftOutNote(data.leftOut);
+            if (note) body.after(note);
+          }).catch(() => {});
           void progress.then(data => showQueue(queue, credentials, data)).catch(() => {});
+          void openingPointer(body, credentials);
         }
         if ((index.waiting ?? index.total - index.reviewed) > 0 && body.isConnected) {
-          timer = window.setTimeout(refresh, 5000);
+          // A list of 3,000 games is almost 1 MB; it need not come every five seconds for hours.
+          timer = window.setTimeout(refresh, index.reviewed ? Math.max(5000, index.total * 10) : 1500);
         }
       } catch (error) {
         failure(status, error, refresh);
@@ -66,8 +77,12 @@ export function openReview(mount: HTMLElement, credentials: Credentials, initial
         }
       }
     }
-    void refresh();
+    // The list keeps itself up to date from there: it asks again while a game is being checked.
+    const look = async () => { if (body.isConnected && await askForNewGames(credentials) && body.isConnected) void refresh(); };
+    void refresh().then(() => { if (body.querySelector(".rv-entry")) void look(); });
     importStatus(banner, credentials, initial, refresh);
+    // On a phone the page is still open behind the game that was just lost.
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) void look(); });
     return;
   }
 

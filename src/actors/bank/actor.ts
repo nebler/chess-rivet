@@ -2,10 +2,8 @@ import { todayPlan } from "./today.ts";
 import { kingPracticeSource } from "./king-practice.ts";
 import { continuation } from "../../drill/continuation.ts";
 import { SearchAhead } from "../../drill/ahead.ts";
-import { blitzContext, blitzProfile } from "./blitz.ts";
+import { nextBlitz, saveBlitz } from "./blitz.ts";
 import { checkAlternative } from "../../puzzles/alternatives.ts";
-import { blitzRound } from "../../puzzles/blitz.ts";
-import { readCatalog } from "../../puzzles/catalog.ts";
 import { isFixed, practiceHistory, practicePositions, reviewAt, type PracticeCache } from "./practice.ts";
 import { DrillStore } from "./drills.ts";
 import { judgeMove, type Submission } from "../../drill/judge.ts";
@@ -21,6 +19,7 @@ import {
   type EngineService,
   type MomentSummary,
   type Provider,
+  type TimeClass,
 } from "../../domain/types.ts";
 import {
   computeBackoffMs,
@@ -36,6 +35,7 @@ import {
   getPlayerProgress, type ProgressSelection,
 } from "../../progress/query.ts";
 import { getImportProgress } from "../../progress/import.ts";
+import { openings, type OpeningCache } from "../../progress/openings.ts";
 import { reviewRevision, scoresHash } from "../../domain/review-revision.ts";
 import { migrateBankSchema } from "./schema.ts";
 import { coachResult, extendsResult, modeOf, type CoachResult } from "../../domain/coach.ts";
@@ -77,6 +77,9 @@ export interface ReviewSliceOutcome {
   readonly yielded?: boolean;
 }
 
+/** Until this many games are checked, a player goes before the others. */
+const FIRST_GAMES = 3;
+
 export interface ReviewRunner {
   runSlice(input: {
     readonly playerId: string;
@@ -88,6 +91,8 @@ export interface ReviewRunner {
     readonly deadlineAt?: number;
     readonly freshBudgetMs?: number;
     readonly signal?: AbortSignal;
+    /** The engine takes these positions before other players'. */
+    readonly first?: boolean;
     readonly now: () => number;
     readonly gameId?: string;
     readonly ignoreLease?: boolean;
@@ -137,6 +142,8 @@ export interface MistakeBankDeps {
   readonly nemesisAuthToken?: string;
   readonly profile?: AnalysisProfile;
   readonly defaultPollIntervalMs?: number;
+  /** For a server with many players: look for new games more rarely while a player stays away, and at last not at all. Unset: always at the same pace. */
+  readonly idlePoll?: { readonly afterMs: number; readonly everyMs: number; readonly stopAfterMs: number };
   readonly overdueWakeGraceMs?: number;
   readonly recoveryWakeDelayMs?: number;
   readonly pollLeaseMs?: number;
@@ -180,6 +187,8 @@ interface BankVars {
   scheduleQueue: Promise<void>;
   /** When the last request of a page or another actor was answered. */
   usedAt?: number;
+  /** When that was last written down. Once in ten minutes is enough. */
+  savedUseAt?: number;
   inFlightPoll: {
     configGeneration: number;
     promise: Promise<PollArchivesOutcome>;
@@ -419,7 +428,16 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
       await deps.onSleep?.({ playerId: playerIdOf(c.key) });
     },
     onBeforeActionResponse: (c, _name, _args, output) => {
-      if (c.conns.size) (c.vars as BankVars).usedAt = Date.now();
+      const vars = c.vars as BankVars;
+      if (c.conns.size) {
+        vars.usedAt = Date.now();
+        if (deps.idlePoll && now() - (vars.savedUseAt ?? 0) > 10 * 60_000) {
+          vars.savedUseAt = now();
+          const bank = c as unknown as Parameters<typeof reconcileAllFromSqlite>[0];
+          void storeOf(bank).markUsed(vars.savedUseAt)
+            .then(due => due ? reconcileAllFromSqlite(bank, { pollOverdueGraceMs: 0, clearRecovery: false }) : undefined).catch(() => {});
+        }
+      }
       return output;
     },
     actions: {
@@ -440,10 +458,15 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         accepted: await checkAlternative(deps.engine, input.fen, input.solution, input.move),
       }),
 
-      nextBlitzRound: async (c, level: number) => {
+      nextBlitzRound: async (c) => {
         const cfg = await ensurePlayerConfig(c);
-        const [history, catalog] = await Promise.all([blitzProfile(c.db, cfg.profileId), readCatalog()]);
-        return blitzContext(c.db, blitzRound(catalog.puzzles, history, level), cfg.profileId);
+        return nextBlitz(c.db, cfg.profileId, now());
+      },
+
+      blitzAnswers: async (c, input: unknown) => {
+        const saved = await saveBlitz(c.db, input, now());
+        if (!saved) throw new UserError("Invalid Blitz answers", { code: "invalid_blitz" });
+        return saved;
       },
 
       drillLine: async (_c, input: { fen: string; move?: string }) => {
@@ -460,6 +483,9 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         if (verdict.status === "graded" && verdict.movePassed) ahead.follow(verdict.candidateLine);
         return verdict;
       },
+
+      openingDrill: async (c, input: { opening: string; color?: import("../../domain/types.ts").Color; more?: boolean }) =>
+        new DrillStore(c.db).forOpening(now(), (await ensurePlayerConfig(c)).profileId, input.opening, input),
 
       nextDrill: async (c, input?: { momentId?: string }) => {
         const drills = new DrillStore(c.db);
@@ -683,7 +709,8 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
             const finishedAt = now();
 
             // 3. Compute next poll time & persisted index/month retry deadlines (honoring Retry-After).
-            let nextPollAt = finishedAt + cfg.pollIntervalMs;
+            const away = finishedAt - Math.max(cfg.usedAt, c.vars.savedUseAt ?? 0), idle = deps.idlePoll;
+            let nextPollAt = finishedAt + (idle && away > idle.afterMs ? Math.max(idle.everyMs, cfg.pollIntervalMs) : cfg.pollIntervalMs);
             const monthNextPollAt = new Map<string, number>();
             const indexStatus =
               pollRes.indexStatus ??
@@ -737,6 +764,12 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
               nextPollAt = Math.min(nextPollAt, Math.max(finishedAt + 1_000, pollRes.backfillRetryAt ?? 0));
             }
 
+            // A name Chess.com does not know is a typing mistake, not a server that will come back. "Check again" and
+            // "Import games" ask once more. And nobody has to look for the games of a player who left.
+            const unknown = indexStatus === "error" && /^(?:404|410)\b/.test(pollRes.indexError ?? "") && cfg.archiveMonths === null;
+            if (unknown) indexNextPollAt = 0;
+            const over = unknown || Boolean(idle && away > idle.stopAfterMs && !pollRes.backfillPending);
+
             // P1-4: arm a durable pre-commit recovery wake BEFORE committing to SQLite.
             await serializeSchedule(c, () =>
               armRecoveryWake(c.schedule as ActorSchedule, {
@@ -751,7 +784,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
               account: cfg.account,
               profileId: cfg.profileId,
               now: finishedAt,
-              nextPollAt,
+              nextPollAt: over ? null : nextPollAt,
               months: pollRes.months,
               monthNextPollAt,
               indexError: pollRes.indexError,
@@ -902,7 +935,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         return Object.fromEntries([...history.entries].map(([key, state]) => [key, isFixed(state) ? null : reviewAt(state)]));
       },
 
-      getToday: async (c, opts: { selection: "blitz" | "rapid"; since: number }) => {
+      getToday: async (c, opts: { selection?: TimeClass; since: number }) => {
         const cfg = await ensurePlayerConfig(c);
         return todayPlan(c.db, storeOf(c), { ...opts, playerId: playerIdOf(c.key), profileId: cfg.profileId, now: now() }, deps.practiceCache);
       },
@@ -922,6 +955,12 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
           weeks: Math.max(1, Math.min(MAX_PROGRESS_WEEKS, num(opts?.weeks, DEFAULT_PROGRESS_WEEKS))),
           now: now(),
         }, storeOf(c), deps.practiceCache);
+      },
+
+      getOpenings: async (c, opts: { selection: TimeClass }) => {
+        const cfg = await ensurePlayerConfig(c);
+        return openings(c.db, storeOf(c), { playerId: playerIdOf(c.key), profileId: cfg.profileId, selection: opts.selection },
+          deps.practiceCache as OpeningCache | undefined);
       },
 
       getStatus: async (c) => {
@@ -1105,6 +1144,10 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
         }
 
         const parallelism = input?.gameId !== undefined || input?.ignoreLease ? 1 : scanSlots;
+        // One line in front of the engine serves every player. Somebody new sees their first games before others get their old ones.
+        const first = (await c.db.execute(
+          `SELECT COUNT(*) AS n FROM (SELECT 1 FROM reviews WHERE profile_id = ? AND phase IN ('completed', 'nemesis_pending') LIMIT ?)`,
+          profile.profileId, FIRST_GAMES))[0]!.n as number < FIRST_GAMES;
         const runSlice = async () => {
           const outcome = await reviewRunner.runSlice({
             playerId: playerIdOf(c.key),
@@ -1116,6 +1159,7 @@ export function createMistakeBankActor(deps: MistakeBankDeps = {}) {
             deadlineAt: actionDeadlineAt,
             freshBudgetMs,
             signal: controller.signal,
+            first,
             now,
             ...(input?.gameId !== undefined ? { gameId: input.gameId } : {}),
             ...(input?.ignoreLease !== undefined ? { ignoreLease: input.ignoreLease } : {}),

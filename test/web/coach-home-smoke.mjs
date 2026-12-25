@@ -61,8 +61,8 @@ try {
     assert.equal(await p.$eval(".cs", (e) => e.lastElementChild.lastElementChild.className), "cs-tracks");
     const lead = await p.$eval(".cs-lead", (e) => e.innerText);
     // Confirmed evidence leads, and pieces lost for free come before the drawn win.
-    assert.match(lead, /Goal: Keep your pieces/);
-    assert.match(lead, /1 mistake in your games/);
+    assert.match(lead, /in your games.* · Keep your pieces/);
+    assert.match(lead, /1 mistake like this in your games/);
     // The test never shows the answer on the home.
     assert.doesNotMatch(lead, /Qe8|Kf6/);
     // Why this lesson, from evidence only.
@@ -75,22 +75,22 @@ try {
     // The lead's goal first, then by mistakes: 2 tactics, 1 stalemate, 1 unconfirmed endgame miss. London is for later, folded away.
     assert.deepEqual(
       goals.map((g) => g.id),
-      ["convert", "finish", "endgame", "london"],
+      ["convert", "finish", "endgame", "wing"],
     );
     assert.match(goals[0].text, /2 mistakes/);
     assert.match(goals[1].text, /1 mistake/);
     assert.match(goals[2].text, /1 missed chance/);
     assert.doesNotMatch(goals[2].text, /mistake/);
-    const london = goals.find((g) => g.id === "london");
+    const london = goals.find((g) => g.id === "wing");
     assert.ok(london, "London goal kept");
     assert.equal(await p.$eval(".cs-later", node => node.open), false);
-    assert.ok(await p.$('.cs-later .cs-goal[data-goal="london"]'));
+    assert.ok(await p.$('.cs-later .cs-goal[data-goal="wing"]'));
     assert.doesNotMatch(london.text, /miss/i, "an example is not a miss: " + london.text);
     assert.match(london.text, /1 position/);
     // A goal that does not lead offers its own position from the games.
     assert.ok(await p.$('.cs-goal[data-goal="finish"] [data-act="goal-games"]'));
     // Guided study for each goal, one tap away.
-    assert.ok(await p.$('.cs-goal[data-goal="london"] [data-guide]'), "London study reachable");
+    assert.ok(await p.$('.cs-goal[data-goal="wing"] [data-guide]'), "London study reachable");
     assert.ok(await p.$('.cs-goal[data-goal="finish"] [data-guide]'), "Finishing study reachable");
     // Layout: no horizontal scroll, lead action above the fold, touch targets large enough.
     const g = await p.evaluate(() => {

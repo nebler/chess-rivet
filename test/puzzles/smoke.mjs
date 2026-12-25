@@ -76,7 +76,7 @@ try {
   assert.match(await page.$eval(".line-prompt h2", (node) => node.textContent), /^You win/, "it ends with what was won, also without an engine");
   assert(await noOverflow());
   await button("See today’s result").click();
-  await page.waitForFunction(() => document.querySelector(".puzzle-finish h2")?.textContent === "Done for today");
+  await page.waitForFunction(() => document.querySelector(".puzzle-finish h2")?.textContent === "Puzzles done");
   assert.equal(await page.$eval(".puzzle-score", (node) => node.textContent), "You solved 1 of 1 without help.");
   await page.screenshot({ path: join(output, "finish-390.png"), fullPage: true });
   await page.reload();

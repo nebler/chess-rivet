@@ -170,7 +170,10 @@ function describe(loss: Loss, whose: string): Reason {
   if (!take.captured) return { kind: "promotes", target, by, at, end, gain, text: `${Mine} pawn reaches ${take.to} and becomes a ${NAME[take.promotion!]}.` };
   const victim = NAME[take.captured], taker = `${mine} ${NAME[take.piece]}`;
   const You = whose === "your" ? "You" : "They";
-  const price = end === at + 1 ? ` ${You} only get a ${NAME[take.promotion ? "p" : moves[end]!.captured!]} for it.`
+  // What they take next, somewhere else and for good, is paid for it all the same.
+  const next = at && end === at ? moves[at + 1] : undefined, paid = next?.captured && VALUE[next.captured] >= 3 && VALUE[next.captured] < VALUE[take.captured] &&
+    moves[at + 2]?.to !== next.to && captureExchange(new Chess(next.before), next) >= 100 * VALUE[next.captured] ? next.captured : undefined;
+  const price = end === at + 1 || paid ? ` ${You} only get a ${NAME[paid ?? (take.promotion ? "p" : moves[end]!.captured!)]} for it.`
     : pawnDown(loss) ? ` After the trade ${whose === "your" ? "you are" : "they are"} a pawn down.` : "";
   if (at === 0) return { kind: "taken", target, by, at, end, gain, text: `${Mine} ${NAME[take.piece]} takes ${whose} ${victim} on ${target}.${price}` };
   const threatened = hits(first), board = new Chess(first.after), stood = origin(moves, at);
@@ -241,9 +244,17 @@ function traded({ at, moves }: Loss): boolean {
 /** The attacked piece got away first and was given up for something later: the attack did not win it. */
 const givenUp = (loss: Loss): boolean => traded(loss) && loss.moves[loss.at - 1]!.to === victimSquare(loss.moves[loss.at]!);
 
+/** The piece went to where it is taken by itself, with other moves to choose from: given up, not won by the first move. */
+function walkedIn({ at, moves }: Loss): boolean {
+  const own = moves[at - 1], before = moves[at - 2];
+  return !!own && !!before && own.to === victimSquare(moves[at]!) && own.to !== before.to && new Chess(before.after).moves().length > 3;
+}
+
 /** The piece that falls, and what the move did to it. Null for a pawn that only the engine sees falling. */
 function lost(played: Move, loss: Loss, whose: string): Reason | null {
   const reason = describe(loss, whose), take = loss.moves[loss.at]!;
+  // A pawn that can be taken back is a trade.
+  if (reason.kind === "taken" && take.captured === "p" && captureExchange(new Chess(take.before), take) < 100) return null;
   if (reason.kind !== "later" && reason.kind !== "attack") return cause(played, reason, take, whose);
   // It could be taken straight away, and the line only plays a check or another capture first. That it stood there is the lesson.
   const board = new Chess(played.after), prey = board.get(reason.target);
@@ -252,7 +263,7 @@ function lost(played: Move, loss: Loss, whose: string): Reason | null {
     .sort((a, b) => Number(b.from === take.from) - Number(a.from === take.from))[0];
   if (ready) return cause(played, { ...reason, kind: "taken", by: ready.from }, ready, whose);
   if (reason.kind === "later" && take.captured === "p" && !visible(loss.moves[0]!, take)) return null;
-  return reason.kind === "later" && traded(loss) || reason.kind === "attack" && !reason.trapped && givenUp(loss) ? null : reason;
+  return reason.kind === "later" && (traded(loss) || walkedIn(loss)) || reason.kind === "attack" && !reason.trapped && givenUp(loss) ? null : reason;
 }
 
 /** A reply that takes nothing worth naming, but threatens checkmate on the next move. */
@@ -419,7 +430,9 @@ export function costOf(fenBefore: string, san: string, replyLine: readonly strin
   if (first && mate) {
     const mine = whose === "your" ? "their" : "your", take = loss?.moves[loss.at];
     const move = does(first, mine);
-    const threat = `${move[0]!.toUpperCase()}${move.slice(1)} and ${move.endsWith(" castle") ? "threaten" : "threatens"} checkmate on ${mate.to}.`;
+    const Move = move[0]!.toUpperCase() + move.slice(1), piece = new Chess(first.after).get(mate.from)?.type;
+    const threat = mate.from !== first.to && piece ? `${Move}, and ${mine} ${NAME[piece]} threatens checkmate on ${mate.to}.`
+      : `${Move} and ${move.endsWith(" castle") ? "threaten" : "threatens"} checkmate on ${mate.to}.`;
     if (!reason) return { kind: "mate-threat", mate, target: mate.to, by: mate.from, at: 0, end: 0, gain: 0, text: threat };
     return { ...reason, mate, text: take?.captured && take.captured !== "p" ? `${threat} Stopping it costs ${whose} ${NAME[take.captured]}.` : threat };
   }
@@ -459,10 +472,12 @@ export function missedBy(fenBefore: string, san: string, bestLine: readonly stri
   // They took that piece too, only with another one: the piece is not what was missed.
   const played = new Chess(fenBefore).move(san);
   if (gain.at === 0 && played.captured && victimSquare(played) === victimSquare(take)) return null;
+  // A pawn they take back is a trade.
+  if (gain.at === 0 && take.captured === "p" && captureExchange(new Chess(take.before), take) < 100) return null;
   const reason = describe(gain, whose);
   // Three moves deep without a threat on the way is an engine line, not something you could have seen.
   if (reason.kind === "attack" && !reason.trapped && givenUp(gain)) return null;
-  if (reason.kind === "later" && (gain.at > 2 || take.captured === "p" && !visible(first, take))) return null;
+  if (reason.kind === "later" && (gain.at > 2 || walkedIn(gain) || take.captured === "p" && !visible(first, take))) return null;
   if (gain.at) {
     const text = reason.kind === "later" ? reason.text.replace(/^\w+ win/, `${You} could win`)
       : reason.kind === "promotes" ? `${You} could get a new ${NAME[take.promotion!]}: first ${does(first, mine)}.`

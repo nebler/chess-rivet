@@ -51,7 +51,7 @@ try {
   await page.waitForSelector(".an-actions .study-action button");
   await page.click(".an-actions .study-action button");
   await page.waitForSelector(".study-nav a");
-  assert.equal(new URL(await page.$eval(".study-nav a", a => a.href)).pathname, "/analysis");
+  assert.equal(new URL(await page.$eval(".study-nav a", a => a.href)).pathname, "/games");
   await move("f6","g8");
   await page.waitForSelector(".match-result");
   assert.match(await page.$eval(".match-result", el => el.textContent), /Same position three times.*½–½/);

@@ -1,4 +1,5 @@
-import { cause, lessonLink, mistakeLabel, noTurningPoints, vocab } from "../../vocab.ts";
+import { gameUrl } from "../../games/routes.ts";
+import { cause, mistakeLabel, noTurningPoints, vocab } from "../../vocab.ts";
 import { Chess, type Square } from "chess.js";
 import { costOf } from "../../../domain/reason.ts";
 import type { Story, StoryKind } from "../../../server/analysis/story.ts";
@@ -85,7 +86,7 @@ function mini(loss: StreakLoss, d: Decisive, story: Story | null | undefined, op
   const { el: board, evaluate } = boardFrame(card, { evaluation: loss.color });
   evaluate(story && story.cost.at > 0 ? null : fen === d.fen ? d.before : d.after);
 
-  card.setAttribute("aria-label", `${title}, against ${loss.opponent} on ${day(loss.playedAt)}. Open the lesson.`);
+  card.setAttribute("aria-label", `${title}, against ${loss.opponent} on ${day(loss.playedAt)}. See the game.`);
   card.addEventListener("click", open);
   return board;
 }
@@ -167,10 +168,11 @@ export const view: AnalysisView<Pick<AnalysisContext, "open" | "api">> = {
       }
       const head = node("h2", "an-head", summaryTitle());
 
-      const replayMove = ({ loss, d, hash }: (typeof found)[number]) =>
-        ctx.open(loss.gameId, "moment", { ply: d.ply, hash });
-      const summary = node("div", "an-streak-summary");
-      summary.append(head, node("p", "an-note", sample));
+      // The review shows the same mistake with the whole game around it.
+      const replayMove = ({ loss, d }: (typeof found)[number]) => location.assign(gameUrl(loss.gameId, d.ply));
+      const summary = node("div", "an-streak-summary"), back = node("a", "review-link an-back", "← Games");
+      back.href = "/games";
+      summary.append(back, head, node("p", "an-note", sample));
       const active = document.activeElement;
       const focus = active && root.contains(active) ? [...root.querySelectorAll("button, a, summary")].findIndex(x => x === active) : -1;
       root.replaceChildren(summary);
@@ -196,7 +198,7 @@ export const view: AnalysisView<Pick<AnalysisContext, "open" | "api">> = {
           return button;
         };
         if (ordered.length > 1) controls.append(arrow(-1, "← Previous"), node("span", "an-note", `${index + 1} of ${ordered.length}`), arrow(1, "Next →"));
-        const replay = node("button", story?.practiceId ? "control" : "button-primary", lessonLink(d.moveNumber));
+        const replay = node("button", story?.practiceId ? "control" : "button-primary", "See the game");
         replay.onclick = () => replayMove(current);
         const move = node("h3", "", `You played ${d.san}`);
         const target = story?.focus.target;

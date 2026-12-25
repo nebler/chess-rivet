@@ -1,0 +1,93 @@
+/* === Any opening: its name and what comes next beside the board, the lines ahead below. === */
+.op-own { display: grid; gap: var(--space-7); min-width: 0; }
+.op-own:empty { display: none; }
+.op-find { font-size: var(--t-ui); margin-right: var(--space-4); }
+.op-own > .op-find { display: none; }
+@media (max-width: 760px) {
+  .op-filter .op-find { display: none; }
+  .op-own > .op-find { display: block; margin: calc(-1 * var(--space-4)) 0 0; }
+  .lib[data-start] .lib-role > span { display: none; }
+}
+.op-own:has(> .op-note:only-child) { padding-top: var(--space-3); }
+.lib-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-7); min-width: 0; scroll-margin-top: var(--space-4); }
+.op-own:not(:has(> .op-note:only-child)) + .lib-page { padding-top: var(--space-6); border-top: 1px solid var(--rule); }
+.lib-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); width: 100%; }
+.lib-role { display: flex; align-items: center; gap: var(--space-3); margin-left: auto; color: var(--ink-2); font-size: var(--t-small); }
+/* Nothing to go back to yet: the choice of side stands beside the title. */
+.lib[data-start] > header { position: relative; }
+.lib[data-start] .lib-top { position: absolute; top: var(--space-1); right: 0; width: auto; }
+.lib[data-start] h2 { display: flex; align-items: center; min-height: var(--control-h); }
+.lib-line { font-size: var(--t-head); line-height: 1.2; letter-spacing: -.02em; text-wrap: balance; }
+.lib-about { font-size: var(--t-body); line-height: 1.4; text-wrap: pretty; }
+.lib-records { display: grid; width: 100%; margin-top: var(--space-2); }
+#app .lib-record { display: grid; gap: 2px; padding-block: var(--space-3); border-top: 1px solid var(--hair); color: var(--ink); text-decoration: none; }
+.lib-record > span { color: var(--ink-2); }
+.lib .an-evaluated { filter: drop-shadow(0 6px 10px color-mix(in srgb, var(--shade) 13%, transparent)); }
+.lib .op-strip [data-later] { color: var(--ink-3); opacity: .75; }
+
+/* What comes next. The same arrows as on the board. */
+.lib-panel { display: grid; gap: var(--space-1); padding-top: var(--space-4); }
+.lib-panel h3 { font-size: var(--t-body); letter-spacing: -.015em; }
+.lib-guess { color: var(--panel-ink-2); font-size: var(--t-small); }
+.lib-level { min-height: 32px; padding: 0 2px; border: 0; border-radius: 0; background: linear-gradient(var(--ink-3), var(--ink-3)) 0 calc(50% + 10px) / 100% 1px no-repeat; color: var(--panel-ink); font: inherit; cursor: pointer; }
+.lib-level option { color: var(--ink); background: var(--page); }
+.lib-moves { display: grid; margin: var(--space-1) calc(-1 * var(--space-3)) 0; }
+.lib-move {
+  display: grid; grid-template-columns: 26px minmax(3.2em, auto) minmax(0, 1fr) 112px; align-items: center; gap: var(--space-3);
+  min-height: 48px; padding: 0 var(--space-3); border: 0; border-top: 1px solid var(--panel-rule); background: none; color: var(--panel-ink); font: inherit; text-align: left; cursor: pointer;
+}
+#app .lib-move { font-size: var(--t-ui); font-weight: var(--w-regular); box-shadow: none; border-radius: 0; }
+.lib-move:first-child { border-top: 0; }
+.lib-move b { font-size: var(--t-body); letter-spacing: -.015em; }
+.lib-to { min-width: 0; color: var(--panel-ink-2); line-height: 1.25; overflow-wrap: anywhere; }
+.lib-to em { margin-right: var(--space-2); font-style: normal; font-weight: var(--w-bold); color: var(--good); }
+.lib-to em[data-kind=bad] { color: var(--mistake-on-panel); }
+.lib-to em[data-kind=missed] { color: inherit; }
+.lib-often { display: grid; grid-template-columns: 44px 1fr; align-items: center; gap: var(--space-2); color: var(--panel-ink-2); font-size: var(--t-small); white-space: nowrap; }
+.lib-often:not(:has(i))::before { content: ""; }
+.lib-often i { height: 6px; background: linear-gradient(var(--ink-3), var(--ink-3)) 0 0 / calc(100% * var(--share)) 100% no-repeat, var(--panel-rule); border-radius: 1px; }
+.lib-demo { justify-self: start; margin-top: var(--space-2); }
+.lib-wait { padding-block: var(--space-2); }
+@media (prefers-reduced-motion: no-preference) { .lib-panel > .lib-wait { animation-delay: 300ms; } }
+.lib[data-playing] .lib-moves { opacity: .45; pointer-events: none; }
+
+/* Names: two columns to run an eye down, pale moves after the ones that need them. */
+.lib-index { display: grid; gap: var(--space-5); margin-top: var(--space-5); }
+.lib-index h3, .lib-list h3 { font-size: var(--t-body); letter-spacing: -.015em; border-bottom: 1px solid var(--rule); }
+.lib-index h3 { display: flex; align-items: end; min-height: 36px; padding-bottom: var(--space-1); }
+#app .lib-first { text-decoration-color: var(--ink-3); text-decoration-thickness: 1px; text-underline-offset: .22em; padding-block: 6px; margin-block: -6px; }
+.lib-names { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-5); }
+.lib-list .lib-names { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: var(--space-6); }
+.lib-list h3 { padding-bottom: var(--space-2); font-size: var(--t-head); letter-spacing: -.025em; }
+#app .lib-name:not(.lib-first) { display: flex; flex-wrap: wrap; align-content: center; align-items: baseline; gap: 0 var(--space-2); min-width: 0; min-height: 40px; padding-block: 5px; border-bottom: 1px solid var(--hair); color: var(--ink); line-height: 1.25; text-decoration: none; }
+.lib-name span { min-width: 0; overflow-wrap: anywhere; }
+.lib-name small { color: var(--ink-3); font-size: var(--t-small); font-variant-numeric: tabular-nums; }
+.lib-list .lib-name small:not(.lib-count, [data-kind]) { flex: 1 0 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-list .lib-count { order: -1; margin-left: auto; }
+.lib-list .lib-name > span { order: -2; }
+.lib-list .lib-name small[data-kind] { order: -2; }
+.lib-name small[data-kind=risky] { color: var(--mistake); }
+#app .lib-list .lib-name { min-height: 56px; }
+#app .lib-more { justify-self: start; }
+.lib-below { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-7); }
+.lib-below:empty { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  #app .lib-name:hover span { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+  .lib-move:hover { background: color-mix(in srgb, var(--panel-ink) 6%, transparent); }
+}
+@media (min-width: 861px) {
+  /* The list is longer than the board: names are pointed at while the board stays in view. */
+  .lib > :nth-child(2) { position: sticky; top: var(--space-3); align-self: start; }
+}
+@media (pointer: coarse) { #app .lib-name { min-height: var(--control-h); } .lib-level { min-height: var(--control-h); } }
+@media (max-width: 860px) {
+  .lib-page { gap: var(--space-6); }
+  .lib > header { gap: var(--space-1); }
+  .lib-line { font-size: var(--t-body); font-weight: var(--w-medium); }
+  .lib-about { font-size: var(--t-ui); }
+  .lib-list .lib-names { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-5); }
+  .lib-names { column-gap: var(--space-4); }
+  .lib-move { grid-template-columns: 26px minmax(3em, auto) minmax(0, 1fr) 84px; gap: var(--space-2); }
+  .lib-often { grid-template-columns: 28px 1fr; }
+}
+@media (max-width: 560px) { .lib-list .lib-names { grid-template-columns: minmax(0, 1fr); } }

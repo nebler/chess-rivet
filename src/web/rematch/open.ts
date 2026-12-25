@@ -4,6 +4,7 @@ import type { Credentials } from "../games/api.ts";
 import { watchPlan, type PlanPreview } from "../nemesis.ts";
 import { errorState } from "../ui/state.ts";
 import { rematchApp } from "./App.ts";
+import { badOpening, readOpening } from "./opening.ts";
 import { openStudy } from "./studies.ts";
 
 /** Nemesis: one practice game against your own weak spots. */
@@ -18,6 +19,14 @@ export function openRematch(mount: HTMLElement, credentials: Credentials) {
     }).catch(error => {
       mount.replaceChildren(errorState(error));
     });
+    return;
+  }
+  if (query.has("opening")) {
+    const chosen = readOpening(query);
+    if (!chosen) return mount.replaceChildren(badOpening());
+    const game = document.createElement("div");
+    mount.replaceChildren(game);
+    Layer.launch(BrowserHost.mount(rematchApp(credentials, preview, undefined, chosen), {}, game)).pipe(Effect.runFork);
     return;
   }
   const game = document.createElement("div");

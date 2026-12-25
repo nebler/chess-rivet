@@ -1,7 +1,7 @@
 import { Chess } from "chess.js";
 import { expect, it } from "vitest";
-import { gamePractice, isReady, readyPositions, type PracticeCache } from "../../src/actors/bank/practice.ts";
-import { hasPoint, isTrainableMoment, playedMovePasses, wasWinning } from "../../src/puzzles/eligibility.ts";
+import { gamePractice, isReady, practiceIndex, readyPositions, seenBy, type PracticeCache } from "../../src/actors/bank/practice.ts";
+import { hasPoint, isPlain, isTrainableMoment, playedMovePasses, teaches, wasWinning } from "../../src/puzzles/eligibility.ts";
 import { DrillStore } from "../../src/actors/bank/drills.ts";
 import { migrateBankSchema } from "../../src/actors/bank/schema.ts";
 import { BankStore } from "../../src/actors/bank/store.ts";
@@ -254,7 +254,9 @@ it("reports cold index progress but never returns partial queue counts", async (
     const saved: number[] = [];
     const plan = () => todayPlan(sql, sql, { playerId: "owner", profileId: "first", selection: "blitz", since: 0, now }, disk);
     expect(await plan()).toEqual({ pending: true, checked: 3, total: 5 });
-    expect(await plan()).toMatchObject({ pending: false, ownPractice: { waiting: 1 } });
+    expect(await plan()).toMatchObject({ pending: false, ownPractice: { waiting: 1 },
+      // The browser makes the warm-up from the moves, and leaves out the board that waits in practice.
+      warm: { games: Array.from({ length: 5 }, () => ({ color: "white" })), avoid: [new Chess().fen().split(" ").slice(0, 4).join(" ")] } });
     await plan();
     // The first slice and the whole list. In between at most every two seconds, because the file holds every game.
     expect(saved).toEqual([3, 5]);
@@ -273,6 +275,20 @@ it("tells a mistake the board can explain from one that is only a number", () =>
   // A lost knight can be shown, but there was nothing to win against the clock.
   const lost = moment("4k3/8/8/3p4/8/2N5/8/4K3 w - - 0 1", "Ne4", ["Ke2"], ["dxe4"]);
   expect([hasPoint(lost), wasWinning(lost)]).toEqual([true, false]);
+  expect([quiet, missed, lost].map(isPlain)).toEqual([false, true, true]);
+});
+
+it("gives a strong player the hard mistakes and keeps the plain ones for last", () => {
+  // Only where the game was open and the move changed it, and never for a beginner.
+  expect([0, 1, 2, 3].map(level => teaches(true, 60, 20, level as never))).toEqual([false, false, true, true]);
+  expect([teaches(true, 60, 5, 3), teaches(true, 10, 20, 3), teaches(false, 60, 5, 0)]).toEqual([false, false, true]);
+  const items = [
+    { fen: "plain", clear: true, plain: true, hard: false, deep: false }, { fen: "deep", clear: false, plain: false, hard: true, deep: true },
+    { fen: "number", clear: false, plain: false, hard: true, deep: false }, { fen: "lesson", clear: true, plain: false, hard: false, deep: false },
+  ].map(item => ({ ...item, momentId: item.fen })) as never;
+  expect(seenBy(items, 1)).toBe(items);
+  expect(seenBy(items, 2).map(({ clear, hard }) => [clear, hard])).toEqual([[false, false], [true, false], [false, true], [true, false]]);
+  expect(seenBy(items, 2)).toBe(seenBy(items, 3));
 });
 
 it("brings a miss back the next morning, but not the same evening", () => {
@@ -335,9 +351,28 @@ it("does not bring the same loss back as the lesson every day", async () => {
     const input = { assignmentId: assignment!.id, attemptId: "solve", move: "e2e4", square: null };
     await drills.submit(input, () => now, position => judgeMove(position, input, {
       defaultProfileFingerprint: "recorded", evaluate: async () => { throw Error("Stored solution"); } }));
-    // Still today: its replay stays open. All games start from one board, so tomorrow none is a lesson.
-    expect(await lesson(now + 60_000)).toBe("h4");
+    // All games start from one board, so none is new. It is a lesson again only when it is due and nothing new is left.
+    expect(await lesson(now + 60_000)).toBeUndefined();
     expect(await lesson(now + DAY)).toBeUndefined();
     expect(await lesson(now + 3 * DAY)).toBe("h4");
   } finally { await sql.close(); }
+});
+
+it("reads the newest 200 games of a kind, and an older one only when it was practised", async () => {
+  const { sql, review } = await fixture();
+  try {
+    await review("first");
+    const copy = async (table: string, i: number) => {
+      const [row] = await sql.execute(`SELECT * FROM ${table} WHERE game_id=?`, game.gameId);
+      const next = { ...row, game_id: "rematch:newer" + i, ...(table === "games" && { external_id: "newer" + i, played_at: game.playedAt + i }) } as Record<string, unknown>;
+      const names = Object.keys(next);
+      await sql.execute(`INSERT INTO ${table} (${names}) VALUES (${names.map(() => "?")})`, ...Object.values(next));
+    };
+    for (let i = 1; i <= 200; i++) { await copy("games", i); await copy("reviews", i); }
+    const read = async () => (await practiceIndex(sql, {}, "owner", "first"))!.reviewed.map(one => one.gameId);
+    expect(await read()).toHaveLength(200);
+    expect(await read()).not.toContain(game.gameId);
+    await sql.execute("INSERT INTO drills (moment_id, revision_id, due_at, generation) VALUES (?, 'abc123:first', 1, 1)", id);
+    expect(await read()).toHaveLength(201);
+  } finally { sql.close(); }
 });

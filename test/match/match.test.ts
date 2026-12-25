@@ -74,10 +74,51 @@ it("starts a Black owner's game and imports resignation without a read or a reco
   await match.start({ playerId, ownerColor: "black" });
   await harness.waitForEvent(event => event.seed === "resign-thinking:0", 1_500, "first bot move");
   expect(await match.resign({ matchId })).toMatchObject({ status: "resigned", history: [] });
+  // With a move of your own it is a game, also when Nemesis is still thinking.
+  const second = client.match.getOrCreate(["resign-thinking-2"]);
+  await second.start({ playerId, ownerColor: "white" });
+  await second.move({ matchId: "resign-thinking-2", ply: 0, uci: "e2e4", clientMoveId: "own" });
+  await harness.waitForEvent(event => event.seed === "resign-thinking-2:1", 1_500, "bot move");
+  expect(await second.resign({ matchId: "resign-thinking-2" })).toMatchObject({ status: "resigned" });
   const bank = client.mistakeBank.get([playerId]);
   await expect.poll(async () => (await bank.listGames()).games.map(game => game.gameId),
-    { timeout: 1_500 }).toEqual(["rematch:resign-thinking"]);
-}, 15_000);
+    { timeout: 1_500 }).toEqual(["rematch:resign-thinking-2"]);
+  // Without one there is nothing to learn from.
+  expect((await match.get({ matchId })).importStatus).toEqual({ state: "imported" });
+}, 20_000);
+
+it("starts from a chosen opening, keeps it, and saves the game with the moves that were set up", async () => {
+  const matchId = "opening";
+  const playerId = "opening-owner";
+  const match = client.match.getOrCreate([matchId]);
+  const opening = ["d2d4", "e7e5", "d4e5", "b8c6"];
+  const started = await match.start({ playerId, ownerColor: "white", opening });
+  expect(started).toMatchObject({ status: "ongoing", botThinking: false, opening: { moves: opening, name: expect.stringContaining("Englund") } });
+  expect(started.history.map(({ uci, by }) => [uci, by])).toEqual([["d2d4", "owner"], ["e7e5", "bot"], ["d4e5", "owner"], ["b8c6", "bot"]]);
+  await match.move({ matchId, ply: 4, uci: "g1f3", clientMoveId: "own" });
+  await expect.poll(async () => (await match.get({ matchId })).history.length, { timeout: 8_000 }).toBe(6);
+  await match.resign({ matchId });
+  const games = async (id: string) => (await client.mistakeBank.getOrCreate([id]).listGames()).games;
+  await expect.poll(async () => (await games(playerId)).length, { timeout: 8_000 }).toBe(1);
+  expect((await games(playerId))[0]!.pgn).toMatch(/\[OpeningPlies "4"\][\s\S]*1\. d4 e5 2\. dxe5 Nc6 3\. Nf3/);
+
+  // Nemesis to move after the opening: it answers on its own. Given up before a move of your own, nothing is saved.
+  const black = client.match.getOrCreate(["opening-black"]);
+  await black.start({ playerId: "opening-black-owner", ownerColor: "black", opening: ["e2e4", "c7c5"] });
+  await expect.poll(async () => (await black.get({ matchId: "opening-black" })).history.length, { timeout: 8_000 }).toBe(3);
+  await black.resign({ matchId: "opening-black" });
+  await expect.poll(async () => (await black.get({ matchId: "opening-black" })).importStatus?.state, { timeout: 8_000 }).toBe("imported");
+  expect(await games("opening-black-owner")).toEqual([]);
+
+  for (const [i, bad] of [["e2e5"], ["e2e4", "e2e4"], ["nonsense"], []].entries()) {
+    await expect(client.match.getOrCreate(["opening-bad-" + i]).start({ playerId, ownerColor: "white", opening: bad }))
+      .rejects.toThrow("can’t be played");
+  }
+  // This one is named after its mate, so the player gets to give it.
+  const mate = ["f2f3", "e7e5", "g2g4", "d8h4"], fool = client.match.getOrCreate(["opening-mate"]);
+  expect(await fool.start({ playerId, ownerColor: "black", opening: mate }))
+    .toMatchObject({ status: "ongoing", botThinking: false, opening: { moves: mate.slice(0, 3), name: "Barnes Opening: Fool's Mate" } });
+}, 40_000);
 
 it("backs off failed bot turns across reads and recovery calls, then replies autonomously", async () => {
   const matchId = "retry";
@@ -254,6 +295,7 @@ it("stops importing an invalid game without exposing bank errors", async () => {
   const matchId = "import-invalid";
   const match = client.match.getOrCreate([matchId]);
   await match.start({ playerId: "invalid-owner", ownerColor: "white" });
+  await match.move({ matchId, ply: 0, uci: "e2e4", clientMoveId: "own" });
   await match.resign({ matchId });
   await match.recover();
   expect((await match.get({ matchId })).importStatus).toEqual({ state: "failed" });
@@ -291,6 +333,7 @@ it("backs off imports and publishes exactly once after a restart without client 
   const match = client.match.getOrCreate([matchId]);
   const attempts = () => harness.events.filter(event => event.event === "importAttempt" && event.id === matchId);
   await match.start({ playerId, ownerColor: "white" });
+  await match.move({ matchId, ply: 0, uci: "e2e4", clientMoveId: "own" });
   expect((await match.resign({ matchId })).importStatus).toEqual({ state: "pending" });
   let deadline = 0;
   for (const failures of [1, 2]) {

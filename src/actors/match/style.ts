@@ -50,6 +50,11 @@ export function matchPlan(input: PinnedStyle, ownerColor: Color, move?: {
   history: readonly string[];
   uci: string;
 }): NonNullable<MatchState["plan"]> | null {
+  const prepared = !move && (input.style.openingTargets ?? []).filter(line => line.prepared && line.color === ownerColor);
+  if (prepared && prepared.length) {
+    // One game can hold several of these mistakes, so there is no honest number of games to show.
+    return { id: "opening", behavior: prepared[0]!.behavior, source: "commit" };
+  }
   const targets = input.style.targetPatterns ?? [];
   const matches = move ? targets.filter(target => targetId(target) === move.planId) : targets;
   const target = matches[0];

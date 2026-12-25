@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { Chess } from "chess.js";
 import puppeteer from "puppeteer-core";
+import { captureExchange } from "../../src/domain/threats.ts";
 import { serveDrillWeb } from "../../src/web/serve.ts";
 
 const output = process.env.TODAY_OUTPUT ?? "/tmp/chess-rivet-today";
@@ -15,14 +16,16 @@ const minute = 60_000, api = "/api/players/fixture";
 const blocks = [{ phase: "play", duration: 10 * minute }, { phase: "wrap", duration: 2 * minute }];
 const session = left => ({ blocks, index: 0, left, paused: false, started: Date.now(), solved: 0, missed: 3, attempted: [],
   warmRight: 0, warmDone: 0, warmMs: 0, matchId: "m1" });
-const warm = [{ start: "4k3/8/3b4/8/8/2N5/8/4K3 b - - 0 7", fen: "4k3/8/8/8/1b6/2N5/8/4K3 w - - 0 8", from: "d6", to: "b4", san: "Bb4", targets: ["c3"] }];
-const plan = { pending: false, player: "fixture", warm, queue: [], lesson: null, cue: "hangingPiece",
+// One game of the player's own. The warm-up finds its boards in it.
+const sans = "d4 d5 c4 e6 Nc3 Nf6 Bg5 Be7 e3 O-O Nf3 Nbd7 Rc1 c6 Bd3 dxc4 Bxc4 Nd5 Bxe7 Qxe7 O-O Nxc3 Rxc3 e5 dxe5 Nxe5 Nxe5 Qxe5 f4 Qe4 Qe2 Bf5 Bd3 Qd5 e4 Qd4+ Kh1 Rfe8 Rc4 Qd7 exf5 Rxe2 Bxe2 Re8 Bf3 Qd2".split(" ");
+const warm = { games: ["white", "black"].map(color => ({ color, sans })), avoid: [], rating: 1300 };
+const plan = { pending: false, selection: "blitz", kinds: ["blitz"], player: "fixture", warm, queue: [], lesson: null, cue: "hangingPiece",
   // The knight on c3 is under attack. Kf2 leaves it there.
   habit: { games: 3, of: 10, example: { gameId: "g", ply: 14, fen: "4k3/8/8/8/1b6/2N5/8/4K3 w - - 0 8", san: "Kf2", line: ["Bxc3"], moveNumber: 8, opponent: "rival", clear: 2 } }, due: 0, active: [],
   recent: { count: 0 }, ownPractice: null };
 let book, match;
 const reset = left => {
-  book = { writer: "fixture", sequence: 1, base: "", value: { days: [], scores: {}, session: session(left) } };
+  book = { writer: "fixture", sequence: 1, base: "", value: { days: [], session: session(left) } };
   const chess = new Chess();
   match = { matchId: "m1", playerId: "fixture", ownerColor: "white", fen: chess.fen(), nemesisCommit: null, plan: null,
     history: [], status: "ongoing", botThinking: false };
@@ -80,6 +83,54 @@ try {
     assert(await page.$(".today-prompt h2"));
     await (await button("Next step")).click();
     await page.waitForFunction(() => location.pathname === "/rematch");
+
+    // The warm-up starts where the rating says, follows the answers, and is remembered with the session.
+    reset(120 * 1000);
+    // Saved before the warm-up had steps.
+    book.value.scores = { 20000: "2.5" };
+    book.value.session.blocks = [{ phase: "warm", duration: 2 * minute }, ...blocks];
+    delete book.value.session.matchId;
+    await page.evaluate(() => localStorage.clear());
+    await page.goto(origin + "/today");
+    // What stands on the board and in the question is all the solver knows.
+    const ask = async () => {
+      await page.waitForSelector(".today-exercise .an-key");
+      const seen = await page.evaluate(() => ({ title: document.querySelector(".today-prompt h2").textContent,
+        line: [...document.querySelectorAll(".today-line li")].map(item => item.textContent), first: document.querySelector(".today-line li")?.dataset.color,
+        pieces: [...document.querySelectorAll(".an-key")].map(key => key.dataset.label.split(" ")).filter(([, color]) => color !== "empty") }));
+      const board = new Chess();
+      board.clear();
+      for (const [square, color, name] of seen.pieces) board.put({ color: color[0], type: name === "knight" ? "n" : name[0] }, square);
+      const end = new Chess(board.fen().split(" ")[0] + " " + seen.first + " - - 0 20");
+      for (const san of seen.line) end.move(san);
+      const won = [...new Set(end.moves({ verbose: true }).filter(m => m.captured && captureExchange(end, m) > 0).map(m => m.to))];
+      return { ...seen, won };
+    };
+    const nothing = () => page.evaluate(() => [...document.querySelectorAll(".today-prompt button")].find(b => b.textContent === "Nothing").click());
+    const answer = square => square ? page.click(`.an-key[data-square="${square}"]`) : nothing();
+    let question = await ask();
+    assert.equal(question.line.length, 1, "1300 starts one move ahead");
+    assert.match(question.title, /^What can (you|they) win after this\?$/);
+    assert(question.won.length < 2, "one answer at most");
+    await shot("warm-up");
+    await answer(question.won[0]);
+    assert.match(await text(".today-prompt h2"), /^Right/);
+    // A right answer goes on by itself, one move further.
+    await page.waitForFunction(() => document.querySelectorAll(".today-line li").length === 2 && document.querySelector(".an-key"));
+    question = await ask();
+    if (question.won.length) await nothing(); else await answer("a1");
+    assert.match(await text(".today-prompt h2"), /^(No, look at|Nothing this time)/);
+    await button("Next");
+    await new Promise(resolve => setTimeout(resolve, 2500));
+    assert.equal(await page.$(".an-key"), null, "a miss stays until it was looked at");
+    assert.equal(book.value.warm.step, 3);
+    assert.equal(book.value.warm.found, true);
+    assert.equal(book.value.warm.seen.length, 2);
+    assert.equal(book.value.session.warmRight + " of " + book.value.session.warmDone, "1 of 2");
+    assert.equal(book.value.scores, undefined);
+
+    // Leaving saves the session, so leave before the next one is set up.
+    await page.goto(origin + "/progress");
     reset(1500);
     await page.evaluate(() => localStorage.clear());
 

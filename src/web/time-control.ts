@@ -1,17 +1,20 @@
 import { storeFor } from "./today/sync.ts";
-import type { TimeControl } from "./today/record.ts";
+import { isTimeControl, type TimeControl } from "./today/record.ts";
 export type { TimeControl };
 
+/** What the player chose, or what they play most if they never chose. Undefined until the first games are in. */
+export function chosenTimeControl(player: string): TimeControl | undefined {
+  return storeFor(player)?.state.selection?.value;
+}
 export function readTimeControl(player: string): TimeControl {
-  return storeFor(player)?.state.selection?.value ?? "blitz";
+  return chosenTimeControl(player) ?? "blitz";
 }
 
 export function saveTimeControl(player: string, value: string) {
-  if (value === "blitz" || value === "rapid") storeFor(player)?.save("selection", value);
+  if (isTimeControl(value) && value !== chosenTimeControl(player)) storeFor(player)?.save("selection", value);
 }
 
 /** Somebody who only plays rapid should not find empty blitz pages. A choice the player made stays. */
 export function suggestTimeControl(player: string, value: TimeControl) {
-  const store = storeFor(player);
-  if (store && !store.state.selection && value !== readTimeControl(player)) store.save("selection", value);
+  if (!chosenTimeControl(player)) saveTimeControl(player, value);
 }

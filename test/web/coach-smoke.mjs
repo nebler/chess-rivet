@@ -361,7 +361,7 @@ try {
     await more();
     await tap('.cs-panel [aria-label^="Emphasize"]');
     assert.ok(await p.$(".an-muted"));
-    await tap(".cs-guide-head button");
+    await tap(".cs-guide-head .cs-back");
     // Second visit, through the recorded game: an explicit reveal plays the lesson move on the board.
     await rook();
     await tap(".cs-panel .cs-actions button:first-child");
@@ -384,7 +384,7 @@ try {
     await tap('.an-pick[data-square="g5"]');
     assert.match(await text(), /Found on try 2[\s\S]*A king can never/);
     await geometry("guard retry proof");
-    await tap(".cs-guide-head button");
+    await tap(".cs-guide-head .cs-back");
     for (const option of ["last", "first"]) {
       await rook();
       await more();
@@ -397,7 +397,7 @@ try {
       await next();
       await next();
       assert.match(await p.$eval(".cs-panel", (el) => el.innerText), /king takes the rook/);
-      await tap(".cs-guide-head button");
+      await tap(".cs-guide-head .cs-back");
       assert.match(await p.$eval(".cs-lessons", (el) => el.innerText), /0 of 1 first choices/);
     }
     await tap(".cs-recap summary");
@@ -411,7 +411,7 @@ try {
     await p.reload();
     await tap(".cs-lessons > .button-primary");
     await tap(".cs-panel .cs-choices button:first-child");
-    await tap(".cs-guide-head button");
+    await tap(".cs-guide-head .cs-back");
     assert.match(await p.$eval(".cs-lessons", (el) => el.textContent), /Memory check · Correct/);
     assert.match(await p.$eval(".cs-lessons", (el) => el.innerText), /0 of 1 first choices/);
     assert.equal(await p.$(".cs-recap"), null);
@@ -434,7 +434,7 @@ try {
     assert.match(await p.$eval(".cs-guide .cs-panel", (el) => el.innerText), /Nxe5/);
     await tap(".cs-guide .cs-panel button");
     await tap(".cs-guide .cs-panel button:last-child");
-    await tap(".cs-guide-head button");
+    await tap(".cs-guide-head .cs-back");
     // Move prediction: a wrong king move is taken back, any of the three catching moves counts.
     await tap('[data-guide="race"]');
     await next();
@@ -467,7 +467,7 @@ try {
     assert.match(raced, /Kf4 works too/);
     await next();
     assert.match(await p.$eval(".cs-meta", (el) => el.innerText), /Kf5/);
-    await tap(".cs-guide-head button");
+    await tap(".cs-guide-head .cs-back");
     // Choice with a reason: the wrong option explains itself and stays crossed out.
     await tap('[data-guide="push"]');
     await next();
@@ -488,7 +488,7 @@ try {
     assert.equal(await p.$eval(wrongChoice, (b) => b.disabled), true);
     await tap(await choiceByLabel("The king can’t step to h7"));
     assert.match(await p.$eval(".cs-panel", (el) => el.innerText), /Found on try 2[\s\S]*must go to f7/);
-    await tap(".cs-guide-head button");
+    await tap(".cs-guide-head .cs-back");
     await tap('[data-guide="entry"]');
     await next();
     for (let i = 0; i < 11; i++) await next();
@@ -506,7 +506,7 @@ try {
       }
     }
     assert.match(await p.$eval(".cs-guide .cs-panel", (el) => el.innerText), /Now you have a queen/);
-    await tap(".cs-guide-head button");
+    await tap(".cs-guide-head .cs-back");
     await tap('[data-guide="back-rank"]');
     await more();
     await tap(".cs-panel .cs-tools button:last-child");
@@ -515,7 +515,7 @@ try {
     await next();
     await next();
     assert.match(await p.$eval(".cs-panel", (el) => el.innerText), /Checkmate · Rxe1#/);
-    await tap(".cs-guide-head button");
+    await tap(".cs-guide-head .cs-back");
     // Guided studies save only that the set position was taught. Nothing is scored.
     assert.ok(rows.size > 0);
     assert.ok([...rows.values()].every((r) => r.mode === "study" && !r.plan && !r.move && !r.steps));
@@ -591,7 +591,7 @@ try {
     await until(() => rows.get("rook-lift").mode === "practice" && rows.get("rook-lift").finish !== null);
     assert.equal(rows.get("rook-lift").hint, true);
     assert.equal(rows.get("rook-lift").move, false);
-    await tap(".cs-top button");
+    await tap(".cs-top .cs-back");
     const unseen = course.length - studied.size;
     assert.match(await p.$eval(".cs-stats", (el) => el.innerText), new RegExp(unseen + " / " + unseen));
     assert.match(
@@ -613,14 +613,14 @@ try {
     await next();
     await play({ from: "f4", to: "g3" });
     assert.match(await p.$eval(".cs-panel h2", (e) => e.textContent), /Bg3/);
-    await tap(".cs-top button");
+    await tap(".cs-top .cs-back");
     await start("race");
     await play({ from: "g5", to: "f5" });
     await next();
     await next();
     await play({ from: "f5", to: "e6" });
     assert.match(await p.$eval(".cs-panel h2", (e) => e.textContent), /Ke6/);
-    await tap(".cs-top button");
+    await tap(".cs-top .cs-back");
     await tap('.cs-lead [data-act="walk"]');
     anchor = null;
     await geometry("spot walk");
@@ -673,7 +673,7 @@ try {
       rows.set(l.id, { id: l.id, mode: "test", plan: true, move: true, finish: null, hint: false, revealed: false, seconds: 5, at: Date.now() });
     await p.evaluate(() => localStorage.clear());
     await p.reload();
-    await p.waitForFunction(() => /Revisit/.test(document.querySelector(".cs-lead .cs-kicker")?.textContent ?? ""));
+    await p.waitForFunction(() => /From your games, again/.test(document.querySelector(".cs-lead .cs-kicker")?.textContent ?? ""));
     await tap('.cs-lead [data-act="test"]');
     assert.match(await p.$eval(".cs-panel .cs-tag", (el) => el.innerText), /First test after a walkthrough/);
     await tap('.an-pick[data-square="h4"]');
@@ -683,7 +683,7 @@ try {
       [rows.get("spot:mate-in-one:a:3").mode, rows.get("spot:mate-in-one:a:3").seen],
       ["test", true],
     );
-    await tap(".cs-guide-head button");
+    await tap(".cs-guide-head .cs-back");
     assert.match(
       await p.$eval(".cs-personal-count", (el) => el.innerText),
       /0\/1 first tries without help · 1 after a walkthrough, not scored/,
@@ -696,7 +696,7 @@ try {
       await p.evaluate(() => ([...document.querySelectorAll(".cs-panel button")].find((b) => b.textContent === "Show answer") ??
         document.querySelector(".cs-panel .button-primary, .cs-panel .cs-choices button")).click());
     await p.waitForFunction(() => /kept on this device and sent on your next visit/.test(document.querySelector(".cs-panel .cs-note")?.innerText ?? ""));
-    await tap(".cs-top button");
+    await tap(".cs-top .cs-back");
     assert.match(await p.$eval(".cs > .cs-note", (e) => e.innerText), /kept on this device/);
     assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     down = false;

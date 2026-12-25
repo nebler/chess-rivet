@@ -123,7 +123,7 @@ export async function openStudy(owner: Credentials, mount: HTMLElement, id: stri
   const line = view.lines[slot];
   if (!line) throw Error("This line hasn’t been started yet.");
   const focus = focuses[slot]!;
-  const back = view.result !== "loss" ? gameUrl(view.gameId, view.ply) : "/analysis?" + new URLSearchParams({ view: "moment", game: view.gameId, ply: String(view.ply), hash: view.pgnHash });
+  const back = gameUrl(view.gameId, view.ply);
   const header = el("nav", link(`← Move ${view.moveNumber} vs ${view.opponent}`, back), link("Compare lines", "#compare"));
   header.className = "study-nav";
   const switcher = el("nav");

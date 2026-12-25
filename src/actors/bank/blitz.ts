@@ -1,11 +1,36 @@
 import type { RawAccess } from "rivetkit/db";
 import { leadInMoves } from "./drills.ts";
-import type { BlitzCandidate, BlitzProfile, BlitzPuzzle } from "../../puzzles/blitz.ts";
+import type { Level } from "../../domain/level.ts";
+import { blitzRound, type BlitzCandidate, type BlitzProfile, type BlitzPuzzle } from "../../puzzles/blitz.ts";
+import { readCatalog } from "../../puzzles/catalog.ts";
 import { eligible } from "../../puzzles/eligible-sql.ts";
-import { wasWinning } from "../../puzzles/eligibility.ts";
+import { isPlain, wasWinning } from "../../puzzles/eligibility.ts";
+import { readSkill, validBlitz } from "../../puzzles/skill.ts";
+
+/** The next round, as hard as all practice so far says. */
+export async function nextBlitz(sql: RawAccess, profileId: string, now: number) {
+  const { points, level } = await readSkill(sql, now);
+  const [profile, catalog] = await Promise.all([blitzProfile(sql, profileId, level), readCatalog()]);
+  return blitzContext(sql, blitzRound(catalog.puzzles, profile, points), profileId);
+}
+
+/** Keep the answers of a round and say whether the next one gets harder or easier. Null when they make no sense. */
+export async function saveBlitz(sql: RawAccess, input: unknown, now: number): Promise<{ change: -1 | 0 | 1 } | null> {
+  if (!validBlitz(input)) return null;
+  const ratings = new Map((await readCatalog()).puzzles.map(p => [p.id, p.rating]));
+  const before = await readSkill(sql, now);
+  for (const [i, { puzzleId, clean }] of input.answers.entries()) {
+    const rating = ratings.get(puzzleId);
+    // One after the other in time, because the order moves the result.
+    if (rating) await sql.execute("INSERT OR IGNORE INTO blitz_answers (id, puzzle_id, rating, clean, at) VALUES (?, ?, ?, ?, ?)",
+      input.round + ":" + puzzleId, puzzleId, rating, Number(clean), now - input.answers.length + i);
+  }
+  const moved = (await readSkill(sql, now)).points - before.points;
+  return { change: moved > 30 ? 1 : moved < -30 ? -1 : 0 };
+}
 
 /** The actor's database is player-scoped. Only use the active review of each current PGN. */
-export async function blitzProfile(sql: RawAccess, profileId: string): Promise<BlitzProfile> {
+export async function blitzProfile(sql: RawAccess, profileId: string, level: Level = 0): Promise<BlitzProfile> {
   const rows = await sql.execute(
     `WITH recent AS (
       SELECT g.game_id, g.pgn_hash, g.time_class, g.color, g.opponent, g.result,
@@ -37,7 +62,8 @@ export async function blitzProfile(sql: RawAccess, profileId: string): Promise<B
     }
     if (group !== "blitz" || !row.trainable) continue;
     if (String(row.fen).split(" ")[1] !== (row.color === "white" ? "w" : "b")) continue;
-    if (!wasWinning({ fen: String(row.fen), playedSan: String(row.played_san), bestSan: String(row.best_san), evidence: JSON.parse(String(row.evidence_json)) })) continue;
+    const mistake = { fen: String(row.fen), playedSan: String(row.played_san), bestSan: String(row.best_san), evidence: JSON.parse(String(row.evidence_json)) };
+    if (!wasWinning(mistake) || level > 1 && isPlain(mistake)) continue;
     own.push({
       outcome: row.result as BlitzCandidate["outcome"],
       gameId: String(row.game_id), pgnHash: String(row.pgn_hash),

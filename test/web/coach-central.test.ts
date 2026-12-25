@@ -110,17 +110,21 @@ it("keeps every generated decision valid, legal and free of unsupported verdicts
   }
 });
 
-it("skips strikes that only hit pawns or simply lose the pushed pawn, and non-London games", () => {
+it("skips strikes that only hit pawns or simply lose the pushed pawn, and other people's pushes", () => {
   // e5 would hit the bishop, but d4 and the bishop both take it for free.
   expect(central("1. d4 d5 2. Bf4 Nf6 3. e3 e6 4. g4 *")).toBeUndefined();
-  // No London set-up: same idea, different opening.
   expect(central("1. e4 d5 2. exd5 Qxd5 3. g4 *")).toBeUndefined();
-  // Black's own games are scanned the same way with colours mirrored, but this one has no London.
+  // Black's own games are scanned the same way with colours mirrored, but here White pushed.
   expect(
     scan({ ...game, color: "black", pgn: "1. d4 d5 2. Bf4 Nc6 3. e3 f6 4. g4 *" }).insights.some(
       (i) => i.concept === "central-break",
     ),
   ).toBe(false);
+});
+
+it("finds it in any opening, not only in the London, and for Black", () => {
+  const black = scan({ ...game, color: "black", pgn: "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 g5 *" }).insights.find((i) => i.concept === "central-break");
+  expect(black?.drill?.decision).toMatchObject({ kind: "move", answers: ["d4"] });
 });
 
 it("counts exchanges and replies on the board, not by template", () => {

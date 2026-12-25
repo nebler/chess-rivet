@@ -1,7 +1,14 @@
+import { validLadder, type Ladder } from "./ladder.ts";
 import { day, minute, names, type Session } from "./clock.ts";
 
-export type TimeControl = "blitz" | "rapid";
-export type Result = Pick<Session, "solved" | "missed" | "warmRight" | "warmDone" | "finishedGame">;
+/** The kinds of games Chess.com has. Each has its own rating, so practice is about one of them at a time. */
+export const TIME_CONTROLS = ["blitz", "rapid", "bullet", "daily"] as const;
+export type TimeControl = typeof TIME_CONTROLS[number];
+export const isTimeControl = (value: unknown): value is TimeControl => TIME_CONTROLS.some(kind => kind === value);
+export type Result = Pick<Session, "solved" | "missed" | "warmRight" | "warmDone" | "finishedGame"> & {
+  /** What the closing screen asked the player to do in the next game. The next start says it again. */
+  habit?: string;
+};
 export interface RecordBook {
   session?: Session;
   /** What the session of `since` came to, for the closing screen. */
@@ -10,7 +17,8 @@ export interface RecordBook {
   /** When it was closed. A late session can end on the next day. */
   ended?: number;
   days: number[];
-  scores: Record<string, string>;
+  /** Where the warm-up goes on. Missing until the first one with steps. */
+  warm?: Ladder;
 }
 
 /** Close the session. One in which nothing was done leaves no trace, so the day is still open. */
@@ -50,11 +58,10 @@ const count = (n: unknown) => Number.isSafeInteger(n) && Number(n) >= 0;
 const time = (n: number) => Number.isFinite(n) && n >= 0 && n <= 30 * minute;
 const id = (v: unknown) => typeof v === "string" && v.length <= 512;
 const validResult = (r: Result) => !!r && [r.solved,r.missed,r.warmRight,r.warmDone].every(count) &&
-  (r.finishedGame === undefined || id(r.finishedGame));
+  [r.finishedGame, r.habit].every(v => v === undefined || id(v));
 export function validBook(book: RecordBook) {
   if (!book || !Array.isArray(book.days) || !book.days.every(count) ||
-      !book.scores || typeof book.scores !== "object" || Array.isArray(book.scores) ||
-      !Object.entries(book.scores).every(([d,v]) => /^\d+$/.test(d) && typeof v === "string" && /^\d+\.\d$/.test(v)) ||
+      (book.warm !== undefined && !validLadder(book.warm)) ||
       ![book.since, book.ended].every(at => at === undefined || count(at)) || (book.last !== undefined && !validResult(book.last))) return false;
   const s = book.session;
   if (s === undefined) return true;
@@ -67,11 +74,11 @@ export function validBook(book: RecordBook) {
     [s.current,s.hinted,s.matchId,s.finishedGame].every(v => v === undefined || id(v)) &&
     (s.study === undefined || (id(s.study) && /^\/rematch\?study=[\w-]+&line=[012]$/.test(s.study))) &&
     (s.lessonDone === undefined || typeof s.lessonDone === "boolean") &&
-    (s.selection === undefined || s.selection === "blitz" || s.selection === "rapid");
+    (s.selection === undefined || isTimeControl(s.selection));
 }
 export function validUpdate(input: TodayState) {
   const change = input.book ?? input.selection;
   return Object.keys(input).length === 1 && !!change && id(change.writer) && /^[\w-]{1,64}$/.test(change.writer) &&
     count(change.sequence) && id(change.base) && (input.book ? validBook(input.book.value)
-      : input.selection?.value === "rapid" || input.selection?.value === "blitz");
+      : isTimeControl(input.selection?.value));
 }

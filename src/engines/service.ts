@@ -44,6 +44,8 @@ export interface EvaluateRequest {
   readonly expectedProfileFingerprint?: string | undefined;
   /** Optional cancellation signal propagated to queue and search waits. */
   readonly signal?: AbortSignal | undefined;
+  /** Goes before everything in its lane that waits without this. */
+  readonly first?: boolean | undefined;
 }
 
 export interface EngineService extends DomainEngineService {
@@ -319,6 +321,7 @@ export class SupervisedEngineService implements EngineService {
       deadlineAt,
       expectedProfileFingerprint: request.expectedProfileFingerprint,
       signal: request.signal,
+      first: request.first,
     });
     if (retry && cacheKey !== null) {
       this.#running.set(cacheKey, search);

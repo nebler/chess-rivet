@@ -1,4 +1,5 @@
 import { Chess, type Color } from "chess.js";
+import { searchable } from "../../engines/position.ts";
 import { analysisEngine, winChance, type Line } from "./engine.ts";
 import type { AnalysisRoute } from "./index.ts";
 import { findingFor, playLine, threatOf, uciMove, type Finding, type LineStep, type Threat } from "./moment-story.ts";
@@ -266,9 +267,9 @@ export const route: AnalysisRoute = async (request) => {
     const uci = typeof body?.uci === "string" ? body.uci : "";
     if (body?.owner !== "white" && body?.owner !== "black") { sendJson(400, { error: "owner required" }); return true; }
     const owner: Color = body.owner === "black" ? "b" : "w";
-    let chess: Chess;
+    const chess = searchable(fen);
+    if (!chess) { sendJson(400, { error: "illegal move" }); return true; }
     try {
-      chess = new Chess(fen);
       if (chess.turn() !== owner || chess.isGameOver()) throw new Error("Not the player's turn");
       chess.move(uciMove(uci));
     } catch { sendJson(400, { error: "illegal move" }); return true; }

@@ -297,10 +297,13 @@ function settled(entry: Pick<Entry, "state" | "waiting">) {
   return entry.state?.state === "done" || entry.state?.state === "error" || (entry.waiting !== undefined && entry.waiting !== "pending");
 }
 
+const played = (side: GameReviewResult["white"]) => Object.values(side.counts).reduce((sum, n) => sum + n, 0);
+/** Under ten moves, usually somebody who left, the accuracy says nothing about how strong anybody is. */
+const SHORT = 20;
 // Fit at read time. A new review changes the sample, never the saved grades.
 function ratingsFor(entries: readonly Pick<Entry, "game" | "state">[]) {
   return gameRatings(entries.flatMap(({ game, state }) => state?.state === "done"
-    ? [{ gameId: game.gameId, timeClass: game.timeClass, white: state.result.white, black: state.result.black }] : []));
+    && played(state.result.white) + played(state.result.black) >= SHORT ? [{ gameId: game.gameId, timeClass: game.timeClass, white: state.result.white, black: state.result.black }] : []));
 }
 
 export function reviewIndex(entries: readonly Pick<Entry, "game" | "state" | "waiting">[]): ReviewIndex {
@@ -327,7 +330,7 @@ export function reviewIndex(entries: readonly Pick<Entry, "game" | "state" | "wa
       gameId, playedAt, opponent, color, result, timeClass, ratingDelta, myRating,
       opponentRating: ratingOf(game.opponentRating), opening: openingOf(game),
       // The same counted set as every other page: mistakes, blunders and missed wins together.
-      accuracy: review?.[color].accuracy ?? null, blunders: review?.summary.blunders ?? null, mistakes: review?.summary.mistakes ?? null,
+      accuracy: review && played(review[color]) ? review[color].accuracy : null, blunders: review?.summary.blunders ?? null, mistakes: review?.summary.mistakes ?? null,
       estimatedRating: null,
       ...(ratings?.estimates.has(gameId) && { gameRating: ratings.estimates.get(gameId)![color] }),
     });

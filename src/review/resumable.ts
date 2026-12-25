@@ -83,6 +83,18 @@ export function extractGamePositions(pgn: string): ExtractedGamePositions {
   return { moves, fens, clocks };
 }
 
+const pasts = new WeakMap<Chess, { at: string; fen: string; history: string[] }>();
+/** Where a game started and its moves. One position is searched many times, and reading a long game back is slow. */
+function pastOf(position: Chess) {
+  const at = position.fen();
+  let past = pasts.get(position);
+  if (past?.at !== at) {
+    const played = position.history({ verbose: true });
+    pasts.set(position, past = { at, fen: played[0]?.before ?? at, history: played.map(moveToUci) });
+  }
+  return past!;
+}
+
 /** Play up to `maxPlies` UCI moves from a FEN and return structured LineSteps. */
 export function playUciLine(
   fen: string,
@@ -509,6 +521,7 @@ export function createResumableReviewRunner(
       deadlineAt,
       freshBudgetMs,
       signal,
+      first: goesFirst,
       now,
       gameId,
       ignoreLease,
@@ -671,12 +684,14 @@ export function createResumableReviewRunner(
             const stepKey = stepKeyForPly(i);
             const fen = fens[i]!;
             if (!existingEvals.has(stepKey)) {
-              const terminal = terminalScore(scanBoard);
+              // A position can come up a third time without anybody claiming the draw. While moves follow it needs a real score.
+              const terminal = moves[i] ? null : terminalScore(scanBoard);
               const evaluation = terminal ? Promise.resolve(terminal) : evaluateWithBudget(engine, {
                 requestKey: `${review.gameId}:${review.pgnHash}:${review.profileId}:${stepKey}`,
                 fen,
                 ...profileOptions,
                 lane: "background",
+                first: goesFirst,
                 searchNodes: scanProfile.nodes,
               }, effectiveDeadlineAt, now, signal);
               pending.push(evaluation.then((result) => {
@@ -788,9 +803,7 @@ export function createResumableReviewRunner(
         existingEvals.clear();
         const pendingProbes = new Map<string, Promise<PositionEvaluation>>();
         const search: Parameters<typeof classifyReviewedGame>[0]["search"] = async (position, nodes, searchMove) => {
-          const played = position.history({ verbose: true });
-          const fen = played[0]?.before ?? position.fen();
-          const history = played.map(moveToUci);
+          const { fen, history } = pastOf(position);
           const hash = createHash("sha256").update(JSON.stringify([fen, history, searchMove, nodes])).digest("hex");
           const stepKey = `rules:${CLASSIFIER_VERSION}:${hash}`;
           const inFlight = pendingProbes.get(stepKey);
@@ -812,6 +825,7 @@ export function createResumableReviewRunner(
               ...(searchMove !== undefined && { searchMove }),
               searchNodes: nodes,
               lane: "background",
+              first: goesFirst,
             }, effectiveDeadlineAt, now, signal);
             const item = { stepKey, fen: position.fen(), eval: evaluation, evaluatedAt: now() };
             newEvals.push(item);

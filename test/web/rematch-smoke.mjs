@@ -132,6 +132,7 @@ function progressFixture(games) {
 const api = `/api/players/${encodeURIComponent(player)}`;
 const matchUrl = origin => origin + api + "/matches";
 const matches = new Map();
+let blitzAnswers;
 const send = (res, code, body) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
 const mock = liveOrigin ? null : createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
@@ -173,6 +174,12 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
     finding: { headline: "A knight fork was possible.", rule: "Check for forks." }, best: step(new Chess(forkFen).move("h2h1q")),
   });
   if (path === "/progress") return send(res, 200, progressFixture(Number(url.searchParams.get("games"))));
+  if (path === "/drills/blitz" && req.method === "POST") {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    blitzAnswers = JSON.parse(Buffer.concat(chunks).toString());
+    return send(res, 200, { change: 1 });
+  }
   if (path === "/drills/blitz") return send(res, 200, Array.from({ length: 10 }, (_, i) => i % 2
     ? { fen: "2r3k1/8/8/8/8/8/5PPP/6K1 b - - 0 1", solution: "c8c1", source: "lichess", rating: 1020,
       ...(i === 9 ? {} : { match: { theme: "fork", games: 3, group: "rapid" } }) }
@@ -189,7 +196,14 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
     const gameId = url.searchParams.get("gameId");
     if (gameId === demoGame.gameId) return send(res, 200, reviewRecord);
     if (gameId?.startsWith("rematch:") && matches.has(gameId.slice("rematch:".length))) {
-      return send(res, 200, await ownerFixture.mistakeBank.get().getReview({ gameId }));
+      const review = await ownerFixture.mistakeBank.get().getReview({ gameId });
+      const { opening } = matches.get(gameId.slice("rematch:".length)).state ?? matches.get(gameId.slice("rematch:".length));
+      if (opening) {
+        const board = new Chess();
+        for (const uci of opening.moves) board.move(uci);
+        review.moments.push({ momentId: "early", ply: opening.moves.length, fen: board.fen(), playedUci: "g1f3", playedSan: "Nf3", bestUci: "b1c3", bestSan: "Nc3", drop: 12 });
+      }
+      return send(res, 200, review);
     }
     return send(res, 404, { error: "Game not found" });
   }
@@ -212,7 +226,14 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
       nemesisCommit: "1234567890", plan: { id: "fork", behavior: behaviors.fork, gamesSeen: 38, source: "commit" }, history: [], status: "ongoing", botThinking: false,
     };
     endIfTerminal(chess, state);
-    if (!input.initialFen && state.ownerColor === "black") {
+    if (input.opening) {
+      state.opening = { moves: input.opening, name: "Sicilian Defense" };
+      for (const uci of input.opening) {
+        const by = (chess.turn() === "w" ? "white" : "black") === state.ownerColor ? "owner" : "bot";
+        state.history.push({ uci, san: chess.move(uci).san, by, at: Date.now() });
+      }
+      state.fen = chess.fen();
+    } else if (!input.initialFen && state.ownerColor === "black") {
       const first = chess.move("e2e4");
       state.fen = chess.fen();
       state.history.push({ uci: first.lan, san: first.san, by: "bot", at: Date.now() });
@@ -274,7 +295,7 @@ const mock = liveOrigin ? null : createServer(async (req, res) => {
     }, 400);
     setTimeout(() => {
       if (state.status !== "ongoing") return;
-      play(state.ownerColor === "white" ? "e7e5" : "g1f3", "bot");
+      play(state.opening ? "b8c6" : state.ownerColor === "white" ? "e7e5" : "g1f3", "bot");
       delete state.botRetry;
       state.botThinking = false;
       for (const listener of listeners) listener.write(snapshot());
@@ -365,7 +386,7 @@ try {
       await screenshot("nemesis-empty");
       await page.goto(origin + "/progress");
       await page.waitForSelector(".progress-intro");
-      assert.match(await page.$eval(".progress-intro", (node) => node.textContent), /Once Chess Sense checks a finished game/);
+      assert.match(await page.$eval(".progress-intro", (node) => node.textContent), /Only rated games count here/);
       await screenshot("progress-empty");
       await openMenu();
       await Promise.all([page.waitForNavigation(), page.click("#switch-account")]);
@@ -390,10 +411,10 @@ try {
     await assertPhoneLayout(".rematch-score .drill-controls", ".rematch-details");
     if (mock) {
       await page.waitForSelector(".plan-v");
-      const exampleBoard = await page.waitForSelector('.board-col a[href*="/analysis"]');
+      const exampleBoard = await page.waitForSelector(".example-source a");
       const exampleUrl = new URL(await exampleBoard.evaluate(a => a.href));
       assert.equal(exampleUrl.searchParams.get("ply"), "0");
-      assert.equal(exampleUrl.searchParams.get("hash"), "fork-revision");
+      assert.equal(exampleUrl.pathname, "/games");
       assert(await page.$('.board-col .board[data-flipped="true"][data-playable="false"]'));
       const reveal = ".board-col .example-caption button";
       await page.waitForSelector(reveal);
@@ -649,9 +670,9 @@ try {
 
     await button("Random").click();
     await status("Your move");
-    const side = await page.$eval(".match-status .drill-meta", (node) => node.textContent);
-    assert.match(side, /You play (black|white)/);
-    assert.equal(await page.$eval(".board", (board) => board.dataset.flipped), String(side.endsWith("black")));
+    const side = await page.$eval(".seat .seat-meta", (node) => node.textContent);
+    assert.match(side, /^plays (Black|White)$/);
+    assert.equal(await page.$eval(".board", (board) => board.dataset.flipped), String(side.endsWith("White")));
 
     // Without a game going on, the old profile address shows the plan for the next one.
     await page.evaluate(() => {
@@ -665,10 +686,11 @@ try {
       assert.equal(await page.$eval(".plan-v", n => n.textContent), planCopy.fork);
       assert.equal(await page.$("iframe"), null);
       const example = await page.$eval(".example-source a", link => ({ url: link.href, text: link.textContent }));
-      const { url } = example;
-      assert.match(example.text, /Move 14$/);
-      assert.equal(new URL(url).searchParams.get("ply"), "0");
-      assert.equal(new URL(url).searchParams.get("hash"), "fork-revision");
+      const url = origin + "/analysis?game=demo&view=moment&ply=0&hash=fork-revision";
+      assert.equal(example.text, "See the game");
+      assert.match(await page.$eval(".example-source", n => n.textContent), /^From your game · Move 14/);
+      assert.equal(new URL(example.url).pathname, "/games");
+      assert.equal(new URL(example.url).searchParams.get("ply"), "0");
       // A plan that can't be loaded is said above the game, which can still start. Trying again brings it back.
       failPlan = true;
       await page.reload();
@@ -692,10 +714,9 @@ try {
       await page.click(meter);
       assert.equal(page.url(), streakUrl);
       await page.click(".an-mini");
-      await page.waitForSelector(".an-beats");
-      assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), {
-        view: "moment", game: "demo", ply: "0", hash: "fork-revision",
-      });
+      await page.waitForSelector(".rv-caption");
+      assert.equal(new URL(page.url()).pathname, "/games");
+      assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), { game: "demo", ply: "0" });
       await page.goto(url);
       await page.waitForSelector(".an-beats");
       const toggleOptions = async () => {
@@ -931,8 +952,8 @@ try {
         await screenshot("small-sample");
         await page.setViewport(viewport);
       }
-      await page.select(".practice-effect select", "endgame");
-      assert.match(await page.$eval(".practice-effect", n => n.textContent), /Play 5 more rated \w+ games and this shows if it happens less since you practiced/);
+      // Practiced, but no game since: there is nothing to compare yet, so it is not offered.
+      assert(!(await page.$$eval(".practice-effect option", all => all.map(o => o.value))).includes("endgame"));
       // Leaving for another group and back keeps the section open and its theme list usable.
       await page.click('[data-section="puzzles"] > summary');
       assert.match(await page.$eval('[data-section="puzzles"]', node => node.textContent), /Fork60 of 80/);
@@ -1141,11 +1162,89 @@ try {
       await page.waitForFunction(() => document.querySelector(".blitz-status h2").textContent.startsWith("Correct"));
       assert.match(await page.$eval(".blitz-progress", n => n.textContent), /8 \/ 10/);
       assert.match(await page.$eval(".blitz-progress .drill-meta", n => n.textContent), /The next round is a bit harder/);
-      const replay = page.waitForRequest(req => req.url().endsWith("/drills/blitz?level=1100"));
+      assert(blitzAnswers, "the round reaches the server, which picks the next one");
+      const replay = page.waitForRequest(req => req.method() === "GET" && req.url().endsWith("/drills/blitz"));
       await page.click(next);
       await replay;
       await page.waitForSelector(".blitz:not([data-state])");
       assert.match(await page.$eval(".blitz-panel .drill-meta", n => n.textContent), /Your best: 8 of 10/);
+    }
+    if (mock) {
+      // A chosen opening beside a normal game that is still being played.
+      const status = text => page.waitForFunction(text => document.querySelector(".match-status .status")?.textContent === text, {}, text);
+      const sans = () => page.$$eval(".rematch-moves li span:not(.drill-meta)", nodes => nodes.map(n => n.textContent).filter(Boolean));
+      const address = "/rematch?opening=e2e4.c7c5&color=white";
+      await page.goto(origin + "/rematch");
+      await button("White").click();
+      await status("Your move");
+      const normal = await page.evaluate(p => localStorage.getItem("chess-rivet:rematch:" + p), player);
+      await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "no-preference" }]);
+      let started = matchesStarted;
+      const post = page.waitForRequest(req => req.method() === "POST" && req.url() === matchUrl(origin));
+      await page.goto(origin + address, { waitUntil: "domcontentloaded" });
+      assert.deepEqual(JSON.parse((await post).postData()), { ownerColor: "white", opening: ["e2e4", "c7c5"] });
+      await status("Setting up…");
+      assert(await page.$('.board[data-playable="false"]'), "the board waits for the opening");
+      await status("Your move");
+      assert.deepEqual(await sans(), ["e4", "c5"]);
+      assert.match(await page.$eval(".match-status", n => n.textContent), /Sicilian Defense/);
+      await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
+      await page.click('[data-square="g1"]');
+      await page.click('[data-square="f3"]');
+      await page.waitForFunction(() => document.querySelector(".rematch-moves").textContent.includes("Nc6"));
+      await screenshot("opening-game");
+      await page.reload();
+      await status("Your move");
+      assert.deepEqual(await sans(), ["e4", "c5", "Nf3", "Nc6"]);
+      await page.goto(origin + "/rematch");
+      await status("Your move");
+      assert.deepEqual(await sans(), [], "the normal game is where it was");
+      assert.equal(await page.evaluate(p => localStorage.getItem("chess-rivet:rematch:" + p), player), normal);
+      await button("Resign").click();
+      await button("Confirm resignation").click();
+      await status("Nemesis won");
+      await page.evaluate(() => sessionStorage.removeItem(Object.keys(sessionStorage).find(k => k.startsWith("chess-rivet:rematch:"))));
+      await page.reload();
+      await page.waitForSelector('a[href^="/rematch?opening="]');
+      await Promise.all([page.waitForNavigation(), page.$eval('a[href^="/rematch?opening="]', a => a.click())]);
+      await status("Your move");
+      assert.deepEqual(await sans(), ["e4", "c5", "Nf3", "Nc6"]);
+      assert.equal(matchesStarted, started + 1);
+      await button("Resign").click();
+      await button("Confirm resignation").click();
+      await status("Nemesis won");
+      assert.deepEqual(await page.$$eval('.rematch-replay a', nodes => nodes.map(a => a.getAttribute("href"))), ["/drills?learn=e2e4.c7c5&color=white", "/progress?view=openings"]);
+      await page.waitForSelector(".rematch-next a.button-primary");
+      // What went wrong soon after the opening, shown on the board and put away again.
+      assert.match(await page.$eval(".rematch-replay .early", n => n.textContent), /2\. Nf3 went wrong\. Nc3 was better\./);
+      const pieces = () => page.$$eval(".board [data-square]", nodes => nodes.map(n => n.dataset.square + (n.getAttribute("aria-label") ?? "")).join());
+      const end = await pieces();
+      await button("Show it").click();
+      await page.waitForFunction(end => document.querySelectorAll(".board [data-square]").length && [...document.querySelectorAll(".board [data-square]")].map(n => n.dataset.square + (n.getAttribute("aria-label") ?? "")).join() !== end, {}, end);
+      await screenshot("opening-mistake");
+      await button("Back to the end").click();
+      await page.waitForFunction(end => [...document.querySelectorAll(".board [data-square]")].map(n => n.dataset.square + (n.getAttribute("aria-label") ?? "")).join() === end, {}, end);
+      await screenshot("opening-result");
+      await page.reload();
+      await status("Nemesis won");
+      await button("Play it again").click();
+      await status("Your move");
+      assert.deepEqual(await sans(), ["e4", "c5"]);
+      await button("Resign").click();
+      await button("Confirm resignation").click();
+      await status("Nemesis won");
+      await page.waitForFunction(() => !document.querySelector(".import-status"));
+      assert.equal(await page.$(".rematch-score > .rematch-next"), null, "nothing to review in a game without a move of your own");
+      started = matchesStarted;
+      for (const bad of ["e2e5", "e2e4.e2e4", "%3Cb%3E", ""]) {
+        await page.goto(origin + "/rematch?opening=" + bad + "&color=white");
+        await page.waitForSelector('.ui-state a[href="/progress?view=openings"]');
+      }
+      await screenshot("opening-refused");
+      assert.equal(matchesStarted, started);
+      await page.goto(origin + address);
+      await status("Your move");
+      assert.equal(matchesStarted, started + 1, "a finished game does not stand in the way of a new one");
     }
     await openMenu();
     await Promise.all([page.waitForNavigation(), page.click("#switch-account")]);
@@ -1157,7 +1256,7 @@ try {
       await page.goto(origin + "/games");
       await signIn(player, "wrong-token");
       await page.waitForSelector("#login-error", { visible: true });
-      assert.equal(await page.$eval("#login-error", (node) => node.textContent), "Check your owner token.");
+      assert.equal(await page.$eval("#login-error", (node) => node.textContent), "This key doesn’t work. Check it and try again.");
       const importing = page.waitForResponse((response) =>
         response.url() === origin + api + "/import" && response.request().method() === "POST" && response.ok());
       await signIn();

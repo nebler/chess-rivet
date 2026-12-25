@@ -204,10 +204,10 @@ try {
     ],
   );
   // On the home page the first test counts, not the retry, and the goal does not offer the position again.
-  await tap(".cs-guide-head button");
+  await tap(".cs-guide-head .cs-back");
   assert.match(await p.$eval(".cs-record", (e) => e.innerText), /0\/1 first tries without help · 0\/2 later decisions/);
   await tap(".cs-later > summary");
-  assert.match(await p.$eval('.cs-goal[data-goal="london"] .cs-goal-games', (e) => e.innerText), /all answered/);
+  assert.match(await p.$eval('.cs-goal[data-goal="wing"] .cs-goal-games', (e) => e.innerText), /all answered/);
   assert.deepEqual(errors, []);
   console.log("central smoke ok", m1);
 } finally {

@@ -32,7 +32,9 @@ export function evidencePanel(data: NonNullable<PlayerProgress["evidence"]>, sel
   bars.className = "evidence-bars";
   if (rows.length) panel.append(bars);
   const all = 2 * data.windows[0]!.size;
-  panel.append(el("p", trend.kind === "compare" ? verdicts[trend.direction]
+  // Twice as long a bar is not "about the same" to anybody who looks at it.
+  const wide = trend.kind === "compare" && trend.direction === "same" && 4 * Math.abs(trend.latest - trend.prior) >= Math.max(trend.latest, trend.prior, 1);
+  panel.append(el("p", trend.kind === "compare" ? wide ? `${trend.latest > trend.prior ? "More" : "Fewer"} than before, but over ${trend.games} games that can still be luck.` : verdicts[trend.direction]
     // Enough were played. They only have to be looked at.
     : imported >= all ? `You’ll see if this goes down once ${all} games are checked.`
     : `Play ${trend.needed} more rated ${selection} ${trend.needed === 1 ? "game" : "games"} to see if this goes down.`));

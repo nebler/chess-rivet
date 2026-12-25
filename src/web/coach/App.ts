@@ -19,9 +19,11 @@ import {
 import type { Insight } from "./insight.ts";
 import { transfer } from "./transfer.ts";
 import { chapters } from "./chapters.ts";
-import { guideView, paintMarks, actions, tools, lessonHead, setMeta, revealBoard } from "./GuideView.ts";
+import { guideView, paintMarks, actions, tools, backLink, lessonHead, setMeta, revealBoard } from "./GuideView.ts";
 import { guides, type Guide } from "./guides.ts";
-import { evidenceLine, goalOf, goals, laterGoal, laterStudies, tally, type Goal } from "./goals.ts";
+import { evidenceLine, goalOf, costly, goalRank, goals, goalsFor, guideLevel, setAside, tally, tooEasy, whyLine, type Goal } from "./goals.ts";
+import { openingsTrack } from "./openings-track.ts";
+import { levelOf } from "../../domain/level.ts";
 import { comparison, contrasts } from "./compare.ts";
 import { Chess } from "chess.js";
 import {
@@ -30,6 +32,8 @@ import {
   extendsResult,
   ledgerRows,
   taughtFirst,
+  stepsOf,
+  unaidedStep,
   unseenFirst,
   type CoachLedger,
   type CoachResult,
@@ -43,7 +47,8 @@ import { button, el, link, message } from "../games/dom.ts";
 import { ownerJson, type Credentials } from "../games/api.ts";
 import { course, matches, topics, type Lesson } from "./course.ts";
 import { history } from "./history.ts";
-import { checkPracticeMove, loadChecks, settle, verifyHistory, type EngineState } from "./verify.ts";
+import { claimKey } from "../../domain/tactic-check.ts";
+import { checkPracticeMove, claimOf, loadChecks, settle, verifyHistory, type EngineState } from "./verify.ts";
 import "./coach.css";
 
 function action(text: string, fn: () => void, cls = "button-primary") {
@@ -80,6 +85,8 @@ const follow: Record<string, string> = {
   clearance: "Use the open rank to win their queen.",
 };
 
+const CHECK_PATIENCE_MS = 10_000;
+
 export function openCoach(mount: HTMLElement, credentials: Credentials) {
   const root = box("cs");
   mount.replaceChildren(root);
@@ -90,11 +97,21 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
   // The goal of the lesson the lead offers. Its track comes first.
   let leadSpot: string | null = null;
   let leadGoal: Goal["id"] | null = null;
+  let rating: number | null = null;
+  let pinned = false;
+  /** Where the rating puts the player, moved by first answers on positions they had not seen. */
+  function level() {
+    const tries = [...visits.values()].map(unseenFirst).filter((r): r is CoachResult => !!r).sort((a, b) => b.at - a.at)
+      .map((r) => r.id.startsWith("spot:") ? stepsOf(r).slice(0, 1).some(unaidedStep) : score(r) === vocab.solved);
+    return guideLevel(levelOf(rating), tries);
+  }
+  /** The player's ideas, best next lesson first. */
+  const ranked = () => groupSpots(sources, visits, level());
   let scanned = "Finding positions in your games…";
   function openSpot(s: Spot, group: Spot[], test: boolean, recall?: { of: string; kind: RecallKind }) {
     active = true;
     const currentGroup = () =>
-      groupSpots(sources, visits).find((list) => list[0]!.item.concept === s.item.concept) ?? group;
+      ranked().find((list) => list[0]!.item.concept === s.item.concept) ?? group;
     const latest = currentGroup().find(x => x.item.id === s.item.id) ?? s;
     show(
       ...personalLesson(
@@ -129,6 +146,14 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
       { once: true },
     );
     return true;
+  }
+  /** The lesson stays, the numbers follow the engine. */
+  function refreshCounts() {
+    if (active || deferRefresh(goalsSlot, refreshCounts)) return;
+    const group = ranked().find((list) => list.some((s) => s.item.id === leadSpot));
+    const why = leadSlot.querySelector(".cs-why");
+    if (why && group) { why.textContent = whyLine(group, level()); why.toggleAttribute("hidden", !why.textContent); }
+    goalsSlot.replaceChildren(...goalViews());
   }
   function refreshGames() {
     if (active) return;
@@ -264,27 +289,49 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
     (firstGames) => {
       raw = firstGames;
       resettle();
+      // Early on the first lesson is about a loose piece whatever else the games hold. Later it depends on all of them.
+      if (level() >= 2) return;
       loaded = true;
       refreshGames();
     },
+    (known) => { rating = known; },
   )
     .then(async ({ games, skipped }) => {
       checks = await cachedChecks;
       raw = games;
       unread = skipped;
       resettle();
-      loaded = true;
-      refreshGames();
-      // Verify after the page is on screen, a few claims at a time. Never blocks the page.
+      // Which mistakes are real decides what comes first, so the first engine answers are worth a short wait.
+      // From then on the lesson on screen stays: later answers only correct its count and the goals below.
+      const settled = () => {
+        if (pinned) return refreshCounts();
+        loaded = pinned = true;
+        refreshGames();
+      };
+      const waiting = level() >= 2 && games.some((g) => g.insights.some((i) => i.outcome !== "found" && claimOf(i) && !checks.has(claimKey(claimOf(i)!))));
+      const patience = waiting ? setTimeout(settled, CHECK_PATIENCE_MS) : undefined;
+      if (waiting) {
+        scanned = "Checking which mistakes cost you most…";
+        refreshGames();
+      } else {
+        loaded = true;
+        refreshGames();
+      }
+      // A few claims at a time, after the page is on screen.
       void verifyHistory({
         credentials,
         games,
         checks,
-        onUpdate: resettle,
+        onUpdate: () => {
+          resettle();
+          if (waiting) settled();
+        },
       }).then((state) => {
+        clearTimeout(patience);
         engine = state;
         resettle();
-        refreshGames();
+        if (waiting) settled();
+        else refreshGames();
       });
     })
     .catch(() => {
@@ -450,7 +497,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
   /** Every position that can come back: set positions as repeats, game positions grouped by idea. */
   function recallItems(): RecallItem[] {
     const spots = loaded
-      ? groupSpots(sources, visits).flatMap((group) =>
+      ? ranked().flatMap((group) =>
           group.map((s) => ({ id: s.item.id, concept: s.item.concept, game: s.game.gameId, placement: placement(s), dueAt: scheduleByPosition.get(placement(s)) })),
         )
       : [];
@@ -487,7 +534,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
         primary: ["Try it again", launch(() => lesson(l, true)), "recall"],
       });
     }
-    const group = groupSpots(sources, visits).find((g) => g[0]!.item.concept === p.concept) ?? [];
+    const group = ranked().find((g) => g[0]!.item.concept === p.concept) ?? [];
     const spot = group.find((s) => s.item.id === p.target)!;
     return lead({
       kicker,
@@ -520,14 +567,11 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
     if (progress.unfinished) parts.push(progress.unfinished + " unfinished, not graded");
     if (progress.shown) parts.push(progress.shown + " shown before answering, not graded");
     const slipped = progress.concepts.find((c) => recallOutcome(c.latest) === "missed");
-    const upcoming = nextRecall(items, visits, now) ?? [...queue].sort((a,b) => a.dueAt - b.dueAt)[0];
     const slippedPlan = queue.find((q) => q.concept === slipped?.concept);
     const focus = slipped && slippedPlan
       ? "Next focus · " + conceptName(slipped.concept) + ". Try it again " + whenDue(slippedPlan.dueAt, now) + "."
-      : upcoming
-        ? "Next memory check · " + conceptName(upcoming.concept) + " " + whenDue(upcoming.dueAt, now) +
-          (upcoming.kind === "fresh" ? ", on a position from another game" : ", the same position")
-        : null;
+      // When something else comes back is nothing to know before it does.
+      : null;
     if (!parts.length && !focus) return null;
     const note = box("cs-recall-note", ...(parts.length ? [el("span", parts.join(" · "))] : []), ...(focus ? [el("strong", focus)] : []));
     note.title =
@@ -547,6 +591,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
   }
   // One lead and one action: a new idea from their games, else the next set position.
   function leadView() {
+    const bySkill = setPositions();
     const next = bySkill.find((l) => !records.has(l.id));
     const focus = bySkill.find((l) => records.has(l.id) && score(records.get(l.id)!) !== vocab.solved);
     const track = (l: Lesson) => tracks.find((t) => t.topics.includes(l.topic))!.name;
@@ -561,7 +606,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
       });
     // A due recall comes first: retrieving an idea a day later is what makes it stick.
     const due = nextRecall(recallItems(), visits, Date.now());
-    const topGroup = loaded ? groupSpots(sources, visits)[0] : undefined;
+    const topGroup = loaded ? ranked()[0] : undefined;
     const goalOfLesson = (l: Lesson) => goals.find((g) => g.topic === l.topic)?.id ?? null;
     leadGoal = null;
     leadSpot = due?.target ?? null;
@@ -572,7 +617,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
         : (goalOf(due.concept)?.id ?? null);
     }
     if (!view && loaded) {
-      view = personalLead(sources, visits, openSpot, true);
+      view = personalLead(sources, visits, openSpot, true, level());
       if (view && topGroup) {
         leadSpot = topGroup[0]!.item.id;
         leadGoal = goalOf(topGroup[0]!.item.concept)?.id ?? null;
@@ -588,14 +633,15 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
     if (!view && focus) leadGoal = goalOfLesson(focus);
     if (!view && focus) view = courseLead(focus, track(focus) + " · " + score(first.get(focus.id)!), "Retry");
     if (!view && loaded) {
-      view = personalLead(sources, visits, openSpot, false);
+      view = personalLead(sources, visits, openSpot, false, level());
       if (view && topGroup) {
         leadSpot = topGroup[0]!.item.id;
         leadGoal = goalOf(topGroup[0]!.item.concept)?.id ?? null;
       }
     }
     if (!view) {
-      const later = (id: string) => laterStudies.has(id) || goals.some(g => g.id === laterGoal && g.studies.includes(id));
+      const aside = setAside(level());
+      const later = (id: string) => aside.studies.has(id) || goals.some(g => g.id === aside.goal && g.studies.includes(id));
       const c = chapters.find((c) => !recall.has(c.id) && !later(c.id)) ?? chapters.find((c) => !recall.has(c.id)) ?? chapters[0]!;
       const l = course.find((l) => l.id === c.id)!;
       view = lead({
@@ -621,33 +667,46 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
     }
     return view;
   }
-  /** Set positions in the order of the goals: pieces and mates before pawn breaks. */
-  const bySkill = goals.flatMap((g) => course.filter((l) => l.topic === g.topic));
+  /** Set positions in the order of the goals for this level, the far too easy ones last. */
+  function setPositions() {
+    const now = level();
+    return goalsFor(now).flatMap((g) => course.filter((l) => l.topic === g.topic))
+      .sort((a, b) => Number(tooEasy(a.id, now)) - Number(tooEasy(b.id, now)));
+  }
   const tracks = goals.map((g) => ({ goal: g.id, name: g.name, note: g.note, topics: [g.topic], studies: g.studies }));
   let laterOpen = false;
+  /** Made once: it loads by itself, and the goals around it are drawn again and again. */
+  let openings: HTMLElement | undefined;
   /** Goal tracks, the lead's goal first, then by what the games prove. */
   function goalViews() {
-    const groups = loaded ? groupSpots(sources, visits) : [];
+    const now = level(), aside = setAside(now);
+    const groups = loaded ? ranked() : [];
     const spotsOf = (t: (typeof tracks)[number]) =>
       groups.filter((list) => goalOf(list[0]!.item.concept)?.id === t.goal);
-    const ranked = tracks.map((t, i) => ({ t, i, groups: spotsOf(t), n: tally(spotsOf(t).flat()) }));
-    ranked.sort(
+    const listed = tracks.map((t, i) => ({ t, i, groups: spotsOf(t), rank: goalRank(t.goal, spotsOf(t).flat(), now) }));
+    listed.sort(
       (a, b) =>
         Number(b.t.goal === leadGoal) - Number(a.t.goal === leadGoal) ||
-        b.n.confirmed - a.n.confirmed ||
-        b.n.missed - a.n.missed ||
-        b.n.total - a.n.total ||
+        b.rank - a.rank ||
         a.i - b.i,
     );
-    const views = ranked.map(({ t, groups }) => ({ id: t.goal, view: trackView(t, groups) }));
-    // Advanced guides stay one tap away, but out of the way of the ones that win games now.
-    const later = el("details", el("summary", "More guides · for later"),
-      ...views.filter(({ id }) => id === laterGoal).map(({ view }) => view),
-      box("cs-shelf", ...[...laterStudies].map(id => studyLink(chapters.find(c => c.id === id)!))));
+    const views = listed.map(({ t, groups }) => ({ id: t.goal, view: trackView(t, groups) }));
+    // Guides for another level stay one tap away, but out of the way of the ones that win games now.
+    // Basics that still cost this player games are not set aside.
+    const needed = now >= 2 && (aside.goal === leadGoal || spotsOf(tracks.find((t) => t.goal === aside.goal)!).flat().filter((s) => costly(s, now)).length >= 2);
+    const folded = (id: Goal["id"]) => id === aside.goal ? !needed
+      : now >= 2 && id === "wing" && loaded && id !== leadGoal && !spotsOf(tracks.find((t) => t.goal === id)!).length;
+    const extra = [...aside.studies];
+    const later = el("details", el("summary", aside.label),
+      ...views.filter(({ id }) => folded(id)).map(({ view }) => view),
+      ...(now >= 2 ? [box("cs-shelf", queenRow())] : []),
+      ...(extra.length ? [box("cs-shelf", ...extra.map(id => studyLink(chapters.find(c => c.id === id)!)))] : []));
     later.className = "cs-later";
     later.open = laterOpen;
     later.addEventListener("toggle", () => { laterOpen = later.open; });
-    return [...views.filter(({ id }) => id !== laterGoal).map(({ view }) => view), later];
+    const open = views.filter(({ id }) => !folded(id)).map(({ view }) => view);
+    openings ??= openingsTrack(credentials);
+    return later.childElementCount > 1 ? [...open, openings, later] : [...open, openings];
   }
   /** One row of a track's shelf: a piece, what it teaches and how it went. */
   function shelfRow(piece: string, title: string, note: string, open: () => void) {
@@ -670,8 +729,17 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
     go.dataset.guide = g.id;
     return go;
   }
+  function queenRow() {
+    const win = shelfRow("wK", "Win with king and queen", "Practice · Box the king in, then mate", () => {
+      active = true;
+      show(...conversionLesson({ back: home, onMate: rememberMate }));
+    });
+    win.dataset.act = "conversion";
+    return win;
+  }
   function trackView(t: (typeof tracks)[number], groups: Spot[][]) {
-    const lessons = course.filter((l) => t.topics.includes(l.topic));
+    const now = level(), aside = setAside(now);
+    const lessons = setPositions().filter((l) => t.topics.includes(l.topic));
     const target =
       lessons.find((l) => !records.has(l.id)) ??
       lessons.find((l) => records.has(l.id) && score(records.get(l.id)!) !== vocab.solved) ??
@@ -727,13 +795,13 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
       ),
     );
     const shelf = box("cs-shelf");
-    shelf.append(...t.studies.filter(id => !laterStudies.has(id)).map(id => studyLink(chapters.find(c => c.id === id)!)));
+    shelf.append(...t.studies.filter(id => !aside.studies.has(id)).map(id => studyLink(chapters.find(c => c.id === id)!)));
     // Positions from the player's games for this goal: what they prove, and one tap to the best one.
     // Only unseen positions: an answered one comes back as a delayed recall, never early from here.
     let games: HTMLElement;
     const unseen = groups.flatMap(list => list.filter(s => !visits.has(s.item.id)).map(s => [s, list] as const));
     const pick = unseen.find(([s]) => s.item.id !== leadSpot);
-    const line = evidenceLine(tally(groups.flat()));
+    const line = evidenceLine(tally(groups.flat(), now));
     if (pick) {
       games = button("", () => openSpot(pick[0], pick[1], true));
       games.className = "cs-goal-games";
@@ -745,12 +813,13 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
         groups.length
           ? "From your games · " + line + (unseen.length ? " · featured above" : " · all answered, memory checks come later")
           : loaded
-            ? "No positions for this goal in your games yet"
+            ? ""
             : failed
               ? "Couldn’t check your games"
-              : "Checking your games…",
+              : "",
       );
       games.className = "cs-goal-games is-empty";
+      games.hidden = !games.textContent;
     }
     if (t.goal === "finish") {
       const last = queenReview();
@@ -764,12 +833,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
           show(...conversionLesson({ back: home, at: 5, practiceStart: last.fen, onMate: rememberMate }));
         }, "control cs-queen-recall"));
       }
-      const win = shelfRow("wK", "Win with king and queen", "Practice · Box the king in, then mate", () => {
-        active = true;
-        show(...conversionLesson({ back: home, onMate: rememberMate }));
-      });
-      win.dataset.act = "conversion";
-      shelf.prepend(win);
+      if (now < 2) shelf.prepend(queenRow());
     }
     // Until one is played the numbers say nothing "Next" does not.
     const article = el("article", open, games, ...(played.length ? [pips] : []), shelf);
@@ -869,7 +933,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
     const seen = !practice && taught(l.id);
     const meta = box("cs-meta");
     const intro = lessonHead(
-      button("‹ Guides", home),
+      backLink("Guides", home),
       el(
         "strong",
         (recallMode ? vocab.memoryCheck + " · " : practice ? "Practice · " : seen ? "Studied · " : "Position ") +
@@ -1203,7 +1267,7 @@ export function openCoach(mount: HTMLElement, credentials: Credentials) {
         at: recallAt || Date.now(),
       };
       if (!completed) void save(result);
-      const next = bySkill.find((item) => !records.has(item.id));
+      const next = setPositions().find((item) => !records.has(item.id));
       const text = el("p", l.plans[0]![1]);
       const summary = recallMode
         ? tag(

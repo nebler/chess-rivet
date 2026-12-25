@@ -23,7 +23,7 @@ const base = { playerId: "fixture", profileId: "fixture", practiceByTheme: [], w
 const fixtures = {
   // Full data: a practiced top theme with a clear comparison, legacy kinds, every disclosure.
   rapid: games => ({
-    ...base, practiceTargets: { fork: "m-fork", pin: "m-pin" },
+    ...base, practiceTargets: { fork: "m-fork", pin: "m-pin" }, ownPractice: { waiting: 12, learning: 6, fixed: 2, nextMomentId: "m-pin" },
     totals: counts(1000, 750, { fork: 375, untagged: 200, pin: 100 }, 1),
     lastGames: { limit: games, ...counts(games, games / 2, { fork: games / 4 }, 1) },
     previous: counts(games, games, { fork: games / 2 }),
@@ -91,7 +91,7 @@ try {
     };
     const group = async value => {
       await page.select(".progress-selection select", value);
-      await page.waitForFunction(() => !document.querySelector(".progress-page > [role=status]") && document.querySelector(".progress-hero"));
+      await page.waitForFunction(() => !document.querySelector(".progress-page > [data-state=loading]") && document.querySelector(".progress-hero, .progress-page .ui-state[data-state=empty]"));
     };
 
     // The last Analysis try of this session, as the board stores it for a position still open for practice:
@@ -119,7 +119,11 @@ try {
     assert.match(hero, /Your most common mistake/);
     assert.match(hero, /Fork/);
     assert.match(hero, /375 of 750 mistakes saved from 1,000 rated rapid games/);
-    assert.match(hero, /In your games after practice/);
+    // Do they stick: where every saved mistake is, the whole of it in one bar.
+    assert.match(hero, /All your mistakes 2 \S.* 6 \S.* 12 \S/);
+    assert.deepEqual(await page.$$eval(".progress-stack i", all => all.map(i => [i.dataset.kind, i.style.flexGrow])),
+      [["fixed", "2"], ["learning", "6"], ["waiting", "12"]]);
+    assert.match(hero, /Fork, before and after you practiced it/);
     assert.match(hero, /8 of 20.*3 of 20.*This mistake showed up in fewer games after practice\. 5 fewer out of 20\..*What counts 20 games each side/);
     // One plain caveat: no cause.
     assert.equal(await text(".progress-hero .practice-caveat"),
@@ -135,7 +139,7 @@ try {
     await page.focus('[data-section="method-top"] > summary');
     await page.keyboard.press("Enter");
     const method = await text('[data-section="method-top"]');
-    assert.match(method, /Rated rapid games Chess Sense checked, split at graded Fork practice on/);
+    assert.match(method, /Rated rapid games Chess Sense checked, split at your first Fork practice on/);
     assert.match(method, /Each game with this mistake counts once/);
     assert.match(method, /20 games nearest that date on each side, at most 30/);
     assert.match(method, /not its cause/);
@@ -184,8 +188,8 @@ try {
 
     // Zero state: no comparison claims, no empty tables, one way forward.
     await group("blitz");
-    assert.match(await text(".progress-hero"), /No games checked yet.*Once Chess Sense checks a finished game/);
-    assert.deepEqual(await page.$$eval(".progress-hero a", links => links.map(a => a.textContent)), ["Open practice"]);
+    assert.match(await text(".progress-page"), /No rated blitz games yet.*Only rated games count here/);
+    assert.deepEqual(await page.$$eval(".progress-page a", links => links.map(a => [a.textContent, a.getAttribute("href")])), [["See your games", "/games"]]);
     assert.equal(await page.$(".progress-answer"), null);
     assert.equal(await page.$(".progress-more .progress-disclosure"), null);
     await shot("progress-empty");
@@ -194,7 +198,6 @@ try {
     await group("bullet");
     const bullet = await text(".progress-hero");
     assert.match(bullet, /Pin.*3 of 13 mistakes saved from 12 rated bullet games/);
-    assert.match(bullet, /No graded Pin puzzles yet/);
     assert.doesNotMatch(bullet, /Before|After \d|fewer|more games/);
     assert.deepEqual(await page.$$eval(".progress-hero a", links => links.map(a => a.textContent)), ["Open practice"]);
     // Too few games for a comparison: one bar, no direction, and how many games are missing.
@@ -216,8 +219,7 @@ try {
     await group("rematch");
     const rematch = await text(".progress-hero");
     assert.doesNotMatch(rematch, /after practice|reviewed rated|rated (rapid|blitz|bullet|daily)/i);
-    assert.match(rematch, /9 of 20 mistakes saved from 40 Nemesis practice games/);
-    assert.match(rematch, /compared with rated games only/);
+    assert.match(rematch, /9 of 20 mistakes saved from 40 Nemesis games/);
     assert.deepEqual(await page.$$eval(".progress-hero a", links => links.map(a => a.textContent)), ["Practice this mistake"]);
     assert.equal(await page.$(".progress-answer"), null);
     await shot("progress-rematch");

@@ -1,9 +1,10 @@
 import { vocab } from "../vocab.ts";
 import { Chess, type Move } from "chess.js";
-import { MAX_LEVEL, MIN_LEVEL, START_LEVEL, nextLevel } from "../../puzzles/blitz-level.ts";
 import type { BlitzPuzzle } from "../../puzzles/blitz.ts";
 import { playSound } from "../boardTools.ts";
 import { blitzTurn, moveSeconds } from "../../puzzles/blitz-clock.ts";
+import { blitzRatings, startOf } from "../../puzzles/skill.ts";
+import { LEVEL_FROM } from "../../domain/level.ts";
 import { reportUrl } from "../games/copy.ts";
 import { ownerJson, PATIENCE_MS, puzzleUnavailable, type Credentials } from "../games/api.ts";
 import { Stage, wait, pieceImage, type MoveRef } from "../analysis/shared/stage.ts";
@@ -63,6 +64,19 @@ async function checkMove(credentials: Credentials, puzzle: BlitzPuzzle, candidat
   return verdict.accepted as boolean;
 }
 
+/** The bank decides from these how hard the next puzzles are. A round still ends well without it. */
+async function saveAnswers(credentials: Credentials, round: string, results: readonly Result[]) {
+  const answers = results.flatMap(({ puzzle, result }) => puzzle.source === "lichess" ? [{ puzzleId: puzzle.puzzleId, clean: result === "correct" }] : []);
+  if (!answers.length) return 0;
+  try {
+    const response = await fetch(`/api/players/${encodeURIComponent(credentials.player)}/drills/blitz`, {
+      method: "POST", headers: { authorization: `Bearer ${credentials.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ round, answers }), signal: AbortSignal.timeout(5000),
+    });
+    return response.ok ? (await response.json()).change as number : 0;
+  } catch { return 0; }
+}
+
 interface Result {
   puzzle: BlitzPuzzle;
   played: Move | null;
@@ -72,21 +86,15 @@ interface Result {
 export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   // Replay and load retry replace the control that triggered them.
   const restoreFocus = !!mount.querySelector("button:focus-visible");
-  const levelKey = "chess-rivet:blitz:level:" + encodeURIComponent(credentials.player);
-  let level = START_LEVEL;
-  try {
-    const saved = Number(localStorage.getItem(levelKey));
-    if (Number.isInteger(saved) && saved >= MIN_LEVEL && saved <= MAX_LEVEL) level = saved;
-  } catch { /* use the default when browser storage is disabled */ }
   mount.replaceChildren(loadingState({ board: true }));
   let puzzles: BlitzPuzzle[];
   try {
     const pieces = [..."wb"].flatMap(color => [..."pnbrqk"].map(type => pieceImage(color, type).decode()));
-    [puzzles] = await Promise.all([ownerJson<BlitzPuzzle[]>(credentials, `drills/blitz?level=${level}`), Promise.all(pieces)]);
+    [puzzles] = await Promise.all([ownerJson<BlitzPuzzle[]>(credentials, "drills/blitz"), Promise.all(pieces)]);
     if (!puzzles.length) throw new Error("No positions available.");
   } catch (error) {
     const failed = errorState(error instanceof Error && error.message === puzzleUnavailable
-      ? puzzleUnavailable : "Couldn’t load the Blitz round.", () => void openBlitz(mount, credentials));
+      ? puzzleUnavailable : "Couldn’t load the timed round.", () => void openBlitz(mount, credentials));
     mount.replaceChildren(failed);
     if (restoreFocus && document.activeElement === document.body) failed.querySelector("button")?.focus();
     return;
@@ -135,7 +143,9 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
   const baseKey = "chess-rivet:blitz:v1:" + encodeURIComponent(credentials.player) + ":" + puzzles.length;
   let best = 0;
   const bestKey = () => duration === 5 ? baseKey : baseKey + ":" + duration;
-  const adaptive = puzzles.some(p => p.source === "lichess");
+  const round = crypto.randomUUID();
+  // The hardest board of a round follows the player's skill, so it also says how deep the lines go afterwards.
+  const level = Math.max(0, ...puzzles.map(p => p.source === "lichess" ? p.rating : 0)) >= blitzRatings(startOf(LEVEL_FROM[2]))[1] ? 2 : 0;
   const source = node("p", "blitz-source");
   if (!puzzles.some(p => p.source === "own")) {
     source.textContent = "Try the ones you miss again without the clock.";
@@ -152,7 +162,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     seconds.textContent = duration.toFixed(1);
     try { localStorage.setItem("chess-rivet:blitz:seconds:" + encodeURIComponent(credentials.player), select.value); } catch { /* optional */ }
     const tab = document.querySelector('.puzzle-modes a[href="/drills?mode=blitz"] span');
-    if (tab) tab.textContent = `Blitz · ${duration}s`;
+    if (tab) tab.textContent = `Timed · ${duration}s`;
     showBest();
   };
   const keys = node("p", "blitz-keys", "Arrow keys move the cursor. Enter selects. Esc cancels.");
@@ -196,13 +206,13 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
           await punish(stage, credentials, shown, [], active, (heading, text) => {
             title.textContent = heading;
             hint.textContent = text;
-          }, () => ({ title: "Miss · " + shown.san, text: better.endsWith("#") ? "But you had a checkmate." : "There is a stronger move." }));
+          }, () => ({ title: "Miss · " + shown.san, text: better.endsWith("#") ? "But you had a checkmate." : "There is a stronger move." }), level);
           if (!active()) return;
         } else {
           const moves = [shown];
           let rest = puzzle.line?.[0]?.uci === shown.lan ? puzzle.line.slice(1) : [];
           for (;;) {
-            const next = await nextStep(credentials, moves, rest);
+            const next = await nextStep(credentials, moves, rest, level);
             if (!active() || !next.length) break;
             const move = new Chess(stage.fen).move(next[0]!.uci);
             await wait(255);
@@ -216,7 +226,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
             rest = next.slice(1);
           }
           if (!active()) return;
-          const payoff = outcome(moves);
+          const payoff = outcome(moves, level);
           // Nobody won anything on a miss or a timeout. Credit the move, not the player.
           title.textContent = heading + " · " + (correct ? payoff.title
             : payoff.title.replace(/^You (win|save)/, (_, verb) => shown.san + " " + verb + "s"));
@@ -277,7 +287,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
     const tab = document.querySelector('.puzzle-modes a[aria-current] span');
     const complete = root.dataset.state === "complete";
     const restoreResult = () => {
-      if (tab) tab.textContent = `Blitz · ${duration}s`;
+      if (tab) tab.textContent = `Timed · ${duration}s`;
       delete root.dataset.practicing;
       counter.textContent = complete ? "Round complete" : `Puzzle ${i + 1} of ${puzzles.length}`;
       button.hidden = false;
@@ -343,7 +353,7 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
       tools.replaceChildren(clue, retry, back);
       line.replaceChildren();
       root.dataset.practicing = "true";
-      if (tab) tab.textContent = "Blitz";
+      if (tab) tab.textContent = "Timed";
       counter.textContent = "Untimed · Puzzle " + (i + 1);
       button.hidden = true;
       compare.replaceChildren();
@@ -557,19 +567,15 @@ export async function openBlitz(mount: HTMLElement, credentials: Credentials) {
           await playback;
           if (!stage.el.isConnected) return;
           best = Math.max(solved, best);
-          const next = nextLevel(level, solved);
-          let adjustment = "";
-          try {
-            localStorage.setItem(bestKey(), String(best));
-            if (adaptive) {
-              localStorage.setItem(levelKey, String(next));
-              if (level !== next) adjustment = next > level ? " · The next round is a bit harder" : " · The next round is a bit easier";
-            }
-          } catch { /* storage disabled */ }
+          try { localStorage.setItem(bestKey(), String(best)); } catch { /* storage disabled */ }
           counter.textContent = "Round complete";
           score.textContent = solved + " / " + index;
-          record.textContent = `Your best: ${best} of ${index}${adjustment}`;
+          record.textContent = `Your best: ${best} of ${index}`;
           record.prepend(node("span", "", "Results"));
+          // Before "Play again" can be pressed, or the next round would not know about this one.
+          const change = await saveAnswers(credentials, round, results);
+          if (!stage.el.isConnected) return;
+          if (change) record.append(change > 0 ? " · The next round is a bit harder" : " · The next round is a bit easier");
           progress.insertBefore(record, marks);
           button.textContent = "Play again";
           recap();

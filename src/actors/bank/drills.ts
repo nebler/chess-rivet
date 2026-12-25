@@ -5,15 +5,20 @@ import { eligible } from "../../puzzles/eligible-sql.ts";
 import { randomUUID } from "node:crypto";
 import { Chess } from "chess.js";
 import { CONVERSION_VERSION, type ConversionEntry } from "../../domain/classify-conversion.ts";
+import { DAY } from "../../domain/recall.ts";
 import { endingTheme, puzzleFeedback } from "../../domain/motifs.ts";
 import { moveUci } from "../../drill/judge.ts";
 import { asStep, readCatalog } from "../../puzzles/catalog.ts";
-import { catalogAssignment, lineHints, migratePuzzles, recordResult, saveDailySet } from "../../puzzles/daily.ts";
+import { catalogAssignment, lineHints, migratePuzzles, recordResult, saveDailySet, saveItems } from "../../puzzles/daily.ts";
 import type { CatalogEntry, OwnEntry } from "../../puzzles/daily.ts";
 import { momentFocus } from "../../puzzles/match.ts";
+import { openingBefore, openingSet } from "../../puzzles/opening-set.ts";
+import { puzzlesByOpening } from "../../puzzles/openings.ts";
+import { openingBook } from "../../domain/opening-book.ts";
+import { readSkill } from "../../puzzles/skill.ts";
 import type { AttemptReceipt, CatalogReceipt, CatalogTurn, DailyQueue, Deferral } from "../../puzzles/types.ts";
 import type { RawAccess } from "rivetkit/db";
-import type { EngineService, LineStep, MomentKind, MomentRecord, MomentRuleTags } from "../../domain/types.ts";
+import type { Color, EngineService, LineStep, MomentKind, MomentRecord, MomentRuleTags } from "../../domain/types.ts";
 import type { DrillPosition, Judgment, Receipt, Submission } from "../../drill/judge.ts";
 
 export async function migrateDrills(sql: RawAccess) {
@@ -94,6 +99,9 @@ type Sql = Pick<RawAccess, "execute">;
 type Row = Record<string, unknown>;
 type History = Awaited<ReturnType<typeof practiceHistory>>;
 const utcDay = (now: number) => new Date(now).toISOString().slice(0, 10);
+const HOUR = 3_600_000;
+/** The daily puzzles are over with their day. A round from an opening ("day/opening/round") may run into the next one. */
+const isOpen = (day: string, now: number) => day === utcDay(now) || day.includes("/") && [utcDay(now), utcDay(now - DAY)].includes(day.slice(0, 10));
 function focusFor(row: Row) {
   const kind = String(row.kind) as MomentKind;
   const phase = row.phase as MomentRuleTags["phase"] | null | undefined;
@@ -126,7 +134,9 @@ export class DrillStore {
     let index;
     do { index = await practiceIndex(this.sql, bank, playerId, profileId, cache); } while (!index);
     const positions = index.positions;
-    const personalOnly = positions.length >= 8 && readyPositions(positions, await practiceHistory(this.sql), now).length >= 8;
+    // A strong player's own mistakes were made in a hurry. Two longer puzzles a day ask for more, and keep the difficulty right.
+    const quota = index.level > 1 ? 6 : 8;
+    const personalOnly = quota === 8 && positions.length >= 8 && readyPositions(positions, await practiceHistory(this.sql), now).length >= 8;
     const catalog = personalOnly ? { status: "unused" as const, puzzles: [] } : await readCatalog();
     return this.sql.transaction(async (tx) => {
       await pruneAssignments(tx, now);
@@ -139,24 +149,26 @@ export class DrillStore {
       const legacy = await tx.execute(`SELECT m.*, g.opening ${current} WHERE m.profile_id=?
         AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.game_id=m.game_id AND r.profile_id=m.profile_id)
         ORDER BY g.played_at DESC, m.drop_points DESC`, profileId);
-      const own: OwnEntry[] = ready.slice(0, 8).map(({ item: { momentId, revisionId, fen, focus } }) =>
+      const own: OwnEntry[] = ready.slice(0, quota).map(({ item: { momentId, revisionId, fen, focus } }) =>
         ({ source: "own", momentId, revisionId, fen, focus }));
       const seen = new Set(own.map(p => positionKey(p.fen)));
       for (const row of legacy) {
         const fen = String(row.fen);
-        if (own.length >= 8) break;
+        if (own.length >= quota) break;
         if (!isReady(history(fen), now) || seen.has(positionKey(fen))) continue;
         seen.add(positionKey(fen));
         own.push({ source: "own", momentId: String(row.moment_id), revisionId: String(row.revision_id), fen, focus: focusFor(row) });
       }
       // Lichess puzzles fill the set while there is nothing of the player's own, as on the first day before a
       // game is checked. Their own positions take the place of any that was not started yet.
-      const today = await tx.execute(`SELECT id, position_key, source='lichess' AND clean IS NULL AND retired=0 AND cursor=0 AND hinted=0 AS spare
+      const today = await tx.execute(`SELECT id, position_key, source, source='lichess' AND clean IS NULL AND retired=0 AND cursor=0 AND hinted=0 AS spare
         FROM puzzle_daily_items WHERE profile_id=? AND day=? ORDER BY ordinal`, profileId, day);
       const spare = today.filter(row => row.spare), held = new Set(today.map(row => String(row.position_key)));
+      let personal = today.filter(row => row.source === "own").length;
       for (const item of own) {
         const key = positionKey(item.fen);
         if (held.has(key)) continue;
+        if (personal++ >= quota) break;
         const slot = spare.shift();
         if (!slot) break;
         await tx.execute("UPDATE puzzle_daily_items SET source='own', puzzle_id=NULL, position_key=?, position=?, assignment_id=NULL WHERE id=?",
@@ -180,7 +192,7 @@ export class DrillStore {
           status: plan?.catalog === "ready" ? "ready" as const : catalog.status, puzzles: [],
         };
         await saveDailySet(tx, profileId, day, selectedCatalog, addOwn ? own.slice(0, Math.max(0, 8 - offset)) : [], recent.map(focusFor),
-          openings.map((row) => String(row.opening)), offset);
+          openings.map((row) => String(row.opening)), offset, await readSkill(tx, now));
       }
       const items = await tx.execute(`SELECT * FROM puzzle_daily_items
         WHERE profile_id=? AND day=? AND retired=0 ORDER BY ordinal`, profileId, day);
@@ -213,6 +225,40 @@ export class DrillStore {
         assignment, catalog: saved?.catalog === "ready" ? "ready" : catalog.status, total, completed: completed.length,
         clean: completed.filter((item) => item.clean).length, streak: firstMiss < 0 ? completed.length : firstMiss,
         again: completed.filter((item) => !item.clean && item.source === "own").length,
+      };
+    });
+  }
+
+  /** Puzzles that come from one opening, in rounds. A round belongs to its day like the daily puzzles and is kept under
+   * "2026-12-25/caro-kann-defense/1", so results, difficulty and the boards already seen are shared with them. */
+  async forOpening(now: number, profileId: string, id: string, options: { color?: Color; more?: boolean } = {}): Promise<DailyQueue | null> {
+    const family = openingBook().families.get(id);
+    if (!family) return null;
+    const color = options.color ?? family.color, catalog = await readCatalog();
+    const puzzles = puzzlesByOpening(catalog.puzzles), pool = puzzles.get(id) ?? [];
+    return this.sql.transaction(async (tx) => {
+      const today = utcDay(now) + "/" + id + "/", yesterday = utcDay(now - DAY) + "/" + id + "/";
+      const items = await tx.execute(`SELECT i.*, (SELECT max(committed_at) FROM drill_attempts a WHERE a.assignment_id=i.assignment_id) AS answered_at
+        FROM puzzle_daily_items i WHERE profile_id=? AND (day LIKE ? OR day LIKE ?) ORDER BY substr(day, 1, 10), length(day), day, ordinal`, profileId, today + "%", yesterday + "%");
+      // With max(), SQLite takes the other columns from the newest row: the last time counts, and what was missed comes first.
+      const seen = new Map((await tx.execute(`SELECT puzzle_id, clean, max(rowid) AS turn
+        FROM puzzle_daily_items WHERE profile_id=? AND source='lichess' GROUP BY puzzle_id`, profileId))
+        .map(row => [String(row.puzzle_id), Number(row.turn) + (row.clean ? 1e9 : 0)]));
+      let day = String(items.at(-1)?.day ?? today + 0), round = items.filter(item => item.day === day);
+      // The day changes in the middle of the evening somewhere. A round goes on, and its end can still be seen.
+      if (!day.startsWith(today) && round.every(item => item.clean != null && Number(item.answered_at) < now - HOUR)) [day, round] = [today + 0, []];
+      if (pool.length && (!round.length || options.more && round.every(item => item.clean != null))) {
+        day = today + (day.startsWith(today) ? Number(day.slice(today.length)) + 1 : 1);
+        await saveItems(tx, profileId, day, openingSet(pool, color, await readSkill(tx, now), day, seen));
+        round = await tx.execute("SELECT * FROM puzzle_daily_items WHERE profile_id=? AND day=? ORDER BY ordinal", profileId, day);
+        for (const item of round) seen.set(String(item.puzzle_id), 0);
+      }
+      const next = round.find(item => item.clean == null), done = round.filter(item => item.clean != null);
+      const instead = openingBefore(family, puzzles, pool.length);
+      return {
+        day, due: 0, catalog: catalog.status, total: round.length, completed: done.length, clean: done.filter(item => item.clean).length, streak: 0,
+        assignment: next ? catalogAssignment(String(next.assignment_id), JSON.parse(String(next.position)) as CatalogEntry, Number(next.cursor), Boolean(next.hinted)) : null,
+        opening: { id, name: family.name, color, moves: family.moves, puzzles: pool.length, unseen: pool.filter(puzzle => !seen.has(puzzle.id)).length, ...(instead && { instead }) },
       };
     });
   }
@@ -300,18 +346,21 @@ export class DrillStore {
         id, profileId, utcDay(now), momentId, revisionId);
     }
     const threat = position.kind === "missed-threat" ? position.evidence.threat : undefined;
-    const prompt = threat ? "Find the piece your opponent could capture on their next move."
+    const { level } = await readSkill(tx as RawAccess, now);
+    const first = position.evidence.bestLine[0], strong = level > 1;
+    const prompt = strong ? (/[+#]/.test(first?.san ?? "") ? "It starts with a check." : first?.san.includes("x") ? "It starts with a capture." : "It is a quiet move.")
+      : threat ? "Find the piece your opponent could capture on their next move."
       : position.kind === "thrown-win" ? "Look for a move that keeps your winning position."
       : position.kind === "missed-tactic" ? "Look at your checks, captures and threats."
       : "Check what your opponent can do after your candidate move.";
-    const first = position.evidence.bestLine[0];
-    const hints = lineHints(first, prompt, threat?.square);
+    const hints = lineHints(first, prompt, strong ? undefined : threat?.square);
     // A single PV says nothing about the runner-up. Only call out a unique
     // finish when it can be verified directly on the board.
     const clearAnswer = !!first?.san.endsWith("#") &&
       new Chess(position.fen).moves().filter(san => san.endsWith("#")).length === 1;
     return {
-      source: "own" as const, id, fen: position.fen, kind: position.kind, clearAnswer, hints, needsSquare: Boolean(threat),
+      source: "own" as const, id, fen: position.fen, kind: position.kind, clearAnswer, hints, level, needsSquare: Boolean(threat) && !strong,
+      ...(strong && threat && { danger: threat.square }),
       context,
       evaluation: { cp: position.evidence.cpBefore, mate: position.evidence.mateBefore },
     };
@@ -401,10 +450,10 @@ export class DrillStore {
   private async submitCatalog(input: Submission, now: () => number) {
     // Check an off-line move before locking SQLite. Validate the assignment
     // and cursor again below, in case another tab advanced during the search.
-    const [snapshot] = await this.sql.execute(`SELECT cursor, position FROM puzzle_daily_items
-      WHERE assignment_id=? AND source='lichess' AND day=? AND clean IS NULL`, input.assignmentId, utcDay(now()));
+    const [snapshot] = await this.sql.execute(`SELECT day, cursor, position FROM puzzle_daily_items
+      WHERE assignment_id=? AND source='lichess' AND clean IS NULL`, input.assignmentId);
     let accepted: boolean | null = false;
-    if (snapshot && input.step !== undefined && input.step === Number(snapshot.cursor)) {
+    if (snapshot && isOpen(String(snapshot.day), now()) && input.step !== undefined && input.step === Number(snapshot.cursor)) {
       const entry = JSON.parse(String(snapshot.position)) as CatalogEntry;
       const fen = entry.line[input.step - 1]?.fen ?? entry.fen;
       const solution = entry.line[input.step]!.uci;
@@ -419,7 +468,7 @@ export class DrillStore {
       const [item] = await tx.execute(`SELECT * FROM puzzle_daily_items
         WHERE assignment_id=? AND source='lichess'`, input.assignmentId);
       const at = now();
-      if (!item || item.day !== utcDay(at)) return { status: "expired" } as const;
+      if (!item || !isOpen(String(item.day), at)) return { status: "expired" } as const;
       const cursor = Number(item.cursor);
       if (item.clean != null || input.step !== cursor) return { status: "consumed" } as const;
 

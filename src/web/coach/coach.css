@@ -311,11 +311,11 @@ main:has(.cs) > .page-heading .board-tools { display: none; }
 /* === Coach home ===
  * One board-led lead (the screen's hero panel) with one action and the first-attempt record,
  * then three themes as ledger columns, then everything else folded. Colours are theme tokens. */
+.cs-back { flex: none; }
+[hidden].cs-goal-games, [hidden].cs-why { display: none !important; }
 .cs-kicker {
   font-size: var(--t-small);
   font-weight: var(--w-bold);
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
   color: var(--ink-2);
 }
 .cs .cs-lead {
@@ -507,8 +507,6 @@ main:has(.cs) > .page-heading .board-tools { display: none; }
 .cs-goal-games > span {
   font-size: var(--t-small);
   font-weight: var(--w-bold);
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
   color: var(--ink-2);
 }
 .cs-goal-games > strong {
@@ -1014,3 +1012,5 @@ main:has(.cs) > .page-heading .board-tools { display: none; }
   background: color-mix(in srgb, var(--good) 32%, transparent);
   box-shadow: inset 0 0 0 1px var(--board-good);
 }
+/* Rows of the openings track open another page. */
+.cs a.cs-book { text-decoration: none; }

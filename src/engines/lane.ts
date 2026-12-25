@@ -139,7 +139,8 @@ export class EngineLanePool {
       return this.#dispatch(freeSlot, req);
     }
 
-    if (this.#queue.length >= this.maxQueue) {
+    // A full line of other people's old games doesn't turn away somebody's first one.
+    if (this.#queue.length >= (req.first ? 2 * this.maxQueue : this.maxQueue)) {
       return Promise.reject(
         new EngineBusyError(this.lane, this.#queue.length, this.maxQueue),
       );
@@ -168,7 +169,8 @@ export class EngineLanePool {
           : undefined,
       };
       req.signal?.addEventListener("abort", onAbort, { once: true });
-      this.#queue.push(entry);
+      const behind = req.first ? this.#queue.findIndex((waiting) => !waiting.req.first) : -1;
+      this.#queue.splice(behind < 0 ? this.#queue.length : behind, 0, entry);
       if (this.#isPaused()) pausedBackgroundLanes.add(this.#resume);
     });
   }

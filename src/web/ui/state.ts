@@ -4,8 +4,8 @@ import { uiButton, uiLinkButton } from "./button.ts";
 export const stateWords = {
   loading: "Loading",
   tryAgain: "Try again",
-  offline: "Could not reach the server.",
-  failed: "Something went wrong.",
+  offline: "No connection to Chess Sense.",
+  failed: "This didn’t load.",
 } as const;
 
 /**
